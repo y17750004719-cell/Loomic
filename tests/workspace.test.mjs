@@ -50,7 +50,9 @@ test("vitest workspace config exists for later package-level adoption", async ()
   assert.match(workspaceConfig, /tests\/\*\*\/\*\.test\.mjs/);
 });
 
-for (const appName of ["web", "server", "desktop"]) {
+// The repository is intentionally web-only; Electron was removed in
+// e8b7469 and is no longer part of the pnpm workspace contract.
+for (const appName of ["web", "server"]) {
   test(`${appName} app scripts perform real validation instead of placeholder logs`, async () => {
     const manifest = await readJson(`apps/${appName}/package.json`);
 
