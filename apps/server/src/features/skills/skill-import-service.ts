@@ -314,8 +314,15 @@ function parseGitHubUrl(url: string): GitHubUrlInfo {
     );
   }
 
-  const owner = segments[0]!;
-  const repo = segments[1]!.replace(/\.git$/, "");
+  const owner = segments[0];
+  const repoSegment = segments[1];
+  if (!owner || !repoSegment) {
+    throw new SkillImportError(
+      "github_fetch_error",
+      `Invalid GitHub URL: expected github.com/{owner}/{repo}, got: ${url}`,
+    );
+  }
+  const repo = repoSegment.replace(/\.git$/, "");
 
   // Default: root of the repo, no specific ref
   let ref: string | null = null;

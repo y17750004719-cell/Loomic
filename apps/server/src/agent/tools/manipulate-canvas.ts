@@ -215,15 +215,16 @@ function applyAddText(
   elements: CanvasElement[],
   op: Operation,
 ): HandlerResult {
+  const text = op.text ?? "";
   const id = generateId();
   const el: CanvasElement = {
     ...createElementBase(),
     id,
     type: "text",
-    text: op.text!,
+    text,
     x: op.x,
     y: op.y,
-    width: measureTextWidth(op.text!, op.fontSize ?? 20),
+    width: measureTextWidth(text, op.fontSize ?? 20),
     height: (op.fontSize ?? 20) * 1.25,
     fontSize: op.fontSize ?? 20,
     fontFamily: 1,
@@ -231,13 +232,12 @@ function applyAddText(
     verticalAlign: "top",
     strokeColor: op.strokeColor ?? "#000000",
     containerId: null,
-    originalText: op.text!,
+    originalText: text,
     autoResize: true,
     lineHeight: 1.25,
   };
   elements.push(el);
-  const short =
-    op.text!.length > 20 ? op.text!.slice(0, 17) + "..." : op.text!;
+  const short = text.length > 20 ? text.slice(0, 17) + "..." : text;
   return {
     description: `added text '${short}' at (${op.x}, ${op.y}) [id=${id}]`,
     createdId: id,
@@ -421,8 +421,12 @@ function applyAddLine(
 
   // Auto-derive origin from first point if x/y not provided.
   // Excalidraw stores points relative to the element's x/y origin.
-  const originX = op.x ?? op.points[0]!.x;
-  const originY = op.y ?? op.points[0]!.y;
+  const firstPoint = op.points[0];
+  if (!firstPoint) {
+    return { description: "[skip] add_line requires at least one point" };
+  }
+  const originX = op.x ?? firstPoint.x;
+  const originY = op.y ?? firstPoint.y;
   const excalidrawPoints = op.points.map((p) => [p.x - originX, p.y - originY]);
 
   const relXs = excalidrawPoints.map((p) => p[0]!);
