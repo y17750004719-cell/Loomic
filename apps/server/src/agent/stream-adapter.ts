@@ -397,6 +397,7 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
       url: record.url,
+      ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
       mimeType: (record.mimeType as string) ?? "image/png",
       width: (record.placement as any)?.width ?? 512,
       height: (record.placement as any)?.height ?? 512,
@@ -418,6 +419,7 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
       url: record.imageUrl,
+      ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
       mimeType: record.mimeType,
       width: record.width,
       height: record.height,
@@ -439,6 +441,7 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
       url: record.screenshotUrl,
+      ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
       mimeType: "image/png",
       width: typeof record.width === "number" ? record.width : 1024,
       height: typeof record.height === "number" ? record.height : 1024,

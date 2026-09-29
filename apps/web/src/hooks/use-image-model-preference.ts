@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ImageGenerationPreference } from "@loomic/shared";
 
 const STORAGE_KEY = "loomic:image-model-preference";
-const DEFAULT_MODEL = "google/nano-banana-2";
+const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
+const LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5";
 
 export type ImageModelPreference = ImageGenerationPreference;
 
@@ -60,14 +61,34 @@ function normalizePreference(
       ? [preference.model]
       : defaultPreference.models;
 
+  const migratedModels = models.map((model) =>
+    model === LEGACY_DEFAULT_MODEL ? DEFAULT_MODEL : model,
+  );
+
   return {
     mode: preference.mode === "manual" ? "manual" : "auto",
-    models: models.length > 0 ? models : defaultPreference.models,
+    models: migratedModels.length > 0 ? migratedModels : defaultPreference.models,
   };
 }
 
 export function useImageModelPreference() {
   const preference = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
+  // Persist migration of old local canvas preferences after hydration.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<ImageModelPreference> & { model?: string };
+      const normalized = normalizePreference(parsed);
+      if (JSON.stringify(normalized) !== raw) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+        cachedRaw = localStorage.getItem(STORAGE_KEY);
+      }
+    } catch {
+      // Ignore unavailable or malformed browser storage.
+    }
+  }, [preference]);
 
   const setPreference = useCallback((next: ImageModelPreference) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

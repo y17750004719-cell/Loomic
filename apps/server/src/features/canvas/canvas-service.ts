@@ -186,27 +186,24 @@ async function resolveFilesFromStorage(
     return content;
   }
 
-  // Resolve public URLs instead of downloading each file
-  // Group by bucket (normally all in one bucket)
-  const byBucket = new Map<string, typeof ossEntries>();
-  for (const entry of ossEntries) {
-    const list = byBucket.get(entry.bucket) ?? [];
-    list.push(entry);
-    byBucket.set(entry.bucket, list);
-  }
-
-  for (const [bucket, entries] of byBucket) {
-    for (const entry of entries) {
-      const { data } = client.storage
-        .from(bucket)
-        .getPublicUrl(entry.objectPath);
+  // Resolve private objects with short-lived signed URLs. The canvas editor
+  // fetches these URLs and converts them into Excalidraw file data in memory.
+  await Promise.all(
+    ossEntries.map(async (entry) => {
+      const { data, error } = await client.storage
+        .from(entry.bucket)
+        .createSignedUrl(entry.objectPath, 3600);
+      if (error || !data?.signedUrl) {
+        updatedFiles[entry.fileId] = entry.fileData;
+        return;
+      }
       updatedFiles[entry.fileId] = {
         ...entry.fileData,
         dataURL: undefined,
-        storageUrl: data.publicUrl,
+        storageUrl: data.signedUrl,
       };
-    }
-  }
+    }),
+  );
 
   return {
     ...content,

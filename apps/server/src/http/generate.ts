@@ -10,7 +10,11 @@ import {
 } from "@loomic/shared";
 
 import { generateImage } from "../generation/image-generation.js";
-import { resolveImageProviderName } from "../generation/providers/registry.js";
+import { downloadImageBuffer } from "../generation/utils.js";
+import {
+  getDefaultImageModelId,
+  resolveImageProviderName,
+} from "../generation/providers/registry.js";
 import type { CreditService } from "../features/credits/credit-service.js";
 import { CreditServiceError } from "../features/credits/credit-service.js";
 import type { TierGuard } from "../features/credits/tier-guard.js";
@@ -24,6 +28,7 @@ import type { AuthenticatedUser, RequestAuthenticator } from "../supabase/user.j
 const generateImageRequestSchema = z.object({
   prompt: z.string().min(1),
   model: z.string().optional(),
+  connectionId: z.string().min(1).optional(),
   aspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]).optional(),
   quality: z.enum(["standard", "hd", "ultra"]).optional(),
 });
@@ -75,7 +80,7 @@ export async function registerGenerateRoutes(
       );
     }
 
-    const model = payload.model ?? "black-forest-labs/flux-kontext-pro";
+    const model = payload.model ?? getDefaultImageModelId() ?? "black-forest-labs/flux-kontext-pro";
 
     try {
       // ── Tier guard + credit checks ──
@@ -100,7 +105,7 @@ export async function registerGenerateRoutes(
         }
       }
 
-      const providerName = resolveImageProviderName(model);
+      const providerName = resolveImageProviderName(model, payload.connectionId);
       const result = await generateImage(providerName, {
         prompt: payload.prompt,
         model,
@@ -408,11 +413,10 @@ async function downloadAndUpload(
   user: AuthenticatedUser,
   deps: { uploadService: UploadService; viewerService: ViewerService },
 ): Promise<{ signedUrl: string; assetId: string }> {
-  const response = await fetch(sourceUrl);
-  if (!response.ok) {
-    throw new Error(`Failed to download generated image: ${response.status}`);
-  }
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = await downloadImageBuffer(
+    sourceUrl,
+    "Failed to download generated image",
+  );
 
   const ext = mimeType === "image/webp" ? "webp" : "png";
   const slug = prompt.slice(0, 40).replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");

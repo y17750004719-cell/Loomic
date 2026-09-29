@@ -15,7 +15,11 @@ import { ChatSidebar } from "../../components/chat-sidebar";
 import { CanvasEmptyHint } from "../../components/canvas-empty-hint";
 import { CanvasLogoMenu } from "../../components/canvas-logo-menu";
 import { EditableProjectName } from "../../components/editable-project-name";
-import { insertImageOnCanvas, insertVideoOnCanvas } from "../../lib/canvas-elements";
+import {
+  fetchAsDataURL,
+  insertImageOnCanvas,
+  insertVideoOnCanvas,
+} from "../../lib/canvas-elements";
 import { fetchCanvas, fetchProject, ApiAuthError } from "../../lib/server-api";
 import { BrandKitSelector } from "../../components/brand-kit-selector";
 import { CanvasBottomBar } from "../../components/canvas-bottom-bar";
@@ -87,8 +91,8 @@ function CanvasPageContent() {
   const handleImageGenerated = useCallback((artifact: ImageArtifact) => {
     const api = excalidrawApiRef.current;
     if (!api) return;
-    insertImageOnCanvas(api, artifact).catch((err) => {
-      console.warn("Failed to insert image on canvas:", err);
+    insertImageOnCanvas(api, artifact, accessTokenRef.current ?? undefined).catch((err) => {
+      console.error("[canvas] image insertion failed:", err);
     });
   }, []);
 
@@ -109,11 +113,61 @@ function CanvasPageContent() {
       const { canvas } = await fetchCanvas(token, canvasData.id);
       const elements = canvas.content.elements ?? [];
       const files = (canvas.content as Record<string, unknown>).files as
-        Record<string, { id: string; dataURL: string; mimeType: string; created: number }> | undefined;
+        Record<
+          string,
+          {
+            id?: string;
+            dataURL?: string;
+            storageUrl?: string;
+            mimeType?: string;
+            created?: number;
+          }
+        > | undefined;
 
-      // Sync files (base64 dataURLs from backend-inserted images) into Excalidraw
+      // A private Storage file is returned as a short-lived storageUrl. Resolve
+      // it through the server proxy before handing it to Excalidraw; addFiles
+      // requires a dataURL and silently ignores entries without one.
       if (files && Object.keys(files).length > 0) {
-        api.addFiles(Object.values(files));
+        const resolvedFiles = await Promise.all(
+          Object.entries(files).map(async ([fileId, file]) => {
+            if (typeof file.dataURL === "string" && file.dataURL.length > 0) {
+              return {
+                id: file.id ?? fileId,
+                dataURL: file.dataURL,
+                mimeType: file.mimeType ?? "application/octet-stream",
+                created: file.created ?? Date.now(),
+              };
+            }
+
+            if (typeof file.storageUrl !== "string" || !file.storageUrl) {
+              return null;
+            }
+
+            try {
+              return {
+                id: file.id ?? fileId,
+                dataURL: await fetchAsDataURL(file.storageUrl),
+                mimeType: file.mimeType ?? "application/octet-stream",
+                created: file.created ?? Date.now(),
+              };
+            } catch (error) {
+              console.warn(`[canvas] failed to resolve synced file ${fileId}:`, error);
+              return null;
+            }
+          }),
+        );
+
+        const usableFiles = resolvedFiles.filter(
+          (file): file is {
+            id: string;
+            dataURL: string;
+            mimeType: string;
+            created: number;
+          } => file !== null,
+        );
+        if (usableFiles.length > 0) {
+          api.addFiles(usableFiles);
+        }
       }
 
       api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });

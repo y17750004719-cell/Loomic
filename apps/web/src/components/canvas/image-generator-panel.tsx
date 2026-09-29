@@ -5,8 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { ImageModelInfo } from "../../lib/server-api";
-import { fetchImageModels, generateImageDirect } from "../../lib/server-api";
+import {
+  fetchImageModels,
+  generateImageDirect,
+  getAssetUrl,
+} from "../../lib/server-api";
 import { useGenerationErrorHandler } from "../../hooks/use-generation-error-handler";
+import { sanitizeErrorMessage } from "../../lib/error-message";
 import {
   updateImageGeneratorElement,
   resizeImageGeneratorElement,
@@ -74,13 +79,18 @@ export function ImageGeneratorPanel({
     let cancelled = false;
     fetchImageModels()
       .then((r) => {
-        if (!cancelled) setModels(r.models);
+        if (cancelled) return;
+        setModels(r.models);
+        if (!r.models.some((candidate) => candidate.id === model) && r.models[0]) {
+          setModel(r.models[0].id);
+          updateImageGeneratorElement(excalidrawApi, elementId, { model: r.models[0].id });
+        }
       })
       .catch((err) => {
         console.warn("[image-gen] Failed to fetch models:", err);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [elementId, excalidrawApi, model]);
 
   // Close dropdowns when clicking outside the panel
   useEffect(() => {
@@ -167,17 +177,31 @@ export function ImageGeneratorPanel({
     });
 
     try {
+      const selectedConnectionId = models.find((candidate) => candidate.id === model)?.connectionId;
       const result = await generateImageDirect(
         accessTokenRef.current,
         prompt.trim(),
-        { model, aspectRatio, quality },
+        {
+          model,
+          ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {}),
+          aspectRatio,
+          quality,
+        },
       );
 
       // Check if this generation was cancelled while awaiting
       if (controller.signal.aborted) return;
 
-      // Download and insert as real image element at same position
-      const dataURL = await fetchAsDataURL(result.url);
+      // Download and insert as real image element at same position. Generated
+      // assets are private, so refresh the signed URL once if it expired.
+      let dataURL: string;
+      try {
+        dataURL = await fetchAsDataURL(result.url);
+      } catch (initialError) {
+        if (!result.assetId) throw initialError;
+        const refreshed = await getAssetUrl(accessTokenRef.current, result.assetId);
+        dataURL = await fetchAsDataURL(refreshed.url);
+      }
       if (controller.signal.aborted) return;
 
       const fileId = generateId();
@@ -197,6 +221,7 @@ export function ImageGeneratorPanel({
         width: elementBounds.width,
         height: elementBounds.height,
         title: prompt.trim().slice(0, 60),
+        storageUrl: result.url,
       });
 
       // Replace: delete placeholder, add image
@@ -219,12 +244,12 @@ export function ImageGeneratorPanel({
       console.error("[image-gen] Generation error:", err);
       const handled = handleGenerationError(err);
       if (!handled) {
-        setError("图片生成失败，请重试或更换模型。");
+        setError(sanitizeErrorMessage(err, "图片生成失败，请重试或更换模型。"));
       }
       setLoading(false);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         status: "error",
-        errorMessage: "生成失败",
+        errorMessage: sanitizeErrorMessage(err, "图片生成失败，请重试或更换模型。"),
       });
     }
   }, [
@@ -290,7 +315,7 @@ export function ImageGeneratorPanel({
                 />
               )}
               <span className="text-foreground">
-                {currentModel?.displayName ?? model.split("/").pop()}
+                {currentModel?.displayName ?? model.split(":").pop()?.split("/").pop()}
               </span>
               <svg
                 className="h-3 w-3 text-muted-foreground"

@@ -4,7 +4,8 @@ import { motion } from "framer-motion";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import type { ToolBlock } from "@loomic/shared";
+import type { ImageArtifact, ToolBlock } from "@loomic/shared";
+import { getAssetUrl } from "../../lib/server-api";
 import { ChatImage } from "./image-lightbox";
 import {
   formatModelDisplayName,
@@ -137,8 +138,10 @@ function findSidebarRect(el: HTMLElement | null): DOMRect | null {
 
 export const ToolBlockView = React.memo(function ToolBlockView({
   block,
+  accessToken,
 }: {
   block: ToolBlock;
+  accessToken?: string;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelRight, setPanelRight] = useState(416);
@@ -164,7 +167,9 @@ export const ToolBlockView = React.memo(function ToolBlockView({
     (block.outputSummary || hasOutput);
 
   // Extract artifacts for generate_image / generate_video inline preview
-  const imageArtifact = block.artifacts?.find((a: { type: string }) => a.type === "image");
+  const imageArtifact = block.artifacts?.find(
+    (artifact): artifact is ImageArtifact => artifact.type === "image",
+  );
   const isImageTool = block.toolName === "generate_image";
   const isVideoTool = block.toolName === "generate_video";
   const isMediaTool = isImageTool || isVideoTool;
@@ -235,6 +240,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           modelName={modelName}
           hasDetails={!!hasDetails}
           onOpenPanel={handleOpenPanel}
+          {...(accessToken ? { accessToken } : {})}
         />
       ) : showCard ? (
         /* Layer 2: Generic output card (non-image tools) */
@@ -289,6 +295,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
             block={block}
             rightOffset={panelRight}
             onClose={handleClosePanel}
+        {...(accessToken ? { accessToken } : {})}
           />,
           document.body,
         )}
@@ -409,17 +416,38 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
   modelName,
   hasDetails,
   onOpenPanel,
+  accessToken,
 }: {
-  artifact: { url: string; title?: string; type: string };
+  artifact: ImageArtifact;
   cardTitle: string;
   modelName: string | undefined;
   hasDetails: boolean;
   onOpenPanel: () => void;
+  accessToken?: string;
 }) {
+  const [imageSrc, setImageSrc] = useState(artifact.url);
+  const [refreshAttempted, setRefreshAttempted] = useState(false);
+
+  useEffect(() => {
+    setImageSrc(artifact.url);
+    setRefreshAttempted(false);
+  }, [artifact.url]);
+
+  const refreshImage = useCallback(async () => {
+    if (!artifact.assetId || !accessToken) return false;
+    try {
+      const result = await getAssetUrl(accessToken, artifact.assetId);
+      setImageSrc(result.url);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [accessToken, artifact.assetId]);
+
   const handleDownload = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      fetch(artifact.url)
+      fetch(imageSrc)
         .then((res) => res.blob())
         .then((blob) => {
           const a = document.createElement("a");
@@ -428,9 +456,9 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
           a.click();
           URL.revokeObjectURL(a.href);
         })
-        .catch(() => window.open(artifact.url, "_blank"));
+      .catch(() => window.open(imageSrc, "_blank"));
     },
-    [artifact.url, artifact.title],
+    [artifact.title, imageSrc],
   );
 
   return (
@@ -441,10 +469,16 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
       {/* Image preview */}
       <div className="relative aspect-square max-h-[280px] w-full overflow-hidden bg-muted">
         <img
-          src={artifact.url}
+          src={imageSrc}
           alt={artifact.title ?? "Generated image"}
           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
           loading="lazy"
+          onError={() => {
+            if (!refreshAttempted && artifact.assetId && accessToken) {
+              setRefreshAttempted(true);
+              void refreshImage();
+            }
+          }}
         />
         {/* Gradient overlay with download button */}
         <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
@@ -497,10 +531,12 @@ function ToolDetailPanel({
   block,
   rightOffset,
   onClose,
+  accessToken,
 }: {
   block: ToolBlock;
   rightOffset: number;
   onClose: () => void;
+  accessToken?: string;
 }) {
   const [inputExpanded, setInputExpanded] = useState(false);
   const hasInput = block.input && Object.keys(block.input).length > 0;
@@ -623,13 +659,15 @@ function ToolDetailPanel({
                 附件
               </div>
               <div className="flex flex-wrap gap-2">
-                {block.artifacts.map((artifact: { type: string; url: string; title?: string }) =>
+                {block.artifacts.map((artifact) =>
                   artifact.type === "image" ? (
                     <ChatImage
                       key={artifact.url}
                       src={artifact.url}
                       alt={artifact.title ?? "Generated image"}
                       className="max-w-[200px] rounded-lg border border-border"
+                      {...(artifact.assetId ? { assetId: artifact.assetId } : {})}
+                      {...(accessToken ? { accessToken } : {})}
                     />
                   ) : null,
                 )}

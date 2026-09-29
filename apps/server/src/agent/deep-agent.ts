@@ -2,7 +2,7 @@ import type { BaseCheckpointSaver, BaseStore } from "@langchain/langgraph-checkp
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatVertexAI } from "@langchain/google-vertexai";
-import { ChatOpenAI } from "@langchain/openai";
+import { ChatOpenAIResponses } from "@langchain/openai";
 import { createDeepAgent } from "deepagents";
 
 import { DEFAULT_AGENT_MODEL, DEFAULT_GOOGLE_AGENT_MODEL, type ServerEnv } from "../config/env.js";
@@ -56,12 +56,10 @@ export function createLoomicDeepAgent(options: {
   const backendResult =
     options.backendResult ?? createAgentBackend(options.env, options.canvasId);
 
-  applyOpenAICompatEnv(options.env);
-
   const modelSpec = options.model ?? createDefaultModelSpecifier(options.env);
   const resolvedModel =
     typeof modelSpec === "string"
-      ? createStreamingChatModel(modelSpec)
+      ? createStreamingChatModel(modelSpec, options.env)
       : modelSpec;
 
   const createUserClient =
@@ -125,39 +123,41 @@ export function createLoomicDeepAgent(options: {
 /**
  * Create a streaming chat model from a `<provider>:<model-id>` specifier.
  *
- * Supported providers:
- * - `openai` (default) — uses ChatOpenAI with `streamUsage: false` to work
- *   around the one-api proxy stripping `delta.role` from chunks.
- * - `google` — uses ChatGoogleGenerativeAI (Google AI Studio, API Key) or
- *   ChatVertexAI (Vertex AI, service account) depending on available config.
+ * Supported providers are connection-scoped Responses/Gemini routes and the
+ * official Google Developer or Vertex AI route.
  */
-function createStreamingChatModel(specifier: string): BaseLanguageModel {
+function createStreamingChatModel(specifier: string, env: ServerEnv): BaseLanguageModel {
   const colonIdx = specifier.indexOf(":");
-  let provider = colonIdx > 0 ? specifier.slice(0, colonIdx) : "openai";
+  let provider = colonIdx > 0 ? specifier.slice(0, colonIdx) : "change2pro/responses";
   let modelName = colonIdx > 0 ? specifier.slice(colonIdx + 1) : specifier;
 
-  const hasGoogleApiKey = !!process.env.GOOGLE_API_KEY;
-  const hasVertexAI = !!(process.env.GOOGLE_VERTEX_PROJECT && process.env.GOOGLE_VERTEX_LOCATION);
+  let connection = undefined;
+  if (provider.includes("/")) {
+    const [providerId, protocol] = provider.split("/", 2);
+    provider = protocol ?? provider;
+    connection = env.providerConnections.find(
+      (candidate) =>
+        candidate.providerId === providerId &&
+        candidate.protocol === provider &&
+        candidate.capabilities.includes("chat") &&
+        candidate.models.includes(modelName),
+    );
+  }
+
+  const hasGoogleApiKey = !!env.googleApiKey;
+  const hasVertexAI = !!(env.googleVertexProject && env.googleVertexLocation);
   const hasGoogle = hasGoogleApiKey || hasVertexAI;
 
-  // Provider availability fallback
   if (provider === "google" && !hasGoogle) {
-    console.warn(`[model] Google unavailable (no GOOGLE_API_KEY or Vertex AI config), falling back to OpenAI for: ${specifier}`);
-    provider = "openai";
-    modelName = DEFAULT_AGENT_MODEL;
-  }
-  if (provider === "openai" && !process.env.OPENAI_API_KEY && hasGoogle) {
-    console.warn(`[model] OpenAI unavailable (no OPENAI_API_KEY), falling back to Google for: ${specifier}`);
-    provider = "google";
-    modelName = DEFAULT_GOOGLE_AGENT_MODEL;
+    throw new Error("Google route is not configured. Set GOOGLE_API_KEY or Vertex AI credentials.");
   }
 
   switch (provider) {
     case "google":
       // Prefer Vertex AI (service account) when configured; fall back to Developer API key
       if (hasVertexAI) {
-        const vertexProject = process.env.GOOGLE_VERTEX_PROJECT!;
-        const vertexLocation = process.env.GOOGLE_VERTEX_LOCATION!;
+        const vertexProject = env.googleVertexProject!;
+        const vertexLocation = env.googleVertexLocation!;
         console.log(`[model] Using Vertex AI for: ${modelName} (project=${vertexProject}, location=${vertexLocation})`);
         return new ChatVertexAI({
           model: modelName,
@@ -168,20 +168,37 @@ function createStreamingChatModel(specifier: string): BaseLanguageModel {
       }
       return new ChatGoogleGenerativeAI({
         model: modelName,
-        apiKey: process.env.GOOGLE_API_KEY!,
+        apiKey: env.googleApiKey!,
         streaming: true,
         thinkingConfig: {
           includeThoughts: true,
           thinkingBudget: -1, // dynamic — let the model decide
         },
       });
-    case "openai":
-    default:
-      return new ChatOpenAI({
+    case "responses":
+      if (!connection?.apiKey) {
+        throw new Error(`Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-responses"}`);
+      }
+      return new ChatOpenAIResponses({
         model: modelName,
         streaming: true,
-        streamUsage: false,
+        apiKey: connection.apiKey,
+        configuration: { baseURL: connection.baseUrl },
       });
+    case "gemini":
+      if (!connection?.apiKey) {
+        throw new Error(`Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-gemini"}`);
+      }
+      return new ChatGoogleGenerativeAI({
+        model: modelName,
+        apiKey: connection.apiKey,
+        baseUrl: connection.baseUrl,
+        apiVersion: "v1beta",
+        streaming: true,
+        thinkingConfig: { includeThoughts: true, thinkingBudget: -1 },
+      });
+    default:
+      throw new Error(`Unsupported model route: ${provider}`);
   }
 }
 
@@ -197,18 +214,6 @@ export function createDefaultModelSpecifier(
   // Auto-detect Google models by name prefix.
   if (GOOGLE_MODEL_PREFIXES.some((p) => model.startsWith(p)))
     return `google:${model}`;
-  return `openai:${model}`;
-}
-
-export function applyOpenAICompatEnv(
-  env: Pick<ServerEnv, "openAIApiBase" | "openAIApiKey">,
-  target: NodeJS.ProcessEnv = process.env,
-) {
-  if (env.openAIApiKey) {
-    target.OPENAI_API_KEY = env.openAIApiKey;
-  }
-
-  if (env.openAIApiBase) {
-    target.OPENAI_BASE_URL = env.openAIApiBase;
-  }
+  const defaultRoute = DEFAULT_AGENT_MODEL.slice(0, DEFAULT_AGENT_MODEL.lastIndexOf(":"));
+  return `${defaultRoute}:${model}`;
 }

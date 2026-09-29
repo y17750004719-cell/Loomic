@@ -415,6 +415,7 @@ export async function deleteAsset(
 
 export type GenerateImageResponse = {
   url: string;
+  assetId: string;
   prompt: string;
   mimeType: string;
   width: number;
@@ -423,9 +424,14 @@ export type GenerateImageResponse = {
 
 export type ImageModelInfo = {
   id: string;
+  model?: string;
   displayName: string;
   description: string;
   provider: string;
+  providerId?: string;
+  connectionId?: string;
+  protocol?: string;
+  capabilities?: string[];
   iconUrl?: string;
   creditCost?: number;
   accessible?: boolean;
@@ -490,7 +496,12 @@ export async function fetchVideoModels(): Promise<{
 export async function generateImageDirect(
   accessToken: string,
   prompt: string,
-  options?: { model?: string; aspectRatio?: string; quality?: string },
+  options?: {
+    model?: string;
+    connectionId?: string;
+    aspectRatio?: string;
+    quality?: string;
+  },
 ): Promise<GenerateImageResponse> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/agent/generate-image`,
@@ -500,6 +511,7 @@ export async function generateImageDirect(
       body: JSON.stringify({
         prompt,
         ...(options?.model ? { model: options.model } : {}),
+        ...(options?.connectionId ? { connectionId: options.connectionId } : {}),
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.quality ? { quality: options.quality } : {}),
       }),

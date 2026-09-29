@@ -1,7 +1,11 @@
 // @credits-system — Image generation executor: applies watermark for free-tier users
 import { registerExecutor, type ExecutorContext } from "../job-executor.js";
 import { generateImage } from "../../../generation/image-generation.js";
-import { resolveImageProviderName } from "../../../generation/providers/registry.js";
+import { downloadImageBuffer } from "../../../generation/utils.js";
+import {
+  getDefaultImageModelId,
+  resolveImageProviderName,
+} from "../../../generation/providers/registry.js";
 import { applyWatermark } from "../../credits/watermark.js";
 
 import type { SubscriptionPlan } from "@loomic/shared";
@@ -41,7 +45,7 @@ registerExecutor("image_generation", async (jobId, _rawPayload, ctx: ExecutorCon
   const workspaceId: string = jobRow.workspace_id ?? jobId;
 
   // Resolve provider dynamically from model ID via registry
-  const model = payload.model ?? "black-forest-labs/flux-kontext-pro";
+  const model = payload.model ?? getDefaultImageModelId() ?? "black-forest-labs/flux-kontext-pro";
   const providerName = resolveImageProviderName(model);
 
   // Renew VT every 60s (half of the 120s image queue VT) to prevent
@@ -80,12 +84,10 @@ registerExecutor("image_generation", async (jobId, _rawPayload, ctx: ExecutorCon
     lap(`${providerName}_call_done`);
 
     // Download the generated image from the provider CDN
-    const response = await fetch(generated.url);
-    if (!response.ok) {
-      throw new Error(`Failed to download generated image from ${model}: ${response.status} ${response.statusText}`);
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    let buffer: Buffer = Buffer.from(arrayBuffer);
+    let buffer = await downloadImageBuffer(
+      generated.url,
+      `Failed to download generated image from ${model}`,
+    );
     lap("image_download_done");
 
     // Apply watermark for free-plan users
@@ -146,15 +148,19 @@ registerExecutor("image_generation", async (jobId, _rawPayload, ctx: ExecutorCon
 
     lap("asset_record_done");
 
-    // Generate a public URL for the result consumer
-    const { data: urlData } = admin.storage
+    // Generate a short-lived URL for the result consumer. The bucket is
+    // private, so getPublicUrl would produce an unusable browser URL.
+    const { data: urlData, error: urlError } = await admin.storage
       .from("project-assets")
-      .getPublicUrl(objectPath);
+      .createSignedUrl(objectPath, 3600);
+    if (urlError || !urlData?.signedUrl) {
+      throw new Error(`Storage signed URL failed: ${urlError?.message ?? "no URL returned"}`);
+    }
 
     lap("total");
     return {
       asset_id: (assetRow as { id: string }).id,
-      signed_url: urlData.publicUrl,
+      signed_url: urlData.signedUrl,
       object_path: objectPath,
       width: generated.width,
       height: generated.height,

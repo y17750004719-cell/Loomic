@@ -1,6 +1,7 @@
 import type { ImageArtifact, VideoArtifact } from "@loomic/shared";
 
 import { getServerBaseUrl } from "./env";
+import { getAssetUrl } from "./server-api";
 
 /** Video file extensions recognized for inline playback on canvas. */
 const VIDEO_EXTENSIONS = [".mp4", ".webm", ".ogg", ".mov"];
@@ -121,7 +122,14 @@ export async function fetchAsDataURL(url: string): Promise<string> {
 
   const response = await fetch(proxyUrl);
   if (!response.ok) {
-    throw new Error(`Failed to fetch image: ${response.status}`);
+    let detail = "";
+    try {
+      const body = (await response.json()) as { error?: string };
+      detail = body.error ? `: ${body.error}` : "";
+    } catch {
+      // Keep the HTTP status when the proxy returned a non-JSON response.
+    }
+    throw new Error(`Failed to fetch image (HTTP ${response.status})${detail}`);
   }
   const blob = await response.blob();
   return new Promise<string>((resolve, reject) => {
@@ -149,8 +157,18 @@ export async function insertImageOnCanvas(
     }) => void;
   },
   artifact: ImageArtifact,
+  accessToken?: string,
 ): Promise<void> {
-  const dataURL = await fetchAsDataURL(artifact.url);
+  let dataURL: string;
+  try {
+    dataURL = await fetchAsDataURL(artifact.url);
+  } catch (initialError) {
+    // Signed URLs expire. Refresh once through the authenticated asset endpoint
+    // before reporting a canvas insertion failure.
+    if (!artifact.assetId || !accessToken) throw initialError;
+    const refreshed = await getAssetUrl(accessToken, artifact.assetId);
+    dataURL = await fetchAsDataURL(refreshed.url);
+  }
   const fileId = generateId();
 
   api.addFiles([

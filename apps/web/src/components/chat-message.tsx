@@ -24,6 +24,7 @@ type ChatMessageProps = {
   role: "user" | "assistant";
   contentBlocks: ContentBlock[];
   isStreaming?: boolean;
+  accessToken?: string;
 };
 
 /**
@@ -42,6 +43,7 @@ export const ChatMessage = React.memo(
     role,
     contentBlocks,
     isStreaming,
+    accessToken,
   }: ChatMessageProps) {
     const isUser = role === "user";
 
@@ -53,6 +55,7 @@ export const ChatMessage = React.memo(
       <AssistantMessage
         contentBlocks={contentBlocks}
         isStreaming={isStreaming ?? false}
+        {...(accessToken ? { accessToken } : {})}
       />
     );
   },
@@ -62,7 +65,8 @@ export const ChatMessage = React.memo(
     return (
       prev.role === next.role &&
       prev.contentBlocks === next.contentBlocks &&
-      prev.isStreaming === next.isStreaming
+      prev.isStreaming === next.isStreaming &&
+      prev.accessToken === next.accessToken
     );
   },
 );
@@ -181,9 +185,11 @@ const UserMessage = React.memo(function UserMessage({
 const AssistantMessage = React.memo(function AssistantMessage({
   contentBlocks,
   isStreaming,
+  accessToken,
 }: {
   contentBlocks: ContentBlock[];
   isStreaming: boolean;
+  accessToken?: string;
 }) {
   // Find the last text block index for streaming cursor placement
   const lastTextIdx = useMemo(() => {
@@ -257,7 +263,11 @@ const AssistantMessage = React.memo(function AssistantMessage({
 
         if (block.type === "tool") {
           return (
-            <ToolBlockView key={block.toolCallId} block={block} />
+            <ToolBlockView
+              key={block.toolCallId}
+              block={block}
+              {...(accessToken ? { accessToken } : {})}
+            />
           );
         }
 

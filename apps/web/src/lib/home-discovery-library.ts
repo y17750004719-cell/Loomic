@@ -3,6 +3,7 @@ import type { Database } from "@loomic/shared";
 import type { HomeDiscoveryCategory } from "./home-discovery-seeds";
 import { homeDiscoverySeedCategories } from "./home-discovery-seeds";
 import { getSupabaseBrowserClient } from "./supabase-browser";
+import { toHomeAssetUrl } from "./home-asset-url";
 
 type HomeDiscoveryCategoryRow =
   Database["public"]["Tables"]["home_discovery_categories"]["Row"];
@@ -31,9 +32,9 @@ export function mapHomeDiscoveryRows(
         .map((item) => ({
           id: item.id,
           title: item.title,
-          coverImageUrl: item.cover_image_url,
+          coverImageUrl: toHomeAssetUrl(item.cover_image_url),
           authorName: item.author_name,
-          authorAvatarUrl: item.author_avatar_url,
+          authorAvatarUrl: toHomeAssetUrl(item.author_avatar_url),
           viewCount: item.view_count,
           likeCount: item.like_count,
           prompt: item.seed_prompt,
@@ -72,5 +73,16 @@ export async function loadHomeDiscoveryCategories(): Promise<HomeDiscoveryCatego
     casesResult.data ?? [],
   );
 
-  return mapped.length > 0 ? mapped : homeDiscoverySeedCategories;
+  return mapped.length > 0 ? mapped : normalizeHomeDiscoverySeeds();
+}
+
+function normalizeHomeDiscoverySeeds(): HomeDiscoveryCategory[] {
+  return homeDiscoverySeedCategories.map((category) => ({
+    ...category,
+    cases: category.cases.map((item) => ({
+      ...item,
+      coverImageUrl: toHomeAssetUrl(item.coverImageUrl),
+      authorAvatarUrl: toHomeAssetUrl(item.authorAvatarUrl),
+    })),
+  }));
 }

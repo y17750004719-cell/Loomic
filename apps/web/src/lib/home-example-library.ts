@@ -3,6 +3,7 @@ import type { Database } from "@loomic/shared";
 import type { HomeExampleCategory, InputMention } from "./home-example-seeds";
 import { homeExampleSeedCategories } from "./home-example-seeds";
 import { getSupabaseBrowserClient } from "./supabase-browser";
+import { mapHomeAssetUrls, toHomeAssetUrl } from "./home-asset-url";
 
 type HomeExampleCategoryRow =
   Database["public"]["Tables"]["home_example_categories"]["Row"];
@@ -35,8 +36,8 @@ export function mapHomeExampleRows(
         .map((example) => ({
           title: example.title,
           prompt: example.prompt,
-          previewImages: example.image_urls,
-          inputMentions: (Array.isArray(example.input_mentions) ? example.input_mentions : []) as InputMention[],
+          previewImages: mapHomeAssetUrls(example.image_urls),
+          inputMentions: mapInputMentions(example.input_mentions),
         })),
     }));
 }
@@ -69,5 +70,39 @@ export async function loadHomeExampleCategories(): Promise<HomeExampleCategory[]
   const examples = examplesResult.data ?? [];
   const mapped = mapHomeExampleRows(categories, examples);
 
-  return mapped.length > 0 ? mapped : homeExampleSeedCategories;
+  return mapped.length > 0 ? mapped : normalizeHomeExampleSeeds();
+}
+
+function mapInputMentions(value: unknown): InputMention[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((mention) => {
+    if (!mention || typeof mention !== "object") return [];
+    const candidate = mention as Partial<InputMention>;
+    if (
+      (candidate.type !== "image" && candidate.type !== "tool") ||
+      typeof candidate.name !== "string" ||
+      typeof candidate.imgSrc !== "string"
+    ) {
+      return [];
+    }
+    return [{
+      type: candidate.type,
+      name: candidate.name,
+      imgSrc: toHomeAssetUrl(candidate.imgSrc),
+    }];
+  });
+}
+
+function normalizeHomeExampleSeeds(): HomeExampleCategory[] {
+  return homeExampleSeedCategories.map((category) => ({
+    ...category,
+    examples: category.examples.map((example) => ({
+      ...example,
+      previewImages: mapHomeAssetUrls(example.previewImages),
+      inputMentions: example.inputMentions.map((mention) => ({
+        ...mention,
+        imgSrc: toHomeAssetUrl(mention.imgSrc),
+      })),
+    })),
+  }));
 }
