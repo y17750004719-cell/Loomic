@@ -1069,7 +1069,8 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           }
         }
 
-        const hasAttachments = run.attachments && run.attachments.length > 0;
+        const attachments = run.attachments ?? [];
+        const hasAttachments = attachments.length > 0;
         let userMessage: HumanMessage;
         let attachmentDataMap: Record<string, string> = {};
 
@@ -1079,7 +1080,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           // 2. downloaded: assetId → base64 mapping for tool resolution
           const downloaded: Array<{ assetId: string; mimeType: string; base64: string }> = [];
           const imageBlocks = await Promise.all(
-            run.attachments!.map(async (a) => {
+            attachments.map(async (a) => {
               try {
                 let b64: string;
                 let mime: string;
@@ -1118,7 +1119,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           // Build XML text tags for LLM to reference by assetId
           const { text: enrichedPrompt } = buildUserMessage(
             run.prompt,
-            run.attachments!,
+            attachments,
             run.imageGenerationPreference,
             run.mentions,
             run.videoGenerationPreference,
