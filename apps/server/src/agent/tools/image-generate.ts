@@ -10,7 +10,10 @@ import {
   type AvailableModel,
 } from "../../generation/providers/registry.js";
 
-const DEFAULT_MODEL = "black-forest-labs/flux-kontext-pro";
+// Keep chat image generation aligned with the direct canvas default. The
+// provider registry may also contain official Google/Replicate models; using
+// the first registered model would silently route a request to the wrong key.
+const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
 
 /**
  * Build the zod schema dynamically from the models available in the registry.
@@ -108,11 +111,13 @@ type ImageGenerateInput = {
 type ImageGenerateResult = {
   summary: string;
   title?: string;
+  assetId?: string;
   elementId?: string;
   imageUrl?: string;
   mimeType?: string;
   width?: number;
   height?: number;
+  canvasInsertionError?: string;
   error?: string;
   jobId?: string;
   jobType?: "image_generation";
@@ -127,7 +132,7 @@ export type PersistImageFn = (
   sourceUrl: string,
   mimeType: string,
   prompt: string,
-) => Promise<string>;
+) => Promise<{ url: string; assetId: string }>;
 
 /**
  * Submit an image generation job and wait for it to complete.
@@ -142,11 +147,13 @@ export type SubmitImageJobFn = (input: {
   quality?: string;
 }) => Promise<{
   jobId: string;
+  assetId?: string;
   elementId?: string;
   imageUrl?: string;
   width?: number;
   height?: number;
   mimeType?: string;
+  canvasInsertionError?: string;
   error?: string;
 }>;
 
@@ -221,13 +228,17 @@ export async function runImageGenerate(
       lap("job_complete", { jobId: jobResult.jobId });
 
       const result: ImageGenerateResult = {
-        summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
+        summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}${jobResult.canvasInsertionError ? `, but canvas insertion failed: ${jobResult.canvasInsertionError}` : ""}`,
         title: input.title,
+        ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
         ...(jobResult.elementId != null ? { elementId: jobResult.elementId } : {}),
         imageUrl: jobResult.imageUrl ?? "",
         mimeType: jobResult.mimeType ?? "image/png",
         ...(jobResult.width != null ? { width: jobResult.width } : {}),
         ...(jobResult.height != null ? { height: jobResult.height } : {}),
+        ...(jobResult.canvasInsertionError
+          ? { canvasInsertionError: jobResult.canvasInsertionError }
+          : {}),
       };
       if (input.placementX != null && input.placementY != null) {
         result.placement = {
@@ -262,9 +273,12 @@ export async function runImageGenerate(
     lap("direct_generate_done", { width: result.width, height: result.height });
 
     let imageUrl = result.url;
+    let assetId: string | undefined;
     if (persistImage) {
       try {
-        imageUrl = await persistImage(result.url, result.mimeType, input.prompt);
+        const persisted = await persistImage(result.url, result.mimeType, input.prompt);
+        imageUrl = persisted.url;
+        assetId = persisted.assetId;
         lap("persist_image_done");
       } catch {
         // Fall back to ephemeral URL if upload fails
@@ -274,6 +288,7 @@ export async function runImageGenerate(
     const directResult: ImageGenerateResult = {
       summary: `Generated image (${result.width}x${result.height}) via ${input.model}`,
       title: input.title,
+      ...(assetId ? { assetId } : {}),
       imageUrl,
       mimeType: result.mimeType,
       width: result.width,

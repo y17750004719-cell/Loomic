@@ -2,7 +2,13 @@ import type { WorkspaceSettings } from "@loomic/shared";
 
 import type { AuthenticatedUser, UserSupabaseClient } from "../../supabase/user.js";
 
-const FALLBACK_MODEL = "gpt-5.4-mini";
+const FALLBACK_MODEL = "change2pro/responses:gpt-6-sol";
+const LEGACY_DEFAULT_MODEL = "change2pro/responses:gpt-6-astra";
+
+function normalizeDefaultModel(model: string | null | undefined, fallback: string): string {
+  if (!model) return fallback;
+  return model === LEGACY_DEFAULT_MODEL ? fallback : model;
+}
 
 export class SettingsServiceError extends Error {
   readonly statusCode: number;
@@ -62,7 +68,7 @@ export function createSettingsService(options: {
       }
 
       return {
-        defaultModel: data?.default_model ?? defaultModel,
+        defaultModel: normalizeDefaultModel(data?.default_model, defaultModel),
       };
     },
 

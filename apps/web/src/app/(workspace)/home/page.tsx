@@ -31,6 +31,7 @@ import {
 } from "@/lib/home-example-seeds";
 import { ApiAuthError, fetchProjects } from "@/lib/server-api";
 import { formatDate } from "@/lib/utils";
+import { toHomeAssetUrl } from "@/lib/home-asset-url";
 
 /** Maximum number of recent projects shown on the home page. */
 const RECENT_PROJECTS_LIMIT = 4;
@@ -78,10 +79,27 @@ export default function HomePage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [homeDiscoveryCategories, setHomeDiscoveryCategories] = useState(
-    homeDiscoverySeedCategories,
+    homeDiscoverySeedCategories.map((category) => ({
+      ...category,
+      cases: category.cases.map((item) => ({
+        ...item,
+        coverImageUrl: toHomeAssetUrl(item.coverImageUrl),
+        authorAvatarUrl: toHomeAssetUrl(item.authorAvatarUrl),
+      })),
+    })),
   );
   const [homeExampleCategories, setHomeExampleCategories] = useState(
-    homeExampleSeedCategories,
+    homeExampleSeedCategories.map((category) => ({
+      ...category,
+      examples: category.examples.map((example) => ({
+        ...example,
+        previewImages: example.previewImages.map(toHomeAssetUrl),
+        inputMentions: example.inputMentions.map((mention) => ({
+          ...mention,
+          imgSrc: toHomeAssetUrl(mention.imgSrc),
+        })),
+      })),
+    })),
   );
   const [selectedExample, setSelectedExample] =
     useState<HomeExampleSelection | null>(null);

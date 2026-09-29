@@ -3,17 +3,6 @@ import type { FastifyInstance } from "fastify";
 import { type ModelInfo, modelListResponseSchema } from "@loomic/shared";
 import type { ServerEnv } from "../config/env.js";
 
-const OPENAI_MODELS: ModelInfo[] = [
-  { id: "openai:az_sre/gpt-5.4", name: "GPT-5.4", provider: "openai" },
-  { id: "openai:gpt-5.4", name: "OpenAI GPT-5.4", provider: "openai" },
-  { id: "openai:gpt-5.2", name: "OpenAI GPT-5.2", provider: "openai" },
-  { id: "openai:gpt-5.4-mini", name: "GPT-5.4 Mini", provider: "openai" },
-  { id: "openai:gpt-4.1", name: "GPT-4.1", provider: "openai" },
-  { id: "openai:gpt-4o", name: "GPT-4o", provider: "openai" },
-  { id: "openai:gpt-4o-mini", name: "GPT-4o Mini", provider: "openai" },
-  { id: "openai:o3-mini", name: "o3 Mini", provider: "openai" },
-];
-
 const GOOGLE_MODELS: ModelInfo[] = [
   // Gemini 3 series (Preview)
   { id: "google:gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", provider: "google" },
@@ -28,8 +17,23 @@ const GOOGLE_MODELS: ModelInfo[] = [
 export async function registerModelRoutes(app: FastifyInstance, env: ServerEnv) {
   app.get("/api/models", async (_request, reply) => {
     const models: ModelInfo[] = [];
-    if (env.openAIApiKey) models.push(...OPENAI_MODELS);
     if (env.googleApiKey || env.googleVertexProject) models.push(...GOOGLE_MODELS);
+    for (const connection of env.providerConnections) {
+      if (!connection.apiKey || !connection.capabilities.includes("chat")) continue;
+      models.push(
+        ...connection.models.map((model) => ({
+          id: `${connection.providerId}/${connection.protocol}:${model}`,
+          name: model,
+          displayName: model,
+          model,
+          provider: connection.providerId,
+          providerId: connection.providerId,
+          connectionId: connection.connectionId,
+          protocol: connection.protocol,
+          capabilities: connection.capabilities,
+        })),
+      );
+    }
     return reply.code(200).send(modelListResponseSchema.parse({ models }));
   });
 }

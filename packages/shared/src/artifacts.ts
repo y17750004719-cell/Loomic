@@ -9,6 +9,7 @@ export const placementSchema = z.object({
 
 export const imageArtifactSchema = z.object({
   type: z.literal("image"),
+  assetId: z.string().min(1).optional(),
   title: z.string().optional(),
   url: z.string(),
   mimeType: z.string(),

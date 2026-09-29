@@ -194,9 +194,36 @@ NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
 # ── Required: At least one AI provider ──────────────────────
-LOOMIC_AGENT_MODEL=google:gemini-2.5-flash     # or openai:gpt-4o
-GOOGLE_API_KEY=your-google-api-key             # for Gemini + Imagen + Veo
-# OPENAI_API_KEY=your-openai-key               # alternative: OpenAI provider
+LOOMIC_AGENT_MODEL=change2pro/responses:gpt-6-sol
+# change2pro routes use independent keys and model lists.
+# A per-connection URL overrides the shared URL when non-empty;
+# an empty per-connection URL inherits the shared URL.
+LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL=https://api.change2pro.com
+
+# GPT chat: OpenAI Responses protocol
+LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY=your-chat-key
+# OpenAI-compatible Responses endpoint; /v1 is required by change2pro.
+LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_BASE_URL=https://api.change2pro.com/v1
+LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS=codex-auto-review,gpt-5.2,gpt-5.3-codex-spark,gpt-5.4,gpt-5.5,gpt-5.6,gpt-5.6-luna,gpt-5.6-sol,gpt-5.6-terra,gpt-6-astra,gpt-6-sol
+
+# GPT image: OpenAI Image protocol
+LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_API_KEY=your-image-key
+# OpenAI-compatible Images endpoint; /v1 is required by change2pro.
+LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_BASE_URL=https://api.change2pro.com/v1
+LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_MODELS=gpt-image-2,gpt-image-2.5-flare,gpt-image-2.5-sunburst
+
+# Gemini chat: native Gemini protocol
+LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY=your-gemini-chat-key
+LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_BASE_URL=https://api.change2pro.com
+LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_MODELS=
+
+# Gemini image: native Gemini protocol
+LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_API_KEY=your-gemini-image-key
+LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_BASE_URL=https://api.change2pro.com
+LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_MODELS=gemini-3-pro-image-preview,gemini-3.1-flash-image-preview
+
+# Official Google remains supported separately:
+GOOGLE_API_KEY=your-google-api-key
 
 # ── Optional: More generation providers ─────────────────────
 # REPLICATE_API_TOKEN=                          # 13+ image/video models
@@ -244,6 +271,14 @@ This starts all services simultaneously:
 | Worker | — | Background job processor |
 
 Open http://localhost:3000 and start creating!
+
+模型选择器会从 API 服务端读取已启用且有 Key 的模型，不会向浏览器返回任何 API Key。修改 `.env.local` 后需要重启服务。填写供应商 Key 后，可以先查看模型：
+
+```bash
+pnpm probe:providers
+```
+
+确认结果后使用 `pnpm probe:providers -- --write` 将供应商返回的模型 ID 写回 `.env.local`。
 
 ### macOS 一键启动
 
@@ -405,10 +440,9 @@ Loomic/
 
 | Variable | Description |
 |----------|-------------|
-| `LOOMIC_AGENT_MODEL` | Agent LLM model (e.g., `google:gemini-2.5-flash`) |
+| `LOOMIC_AGENT_MODEL` | Agent LLM route and model (e.g., `change2pro/responses:gpt-6-sol`) |
+| `LOOMIC_PROVIDER_CHANGE2PRO_*` | Independent change2pro chat/image connection URLs, keys, protocols and model lists |
 | `GOOGLE_API_KEY` | Google AI API key (Gemini + Imagen + Veo) |
-| `OPENAI_API_KEY` | OpenAI API key (GPT + DALL-E) |
-| `OPENAI_API_BASE` | Custom OpenAI-compatible endpoint |
 | `REPLICATE_API_TOKEN` | Replicate API token (13+ models) |
 | `METASO_API_KEY` | Metaso API key (MiniMax H3 video) |
 | `METASO_API_BASE` | Optional Metaso H3 V2 base URL (default: `https://metaso.cn/api/minimax/`) |

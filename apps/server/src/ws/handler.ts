@@ -49,7 +49,25 @@ export async function registerWsRoute(
       return;
     }
 
-    void authenticateAndBind(socket, token, request, options, agentRuns, connectionManager);
+    // Supabase token validation is asynchronous. Install a tiny buffer before
+    // starting it so commands sent immediately after the browser's `open`
+    // event are not lost while the authenticated message handler is attaching.
+    const pendingMessages: Array<Buffer | string> = [];
+    const bufferMessage = (raw: Buffer | string) => {
+      pendingMessages.push(raw);
+    };
+    socket.on("message", bufferMessage);
+
+    void authenticateAndBind(
+      socket,
+      token,
+      request,
+      options,
+      agentRuns,
+      connectionManager,
+      pendingMessages,
+      bufferMessage,
+    );
   });
 }
 
@@ -60,6 +78,8 @@ async function authenticateAndBind(
   options: RegisterWsOptions,
   agentRuns: AgentRunService,
   connectionManager: ConnectionManager,
+  pendingMessages: Array<Buffer | string>,
+  bufferMessage: (raw: Buffer | string) => void,
 ) {
   const log = createPipelineLogger("ws");
 
@@ -89,6 +109,10 @@ async function authenticateAndBind(
   const connectionId = urlForParams.searchParams.get("connectionId") || randomUUID();
   connectionManager.register(connectionId, authenticatedUser.id, socket);
 
+  // Replace the pre-authentication buffer with the real command handler. The
+  // swap is synchronous, so no message can arrive between these operations.
+  socket.off("message", bufferMessage);
+
   // Heartbeat with pong timeout (spec §1.3: 60s no-pong → disconnect)
   let lastPong = Date.now();
   socket.on("pong", () => { lastPong = Date.now(); });
@@ -104,7 +128,7 @@ async function authenticateAndBind(
     }
   }, 30_000);
 
-  socket.on("message", (raw: Buffer | string) => {
+  const handleMessage = (raw: Buffer | string) => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf-8"));
@@ -205,7 +229,12 @@ async function authenticateAndBind(
         }
       }
     }
-  });
+  };
+
+  socket.on("message", handleMessage);
+  for (const raw of pendingMessages.splice(0)) {
+    handleMessage(raw);
+  }
 
   socket.on("close", () => {
     log.info("disconnected", { userId: authenticatedUser.id, connectionId });

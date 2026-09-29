@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { getAssetUrl } from "../../lib/server-api";
 
 /* ------------------------------------------------------------------ */
 /*  LightboxBtn — toolbar icon button                                  */
@@ -276,19 +277,44 @@ export const ChatImage = React.memo(function ChatImage({
   src,
   alt,
   className,
+  assetId,
+  accessToken,
 }: {
   src: string;
   alt: string;
   className: string;
+  assetId?: string;
+  accessToken?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [displaySrc, setDisplaySrc] = useState(src);
+  const refreshAttempted = useRef(false);
+
+  const refreshSignedUrl = useCallback(async () => {
+    if (!assetId || !accessToken) return false;
+    try {
+      const result = await getAssetUrl(accessToken, assetId);
+      setDisplaySrc(result.url);
+      setLoadError(false);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [accessToken, assetId]);
+
+  useEffect(() => {
+    refreshAttempted.current = false;
+    setLoadError(false);
+    setDisplaySrc(src);
+    if (assetId && accessToken) void refreshSignedUrl();
+  }, [accessToken, assetId, refreshSignedUrl, src]);
 
   if (loadError) {
     return (
       <div
         className={`${className} flex items-center justify-center bg-muted text-muted-foreground text-xs`}
-        title="Image failed to load"
+          title="Image failed to load"
       >
         <svg
           className="h-5 w-5 opacity-40"
@@ -306,16 +332,25 @@ export const ChatImage = React.memo(function ChatImage({
   return (
     <>
       <img
-        src={src}
+        src={displaySrc}
         alt={alt}
         className={`${className} cursor-zoom-in`}
         loading="lazy"
         onClick={() => setOpen(true)}
-        onError={() => setLoadError(true)}
+        onError={() => {
+          if (!refreshAttempted.current && assetId && accessToken) {
+            refreshAttempted.current = true;
+            void refreshSignedUrl().then((refreshed) => {
+              if (!refreshed) setLoadError(true);
+            });
+          } else {
+            setLoadError(true);
+          }
+        }}
       />
       {open && (
         <ImageLightbox
-          src={src}
+          src={displaySrc}
           alt={alt}
           onClose={() => setOpen(false)}
         />

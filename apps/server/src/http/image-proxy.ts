@@ -5,26 +5,7 @@ import type { FastifyInstance } from "fastify";
  * Used by the frontend to load generated images into Excalidraw canvas.
  */
 export function registerImageProxyRoute(app: FastifyInstance) {
-  // Build allowed domains list: static CDNs + dynamic Supabase host
-  const staticAllowed = [
-    "replicate.delivery",
-    "replicate.com",
-    "pbxt.replicate.delivery",
-    "supabase.co",
-  ];
-
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const dynamicAllowed = supabaseUrl
-    ? (() => {
-        try {
-          return [new URL(supabaseUrl).hostname];
-        } catch {
-          return [];
-        }
-      })()
-    : [];
-
-  const allowed = [...staticAllowed, ...dynamicAllowed];
+  const allowedOrigins = buildAllowedOrigins(process.env.SUPABASE_URL);
 
   app.get<{
     Querystring: { url: string };
@@ -42,16 +23,31 @@ export function registerImageProxyRoute(app: FastifyInstance) {
       return reply.status(400).send({ error: "Invalid URL" });
     }
 
-    if (!allowed.some((domain) => parsedUrl.hostname.endsWith(domain))) {
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return reply.status(403).send({ error: "Image URL protocol is not allowed" });
+    }
+
+    if (parsedUrl.username || parsedUrl.password) {
+      return reply.status(403).send({ error: "Image URL credentials are not allowed" });
+    }
+
+    if (!isAllowedImageUrl(parsedUrl, allowedOrigins)) {
       return reply.status(403).send({ error: "Domain not allowed" });
     }
 
     try {
       const response = await fetch(url);
       if (!response.ok) {
-        return reply
-          .status(response.status)
-          .send({ error: "Upstream fetch failed" });
+        if (response.status === 401) {
+          return reply.status(401).send({ error: "Image URL authorization expired" });
+        }
+        if (response.status === 403) {
+          return reply.status(403).send({ error: "Image URL access was denied" });
+        }
+        if (response.status === 404) {
+          return reply.status(404).send({ error: "Image was not found at the source URL" });
+        }
+        return reply.status(502).send({ error: `Image source returned HTTP ${response.status}` });
       }
 
       const contentType =
@@ -60,10 +56,86 @@ export function registerImageProxyRoute(app: FastifyInstance) {
 
       return reply
         .header("content-type", contentType)
-        .header("cache-control", "public, max-age=86400")
+        .header("cache-control", "private, max-age=300")
         .send(buffer);
-    } catch {
+    } catch (error) {
+      request.log.warn(
+        { error: error instanceof Error ? error.message : String(error) },
+        "image proxy upstream request failed",
+      );
       return reply.status(502).send({ error: "Failed to fetch image" });
     }
   });
+}
+
+type AllowedOrigin = {
+  host: string;
+  protocol: "http:" | "https:";
+  port: string;
+  kind: "supabase" | "replicate";
+};
+
+function buildAllowedOrigins(supabaseUrl: string | undefined): AllowedOrigin[] {
+  const origins: AllowedOrigin[] = [
+    { protocol: "https:", host: "replicate.delivery", port: "443", kind: "replicate" },
+    { protocol: "https:", host: "replicate.com", port: "443", kind: "replicate" },
+    { protocol: "https:", host: "pbxt.replicate.delivery", port: "443", kind: "replicate" },
+  ];
+
+  if (supabaseUrl) {
+    try {
+      const configured = new URL(supabaseUrl);
+      const port = configured.port || (configured.protocol === "https:" ? "443" : "80");
+      origins.push({
+        protocol: configured.protocol as "http:" | "https:",
+        host: normalizeHost(configured.hostname),
+        port,
+        kind: "supabase",
+      });
+
+      // Local Supabase may be configured with any loopback spelling. Keep the
+      // configured port, so the proxy cannot be used to scan other local ports.
+      if (isLoopbackHost(configured.hostname)) {
+        for (const host of ["localhost", "127.0.0.1", "::1"]) {
+          origins.push({
+            protocol: configured.protocol as "http:" | "https:",
+            host,
+            port,
+            kind: "supabase",
+          });
+        }
+      }
+    } catch {
+      // Invalid optional configuration is handled by the normal Supabase checks.
+    }
+  }
+
+  return origins;
+}
+
+function isAllowedImageUrl(url: URL, origins: AllowedOrigin[]): boolean {
+  const host = normalizeHost(url.hostname);
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+
+  return origins.some((origin) => {
+    if (origin.protocol !== url.protocol || origin.port !== port) return false;
+    if (origin.kind === "supabase") {
+      if (host !== origin.host) return false;
+      // Only signed Storage URLs are accepted for private project assets.
+      return (
+        url.pathname.includes("/storage/v1/object/sign/") &&
+        url.searchParams.has("token")
+      );
+    }
+    return host === origin.host || host.endsWith(`.${origin.host}`);
+  });
+}
+
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = normalizeHost(hostname);
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }

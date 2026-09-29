@@ -46,7 +46,7 @@ import {
   createUploadService,
   type UploadService,
 } from "./features/uploads/upload-service.js";
-import { type ServerEnv, loadServerEnv, resolveDefaultAgentModel } from "./config/env.js";
+import { type ServerEnv, loadServerEnv } from "./config/env.js";
 import { createPgmqClient } from "./queue/pgmq-client.js";
 import {
   createCreditService,
@@ -77,6 +77,7 @@ import { registerChatRoutes } from "./http/chat.js";
 import { registerGenerateRoutes } from "./http/generate.js";
 import { registerHealthRoutes } from "./http/health.js";
 import { registerImageProxyRoute } from "./http/image-proxy.js";
+import { registerHomeAssetRoute } from "./http/home-assets.js";
 import { registerModelRoutes } from "./http/models.js";
 import { registerImageModelRoutes } from "./http/image-models.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
@@ -177,7 +178,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.settingsService ??
       createSettingsService({
         createUserClient,
-        defaultModel: resolveDefaultAgentModel(env),
+        // loadServerEnv has already applied LOOMIC_AGENT_MODEL, provider
+        // availability, and the configured fallback in one deterministic
+        // order. Re-resolving from provider list here could select its first
+        // model instead of the explicit default.
+        defaultModel: env.agentModel,
       });
   const uploadService =
     options.uploadService ?? createUploadService({ createUserClient });
@@ -226,6 +231,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ...(jobService ? { jobService } : {}),
     creditService,
     tierGuard,
+    uploadService,
     viewerService,
   });
 
@@ -261,6 +267,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   void registerHealthRoutes(app, env);
   void registerFontsRoutes(app, { env });
   void registerImageProxyRoute(app);
+  void registerHomeAssetRoute(app, { getAdminClient });
   void registerRunRoutes(app, agentRuns, {
     agentRunMetadataService,
     auth,

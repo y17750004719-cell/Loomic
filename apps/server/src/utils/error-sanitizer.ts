@@ -12,31 +12,76 @@ const AUTH_PATTERN =
 const INFRA_PATTERN =
   /econnrefused|econnreset|etimedout|dns|socket|tls|certificate/i;
 
+function redactProviderDetail(raw: string): string {
+  return raw
+    .replace(/Bearer\s+[^\s,}]+/gi, "Bearer [redacted]")
+    .replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,}]+/gi, "$1=[redacted]")
+    .replace(/\b(?:sk-[a-z0-9_-]{12,}|AIza[a-z0-9_-]{20,})\b/gi, "[redacted]")
+    .replace(/https?:\/\/[^\s\])}]+/gi, "供应商接口")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function providerErrorMessage(raw: string): string | undefined {
+  const detail = redactProviderDetail(raw);
+  const status = detail.match(/\bHTTP\s*(\d{3})\b|\b(4\d{2}|5\d{2})\b/i)?.[1] ??
+    detail.match(/\b(4\d{2}|5\d{2})\b/)?.[1];
+
+  if (status === "401" || status === "403" || /unauthorized|invalid.*key|forbidden/i.test(detail)) {
+    return "供应商认证失败（HTTP 401/403），请检查对应分组 API Key。";
+  }
+  if (status === "404" || /not found|does not exist|endpoint/i.test(detail)) {
+    return "供应商接口路径不存在（HTTP 404），请检查该连接是否需要 /v1 或 /v1beta。";
+  }
+  if (/model .*not supported|model .*not found|unknown model|模型.*(支持|存在)|not available in this group/i.test(detail)) {
+    return `供应商未在当前 API 分组开放所选模型：${detail.slice(0, 180)}`;
+  }
+  if (status && /^4\d\d$/.test(status)) {
+    return `供应商请求被拒绝（HTTP ${status}）：${detail.slice(0, 180)}`;
+  }
+  return undefined;
+}
+
 export function sanitizeErrorForClient(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
 
   // Log full detail server-side for debugging
-  console.error("[error-sanitizer] Raw error:", raw);
+  console.error("[error-sanitizer] Provider error:", redactProviderDetail(raw));
   if (error instanceof Error) {
     // Log nested cause chain (LangChain wraps errors multiple levels deep)
     let cause = (error as any).cause;
     while (cause) {
-      console.error("[error-sanitizer] Caused by:", cause.message ?? cause);
+      console.error(
+        "[error-sanitizer] Caused by:",
+        redactProviderDetail(String(cause.message ?? cause)),
+      );
       cause = cause.cause;
     }
     // Log response details if present (Google API errors attach response/details)
     const errAny = error as any;
     if (errAny.response) {
       console.error("[error-sanitizer] Response status:", errAny.response.status);
-      console.error("[error-sanitizer] Response data:", JSON.stringify(errAny.response.data ?? errAny.response.body ?? "").substring(0, 2000));
+      console.error(
+        "[error-sanitizer] Response data:",
+        redactProviderDetail(
+          JSON.stringify(errAny.response.data ?? errAny.response.body ?? "").substring(0, 2000),
+        ),
+      );
     }
     if (errAny.details) {
-      console.error("[error-sanitizer] Details:", JSON.stringify(errAny.details).substring(0, 2000));
+      console.error(
+        "[error-sanitizer] Details:",
+        redactProviderDetail(JSON.stringify(errAny.details).substring(0, 2000)),
+      );
     }
     if (error.stack) {
-      console.error("[error-sanitizer] Stack:", error.stack);
+      console.error("[error-sanitizer] Stack:", redactProviderDetail(error.stack));
     }
   }
+
+  // Keep actionable provider status/model errors while removing credentials.
+  const providerDetail = providerErrorMessage(raw);
+  if (providerDetail) return providerDetail;
 
   // Map to user-friendly messages
   if (PROVIDER_PATTERN.test(raw)) {

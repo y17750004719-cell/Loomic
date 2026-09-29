@@ -12,7 +12,7 @@ import type {
   VideoArtifact,
   VideoGenerationPreference,
 } from "@loomic/shared";
-import { useAgentModel } from "../hooks/use-agent-model";
+import { normalizeAgentModelValue, useAgentModel } from "../hooks/use-agent-model";
 import { mapServerMessages, useChatSessions } from "../hooks/use-chat-sessions";
 import { useChatStream } from "../hooks/use-chat-stream";
 import {
@@ -335,13 +335,15 @@ export function ChatSidebar({
       .then((kit) => {
         if (cancelled) return;
         setBrandKitMentionItems(
-          kit.assets.map((asset: { id: string; display_name: string; asset_type: string; text_content?: string; file_url?: string }) => ({
+          kit.assets.map((asset) => ({
             kind: "brand-kit-asset" as const,
             id: asset.id,
             label: asset.display_name,
             assetType: asset.asset_type,
-            textContent: asset.text_content,
-            fileUrl: asset.file_url,
+            ...(asset.text_content !== null
+              ? { textContent: asset.text_content }
+              : {}),
+            ...(asset.file_url !== null ? { fileUrl: asset.file_url } : {}),
             thumbnailUrl:
               asset.asset_type === "logo" || asset.asset_type === "image"
                 ? asset.file_url
@@ -415,7 +417,8 @@ export function ChatSidebar({
               id: mention.id,
               label: mention.label,
             }
-          : {
+          : mention.mentionType === "brand-kit-asset"
+          ? {
               type: "mention" as const,
               mentionType: "brand-kit-asset" as const,
               id: mention.id,
@@ -427,6 +430,13 @@ export function ChatSidebar({
               ...(mention.fileUrl !== undefined
                 ? { fileUrl: mention.fileUrl }
                 : {}),
+            }
+          : {
+              type: "mention" as const,
+              mentionType: "skill" as const,
+              id: mention.id,
+              label: mention.label,
+              slug: mention.slug,
             },
       );
       const userMsg = {
@@ -756,7 +766,7 @@ export function ChatSidebar({
     }
 
     if (storedAgentModel) {
-      agentModelRef.current = storedAgentModel;
+      agentModelRef.current = normalizeAgentModelValue(storedAgentModel);
     }
 
     const timer = setTimeout(() => {
@@ -982,6 +992,7 @@ export function ChatSidebar({
                 key={msg.id}
                 role={msg.role}
                 contentBlocks={msg.contentBlocks}
+                accessToken={accessToken}
                 isStreaming={
                   streaming &&
                   msg.role === "assistant" &&

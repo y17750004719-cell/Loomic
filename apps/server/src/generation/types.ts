@@ -8,6 +8,12 @@ export interface ModelInfo {
   description: string;
   /** URL to the model owner's avatar/icon */
   iconUrl?: string;
+  /** Optional routing metadata for models supplied by a configured connection. */
+  providerId?: string;
+  connectionId?: string;
+  protocol?: string;
+  /** Provider-native model ID when `id` contains a routing prefix. */
+  model?: string;
 }
 
 /**

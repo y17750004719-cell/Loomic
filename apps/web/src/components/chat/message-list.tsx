@@ -10,6 +10,7 @@ import { MessageErrorBoundary } from "./message-error-boundary";
 
 type MessageListProps = {
   messages: Message[];
+  accessToken?: string;
   streaming: boolean;
   sessionsLoading: boolean;
   messagesLoading: boolean;
@@ -34,6 +35,7 @@ type MessageListProps = {
  */
 export const MessageList = React.memo(function MessageList({
   messages,
+  accessToken,
   streaming,
   sessionsLoading,
   messagesLoading,
@@ -76,6 +78,7 @@ export const MessageList = React.memo(function MessageList({
                 <ChatMessage
                   role={msg.role}
                   contentBlocks={msg.contentBlocks}
+                  {...(accessToken ? { accessToken } : {})}
                   isStreaming={isStreamingMessage}
                 />
               </MessageErrorBoundary>

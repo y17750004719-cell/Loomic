@@ -65,9 +65,12 @@ export function getAvailableVideoModels(): AvailableVideoModel[] {
 }
 
 /** Resolves the provider name that handles a given image model ID. */
-export function resolveImageProviderName(modelId: string): string {
+export function resolveImageProviderName(modelId: string, connectionId?: string): string {
   for (const provider of imageProviders.values()) {
-    if (provider.models.some((m) => m.id === modelId)) {
+    if (
+      provider.models.some((m) => m.id === modelId) &&
+      (!connectionId || provider.name.endsWith(`/${connectionId}`))
+    ) {
       return provider.name;
     }
   }
@@ -75,6 +78,15 @@ export function resolveImageProviderName(modelId: string): string {
     "unknown",
     "model_not_found",
     `No provider registered for image model: ${modelId}`,
+  );
+}
+
+export function getDefaultImageModelId(): string | undefined {
+  const models = getAvailableImageModels();
+  return (
+    models.find((model) => model.id === "change2pro/image-openai:gpt-image-2")?.id ??
+    models.find((model) => model.provider.startsWith("change2pro/"))?.id ??
+    models[0]?.id
   );
 }
 

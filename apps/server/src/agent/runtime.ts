@@ -20,6 +20,7 @@ import type { ServerEnv } from "../config/env.js";
 import { createPipelineLogger } from "../ws/logger.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { JobService } from "../features/jobs/job-service.js";
+import type { UploadService } from "../features/uploads/upload-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import type { AuthenticatedUser, UserSupabaseClient } from "../supabase/user.js";
 import type { ConnectionManager } from "../ws/connection-manager.js";
@@ -43,6 +44,7 @@ import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import { loadWorkspaceSkills, type WorkspaceSkillEntry } from "./workspace-skills.js";
 import { buildCanvasSummaryForContext } from "./tools/inspect-canvas.js";
 import { insertImageElement, insertVideoElement } from "../features/canvas/canvas-element-writer.js";
+import { downloadImageBuffer } from "../generation/utils.js";
 
 /**
  * Build the text portion of a user message, appending <input_images> XML
@@ -260,6 +262,7 @@ type CreateAgentRuntimeOptions = {
   now?: () => string;
   runIdFactory?: () => string;
   tierGuard?: TierGuard;
+  uploadService?: UploadService;
   viewerService?: ViewerService;
 };
 
@@ -549,6 +552,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
 
             if (current.status === "succeeded" && current.result) {
               const result = current.result as {
+                asset_id?: string;
                 signed_url?: string;
                 object_path?: string;
                 width?: number;
@@ -559,6 +563,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
 
               // Write element directly to canvas (backend-driven insertion)
               let elementId: string | undefined;
+              let canvasInsertionError: string | undefined;
               if (canvasId && result.object_path) {
                 try {
                   const writerClient = createClient(accessToken) as UserSupabaseClient;
@@ -593,18 +598,26 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   });
                   jobLap("canvas_element_inserted", { elementId });
                 } catch (insertErr) {
-                  // Graceful degradation: log error but still return result
-                  console.error("[submitImageJob] canvas insert failed:", insertErr);
+                  canvasInsertionError = insertErr instanceof Error
+                    ? insertErr.message
+                    : String(insertErr);
+                  console.error("[submitImageJob] canvas insert failed:", {
+                    canvasId,
+                    jobId: job.id,
+                    error: canvasInsertionError,
+                  });
                 }
               }
 
               return {
                 jobId: job.id,
+                ...(result.asset_id != null ? { assetId: result.asset_id } : {}),
                 ...(elementId != null ? { elementId } : {}),
                 imageUrl: result.signed_url ?? "",
                 width: result.width ?? 1024,
                 height: result.height ?? 1024,
                 mimeType: result.mime_type ?? "image/png",
+                ...(canvasInsertionError ? { canvasInsertionError } : {}),
               };
             }
 
@@ -877,38 +890,63 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         // Client creation is deferred into the closure so it only runs
         // when an image is actually generated (avoids throwing in tests
         // that don't configure Supabase env vars).
-        let persistImage: ((url: string, mime: string, prompt: string) => Promise<string>) | undefined;
+        let persistImage:
+          | ((url: string, mime: string, prompt: string) => Promise<{ url: string; assetId: string }>)
+          | undefined;
         if (options.createUserClient && run.accessToken) {
           const createClient = options.createUserClient;
           const accessToken = run.accessToken;
           persistImage = async (sourceUrl, mimeType, prompt) => {
             const client = createClient(accessToken) as UserSupabaseClient;
-            const response = await fetch(sourceUrl);
-            if (!response.ok) throw new Error(`Download failed: ${response.status}`);
-            const buffer = Buffer.from(await response.arrayBuffer());
+            const buffer = await downloadImageBuffer(
+              sourceUrl,
+              "Failed to download generated image",
+            );
             const ext = mimeType === "image/webp" ? "webp" : "png";
             const slug = prompt.slice(0, 40).replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
             const fileName = `gen-${slug}-${Date.now()}.${ext}`;
 
-            const { data: ws } = await client
-              .from("workspaces")
-              .select("id")
-              .eq("type", "personal")
-              .limit(1)
-              .single();
-            const workspaceId = ws?.id ?? "default";
-            const objectPath = `${workspaceId}/${Date.now()}-${fileName}`;
+            let workspaceId: string | undefined;
+            if (run.canvasId) {
+              const { data: canvas } = await client
+                .from("canvases")
+                .select("projects!inner(workspace_id)")
+                .eq("id", run.canvasId)
+                .maybeSingle();
+              workspaceId = (canvas as { projects?: { workspace_id?: string } } | null)
+                ?.projects?.workspace_id;
+            }
+            if (!workspaceId && run.userId) {
+              const { data: ws } = await client
+                .from("workspaces")
+                .select("id")
+                .eq("type", "personal")
+                .eq("owner_user_id", run.userId)
+                .limit(1)
+                .maybeSingle();
+              workspaceId = ws?.id;
+            }
+            if (!workspaceId) throw new Error("No workspace found for generated image");
+            if (!options.uploadService) {
+              throw new Error("Upload service is unavailable for generated image persistence");
+            }
+            const persisted = await options.uploadService.uploadFile(
+              {
+                id: run.userId ?? "",
+                accessToken,
+                email: "",
+                userMetadata: {},
+              },
+              {
+                bucket: "project-assets",
+                fileName,
+                fileBuffer: buffer,
+                mimeType,
+                workspaceId,
+              },
+            );
 
-            const { error: uploadError } = await client.storage
-              .from("project-assets")
-              .upload(objectPath, buffer, { contentType: mimeType, upsert: false });
-            if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
-
-            const { data: urlData } = client.storage
-              .from("project-assets")
-              .getPublicUrl(objectPath);
-
-            return urlData.publicUrl;
+            return { url: persisted.url, assetId: persisted.asset.id };
           };
         }
 

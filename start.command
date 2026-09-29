@@ -6,8 +6,32 @@
 
 set -u
 
+# Finder does not always inherit the interactive shell PATH. Include the
+# standard user and Homebrew locations used by Node.js and Corepack first.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR" || exit 1
+
+# Finder-launched .command files may not inherit the user's interactive shell
+# PATH. Resolve pnpm directly, with Corepack as the fallback for projects that
+# declare a packageManager version in package.json.
+PNPM_CMD=()
+# Prefer Corepack so the packageManager version declared by this project is
+# used even when another pnpm version appears earlier in Finder's PATH.
+if command -v corepack >/dev/null 2>&1; then
+  PNPM_CMD=("$(command -v corepack)" pnpm)
+elif [[ -x "/usr/local/bin/corepack" ]]; then
+  PNPM_CMD=("/usr/local/bin/corepack" pnpm)
+elif [[ -x "/opt/homebrew/bin/corepack" ]]; then
+  PNPM_CMD=("/opt/homebrew/bin/corepack" pnpm)
+elif command -v pnpm >/dev/null 2>&1; then
+  PNPM_CMD=("$(command -v pnpm)")
+elif [[ -x "/opt/homebrew/bin/pnpm" ]]; then
+  PNPM_CMD=("/opt/homebrew/bin/pnpm")
+elif [[ -x "/usr/local/bin/pnpm" ]]; then
+  PNPM_CMD=("/usr/local/bin/pnpm")
+fi
 
 readonly WEB_PORT=3000
 readonly API_PORT=3001
@@ -72,11 +96,22 @@ print_line "===================="
 print_line "项目目录：$ROOT_DIR"
 print_line ""
 
-if ! command -v pnpm >/dev/null 2>&1; then
-  print_line "错误：未找到 pnpm。请先安装 pnpm 10，再重新运行此文件。"
+if [[ "${#PNPM_CMD[@]}" -eq 0 ]]; then
+  print_line "错误：未找到 pnpm 或 Corepack。请先安装 Node.js 22+，再重新运行此文件。"
   pause_before_exit
   exit 1
 fi
+
+# Workspace lifecycle scripts call `pnpm` themselves. Put a temporary shim
+# first so those nested calls use the same Corepack-selected version too.
+PNPM_SHIM_DIR="${TMPDIR:-/tmp}/loomic-pnpm-bin-$$"
+mkdir -p "$PNPM_SHIM_DIR"
+if [[ "${#PNPM_CMD[@]}" -gt 1 ]]; then
+  "${PNPM_CMD[0]}" enable --install-directory "$PNPM_SHIM_DIR"
+else
+  ln -s "${PNPM_CMD[0]}" "$PNPM_SHIM_DIR/pnpm"
+fi
+export PATH="$PNPM_SHIM_DIR:$PATH"
 
 if [[ ! -f "$ROOT_DIR/package.json" ]]; then
   print_line "错误：未找到项目根目录 package.json。"
@@ -111,7 +146,7 @@ for key in \
 done
 
 provider_configured=0
-for key in OPENAI_API_KEY GOOGLE_API_KEY GOOGLE_VERTEX_PROJECT; do
+for key in GOOGLE_API_KEY GOOGLE_VERTEX_PROJECT; do
   value="$(env_value "$key" 2>/dev/null || true)"
   if [[ -n "$value" ]] && ! is_placeholder "$value"; then
     provider_configured=1
@@ -119,9 +154,39 @@ for key in OPENAI_API_KEY GOOGLE_API_KEY GOOGLE_VERTEX_PROJECT; do
   fi
 done
 
-if [[ "$provider_configured" -eq 0 ]]; then
-  add_missing "OPENAI_API_KEY 或 GOOGLE_API_KEY 或 GOOGLE_VERTEX_PROJECT（至少一项）"
+if [[ "$provider_configured" -eq 0 ]] && [[ "$(env_value LOOMIC_PROVIDER_CHANGE2PRO_ENABLED 2>/dev/null || true)" == "true" ]] && [[ -n "$(env_value LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL 2>/dev/null || true)" ]]; then
+  for suffix in CHAT_RESPONSES CHAT_GEMINI; do
+    route_enabled="$(env_value "LOOMIC_PROVIDER_CHANGE2PRO_${suffix}_ENABLED" 2>/dev/null || true)"
+    route_key="$(env_value "LOOMIC_PROVIDER_CHANGE2PRO_${suffix}_API_KEY" 2>/dev/null || true)"
+    route_models="$(env_value "LOOMIC_PROVIDER_CHANGE2PRO_${suffix}_MODELS" 2>/dev/null || true)"
+    if [[ "$route_enabled" != "false" ]] && [[ -n "$route_key" ]] && ! is_placeholder "$route_key" && [[ -n "$route_models" ]]; then
+      provider_configured=1
+      break
+    fi
+  done
 fi
+
+if [[ "$provider_configured" -eq 0 ]]; then
+  add_missing "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY、LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY 或官方 Google 配置（至少一项）"
+fi
+
+# A selected route must have credentials for that specific provider connection.
+default_model="$(env_value LOOMIC_AGENT_MODEL 2>/dev/null || true)"
+case "$default_model" in
+  change2pro/responses:*)
+    require_env "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY"
+    ;;
+  change2pro/gemini:*)
+    require_env "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY"
+    ;;
+  google:*)
+    google_key="$(env_value GOOGLE_API_KEY 2>/dev/null || true)"
+    google_project="$(env_value GOOGLE_VERTEX_PROJECT 2>/dev/null || true)"
+    if [[ -z "$google_key" && -z "$google_project" ]]; then
+      add_missing "GOOGLE_API_KEY 或 GOOGLE_VERTEX_PROJECT（官方 Google 路由）"
+    fi
+    ;;
+esac
 
 if [[ "${#missing[@]}" -gt 0 ]]; then
   print_line "错误：.env.local 中缺少有效配置："
@@ -132,6 +197,16 @@ if [[ "${#missing[@]}" -gt 0 ]]; then
   print_line "请参考 .env.example 填写配置后再运行此文件。"
   pause_before_exit
   exit 1
+fi
+
+# Next.js runs from apps/web and does not automatically load the repository
+# root .env.local. Export the browser-safe values so the web app receives the
+# same configuration as the API and worker processes.
+export NEXT_PUBLIC_SUPABASE_URL="$(env_value NEXT_PUBLIC_SUPABASE_URL)"
+export NEXT_PUBLIC_SUPABASE_ANON_KEY="$(env_value NEXT_PUBLIC_SUPABASE_ANON_KEY)"
+NEXT_PUBLIC_SERVER_BASE_URL_VALUE="$(env_value NEXT_PUBLIC_SERVER_BASE_URL 2>/dev/null || true)"
+if [[ -n "$NEXT_PUBLIC_SERVER_BASE_URL_VALUE" ]]; then
+  export NEXT_PUBLIC_SERVER_BASE_URL="$NEXT_PUBLIC_SERVER_BASE_URL_VALUE"
 fi
 
 for port in "$WEB_PORT" "$API_PORT"; do
@@ -178,7 +253,7 @@ print_line "检查通过，正在启动 Web、API 和 Worker..."
 print_line "日志将在此窗口持续显示。按 Ctrl+C 可停止全部服务。"
 print_line ""
 
-pnpm dev &
+"${PNPM_CMD[@]}" dev &
 DEV_PID=$!
 
 web_ready=0

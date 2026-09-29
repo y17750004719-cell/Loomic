@@ -83,7 +83,7 @@ export function createImageGeneratorElement(
     type: "image-generator",
     status: "idle",
     prompt: "",
-    model: options?.model ?? "google/nano-banana-2",
+    model: options?.model ?? "change2pro/image-openai:gpt-image-2",
     aspectRatio,
     quality: options?.quality ?? "hd",
   };
@@ -139,7 +139,10 @@ export function isImageGeneratorElement(element: any): element is { customData: 
  */
 export function getImageGeneratorData(element: any): ImageGeneratorData | null {
   if (!isImageGeneratorElement(element)) return null;
-  return element.customData as ImageGeneratorData;
+  const data = element.customData as ImageGeneratorData;
+  return data.model === "change2pro/image-openai:gpt-image-2.5"
+    ? { ...data, model: "change2pro/image-openai:gpt-image-2" }
+    : data;
 }
 
 /**

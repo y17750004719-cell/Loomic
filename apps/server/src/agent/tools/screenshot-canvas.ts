@@ -66,13 +66,16 @@ export function createScreenshotCanvasTool(deps: {
         // Pattern: same as generate_image — short URL in JSON, stream-adapter
         // extracts screenshotUrl as a frontend artifact.
         let screenshotUrl: string | undefined;
+        let screenshotAssetId: string | undefined;
         if (deps.persistImage) {
           try {
-            screenshotUrl = await deps.persistImage(
+            const persisted = await deps.persistImage(
               result.url,
               "image/png",
               `canvas-screenshot-${input.mode}`,
             );
+            screenshotUrl = persisted.url;
+            screenshotAssetId = persisted.assetId;
           } catch {
             // Non-fatal: fall back to text-only summary
           }
@@ -86,6 +89,7 @@ export function createScreenshotCanvasTool(deps: {
 
         if (screenshotUrl) {
           output.screenshotUrl = screenshotUrl;
+          if (screenshotAssetId) output.assetId = screenshotAssetId;
         }
 
         return JSON.stringify(output);

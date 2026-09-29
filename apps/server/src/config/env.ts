@@ -1,33 +1,51 @@
 import { readFileSync } from "node:fs";
 
 export const DEFAULT_AGENT_BACKEND_MODE = "state";
-export const DEFAULT_AGENT_MODEL = "gpt-4.1";
+export const DEFAULT_AGENT_MODEL = "change2pro/responses:gpt-6-sol";
 export const DEFAULT_GOOGLE_AGENT_MODEL = "gemini-2.5-flash";
 export const DEFAULT_SERVER_PORT = 3001;
 export const DEFAULT_WEB_ORIGIN = "http://localhost:3000";
 
 /**
- * Resolve the default agent model based on available provider configuration.
- * When Google/Vertex is configured but OpenAI is not, defaults to Gemini 2.5 Flash.
+ * Resolve the default agent model based on available chat provider configuration.
+ * The configured change2pro chat route takes priority, then official Google.
  */
 export function resolveDefaultAgentModel(env: {
   googleApiKey?: string | undefined;
   googleVertexProject?: string | undefined;
-  openAIApiKey?: string | undefined;
+  providerConnections?: ProviderConnection[] | undefined;
 }): string {
-  const hasOpenAI = !!env.openAIApiKey;
+  const route = env.providerConnections?.find(
+    (connection) => connection.capabilities.includes("chat") && connection.apiKey,
+  );
+  if (route) return `${route.providerId}/${route.protocol}:${route.models[0]}`;
   const hasGoogle = !!(env.googleApiKey || env.googleVertexProject);
 
-  if (!hasOpenAI && hasGoogle) return DEFAULT_GOOGLE_AGENT_MODEL;
+  if (hasGoogle) return DEFAULT_GOOGLE_AGENT_MODEL;
   return DEFAULT_AGENT_MODEL;
 }
 
 export type AgentBackendMode = "filesystem" | "state";
 
+export type ProviderProtocol = "responses" | "openai-image" | "gemini";
+export type ProviderCapability = "chat" | "image";
+
+export type ProviderConnection = {
+  providerId: string;
+  connectionId: string;
+  protocol: ProviderProtocol;
+  apiKey?: string;
+  baseUrl: string;
+  capabilities: ProviderCapability[];
+  models: string[];
+  enabled: boolean;
+};
+
 export type ServerEnv = {
   agentBackendMode: AgentBackendMode;
   agentFilesRoot?: string;
   agentModel: string;
+  providerConnections: ProviderConnection[];
   googleApiKey?: string;
   googleApplicationCredentials?: string;
   googleFontsApiKey?: string;
@@ -36,8 +54,6 @@ export type ServerEnv = {
   googleVertexVideoLocation?: string;
   metasoApiBase?: string;
   metasoApiKey?: string;
-  openAIApiBase?: string;
-  openAIApiKey?: string;
   port: number;
   replicateApiToken?: string;
   supabaseAnonKey?: string;
@@ -77,10 +93,8 @@ export function loadServerEnv(
   const agentFilesRoot =
     overrides.agentFilesRoot ??
     parseAgentFilesRoot(source.LOOMIC_AGENT_FILES_ROOT);
-  const openAIApiBase =
-    overrides.openAIApiBase ?? normalizeOptionalString(source.OPENAI_API_BASE);
-  const openAIApiKey =
-    overrides.openAIApiKey ?? normalizeOptionalString(source.OPENAI_API_KEY);
+  const providerConnections =
+    overrides.providerConnections ?? parseProviderConnections(source);
   const supabaseUrl =
     overrides.supabaseUrl ?? normalizeOptionalString(source.SUPABASE_URL);
   const supabaseAnonKey =
@@ -188,9 +202,8 @@ export function loadServerEnv(
       ? Number.parseInt(source.WORKER_MAX_BATCH_SIZE, 10)
       : undefined);
 
-  // Resolve default agent model based on available provider keys.
-  // Explicit LOOMIC_AGENT_MODEL always takes precedence; otherwise fall back
-  // to Gemini 2.5 Flash when only Google/Vertex is configured.
+  // Explicit LOOMIC_AGENT_MODEL always takes precedence. Otherwise use an
+  // enabled chat connection, official Google, or the configured Responses default.
   const explicitModel =
     overrides.agentModel ?? parseAgentModel(source.LOOMIC_AGENT_MODEL);
   const resolvedAgentModel =
@@ -198,7 +211,7 @@ export function loadServerEnv(
     resolveDefaultAgentModel({
       googleApiKey,
       googleVertexProject,
-      openAIApiKey,
+      providerConnections,
     });
 
   return {
@@ -206,6 +219,7 @@ export function loadServerEnv(
       overrides.agentBackendMode ??
       parseAgentBackendMode(source.LOOMIC_AGENT_BACKEND_MODE),
     agentModel: resolvedAgentModel,
+    providerConnections,
     port: overrides.port ?? parsePort(source.LOOMIC_SERVER_PORT ?? source.PORT),
     version: overrides.version ?? readServerVersion(),
     webOrigin:
@@ -213,8 +227,6 @@ export function loadServerEnv(
     ...(agentFilesRoot ? { agentFilesRoot } : {}),
     ...(googleApiKey ? { googleApiKey } : {}),
     ...(googleApplicationCredentials ? { googleApplicationCredentials } : {}),
-    ...(openAIApiBase ? { openAIApiBase } : {}),
-    ...(openAIApiKey ? { openAIApiKey } : {}),
     ...(supabaseUrl ? { supabaseUrl } : {}),
     ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
     ...(supabaseDbUrl ? { supabaseDbUrl } : {}),
@@ -261,6 +273,89 @@ export function loadServerEnv(
     ...(workerPollIntervalMs ? { workerPollIntervalMs } : {}),
     ...(workerMaxBatchSize ? { workerMaxBatchSize } : {}),
   };
+}
+
+const CHANGE2PRO_CONNECTIONS = [
+  {
+    connectionId: "chat-responses",
+    protocol: "responses" as const,
+    protocolKey: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_PROTOCOL",
+    capabilities: ["chat"] as ProviderCapability[],
+    key: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY",
+    base: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_BASE_URL",
+    models: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS",
+    enabled: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_ENABLED",
+  },
+  {
+    connectionId: "image-openai",
+    protocol: "openai-image" as const,
+    protocolKey: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_PROTOCOL",
+    capabilities: ["image"] as ProviderCapability[],
+    key: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_API_KEY",
+    base: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_BASE_URL",
+    models: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_MODELS",
+    enabled: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_ENABLED",
+  },
+  {
+    connectionId: "chat-gemini",
+    protocol: "gemini" as const,
+    protocolKey: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_PROTOCOL",
+    capabilities: ["chat"] as ProviderCapability[],
+    key: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY",
+    base: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_BASE_URL",
+    models: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_MODELS",
+    enabled: "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_ENABLED",
+  },
+  {
+    connectionId: "image-gemini",
+    protocol: "gemini" as const,
+    protocolKey: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_PROTOCOL",
+    capabilities: ["image"] as ProviderCapability[],
+    key: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_API_KEY",
+    base: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_BASE_URL",
+    models: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_MODELS",
+    enabled: "LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_ENABLED",
+  },
+] as const;
+
+function parseProviderConnections(source: NodeJS.ProcessEnv): ProviderConnection[] {
+  if (source.LOOMIC_PROVIDER_CHANGE2PRO_ENABLED !== "true") return [];
+  const providerIds = normalizeOptionalString(source.LOOMIC_PROVIDER_IDS);
+  if (providerIds && !providerIds.split(",").map((id) => id.trim()).includes("change2pro")) {
+    return [];
+  }
+  const providerId = "change2pro";
+  const defaultBaseUrl = normalizeOptionalString(
+    source.LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL,
+  );
+  if (!defaultBaseUrl) return [];
+
+  return CHANGE2PRO_CONNECTIONS.flatMap((definition) => {
+    const configuredProtocol = normalizeOptionalString(source[definition.protocolKey]);
+    if (configuredProtocol && configuredProtocol !== definition.protocol) return [];
+    const enabled = source[definition.enabled] !== "false";
+    const baseUrl =
+      normalizeOptionalString(source[definition.base]) ?? defaultBaseUrl;
+    const models = (source[definition.models] ?? "")
+      .split(",")
+      .map((model) => model.trim())
+      .filter(Boolean);
+    const apiKey = normalizeOptionalString(source[definition.key]);
+    // A connection is active only when it has a model list and its own key.
+    // Keeping incomplete entries out of the parsed config prevents a route
+    // with an empty key from being selected as the default model.
+    if (!enabled || models.length === 0 || !apiKey) return [];
+    return [{
+      providerId,
+      connectionId: definition.connectionId,
+      protocol: definition.protocol,
+      ...(apiKey ? { apiKey } : {}),
+      baseUrl,
+      capabilities: definition.capabilities,
+      models,
+      enabled,
+    }];
+  });
 }
 
 function parseAgentBackendMode(rawMode: string | undefined): AgentBackendMode {

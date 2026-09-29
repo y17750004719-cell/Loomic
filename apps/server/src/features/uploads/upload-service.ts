@@ -5,9 +5,6 @@ import type {
   UserSupabaseClient,
 } from "../../supabase/user.js";
 
-/** Buckets configured as public in Supabase — use getPublicUrl instead of signed URLs */
-const PUBLIC_BUCKETS = new Set(["project-assets"]);
-
 export class UploadServiceError extends Error {
   readonly statusCode: number;
   readonly code: "upload_failed" | "asset_not_found";
@@ -195,11 +192,8 @@ async function getAssetUrl(
   bucket: string,
   objectPath: string,
 ): Promise<string> {
-  if (PUBLIC_BUCKETS.has(bucket)) {
-    const { data } = client.storage.from(bucket).getPublicUrl(objectPath);
-    return data.publicUrl;
-  }
-  // Fallback for private buckets (e.g. user-avatars)
+  // Generated and uploaded assets live in private buckets. Always issue a
+  // short-lived URL so callers never depend on a bucket's public setting.
   return createSignedUrl(client, bucket, objectPath);
 }
 

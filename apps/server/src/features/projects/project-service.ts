@@ -251,8 +251,8 @@ export function createProjectService(options: {
         canvases.map((canvas) => [canvas.project_id, canvas]),
       );
 
-      // Generate public thumbnail URLs for projects that have them
-      const thumbnailUrls = generateThumbnailUrls(
+      // Generate short-lived URLs for private project thumbnails.
+      const thumbnailUrls = await generateThumbnailUrls(
         client,
         projects.filter((p) => p.thumbnail_path),
       );
@@ -318,11 +318,18 @@ export function createProjectService(options: {
         );
       }
 
-      const { data: urlData } = client.storage
+      const { data: urlData, error: urlError } = await client.storage
         .from(THUMBNAIL_BUCKET)
-        .getPublicUrl(objectPath);
+        .createSignedUrl(objectPath, 3600);
+      if (urlError || !urlData?.signedUrl) {
+        throw new ProjectServiceError(
+          "project_create_failed",
+          "Thumbnail URL creation failed.",
+          500,
+        );
+      }
 
-      return { thumbnailUrl: urlData.publicUrl };
+      return { thumbnailUrl: urlData.signedUrl };
     },
 
     async updateProject(user, projectId, input) {
@@ -489,20 +496,22 @@ function slugify(value: string) {
   return base ? `${base}-${suffix}` : `project-${suffix}`;
 }
 
-function generateThumbnailUrls(
+async function generateThumbnailUrls(
   client: UserSupabaseClient,
   projects: Array<{ id: string; thumbnail_path: string | null }>,
-): Map<string, string> {
+): Promise<Map<string, string>> {
   const urlMap = new Map<string, string>();
   if (projects.length === 0) return urlMap;
 
-  for (const project of projects) {
-    if (!project.thumbnail_path) continue;
-    const { data } = client.storage
-      .from(THUMBNAIL_BUCKET)
-      .getPublicUrl(project.thumbnail_path);
-    urlMap.set(project.id, data.publicUrl);
-  }
+  await Promise.all(
+    projects.map(async (project) => {
+      if (!project.thumbnail_path) return;
+      const { data, error } = await client.storage
+        .from(THUMBNAIL_BUCKET)
+        .createSignedUrl(project.thumbnail_path, 3600);
+      if (!error && data?.signedUrl) urlMap.set(project.id, data.signedUrl);
+    }),
+  );
 
   return urlMap;
 }

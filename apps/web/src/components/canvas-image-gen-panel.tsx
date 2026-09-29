@@ -7,6 +7,7 @@ import type { ImageArtifact } from "@loomic/shared";
 import { generateImageDirect } from "../lib/server-api";
 import { insertImageOnCanvas } from "../lib/canvas-elements";
 import { useGenerationErrorHandler } from "../hooks/use-generation-error-handler";
+import { sanitizeErrorMessage } from "../lib/error-message";
 
 type CanvasImageGenPanelProps = {
   accessToken: string;
@@ -39,18 +40,19 @@ export function CanvasImageGenPanel({
         const artifact: ImageArtifact = {
           type: "image",
           url: result.url,
+          assetId: result.assetId,
           mimeType: result.mimeType,
           width: result.width,
           height: result.height,
         };
-        await insertImageOnCanvas(excalidrawApi, artifact);
+        await insertImageOnCanvas(excalidrawApi, artifact, accessTokenRef.current);
       }
 
       setPrompt("");
     } catch (err) {
       const handled = handleGenerationError(err);
       if (!handled) {
-        setError(err instanceof Error ? err.message : "Generation failed");
+        setError(sanitizeErrorMessage(err, "图片生成失败，请重试或更换模型。"));
       }
     } finally {
       setLoading(false);

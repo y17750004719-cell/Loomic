@@ -4,6 +4,7 @@ import { useCallback } from "react";
 
 import type { StreamEvent, ToolBlock } from "@loomic/shared";
 import type { Message } from "./use-chat-sessions";
+import { sanitizeErrorMessage } from "../lib/error-message";
 
 type MessageUpdater = (
   targetSessionId: string,
@@ -149,24 +150,39 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           update((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m;
+              const reason = sanitizeErrorMessage(
+                event.error.message,
+                "处理过程中遇到问题，请重试。",
+              );
               // Mark all running tool blocks as completed so spinners stop
               const blocks = m.contentBlocks.map((block) =>
                 block.type === "tool" && block.status === "running"
-                  ? { ...block, status: "completed" as const, outputSummary: "\u5904\u7406\u5931\u8d25" }
+                  ? {
+                      ...block,
+                      status: "completed" as const,
+                      outputSummary: `处理失败：${reason}`,
+                    }
                   : block,
               );
-              const hasText = blocks.some((b) => b.type === "text");
+              const last = blocks[blocks.length - 1];
+              const failureText = `抱歉，处理失败：${reason}`;
+              const alreadyReported = blocks.some(
+                (block) => block.type === "text" && block.text.includes(failureText),
+              );
+              if (alreadyReported) {
+                return { ...m, contentBlocks: blocks };
+              }
+              if (last?.type === "text") {
+                blocks[blocks.length - 1] = {
+                  ...last,
+                  text: `${last.text}\n\n${failureText}`,
+                };
+              } else {
+                blocks.push({ type: "text" as const, text: failureText });
+              }
               return {
                 ...m,
-                contentBlocks: hasText
-                  ? blocks
-                  : [
-                      ...blocks,
-                      {
-                        type: "text" as const,
-                        text: "\u62b1\u6b49\uff0c\u5904\u7406\u8fc7\u7a0b\u4e2d\u9047\u5230\u95ee\u9898\uff0c\u8bf7\u91cd\u8bd5\u3002",
-                      },
-                    ],
+                contentBlocks: blocks,
               };
             }),
           );

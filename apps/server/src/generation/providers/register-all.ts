@@ -64,11 +64,44 @@ export function registerAllProviders(env: ServerEnv): void {
     );
   }
 
-  // OpenAI — image only
-  if (env.openAIApiKey) {
-    registerImageProvider(
-      new OpenAIImageProvider(env.openAIApiKey, env.openAIApiBase),
+  // Configured change2pro image connections. Chat connections are resolved by
+  // the agent model factory and are intentionally not registered here.
+  for (const connection of env.providerConnections) {
+    if (!connection.apiKey || !connection.capabilities.includes("image")) continue;
+    const providerName = `${connection.providerId}/${connection.connectionId}`;
+    const modelMap = Object.fromEntries(
+      connection.models.map((model) => [`${providerName}:${model}`, model]),
     );
+    const models = connection.models.map((model) => ({
+      id: `${providerName}:${model}`,
+      model,
+      displayName: model,
+      description: `${connection.providerId} ${connection.connectionId} image model`,
+      providerId: connection.providerId,
+      connectionId: connection.connectionId,
+      protocol: connection.protocol,
+    }));
+    // Keep the route prefix in the public model ID so identical model names
+    // from different image connections cannot resolve to the wrong key.
+
+    if (connection.connectionId === "image-openai") {
+      registerImageProvider(
+        new OpenAIImageProvider(connection.apiKey, connection.baseUrl, {
+          name: providerName,
+          models,
+          modelMap,
+        }),
+      );
+    } else if (connection.connectionId === "image-gemini") {
+      registerImageProvider(
+        new GoogleImageProvider(connection.apiKey, {
+          name: providerName,
+          baseUrl: connection.baseUrl,
+          models,
+          modelMap,
+        }),
+      );
+    }
   }
 
   // Volces — image only

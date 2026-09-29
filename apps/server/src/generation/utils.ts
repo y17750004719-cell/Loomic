@@ -78,6 +78,26 @@ export async function fetchAsBase64(
   return { data, mimeType };
 }
 
+/** Read a generated image from either a hosted URL or a provider data URL. */
+export async function downloadImageBuffer(
+  sourceUrl: string,
+  failureContext: string,
+): Promise<Buffer> {
+  if (sourceUrl.startsWith("data:")) {
+    const match = sourceUrl.match(/^data:[^;,]+;base64,([a-z0-9+/]+={0,2})$/i);
+    if (!match?.[1] || match[1].length % 4 === 1) {
+      throw new Error(`${failureContext}: generated image data is invalid.`);
+    }
+    return Buffer.from(match[1], "base64");
+  }
+
+  const response = await fetch(sourceUrl);
+  if (!response.ok) {
+    throw new Error(`${failureContext}: ${response.status} ${response.statusText}`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
 export class GenerationError extends Error {
   constructor(
     public readonly provider: string,

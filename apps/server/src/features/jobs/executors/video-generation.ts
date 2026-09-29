@@ -110,14 +110,17 @@ registerExecutor("video_generation", async (jobId, _rawPayload, ctx: ExecutorCon
     }
     lap("asset_record_done");
 
-    const { data: urlData } = admin.storage
+    const { data: urlData, error: urlError } = await admin.storage
       .from("project-assets")
-      .getPublicUrl(objectPath);
+      .createSignedUrl(objectPath, 3600);
+    if (urlError || !urlData?.signedUrl) {
+      throw new Error(`Storage signed URL failed: ${urlError?.message ?? "no URL returned"}`);
+    }
 
     lap("total");
     return {
       asset_id: (assetRow as { id: string }).id,
-      signed_url: urlData.publicUrl,
+      signed_url: urlData.signedUrl,
       object_path: objectPath,
       width: generated.width,
       height: generated.height,

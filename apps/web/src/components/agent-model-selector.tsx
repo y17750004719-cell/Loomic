@@ -5,7 +5,16 @@ import { createPortal } from "react-dom";
 import { useAgentModel } from "@/hooks/use-agent-model";
 import { fetchModels } from "@/lib/server-api";
 
-type ModelOption = { id: string; name: string; provider: string };
+type ModelOption = {
+  id: string;
+  name: string;
+  displayName?: string | undefined;
+  model?: string | undefined;
+  provider: string;
+  providerId?: string | undefined;
+  connectionId?: string | undefined;
+  protocol?: string | undefined;
+};
 
 // Sparkle icon SVG path from design spec
 const SPARKLE_ICON_PATH =
@@ -103,8 +112,8 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
     }
   }, [open]);
 
-  // Deduplicate provider list from actual models
-  const providers = [...new Set(models.map((m) => m.provider))];
+  // Group configured routes separately so identical model IDs cannot collide.
+  const groups = [...new Set(models.map((m) => m.connectionId ?? m.provider))];
 
   return (
     <>
@@ -170,23 +179,36 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
               )}
             </button>
             {/* Group by provider */}
-            {providers.map((provider) => {
+            {groups.map((group) => {
               const providerModels = models.filter(
-                (m) => m.provider === provider,
+                (m) => (m.connectionId ?? m.provider) === group,
               );
               if (providerModels.length === 0) return null;
+              const first = providerModels[0]!;
+              const groupLabel = first.connectionId
+                ? `${first.providerId ?? first.provider} / ${first.protocol === "responses" ? "Responses" : first.protocol === "gemini" ? "Gemini" : first.protocol}`
+                : first.provider === "openai"
+                  ? "OpenAI"
+                  : first.provider === "google"
+                    ? "Google"
+                    : first.provider;
               return (
-                <div key={provider} className="mt-2">
+                <div key={group} className="mt-2">
                   <div className="flex items-center gap-1.5 px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/60">
-                    <ProviderLogo provider={provider} />
-                    {provider === "openai" ? "OpenAI" : provider === "google" ? "Google" : provider}
+                    <ProviderLogo provider={first.provider} />
+                    {groupLabel}
                   </div>
                   {providerModels.map((m) => (
                     <button
                       key={m.id}
                       type="button"
                       onClick={() => {
-                        setModel(m.id);
+                        setModel({
+                          model: m.model ?? m.id,
+                          ...(m.providerId ? { providerId: m.providerId } : {}),
+                          ...(m.connectionId ? { connectionId: m.connectionId } : {}),
+                          ...(m.protocol ? { protocol: m.protocol } : {}),
+                        });
                         setOpen(false);
                       }}
                       className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors ${
