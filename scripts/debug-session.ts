@@ -45,7 +45,7 @@ function parseSessionId(input: string): {
 function truncate(s: string, max = 120): string {
   if (!s) return "";
   const clean = s.replace(/\n/g, "\\n");
-  return clean.length > max ? clean.slice(0, max) + "..." : clean;
+  return clean.length > max ? `${clean.slice(0, max)}...` : clean;
 }
 
 function formatJson(obj: unknown, max = 200): string {
@@ -116,13 +116,14 @@ async function main() {
           );
           break;
 
-        case "image":
+        case "image": {
           const url = b.url ?? "";
           const prefix = url.startsWith("data:")
             ? `data:${url.slice(5, 30)}...`
             : truncate(url, 80);
           console.log(`  ${C.cyan}🖼️  image:${C.reset} ${prefix}`);
           break;
+        }
 
         case "tool": {
           const tn = b.toolName ?? "?";
