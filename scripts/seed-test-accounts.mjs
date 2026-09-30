@@ -94,10 +94,7 @@ async function main() {
         password: PASSWORD,
         email_confirm: true,
         user_metadata: {
-          display_name:
-            account.plan.charAt(0).toUpperCase() +
-            account.plan.slice(1) +
-            " Tester",
+          display_name: `${account.plan.charAt(0).toUpperCase()}${account.plan.slice(1)} Tester`,
         },
       });
       if (error) {
@@ -187,7 +184,7 @@ async function main() {
   }
 
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("Test accounts ready! Login with password: " + PASSWORD);
+  console.log(`Test accounts ready! Login with password: ${PASSWORD}`);
   console.log("");
   console.log("  Email                     │ Plan    │ Credits");
   console.log("  ──────────────────────────┼─────────┼────────");
