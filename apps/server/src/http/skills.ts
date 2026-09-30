@@ -18,6 +18,7 @@ import {
 } from "../features/skills/skill-import-service.js";
 
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
+import { dynamicFrom } from "../supabase/dynamic.js";
 import type {
   RequestAuthenticator,
   UserSupabaseClient,
@@ -27,9 +28,8 @@ import type {
  * Helper to bypass Supabase generated types for tables not yet in the schema
  * (skills, workspace_skills). Returns untyped client so PostgREST queries compile.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const untypedFrom = (client: UserSupabaseClient, table: string) =>
-  (client as any).from(table);
+const untypedFrom = <T = unknown>(client: UserSupabaseClient, table: string) =>
+  dynamicFrom<T>(client, table);
 
 type SkillErrorCode =
   | "skill_not_found"
@@ -62,7 +62,7 @@ export async function registerSkillRoutes(
       if (!user) return sendUnauthenticated(reply);
 
       const client = options.createUserClient(user.accessToken);
-      const { data, error } = await untypedFrom(client, "skills")
+      const { data, error } = await untypedFrom<SkillRow[]>(client, "skills")
         .select("*")
         .order("is_featured", { ascending: false })
         .order("name", { ascending: true });
@@ -96,7 +96,10 @@ export async function registerSkillRoutes(
 
       const { id } = request.params as { id: string };
       const client = options.createUserClient(user.accessToken);
-      const { data, error } = await untypedFrom(client, "skills")
+      const { data, error } = await untypedFrom<SkillRow | null>(
+        client,
+        "skills",
+      )
         .select("*")
         .eq("id", id)
         .maybeSingle();
@@ -120,7 +123,10 @@ export async function registerSkillRoutes(
       }
 
       // Fetch associated files
-      const { data: fileData } = await untypedFrom(client, "skill_files")
+      const { data: fileData } = await untypedFrom<SkillFileRow[]>(
+        client,
+        "skill_files",
+      )
         .select("*")
         .eq("skill_id", id)
         .order("file_path", { ascending: true });
@@ -149,7 +155,10 @@ export async function registerSkillRoutes(
       const { id } = request.params as { id: string };
       const client = options.createUserClient(user.accessToken);
 
-      const { data, error } = await untypedFrom(client, "skill_files")
+      const { data, error } = await untypedFrom<SkillFileRow[]>(
+        client,
+        "skill_files",
+      )
         .select("*")
         .eq("skill_id", id)
         .order("file_path", { ascending: true });
@@ -184,7 +193,10 @@ export async function registerSkillRoutes(
       const slug = generateSlug(payload.name);
       const client = options.createUserClient(user.accessToken);
 
-      const { data, error } = await untypedFrom(client, "skills")
+      const { data, error } = await untypedFrom<SkillRow | null>(
+        client,
+        "skills",
+      )
         .insert({
           name: payload.name,
           slug,
@@ -215,6 +227,13 @@ export async function registerSkillRoutes(
           "Unable to create skill.",
         );
       }
+      if (!data) {
+        return sendSkillError(
+          reply,
+          "skill_create_failed",
+          "Unable to create skill.",
+        );
+      }
 
       // Insert associated files if provided
       if (payload.files?.length && data?.id) {
@@ -238,7 +257,10 @@ export async function registerSkillRoutes(
       }
 
       // Fetch files back so the response includes them
-      const { data: fileData } = await untypedFrom(client, "skill_files")
+      const { data: fileData } = await untypedFrom<SkillFileRow[]>(
+        client,
+        "skill_files",
+      )
         .select("*")
         .eq("skill_id", data.id)
         .order("file_path", { ascending: true });
@@ -282,28 +304,26 @@ export async function registerSkillRoutes(
       const slug = generateSlug(imported.manifest.name);
 
       // Persist skill to DB (source = "community" for externally imported skills)
-      const { data: skillData, error: skillError } = await untypedFrom(
-        client,
-        "skills",
-      )
-        .insert({
-          name: imported.manifest.name,
-          slug,
-          description: imported.manifest.description,
-          author: imported.manifest.author ?? "unknown",
-          version: imported.manifest.version ?? "1.0",
-          license: imported.manifest.license ?? null,
-          category: "custom",
-          source: "user",
-          skill_content: imported.skillContent,
-          metadata: {
-            ...(imported.manifest.metadata ?? {}),
-            source_url: imported.sourceUrl,
-          },
-          created_by: user.id,
-        })
-        .select("*")
-        .single();
+      const { data: skillData, error: skillError } =
+        await untypedFrom<SkillRow | null>(client, "skills")
+          .insert({
+            name: imported.manifest.name,
+            slug,
+            description: imported.manifest.description,
+            author: imported.manifest.author ?? "unknown",
+            version: imported.manifest.version ?? "1.0",
+            license: imported.manifest.license ?? null,
+            category: "custom",
+            source: "user",
+            skill_content: imported.skillContent,
+            metadata: {
+              ...(imported.manifest.metadata ?? {}),
+              source_url: imported.sourceUrl,
+            },
+            created_by: user.id,
+          })
+          .select("*")
+          .single();
 
       if (skillError) {
         request.log.error({ err: skillError }, "skill import DB insert failed");
@@ -315,6 +335,13 @@ export async function registerSkillRoutes(
             409,
           );
         }
+        return sendSkillError(
+          reply,
+          "skill_import_failed",
+          "Failed to save imported skill.",
+        );
+      }
+      if (!skillData) {
         return sendSkillError(
           reply,
           "skill_import_failed",
@@ -359,7 +386,10 @@ export async function registerSkillRoutes(
       }
 
       // Fetch files back so the response includes them
-      const { data: fileData } = await untypedFrom(client, "skill_files")
+      const { data: fileData } = await untypedFrom<SkillFileRow[]>(
+        client,
+        "skill_files",
+      )
         .select("*")
         .eq("skill_id", skillData.id)
         .order("file_path", { ascending: true });
@@ -376,12 +406,10 @@ export async function registerSkillRoutes(
       return reply.code(201).send(skillDetailResponseSchema.parse({ skill }));
     } catch (error) {
       if (isZodError(error)) {
-        return reply
-          .code(400)
-          .send({
-            issues: (error as { issues: unknown[] }).issues,
-            message: "Invalid request body",
-          });
+        return reply.code(400).send({
+          issues: (error as { issues: unknown[] }).issues,
+          message: "Invalid request body",
+        });
       }
       if (error instanceof SkillImportError) {
         request.log.warn(
@@ -433,7 +461,10 @@ export async function registerSkillRoutes(
         );
       }
 
-      const { data, error } = await untypedFrom(client, "skills")
+      const { data, error } = await untypedFrom<SkillRow | null>(
+        client,
+        "skills",
+      )
         .update(updates)
         .eq("id", id)
         .eq("created_by", user.id) // RLS also enforces this; belt-and-suspenders
@@ -543,7 +574,10 @@ export async function registerSkillRoutes(
       const client = options.createUserClient(user.accessToken);
 
       // Join workspace_skills with skills to return full skill info + install status
-      const { data, error } = await untypedFrom(client, "workspace_skills")
+      const { data, error } = await untypedFrom<WorkspaceInstalledRow[]>(
+        client,
+        "workspace_skills",
+      )
         .select("skill_id, enabled, installed_at, skills(*)")
         .eq("workspace_id", workspaceId)
         .order("installed_at", { ascending: false });
@@ -557,7 +591,7 @@ export async function registerSkillRoutes(
         );
       }
 
-      const skills = ((data ?? []) as any[])
+      const skills = (data ?? [])
         .filter((row) => row.skills !== null)
         .map((row) => {
           const s = row.skills as SkillRow;
@@ -605,13 +639,11 @@ export async function registerSkillRoutes(
       const client = options.createUserClient(user.accessToken);
 
       // Verify skill exists
-      const { data: skill, error: skillError } = await untypedFrom(
-        client,
-        "skills",
-      )
-        .select("id")
-        .eq("id", body.skillId)
-        .maybeSingle();
+      const { data: skill, error: skillError } =
+        await untypedFrom<SkillRow | null>(client, "skills")
+          .select("id")
+          .eq("id", body.skillId)
+          .maybeSingle();
 
       if (skillError || !skill) {
         return sendSkillError(
@@ -710,13 +742,11 @@ export async function registerSkillRoutes(
       const client = options.createUserClient(user.accessToken);
 
       // Verify skill exists in the catalog
-      const { data: skill, error: skillError } = await untypedFrom(
-        client,
-        "skills",
-      )
-        .select("id")
-        .eq("id", skillId)
-        .maybeSingle();
+      const { data: skill, error: skillError } =
+        await untypedFrom<SkillRow | null>(client, "skills")
+          .select("id")
+          .eq("id", skillId)
+          .maybeSingle();
 
       if (skillError || !skill) {
         return sendSkillError(
@@ -802,6 +832,13 @@ type SkillFileRow = {
   mime_type: string;
   created_at: string;
   updated_at: string;
+};
+
+type WorkspaceInstalledRow = {
+  skill_id: string;
+  enabled: boolean;
+  installed_at: string;
+  skills: SkillRow | null;
 };
 
 function mapSkillRow(row: SkillRow) {

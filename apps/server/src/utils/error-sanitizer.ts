@@ -58,34 +58,43 @@ export function sanitizeErrorForClient(error: unknown): string {
   console.error("[error-sanitizer] Provider error:", redactProviderDetail(raw));
   if (error instanceof Error) {
     // Log nested cause chain (LangChain wraps errors multiple levels deep)
-    let cause = (error as any).cause;
+    let cause: unknown = error.cause;
     while (cause) {
+      const causeRecord =
+        typeof cause === "object" && cause !== null
+          ? (cause as { message?: unknown; cause?: unknown })
+          : undefined;
       console.error(
         "[error-sanitizer] Caused by:",
-        redactProviderDetail(String(cause.message ?? cause)),
+        redactProviderDetail(String(causeRecord?.message ?? cause)),
       );
-      cause = cause.cause;
+      cause = causeRecord?.cause;
     }
     // Log response details if present (Google API errors attach response/details)
-    const errAny = error as any;
-    if (errAny.response) {
+    const errorDetails = error as Error & {
+      response?: { status?: unknown; data?: unknown; body?: unknown };
+      details?: unknown;
+    };
+    if (errorDetails.response) {
       console.error(
         "[error-sanitizer] Response status:",
-        errAny.response.status,
+        errorDetails.response.status,
       );
       console.error(
         "[error-sanitizer] Response data:",
         redactProviderDetail(
           JSON.stringify(
-            errAny.response.data ?? errAny.response.body ?? "",
+            errorDetails.response.data ?? errorDetails.response.body ?? "",
           ).substring(0, 2000),
         ),
       );
     }
-    if (errAny.details) {
+    if (errorDetails.details) {
       console.error(
         "[error-sanitizer] Details:",
-        redactProviderDetail(JSON.stringify(errAny.details).substring(0, 2000)),
+        redactProviderDetail(
+          JSON.stringify(errorDetails.details).substring(0, 2000),
+        ),
       );
     }
     if (error.stack) {

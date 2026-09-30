@@ -92,7 +92,11 @@ async function authenticateAndBind(
     const fakeRequest = {
       headers: { authorization: `Bearer ${token}` },
     } as unknown as FastifyRequest;
-    const user = await options.auth!.authenticate(fakeRequest);
+    const authenticator = options.auth;
+    if (!authenticator) {
+      throw new Error("WebSocket authenticator is not configured");
+    }
+    const user = await authenticator.authenticate(fakeRequest);
     if (!user) {
       log.warn("auth_rejected", { reason: "invalid_token" });
       socket.close(4001, "Unauthorized");
@@ -170,7 +174,7 @@ async function authenticateAndBind(
     }
 
     if (obj.type === "command") {
-      let msg;
+      let msg: ReturnType<typeof wsCommandSchema.parse>;
       try {
         msg = wsCommandSchema.parse(parsed);
       } catch {

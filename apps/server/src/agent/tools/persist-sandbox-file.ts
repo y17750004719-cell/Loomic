@@ -5,6 +5,8 @@ import { tool } from "@langchain/core/tools";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { getAgentConfigurable } from "../agent-config.js";
+
 const MIME_MAP: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -37,12 +39,9 @@ export type PersistSandboxFileDeps = {
 export function createPersistSandboxFileTool(deps: PersistSandboxFileDeps) {
   return tool(
     async (input, config) => {
-      const accessToken = (config as any)?.configurable?.access_token as
-        | string
-        | undefined;
-      const canvasId = (config as any)?.configurable?.canvas_id as
-        | string
-        | undefined;
+      const configurable = getAgentConfigurable(config);
+      const accessToken = configurable.access_token;
+      const canvasId = configurable.canvas_id;
 
       if (!accessToken) {
         return "Error: No access token available. Cannot upload file.";
@@ -90,7 +89,14 @@ export function createPersistSandboxFileTool(deps: PersistSandboxFileDeps) {
             .select("project:projects(workspace_id)")
             .eq("id", canvasId)
             .single();
-          workspaceId = (canvas?.project as any)?.workspace_id ?? null;
+          const project = canvas?.project;
+          workspaceId =
+            typeof project === "object" &&
+            project !== null &&
+            "workspace_id" in project &&
+            typeof project.workspace_id === "string"
+              ? project.workspace_id
+              : null;
         }
 
         const storagePath = workspaceId
@@ -122,8 +128,10 @@ export function createPersistSandboxFileTool(deps: PersistSandboxFileDeps) {
           mimeType,
           size: fileBuffer.length,
         });
-      } catch (err: any) {
-        return `Error reading or uploading file: ${err.message}`;
+      } catch (err: unknown) {
+        return `Error reading or uploading file: ${
+          err instanceof Error ? err.message : String(err)
+        }`;
       }
     },
     {

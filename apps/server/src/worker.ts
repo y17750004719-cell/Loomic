@@ -134,7 +134,8 @@ async function main() {
   while (running) {
     for (const queue of QUEUES) {
       try {
-        const inFlight = inFlightByQueue.get(queue)!;
+        const inFlight = inFlightByQueue.get(queue);
+        if (!inFlight) continue;
         const cap = CONCURRENCY_BY_QUEUE[queue] ?? 1;
         const available = cap - inFlight.size;
         if (available <= 0) continue;

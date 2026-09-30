@@ -331,7 +331,14 @@ function parseGitHubUrl(url: string): GitHubUrlInfo {
     segments.length >= 4 &&
     (segments[2] === "tree" || segments[2] === "blob")
   ) {
-    ref = segments[3]!;
+    const requestedRef = segments[3];
+    if (!requestedRef) {
+      throw new SkillImportError(
+        "github_fetch_error",
+        `Invalid GitHub URL: ${url}`,
+      );
+    }
+    ref = requestedRef;
     path = segments.slice(4).join("/");
   } else if (segments.length > 2) {
     // Fallback: treat remaining segments as a path
@@ -722,10 +729,12 @@ export async function importFromTarballUrl(
     if (pkgJson.license) manifest.license = pkgJson.license as string;
     if (typeof pkgJson.author === "string") manifest.author = pkgJson.author;
     else if (
-      pkgJson.author &&
-      typeof (pkgJson.author as any).name === "string"
+      typeof pkgJson.author === "object" &&
+      pkgJson.author !== null &&
+      "name" in pkgJson.author &&
+      typeof pkgJson.author.name === "string"
     ) {
-      manifest.author = (pkgJson.author as any).name;
+      manifest.author = pkgJson.author.name;
     }
 
     // Use README.md as skill content, or a minimal placeholder

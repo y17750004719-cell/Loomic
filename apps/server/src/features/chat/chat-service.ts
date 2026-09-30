@@ -204,12 +204,14 @@ export function createChatService(options: {
 
       // Deduplicate consecutive messages with same role + content
       // (caused by dual client+server save in earlier versions)
-      return rows.filter(
-        (msg, i) =>
-          i === 0 ||
-          msg.role !== rows[i - 1]!.role ||
-          msg.content !== rows[i - 1]!.content,
-      );
+      return rows.filter((msg, i) => {
+        const previous = rows[i - 1];
+        return (
+          !previous ||
+          msg.role !== previous.role ||
+          msg.content !== previous.content
+        );
+      });
     },
 
     async createMessage(user, sessionId, input) {

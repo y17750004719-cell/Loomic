@@ -7,6 +7,7 @@ import type {
   WebhookPayload,
 } from "../features/payments/payment-service.js";
 import type { AdminSupabaseClient } from "../supabase/admin.js";
+import { dynamicFrom } from "../supabase/dynamic.js";
 
 export async function registerPaymentWebhookRoute(
   app: FastifyInstance,
@@ -62,25 +63,26 @@ export async function registerPaymentWebhookRoute(
     const workspaceId = payload.meta?.custom_data?.workspace_id ?? null;
 
     // ── 3. Log to payment_events audit table ─────────────────
-    // NOTE: payment_events table is added via migration but not yet in the
-    // generated Database type — use `as any` until types are regenerated.
+    // payment_events is newer than the generated Database type; keep this
+    // dynamic query isolated at the migration boundary.
     const admin = options.getAdminClient();
     const eventId = payload.data?.id ?? null;
 
-    const { error: insertError } = await (admin as any)
-      .from("payment_events")
-      .insert({
-        event_name: eventName,
-        lemon_squeezy_event_id: eventId,
-        workspace_id: workspaceId,
-        payload: payload as unknown as Record<string, unknown>,
-        processed: false,
-      });
+    const { error: insertError } = await dynamicFrom(
+      admin,
+      "payment_events",
+    ).insert({
+      event_name: eventName,
+      lemon_squeezy_event_id: eventId,
+      workspace_id: workspaceId,
+      payload: payload as unknown as Record<string, unknown>,
+      processed: false,
+    });
 
     if (insertError) {
       console.error(
         "[Webhook] Failed to log payment event:",
-        (insertError as any).message,
+        insertError.message,
       );
       // Continue processing even if audit logging fails
     }
@@ -91,8 +93,7 @@ export async function registerPaymentWebhookRoute(
 
       // Mark as processed
       if (eventId) {
-        await (admin as any)
-          .from("payment_events")
+        await dynamicFrom(admin, "payment_events")
           .update({ processed: true })
           .eq("lemon_squeezy_event_id", eventId);
       }
@@ -106,8 +107,7 @@ export async function registerPaymentWebhookRoute(
 
       // Record error in audit trail
       if (eventId) {
-        await (admin as any)
-          .from("payment_events")
+        await dynamicFrom(admin, "payment_events")
           .update({ error_message: errorMessage })
           .eq("lemon_squeezy_event_id", eventId);
       }

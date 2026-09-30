@@ -48,7 +48,15 @@ export async function fetchAsBase64(
         `Invalid data URI format: ${url.slice(0, 80)}`,
       );
     }
-    return { mimeType: match[1]!, data: match[2]! };
+    const [, mimeType, data] = match;
+    if (!mimeType || !data) {
+      throw new GenerationError(
+        providerName,
+        "input_fetch_error",
+        "Invalid data URI format",
+      );
+    }
+    return { mimeType, data };
   }
 
   // HTTP(S) URL — fetch and convert.

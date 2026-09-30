@@ -3,7 +3,7 @@ import type { StreamEvent } from "@loomic/shared";
 import type { WebSocket } from "ws";
 
 type PendingRPC = {
-  resolve: (value: any) => void;
+  resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
 };
@@ -243,7 +243,11 @@ export class ConnectionManager {
         reject(new Error(`RPC timeout: ${method} (${timeout}ms)`));
       }, timeout);
 
-      this.pendingRPCs.set(id, { resolve, reject, timer });
+      this.pendingRPCs.set(id, {
+        resolve: (value) => resolve(value as T),
+        reject,
+        timer,
+      });
 
       ws.send(
         JSON.stringify({

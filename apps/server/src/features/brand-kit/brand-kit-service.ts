@@ -141,7 +141,9 @@ export function createBrandKitService(options: {
     // Resolve signed URLs for file-based assets (logo/image)
     const fileAssets = mappedAssets.filter((a) => a.file_url);
     if (fileAssets.length > 0) {
-      const paths = fileAssets.map((a) => a.file_url!);
+      const paths = fileAssets
+        .map((a) => a.file_url)
+        .filter((path): path is string => typeof path === "string");
       const { data: signedData } = await client.storage
         .from(BRAND_KIT_BUCKET)
         .createSignedUrls(paths, SIGNED_URL_EXPIRY_SECONDS);
@@ -153,7 +155,8 @@ export function createBrandKitService(options: {
             .map((e) => [e.path, e.signedUrl]),
         );
         for (const asset of fileAssets) {
-          const url = urlByPath.get(asset.file_url!);
+          if (!asset.file_url) continue;
+          const url = urlByPath.get(asset.file_url);
           if (url) asset.file_url = url;
         }
       }

@@ -15,6 +15,7 @@ import type {
   StreamEvent,
   VideoGenerationPreference,
 } from "@loomic/shared";
+import type { VideoResolution } from "@loomic/shared";
 
 import {
   type BillingErrorCode,
@@ -271,7 +272,7 @@ type CreateAgentRuntimeOptions = {
   agentFactory?: LoomicAgentFactory;
   agentRunMetadataService?: AgentRunMetadataService;
   connectionManager?: ConnectionManager;
-  createUserClient?: (accessToken: string) => unknown;
+  createUserClient?: (accessToken: string) => UserSupabaseClient;
   creditService?: CreditService;
   env: ServerEnv;
   eventDelayMs?: number;
@@ -630,13 +631,12 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     accessToken,
                   ) as UserSupabaseClient;
                   const explicitPlacement =
-                    (input as any).placementX != null &&
-                    (input as any).placementY != null
+                    input.placementX != null && input.placementY != null
                       ? {
-                          x: (input as any).placementX,
-                          y: (input as any).placementY,
-                          width: (input as any).placementWidth ?? 512,
-                          height: (input as any).placementHeight ?? 512,
+                          x: input.placementX,
+                          y: input.placementY,
+                          width: input.placementWidth ?? 512,
+                          height: input.placementHeight ?? 512,
                         }
                       : undefined;
 
@@ -750,15 +750,20 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           // ── Tier guard + credit checks (same as HTTP route) ──
           const workspaceId = ws.id;
           let creditsCost = 0;
+          const videoResolution = ["720p", "1080p", "4k"].includes(
+            input.resolution ?? "",
+          )
+            ? (input.resolution as VideoResolution)
+            : undefined;
           if (options.creditService && options.tierGuard) {
             const sub =
               await options.creditService.getSubscription(workspaceId);
             try {
               options.tierGuard.checkModelAccess(sub.plan, input.model);
-              if (input.resolution) {
+              if (videoResolution) {
                 options.tierGuard.checkVideoResolution(
                   sub.plan,
-                  input.resolution as any,
+                  videoResolution,
                 );
               }
               await options.tierGuard.checkConcurrency(workspaceId, sub.plan);
@@ -780,9 +785,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               "video_generation",
               {
                 ...(input.duration != null ? { duration: input.duration } : {}),
-                ...(input.resolution
-                  ? { resolution: input.resolution as any }
-                  : {}),
+                ...(videoResolution ? { resolution: videoResolution } : {}),
               },
             );
           }
@@ -887,13 +890,12 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     accessToken,
                   ) as UserSupabaseClient;
                   const explicitPlacement =
-                    (input as any).placementX != null &&
-                    (input as any).placementY != null
+                    input.placementX != null && input.placementY != null
                       ? {
-                          x: (input as any).placementX,
-                          y: (input as any).placementY,
-                          width: (input as any).placementWidth ?? 640,
-                          height: (input as any).placementHeight ?? 360,
+                          x: input.placementX,
+                          y: input.placementY,
+                          width: input.placementWidth ?? 640,
+                          height: input.placementHeight ?? 360,
                         }
                       : undefined;
 
@@ -908,7 +910,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                       ...(result.duration_seconds != null
                         ? { durationSeconds: result.duration_seconds }
                         : {}),
-                      title: (input as any).title,
+                      ...(input.title ? { title: input.title } : {}),
                       prompt: input.prompt,
                     },
                     explicitPlacement,
@@ -1090,7 +1092,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           let brandKitId: string | null = null;
           if (run.canvasId && run.accessToken && options.createUserClient) {
             try {
-              const client = options.createUserClient(run.accessToken) as any;
+              const client = options.createUserClient(run.accessToken);
               const { data: canvas } = await client
                 .from("canvases")
                 .select("project_id, projects!inner(brand_kit_id)")
@@ -1101,7 +1103,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               // Fallback: joined query may fail if FK isn't exposed via PostgREST
               // In that case, try the two-step approach
               try {
-                const client = options.createUserClient(run.accessToken) as any;
+                const client = options.createUserClient(run.accessToken);
                 const { data: c } = await client
                   .from("canvases")
                   .select("project_id")
@@ -1206,17 +1208,20 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           let canvasSummary: string | null = null;
           if (run.canvasId && run.accessToken && options.createUserClient) {
             try {
-              const canvasClient = options.createUserClient(
-                run.accessToken,
-              ) as any;
+              const canvasClient = options.createUserClient(run.accessToken);
               const { data: canvasData } = await canvasClient
                 .from("canvases")
                 .select("content")
                 .eq("id", run.canvasId)
                 .single();
-              if (canvasData?.content?.elements) {
+              const content = canvasData?.content;
+              if (isRecord(content) && Array.isArray(content.elements)) {
+                const rawElements = content.elements as unknown[];
                 canvasSummary = buildCanvasSummaryForContext(
-                  canvasData.content.elements as Array<Record<string, unknown>>,
+                  rawElements.filter(
+                    (value): value is Record<string, unknown> =>
+                      isRecord(value),
+                  ),
                 );
               }
             } catch {
@@ -1249,8 +1254,12 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     /^data:([^;]+);base64,(.+)$/,
                   );
                   if (dataUriMatch) {
-                    mime = dataUriMatch[1]!;
-                    b64 = dataUriMatch[2]!;
+                    const [, matchedMime, matchedData] = dataUriMatch;
+                    if (!matchedMime || !matchedData) {
+                      throw new Error("Invalid image data URI");
+                    }
+                    mime = matchedMime;
+                    b64 = matchedData;
                   } else {
                     const res = await fetch(a.url);
                     const buf = Buffer.from(await res.arrayBuffer());
@@ -1534,4 +1543,8 @@ async function syncPersistedRunFromEvent(
       new Error(event.error.message),
     );
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }

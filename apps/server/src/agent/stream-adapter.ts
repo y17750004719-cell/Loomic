@@ -154,7 +154,6 @@ export async function* adaptDeepAgentStream(
           timestamp: now(),
           type: "message.delta",
         };
-        continue;
       }
 
       // Fallback: complete message from non-streaming model (on_chat_model_end)
@@ -264,7 +263,6 @@ export async function* adaptDeepAgentStream(
             timestamp: now(),
           } satisfies StreamEvent;
         }
-        continue;
       }
     }
   } catch (error) {
@@ -316,9 +314,14 @@ function unwrapCommandOutput(
 ): Record<string, unknown> {
   if (record.lg_name !== "Command") return record;
   try {
-    const messages = (record.update as any)?.messages;
+    const update = record.update;
+    if (!isRecord(update)) return record;
+    const messages = update.messages;
     if (!Array.isArray(messages) || messages.length === 0) return record;
-    const content = messages[0]?.kwargs?.content ?? messages[0]?.content;
+    const first = messages[0];
+    if (!isRecord(first)) return record;
+    const kwargs = isRecord(first.kwargs) ? first.kwargs : undefined;
+    const content = kwargs?.content ?? first.content;
     if (typeof content !== "string") return record;
     const inner = JSON.parse(content);
     if (inner && typeof inner === "object")
@@ -407,8 +410,15 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
         ? { assetId: record.assetId }
         : {}),
       mimeType: (record.mimeType as string) ?? "image/png",
-      width: (record.placement as any)?.width ?? 512,
-      height: (record.placement as any)?.height ?? 512,
+      width:
+        isRecord(record.placement) && typeof record.placement.width === "number"
+          ? record.placement.width
+          : 512,
+      height:
+        isRecord(record.placement) &&
+        typeof record.placement.height === "number"
+          ? record.placement.height
+          : 512,
     };
     if (typeof record.title === "string" && record.title.length > 0) {
       candidate.title = record.title;
@@ -494,6 +504,10 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   }
 
   return artifacts.length > 0 ? artifacts : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 /**

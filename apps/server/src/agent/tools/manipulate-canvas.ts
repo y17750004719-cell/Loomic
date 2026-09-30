@@ -1,5 +1,9 @@
+import type { Json } from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
+
+import type { UserSupabaseClient } from "../../supabase/user.js";
+import { getAgentConfigurable } from "../agent-config.js";
 import {
   BINDING_GAP,
   type CanvasElement,
@@ -144,7 +148,7 @@ type Operation = z.infer<typeof operationSchema>;
 // ---------------------------------------------------------------------------
 
 function applyMove(elements: CanvasElement[], op: Operation): HandlerResult {
-  const el = findElement(elements, op.element_id!);
+  const el = findElement(elements, op.element_id ?? "");
   if (!el) return { description: `[skip] element ${op.element_id} not found` };
   el.x = op.x;
   el.y = op.y;
@@ -153,7 +157,7 @@ function applyMove(elements: CanvasElement[], op: Operation): HandlerResult {
 }
 
 function applyResize(elements: CanvasElement[], op: Operation): HandlerResult {
-  const el = findElement(elements, op.element_id!);
+  const el = findElement(elements, op.element_id ?? "");
   if (!el) return { description: `[skip] element ${op.element_id} not found` };
   el.width = op.width;
   el.height = op.height;
@@ -170,7 +174,7 @@ function applyResize(elements: CanvasElement[], op: Operation): HandlerResult {
  * - Clears startBinding / endBinding on arrows pointing to deleted element
  */
 function applyDelete(elements: CanvasElement[], op: Operation): HandlerResult {
-  const el = findElement(elements, op.element_id!);
+  const el = findElement(elements, op.element_id ?? "");
   if (!el) return { description: `[skip] element ${op.element_id} not found` };
   el.isDeleted = true;
   bumpVersion(el);
@@ -218,7 +222,7 @@ function applyUpdateStyle(
   elements: CanvasElement[],
   op: Operation,
 ): HandlerResult {
-  const el = findElement(elements, op.element_id!);
+  const el = findElement(elements, op.element_id ?? "");
   if (!el) return { description: `[skip] element ${op.element_id} not found` };
 
   const applied: string[] = [];
@@ -264,7 +268,7 @@ function applyAddText(elements: CanvasElement[], op: Operation): HandlerResult {
     lineHeight: 1.25,
   };
   elements.push(el);
-  const short = text.length > 20 ? text.slice(0, 17) + "..." : text;
+  const short = text.length > 20 ? `${text.slice(0, 17)}...` : text;
   return {
     description: `added text '${short}' at (${op.x}, ${op.y}) [id=${id}]`,
     createdId: id,
@@ -279,7 +283,7 @@ function applyUpdateText(
   elements: CanvasElement[],
   op: Operation,
 ): HandlerResult {
-  const el = findElement(elements, op.element_id!);
+  const el = findElement(elements, op.element_id ?? "");
   if (!el) return { description: `[skip] element ${op.element_id} not found` };
 
   let textEl: CanvasElement | undefined;
@@ -295,7 +299,7 @@ function applyUpdateText(
   if (!textEl)
     return { description: `[skip] no text found for element ${op.element_id}` };
 
-  const newText = op.text!;
+  const newText = op.text ?? "";
   const fontSize = (op.fontSize ?? textEl.fontSize ?? 20) as number;
   textEl.text = newText;
   textEl.originalText = newText;
@@ -340,7 +344,7 @@ function applyUpdateText(
     }
   }
 
-  const short = newText.length > 20 ? newText.slice(0, 17) + "..." : newText;
+  const short = newText.length > 20 ? `${newText.slice(0, 17)}...` : newText;
   return { description: `updated text to '${short}' on ${op.element_id}` };
 }
 
@@ -416,7 +420,7 @@ function applyAddShape(
 
     const short =
       op.label.text.length > 20
-        ? op.label.text.slice(0, 17) + "..."
+        ? `${op.label.text.slice(0, 17)}...`
         : op.label.text;
     return {
       description: `added ${op.shape} ${el.width}x${el.height} with label '${short}' at (${op.x}, ${op.y}) [id=${shapeId}]`,
@@ -465,8 +469,8 @@ function applyAddLine(elements: CanvasElement[], op: Operation): HandlerResult {
   const originY = op.y ?? firstPoint.y;
   const excalidrawPoints = op.points.map((p) => [p.x - originX, p.y - originY]);
 
-  const relXs = excalidrawPoints.map((p) => p[0]!);
-  const relYs = excalidrawPoints.map((p) => p[1]!);
+  const relXs = excalidrawPoints.map((p) => p[0] ?? 0);
+  const relYs = excalidrawPoints.map((p) => p[1] ?? 0);
   const width = Math.abs(Math.max(...relXs) - Math.min(...relXs));
   const height = Math.abs(Math.max(...relYs) - Math.min(...relYs));
 
@@ -612,7 +616,8 @@ function applyReorder(elements: CanvasElement[], op: Operation): HandlerResult {
     return { description: `[skip] element ${op.element_id} not found` };
 
   const removed = elements.splice(idx, 1);
-  const el = removed[0]!;
+  const el = removed[0];
+  if (!el) return { description: `[skip] element ${op.element_id} not found` };
   if (op.position === "front") {
     elements.push(el);
   } else {
@@ -715,8 +720,10 @@ function applyDistribute(
 
   if (op.direction === "horizontal") {
     targets.sort((a, b) => (Number(a.x) || 0) - (Number(b.x) || 0));
-    const first = targets[0]!;
-    const last = targets[targets.length - 1]!;
+    const first = targets[0];
+    const last = targets[targets.length - 1];
+    if (!first || !last)
+      return { description: "[skip] no elements to distribute" };
     const totalSpan =
       (Number(last.x) || 0) +
       (Number(last.width) || 0) -
@@ -735,8 +742,10 @@ function applyDistribute(
     }
   } else {
     targets.sort((a, b) => (Number(a.y) || 0) - (Number(b.y) || 0));
-    const first = targets[0]!;
-    const last = targets[targets.length - 1]!;
+    const first = targets[0];
+    const last = targets[targets.length - 1];
+    if (!first || !last)
+      return { description: "[skip] no elements to distribute" };
     const totalSpan =
       (Number(last.y) || 0) +
       (Number(last.height) || 0) -
@@ -766,7 +775,7 @@ function applyDistribute(
 
 const handlers: Record<
   Operation["action"],
-  (elements: CanvasElement[], op: any) => HandlerResult
+  (elements: CanvasElement[], op: Operation) => HandlerResult
 > = {
   move: applyMove,
   resize: applyResize,
@@ -786,12 +795,13 @@ const handlers: Record<
 // ---------------------------------------------------------------------------
 
 export function createManipulateCanvasTool(deps: {
-  createUserClient: (accessToken: string) => any;
+  createUserClient: (accessToken: string) => UserSupabaseClient;
 }) {
   return tool(
     async (input, config) => {
-      const canvasId = (config as any)?.configurable?.canvas_id;
-      const accessToken = (config as any)?.configurable?.access_token;
+      const configurable = getAgentConfigurable(config);
+      const canvasId = configurable.canvas_id;
+      const accessToken = configurable.access_token;
 
       if (!canvasId || !accessToken) {
         return JSON.stringify({
@@ -828,7 +838,8 @@ export function createManipulateCanvasTool(deps: {
       const createdIds: Record<string, string> = {};
 
       for (let i = 0; i < input.operations.length; i++) {
-        const op = input.operations[i]!;
+        const op = input.operations[i];
+        if (!op) continue;
         try {
           const handler = handlers[op.action];
           const result = handler(elements, op);
@@ -853,7 +864,7 @@ export function createManipulateCanvasTool(deps: {
       const updatedContent = { ...content, elements };
       const { error: writeError } = await client
         .from("canvases")
-        .update({ content: updatedContent })
+        .update({ content: updatedContent as unknown as Json })
         .eq("id", canvasId);
 
       if (writeError) {

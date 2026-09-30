@@ -3,6 +3,7 @@ import type { BillingPeriod, SubscriptionPlan } from "@loomic/shared";
 import { PLAN_CONFIGS } from "@loomic/shared";
 
 import type { AdminSupabaseClient } from "../../supabase/admin.js";
+import { dynamicFrom } from "../../supabase/dynamic.js";
 import type { LemonSqueezyClient } from "./lemon-squeezy-client.js";
 
 // ── Error ────────────────────────────────────────────────────
@@ -42,6 +43,18 @@ export type SubscriptionStatus = {
 };
 
 export type VariantMap = Record<string, string>;
+
+type SubscriptionRow = {
+  plan?: SubscriptionPlan | null;
+  billing_period?: BillingPeriod | null;
+  lemon_squeezy_subscription_id?: string | null;
+  lemon_squeezy_customer_id?: string | null;
+  lemon_squeezy_variant_id?: string | null;
+  lemon_squeezy_order_id?: string | null;
+  current_period_end?: string | null;
+  canceled_at?: string | null;
+  workspace_id?: string | null;
+};
 
 export type PaymentService = {
   createCheckout(
@@ -164,11 +177,8 @@ export function createPaymentService(options: {
           const plan: SubscriptionPlan = resolved?.plan ?? "starter";
           const billingPeriod: BillingPeriod = resolved?.period ?? "monthly";
 
-          // NOTE: lemon_squeezy_* columns added via migration but not yet in
-          // generated Database type — cast to `any` for update calls.
           const admin = getAdminClient();
-          await (admin as any)
-            .from("subscriptions")
+          await dynamicFrom(admin, "subscriptions")
             .update({
               plan,
               billing_period: billingPeriod,
@@ -219,8 +229,7 @@ export function createPaymentService(options: {
             updateData.canceled_at = null;
           }
 
-          await (admin as any)
-            .from("subscriptions")
+          await dynamicFrom(admin, "subscriptions")
             .update(updateData)
             .eq("workspace_id", wsId);
 
@@ -315,8 +324,7 @@ export function createPaymentService(options: {
           }
 
           // Downgrade to free plan
-          await (admin as any)
-            .from("subscriptions")
+          await dynamicFrom(admin, "subscriptions")
             .update({
               plan: "free",
               billing_period: null,
@@ -340,10 +348,10 @@ export function createPaymentService(options: {
     async getSubscriptionStatus(workspaceId) {
       const admin = getAdminClient();
 
-      // NOTE: lemon_squeezy_* columns exist via migration but are not yet in
-      // the generated Database type — cast to `any` for those selects.
-      const { data, error } = await (admin as any)
-        .from("subscriptions")
+      const { data, error } = await dynamicFrom<SubscriptionRow | null>(
+        admin,
+        "subscriptions",
+      )
         .select(
           "plan, billing_period, lemon_squeezy_subscription_id, current_period_end, canceled_at",
         )
@@ -360,9 +368,7 @@ export function createPaymentService(options: {
 
       // If there is a LS subscription, fetch portal URL from the API
       let customerPortalUrl: string | null = null;
-      const lsSubId = (data as any)?.lemon_squeezy_subscription_id as
-        | string
-        | null;
+      const lsSubId = data?.lemon_squeezy_subscription_id ?? null;
       if (lsSubId) {
         try {
           const lsSub = await lemonSqueezy.getSubscription(lsSubId);
@@ -373,12 +379,12 @@ export function createPaymentService(options: {
       }
 
       return {
-        plan: ((data as any)?.plan as SubscriptionPlan) ?? "free",
-        billingPeriod: ((data as any)?.billing_period as BillingPeriod) ?? null,
+        plan: data?.plan ?? "free",
+        billingPeriod: data?.billing_period ?? null,
         status: lsSubId ? "active" : null,
         lemonSqueezySubscriptionId: lsSubId ?? null,
-        currentPeriodEnd: (data as any)?.current_period_end ?? null,
-        canceledAt: (data as any)?.canceled_at ?? null,
+        currentPeriodEnd: data?.current_period_end ?? null,
+        canceledAt: data?.canceled_at ?? null,
         customerPortalUrl,
       };
     },
@@ -386,15 +392,15 @@ export function createPaymentService(options: {
     async cancelSubscription(workspaceId) {
       const admin = getAdminClient();
 
-      const { data } = await (admin as any)
-        .from("subscriptions")
+      const { data } = await dynamicFrom<SubscriptionRow | null>(
+        admin,
+        "subscriptions",
+      )
         .select("lemon_squeezy_subscription_id")
         .eq("workspace_id", workspaceId)
         .maybeSingle();
 
-      const lsSubId = (data as any)?.lemon_squeezy_subscription_id as
-        | string
-        | null;
+      const lsSubId = data?.lemon_squeezy_subscription_id ?? null;
       if (!lsSubId) {
         throw new PaymentServiceError(
           "subscription_not_found",
@@ -413,15 +419,15 @@ export function createPaymentService(options: {
     async changePlan(workspaceId, newPlanId, billingPeriod) {
       const admin = getAdminClient();
 
-      const { data } = await (admin as any)
-        .from("subscriptions")
+      const { data } = await dynamicFrom<SubscriptionRow | null>(
+        admin,
+        "subscriptions",
+      )
         .select("lemon_squeezy_subscription_id")
         .eq("workspace_id", workspaceId)
         .maybeSingle();
 
-      const lsSubId = (data as any)?.lemon_squeezy_subscription_id as
-        | string
-        | null;
+      const lsSubId = data?.lemon_squeezy_subscription_id ?? null;
       if (!lsSubId) {
         throw new PaymentServiceError(
           "subscription_not_found",
@@ -448,13 +454,15 @@ async function findWorkspaceByLsSubscription(
   admin: AdminSupabaseClient,
   subscriptionId: string,
 ): Promise<string | null> {
-  const { data } = await (admin as any)
-    .from("subscriptions")
+  const { data } = await dynamicFrom<SubscriptionRow | null>(
+    admin,
+    "subscriptions",
+  )
     .select("workspace_id")
     .eq("lemon_squeezy_subscription_id", subscriptionId)
     .maybeSingle();
 
-  return (data as any)?.workspace_id ?? null;
+  return data?.workspace_id ?? null;
 }
 
 async function grantMonthlyCredits(

@@ -139,7 +139,9 @@ export class GoogleImageProvider implements ImageProvider {
       }
     }
 
-    let response;
+    let response: Awaited<
+      ReturnType<typeof this.client.models.generateContent>
+    >;
     try {
       response = await this.client.models.generateContent({
         model: apiModel,

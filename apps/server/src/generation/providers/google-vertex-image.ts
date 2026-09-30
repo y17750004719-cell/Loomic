@@ -125,7 +125,9 @@ export class GoogleVertexImageProvider implements ImageProvider {
 
     // 120s timeout — prevent Vertex AI from hanging indefinitely
     const VERTEX_IMAGE_TIMEOUT = 120_000;
-    let response;
+    let response: Awaited<
+      ReturnType<typeof this.client.models.generateContent>
+    >;
     try {
       response = await Promise.race([
         this.client.models.generateContent({
