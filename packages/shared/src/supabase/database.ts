@@ -7,10 +7,162 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.4"
+  langgraph: {
+    Tables: {
+      checkpoint_blobs: {
+        Row: {
+          blob: string | null
+          channel: string
+          checkpoint_ns: string
+          thread_id: string
+          type: string
+          version: string
+        }
+        Insert: {
+          blob?: string | null
+          channel: string
+          checkpoint_ns?: string
+          thread_id: string
+          type: string
+          version: string
+        }
+        Update: {
+          blob?: string | null
+          channel?: string
+          checkpoint_ns?: string
+          thread_id?: string
+          type?: string
+          version?: string
+        }
+        Relationships: []
+      }
+      checkpoint_migrations: {
+        Row: {
+          v: number
+        }
+        Insert: {
+          v: number
+        }
+        Update: {
+          v?: number
+        }
+        Relationships: []
+      }
+      checkpoint_writes: {
+        Row: {
+          blob: string
+          channel: string
+          checkpoint_id: string
+          checkpoint_ns: string
+          idx: number
+          task_id: string
+          thread_id: string
+          type: string | null
+        }
+        Insert: {
+          blob: string
+          channel: string
+          checkpoint_id: string
+          checkpoint_ns?: string
+          idx: number
+          task_id: string
+          thread_id: string
+          type?: string | null
+        }
+        Update: {
+          blob?: string
+          channel?: string
+          checkpoint_id?: string
+          checkpoint_ns?: string
+          idx?: number
+          task_id?: string
+          thread_id?: string
+          type?: string | null
+        }
+        Relationships: []
+      }
+      checkpoints: {
+        Row: {
+          checkpoint: Json
+          checkpoint_id: string
+          checkpoint_ns: string
+          metadata: Json
+          parent_checkpoint_id: string | null
+          thread_id: string
+          type: string | null
+        }
+        Insert: {
+          checkpoint: Json
+          checkpoint_id: string
+          checkpoint_ns?: string
+          metadata?: Json
+          parent_checkpoint_id?: string | null
+          thread_id: string
+          type?: string | null
+        }
+        Update: {
+          checkpoint?: Json
+          checkpoint_id?: string
+          checkpoint_ns?: string
+          metadata?: Json
+          parent_checkpoint_id?: string | null
+          thread_id?: string
+          type?: string | null
+        }
+        Relationships: []
+      }
+      store: {
+        Row: {
+          created_at: string | null
+          expires_at: string | null
+          key: string
+          namespace_path: string
+          updated_at: string | null
+          value: Json
+        }
+        Insert: {
+          created_at?: string | null
+          expires_at?: string | null
+          key: string
+          namespace_path: string
+          updated_at?: string | null
+          value: Json
+        }
+        Update: {
+          created_at?: string | null
+          expires_at?: string | null
+          key?: string
+          namespace_path?: string
+          updated_at?: string | null
+          value?: Json
+        }
+        Relationships: []
+      }
+      store_migrations: {
+        Row: {
+          v: number
+        }
+        Insert: {
+          v: number
+        }
+        Update: {
+          v?: number
+        }
+        Relationships: []
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      [_ in never]: never
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
   }
   public: {
     Tables: {
@@ -343,124 +495,6 @@ export type Database = {
           },
         ]
       }
-      credit_balances: {
-        Row: {
-          id: string
-          workspace_id: string
-          balance: number
-          version: number
-          updated_at: string
-        }
-        Insert: {
-          id?: string
-          workspace_id: string
-          balance?: number
-          version?: number
-          updated_at?: string
-        }
-        Update: {
-          id?: string
-          workspace_id?: string
-          balance?: number
-          version?: number
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "credit_balances_workspace_id_fkey"
-            columns: ["workspace_id"]
-            isOneToOne: true
-            referencedRelation: "workspaces"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      credit_transactions: {
-        Row: {
-          id: string
-          workspace_id: string
-          user_id: string | null
-          transaction_type: Database["public"]["Enums"]["credit_transaction_type"]
-          amount: number
-          balance_after: number
-          job_id: string | null
-          description: string | null
-          metadata: Json
-          created_at: string
-        }
-        Insert: {
-          id?: string
-          workspace_id: string
-          user_id?: string | null
-          transaction_type: Database["public"]["Enums"]["credit_transaction_type"]
-          amount: number
-          balance_after: number
-          job_id?: string | null
-          description?: string | null
-          metadata?: Json
-          created_at?: string
-        }
-        Update: {
-          id?: string
-          workspace_id?: string
-          user_id?: string | null
-          transaction_type?: Database["public"]["Enums"]["credit_transaction_type"]
-          amount?: number
-          balance_after?: number
-          job_id?: string | null
-          description?: string | null
-          metadata?: Json
-          created_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "credit_transactions_workspace_id_fkey"
-            columns: ["workspace_id"]
-            isOneToOne: false
-            referencedRelation: "workspaces"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "credit_transactions_job_id_fkey"
-            columns: ["job_id"]
-            isOneToOne: false
-            referencedRelation: "background_jobs"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      daily_credit_claims: {
-        Row: {
-          id: string
-          workspace_id: string
-          claim_date: string
-          amount: number
-          created_at: string
-        }
-        Insert: {
-          id?: string
-          workspace_id: string
-          claim_date?: string
-          amount: number
-          created_at?: string
-        }
-        Update: {
-          id?: string
-          workspace_id?: string
-          claim_date?: string
-          amount?: number
-          created_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "daily_credit_claims_workspace_id_fkey"
-            columns: ["workspace_id"]
-            isOneToOne: false
-            referencedRelation: "workspaces"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       chat_messages: {
         Row: {
           content: string
@@ -536,6 +570,210 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      credit_balances: {
+        Row: {
+          balance: number
+          id: string
+          updated_at: string
+          version: number
+          workspace_id: string
+        }
+        Insert: {
+          balance?: number
+          id?: string
+          updated_at?: string
+          version?: number
+          workspace_id: string
+        }
+        Update: {
+          balance?: number
+          id?: string
+          updated_at?: string
+          version?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "credit_balances_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      credit_transactions: {
+        Row: {
+          amount: number
+          balance_after: number
+          created_at: string
+          description: string | null
+          id: string
+          job_id: string | null
+          metadata: Json | null
+          transaction_type: Database["public"]["Enums"]["credit_transaction_type"]
+          user_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          amount: number
+          balance_after: number
+          created_at?: string
+          description?: string | null
+          id?: string
+          job_id?: string | null
+          metadata?: Json | null
+          transaction_type: Database["public"]["Enums"]["credit_transaction_type"]
+          user_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          amount?: number
+          balance_after?: number
+          created_at?: string
+          description?: string | null
+          id?: string
+          job_id?: string | null
+          metadata?: Json | null
+          transaction_type?: Database["public"]["Enums"]["credit_transaction_type"]
+          user_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "credit_transactions_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "background_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "credit_transactions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      daily_credit_claims: {
+        Row: {
+          amount: number
+          claim_date: string
+          created_at: string
+          id: string
+          workspace_id: string
+        }
+        Insert: {
+          amount: number
+          claim_date?: string
+          created_at?: string
+          id?: string
+          workspace_id: string
+        }
+        Update: {
+          amount?: number
+          claim_date?: string
+          created_at?: string
+          id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_credit_claims_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      home_discovery_cases: {
+        Row: {
+          author_avatar_url: string
+          author_name: string
+          case_url: string
+          category_key: string
+          cover_image_url: string
+          created_at: string
+          id: string
+          is_active: boolean
+          like_count: number
+          seed_prompt: string
+          sort_order: number
+          title: string
+          updated_at: string
+          view_count: number
+        }
+        Insert: {
+          author_avatar_url: string
+          author_name: string
+          case_url: string
+          category_key: string
+          cover_image_url: string
+          created_at?: string
+          id: string
+          is_active?: boolean
+          like_count?: number
+          seed_prompt?: string
+          sort_order?: number
+          title: string
+          updated_at?: string
+          view_count?: number
+        }
+        Update: {
+          author_avatar_url?: string
+          author_name?: string
+          case_url?: string
+          category_key?: string
+          cover_image_url?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          like_count?: number
+          seed_prompt?: string
+          sort_order?: number
+          title?: string
+          updated_at?: string
+          view_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "home_discovery_cases_category_key_fkey"
+            columns: ["category_key"]
+            isOneToOne: false
+            referencedRelation: "home_discovery_categories"
+            referencedColumns: ["key"]
+          },
+        ]
+      }
+      home_discovery_categories: {
+        Row: {
+          created_at: string
+          is_active: boolean
+          key: string
+          label: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          is_active?: boolean
+          key: string
+          label: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          is_active?: boolean
+          key?: string
+          label?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: []
       }
       home_example_categories: {
         Row: {
@@ -617,89 +855,44 @@ export type Database = {
           },
         ]
       }
-      home_discovery_categories: {
+      payment_events: {
         Row: {
           created_at: string
-          is_active: boolean
-          key: string
-          label: string
-          sort_order: number
-          updated_at: string
+          error_message: string | null
+          event_name: string
+          id: string
+          lemon_squeezy_event_id: string | null
+          payload: Json
+          processed: boolean
+          workspace_id: string | null
         }
         Insert: {
           created_at?: string
-          is_active?: boolean
-          key: string
-          label: string
-          sort_order?: number
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          is_active?: boolean
-          key?: string
-          label?: string
-          sort_order?: number
-          updated_at?: string
-        }
-        Relationships: []
-      }
-      home_discovery_cases: {
-        Row: {
-          author_avatar_url: string
-          author_name: string
-          case_url: string
-          category_key: string
-          cover_image_url: string
-          created_at: string
-          id: string
-          is_active: boolean
-          like_count: number
-          seed_prompt: string
-          sort_order: number
-          title: string
-          updated_at: string
-          view_count: number
-        }
-        Insert: {
-          author_avatar_url: string
-          author_name: string
-          case_url: string
-          category_key: string
-          cover_image_url: string
-          created_at?: string
-          id: string
-          is_active?: boolean
-          like_count?: number
-          seed_prompt: string
-          sort_order?: number
-          title: string
-          updated_at?: string
-          view_count?: number
-        }
-        Update: {
-          author_avatar_url?: string
-          author_name?: string
-          case_url?: string
-          category_key?: string
-          cover_image_url?: string
-          created_at?: string
+          error_message?: string | null
+          event_name: string
           id?: string
-          is_active?: boolean
-          like_count?: number
-          seed_prompt?: string
-          sort_order?: number
-          title?: string
-          updated_at?: string
-          view_count?: number
+          lemon_squeezy_event_id?: string | null
+          payload?: Json
+          processed?: boolean
+          workspace_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          error_message?: string | null
+          event_name?: string
+          id?: string
+          lemon_squeezy_event_id?: string | null
+          payload?: Json
+          processed?: boolean
+          workspace_id?: string | null
         }
         Relationships: [
           {
-            foreignKeyName: "home_discovery_cases_category_key_fkey"
-            columns: ["category_key"]
+            foreignKeyName: "payment_events_workspace_id_fkey"
+            columns: ["workspace_id"]
             isOneToOne: false
-            referencedRelation: "home_discovery_categories"
-            referencedColumns: ["key"]
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -787,45 +980,158 @@ export type Database = {
           },
         ]
       }
-      subscriptions: {
+      skill_files: {
         Row: {
-          id: string
-          workspace_id: string
-          plan: Database["public"]["Enums"]["subscription_plan"]
-          billing_period: Database["public"]["Enums"]["billing_period"] | null
-          stripe_customer_id: string | null
-          stripe_subscription_id: string | null
-          current_period_start: string | null
-          current_period_end: string | null
-          canceled_at: string | null
+          content: string
           created_at: string
+          file_path: string
+          id: string
+          mime_type: string
+          skill_id: string
           updated_at: string
         }
         Insert: {
-          id?: string
-          workspace_id: string
-          plan?: Database["public"]["Enums"]["subscription_plan"]
-          billing_period?: Database["public"]["Enums"]["billing_period"] | null
-          stripe_customer_id?: string | null
-          stripe_subscription_id?: string | null
-          current_period_start?: string | null
-          current_period_end?: string | null
-          canceled_at?: string | null
+          content: string
           created_at?: string
+          file_path: string
+          id?: string
+          mime_type?: string
+          skill_id: string
           updated_at?: string
         }
         Update: {
+          content?: string
+          created_at?: string
+          file_path?: string
           id?: string
-          workspace_id?: string
-          plan?: Database["public"]["Enums"]["subscription_plan"]
+          mime_type?: string
+          skill_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "skill_files_skill_id_fkey"
+            columns: ["skill_id"]
+            isOneToOne: false
+            referencedRelation: "skills"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      skills: {
+        Row: {
+          author: string
+          category: string
+          created_at: string
+          created_by: string | null
+          description: string
+          icon_name: string | null
+          id: string
+          is_featured: boolean
+          license: string | null
+          metadata: Json | null
+          name: string
+          package_name: string | null
+          skill_content: string
+          slug: string
+          source: string
+          source_url: string | null
+          updated_at: string
+          version: string
+        }
+        Insert: {
+          author?: string
+          category?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          icon_name?: string | null
+          id?: string
+          is_featured?: boolean
+          license?: string | null
+          metadata?: Json | null
+          name: string
+          package_name?: string | null
+          skill_content: string
+          slug: string
+          source?: string
+          source_url?: string | null
+          updated_at?: string
+          version?: string
+        }
+        Update: {
+          author?: string
+          category?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          icon_name?: string | null
+          id?: string
+          is_featured?: boolean
+          license?: string | null
+          metadata?: Json | null
+          name?: string
+          package_name?: string | null
+          skill_content?: string
+          slug?: string
+          source?: string
+          source_url?: string | null
+          updated_at?: string
+          version?: string
+        }
+        Relationships: []
+      }
+      subscriptions: {
+        Row: {
+          billing_period: Database["public"]["Enums"]["billing_period"] | null
+          canceled_at: string | null
+          created_at: string
+          current_period_end: string | null
+          current_period_start: string | null
+          id: string
+          lemon_squeezy_customer_id: string | null
+          lemon_squeezy_order_id: string | null
+          lemon_squeezy_subscription_id: string | null
+          lemon_squeezy_variant_id: string | null
+          plan: Database["public"]["Enums"]["subscription_plan"]
+          stripe_customer_id: string | null
+          stripe_subscription_id: string | null
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
           billing_period?: Database["public"]["Enums"]["billing_period"] | null
-          stripe_customer_id?: string | null
-          stripe_subscription_id?: string | null
-          current_period_start?: string | null
-          current_period_end?: string | null
           canceled_at?: string | null
           created_at?: string
+          current_period_end?: string | null
+          current_period_start?: string | null
+          id?: string
+          lemon_squeezy_customer_id?: string | null
+          lemon_squeezy_order_id?: string | null
+          lemon_squeezy_subscription_id?: string | null
+          lemon_squeezy_variant_id?: string | null
+          plan?: Database["public"]["Enums"]["subscription_plan"]
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
           updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          billing_period?: Database["public"]["Enums"]["billing_period"] | null
+          canceled_at?: string | null
+          created_at?: string
+          current_period_end?: string | null
+          current_period_start?: string | null
+          id?: string
+          lemon_squeezy_customer_id?: string | null
+          lemon_squeezy_order_id?: string | null
+          lemon_squeezy_subscription_id?: string | null
+          lemon_squeezy_variant_id?: string | null
+          plan?: Database["public"]["Enums"]["subscription_plan"]
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          updated_at?: string
+          workspace_id?: string
         }
         Relationships: [
           {
@@ -895,6 +1201,51 @@ export type Database = {
           },
         ]
       }
+      workspace_skills: {
+        Row: {
+          config: Json | null
+          enabled: boolean
+          id: string
+          installed_at: string
+          installed_by: string | null
+          skill_id: string
+          workspace_id: string
+        }
+        Insert: {
+          config?: Json | null
+          enabled?: boolean
+          id?: string
+          installed_at?: string
+          installed_by?: string | null
+          skill_id: string
+          workspace_id: string
+        }
+        Update: {
+          config?: Json | null
+          enabled?: boolean
+          id?: string
+          installed_at?: string
+          installed_by?: string | null
+          skill_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_skills_skill_id_fkey"
+            columns: ["skill_id"]
+            isOneToOne: false
+            referencedRelation: "skills"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skills_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspaces: {
         Row: {
           created_at: string
@@ -932,7 +1283,7 @@ export type Database = {
         Returns: string
       }
       claim_daily_credits: {
-        Args: { p_workspace_id: string; p_amount: number }
+        Args: { p_amount: number; p_workspace_id: string }
         Returns: boolean
       }
       create_project_with_canvas: {
@@ -947,21 +1298,36 @@ export type Database = {
       }
       deduct_credits: {
         Args: {
-          p_workspace_id: string
-          p_user_id: string
           p_amount: number
-          p_job_id: string
-          p_description?: string | null
+          p_description?: string
+          p_job_id?: string
+          p_user_id: string
+          p_workspace_id: string
         }
         Returns: string
       }
+      grant_plan_credits: {
+        Args: {
+          p_credits: number
+          p_plan: Database["public"]["Enums"]["subscription_plan"]
+          p_workspace_id: string
+        }
+        Returns: number
+      }
+      increment_job_attempt: {
+        Args: { p_job_id: string }
+        Returns: {
+          attempt_count: number
+          max_attempts: number
+        }[]
+      }
       refund_credits: {
         Args: {
-          p_workspace_id: string
-          p_user_id: string
           p_amount: number
+          p_description?: string
           p_job_id: string
-          p_description?: string | null
+          p_user_id: string
+          p_workspace_id: string
         }
         Returns: string
       }
@@ -974,7 +1340,10 @@ export type Database = {
         | "failed"
         | "canceled"
         | "dead_letter"
-      background_job_type: "image_generation" | "video_generation"
+      background_job_type:
+        | "image_generation"
+        | "video_generation"
+        | "code_execution"
       billing_period: "monthly" | "yearly"
       brand_kit_asset_type: "color" | "font" | "logo" | "image"
       credit_transaction_type:
@@ -993,163 +1362,6 @@ export type Database = {
       [_ in never]: never
     }
   }
-  langgraph: {
-    Tables: {
-      checkpoint_migrations: {
-        Row: {
-          v: number
-        }
-        Insert: {
-          v: number
-        }
-        Update: {
-          v?: number
-        }
-        Relationships: []
-      }
-      checkpoints: {
-        Row: {
-          checkpoint: Json
-          checkpoint_id: string
-          checkpoint_ns: string
-          metadata: Json
-          parent_checkpoint_id: string | null
-          thread_id: string
-          type: string | null
-        }
-        Insert: {
-          checkpoint: Json
-          checkpoint_id: string
-          checkpoint_ns?: string
-          metadata?: Json
-          parent_checkpoint_id?: string | null
-          thread_id: string
-          type?: string | null
-        }
-        Update: {
-          checkpoint?: Json
-          checkpoint_id?: string
-          checkpoint_ns?: string
-          metadata?: Json
-          parent_checkpoint_id?: string | null
-          thread_id?: string
-          type?: string | null
-        }
-        Relationships: []
-      }
-      checkpoint_blobs: {
-        Row: {
-          blob: string | null
-          channel: string
-          checkpoint_ns: string
-          thread_id: string
-          type: string
-          version: string
-        }
-        Insert: {
-          blob?: string | null
-          channel: string
-          checkpoint_ns?: string
-          thread_id: string
-          type: string
-          version: string
-        }
-        Update: {
-          blob?: string | null
-          channel?: string
-          checkpoint_ns?: string
-          thread_id?: string
-          type?: string
-          version?: string
-        }
-        Relationships: []
-      }
-      checkpoint_writes: {
-        Row: {
-          blob: string
-          channel: string
-          checkpoint_id: string
-          checkpoint_ns: string
-          idx: number
-          task_id: string
-          thread_id: string
-          type: string | null
-        }
-        Insert: {
-          blob: string
-          channel: string
-          checkpoint_id: string
-          checkpoint_ns?: string
-          idx: number
-          task_id: string
-          thread_id: string
-          type?: string | null
-        }
-        Update: {
-          blob?: string
-          channel?: string
-          checkpoint_id?: string
-          checkpoint_ns?: string
-          idx?: number
-          task_id?: string
-          thread_id?: string
-          type?: string | null
-        }
-        Relationships: []
-      }
-      store_migrations: {
-        Row: {
-          v: number
-        }
-        Insert: {
-          v: number
-        }
-        Update: {
-          v?: number
-        }
-        Relationships: []
-      }
-      store: {
-        Row: {
-          created_at: string | null
-          expires_at: string | null
-          key: string
-          namespace_path: string
-          updated_at: string | null
-          value: Json
-        }
-        Insert: {
-          created_at?: string | null
-          expires_at?: string | null
-          key: string
-          namespace_path: string
-          updated_at?: string | null
-          value: Json
-        }
-        Update: {
-          created_at?: string | null
-          expires_at?: string | null
-          key?: string
-          namespace_path?: string
-          updated_at?: string | null
-          value?: Json
-        }
-        Relationships: []
-      }
-    }
-    Views: {
-      [_ in never]: never
-    }
-    Functions: {
-      [_ in never]: never
-    }
-    Enums: {
-      [_ in never]: never
-    }
-    CompositeTypes: {
-      [_ in never]: never
-    }
-  }
 }
 
 type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
@@ -1160,12 +1372,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1189,11 +1401,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1214,11 +1426,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1239,11 +1451,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1256,11 +1468,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1270,6 +1482,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  langgraph: {
+    Enums: {},
+  },
   public: {
     Enums: {
       background_job_status: [
@@ -1280,7 +1495,11 @@ export const Constants = {
         "canceled",
         "dead_letter",
       ],
-      background_job_type: ["image_generation", "video_generation"],
+      background_job_type: [
+        "image_generation",
+        "video_generation",
+        "code_execution",
+      ],
       billing_period: ["monthly", "yearly"],
       brand_kit_asset_type: ["color", "font", "logo", "image"],
       credit_transaction_type: [

@@ -343,8 +343,8 @@ The `Dockerfile` at `apps/server/Dockerfile` handles the multi-stage build.
 # Apply all migrations
 supabase db push
 
-# Generate TypeScript types (after schema changes)
-supabase gen types typescript --linked > packages/shared/src/supabase-types.ts
+# Generate TypeScript types from the local migrated database
+supabase gen types typescript --local --schema public,langgraph > packages/shared/src/supabase/database.ts
 ```
 
 ---
