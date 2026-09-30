@@ -67,7 +67,8 @@ export function registerAllProviders(env: ServerEnv): void {
   // Configured change2pro image connections. Chat connections are resolved by
   // the agent model factory and are intentionally not registered here.
   for (const connection of env.providerConnections) {
-    if (!connection.apiKey || !connection.capabilities.includes("image")) continue;
+    if (!connection.apiKey || !connection.capabilities.includes("image"))
+      continue;
     const providerName = `${connection.providerId}/${connection.connectionId}`;
     const modelMap = Object.fromEntries(
       connection.models.map((model) => [`${providerName}:${model}`, model]),

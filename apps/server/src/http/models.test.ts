@@ -34,7 +34,9 @@ describe("GET /api/models", () => {
       LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS: "gpt-6-astra",
     });
 
-    expect(models.map((model) => model.id)).toContain("google:gemini-2.5-flash");
+    expect(models.map((model) => model.id)).toContain(
+      "google:gemini-2.5-flash",
+    );
     expect(models.map((model) => model.id)).toContain(
       "change2pro/responses:gpt-6-astra",
     );

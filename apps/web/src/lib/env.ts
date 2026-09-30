@@ -21,10 +21,7 @@ export function loadWebEnv(
     serverBaseUrl: overrides.serverBaseUrl ?? getServerBaseUrl(source),
     supabaseUrl:
       overrides.supabaseUrl ??
-      requireEnv(
-        "NEXT_PUBLIC_SUPABASE_URL",
-        source.NEXT_PUBLIC_SUPABASE_URL,
-      ),
+      requireEnv("NEXT_PUBLIC_SUPABASE_URL", source.NEXT_PUBLIC_SUPABASE_URL),
     supabaseAnonKey:
       overrides.supabaseAnonKey ??
       requireEnv(

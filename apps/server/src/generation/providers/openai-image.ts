@@ -1,7 +1,12 @@
 import OpenAI from "openai";
 
-import type { GeneratedImage, ImageGenerateParams, ImageProvider, ModelInfo } from "../types.js";
-import { aspectRatioToDimensions, GenerationError } from "../utils.js";
+import type {
+  GeneratedImage,
+  ImageGenerateParams,
+  ImageProvider,
+  ModelInfo,
+} from "../types.js";
+import { GenerationError, aspectRatioToDimensions } from "../utils.js";
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name: string;
@@ -33,7 +38,9 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
-    const { width, height } = aspectRatioToDimensions(params.aspectRatio ?? "1:1");
+    const { width, height } = aspectRatioToDimensions(
+      params.aspectRatio ?? "1:1",
+    );
     const size = `${width}x${height}`;
 
     try {
@@ -77,7 +84,9 @@ export class OpenAIImageProvider implements ImageProvider {
 
 function formatOpenAIError(error: unknown, apiKey: string): string {
   const status =
-    typeof error === "object" && error !== null && "status" in error &&
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
     typeof error.status === "number"
       ? error.status
       : undefined;
@@ -96,6 +105,9 @@ function formatOpenAIError(error: unknown, apiKey: string): string {
   if (apiKey) message = message.split(apiKey).join("[redacted]");
   message = message
     .replace(/https?:\/\/[^\s)]+/gi, "[redacted-url]")
-    .replace(/(api[-_ ]?key|authorization)\s*[:=]\s*[^,\s}]+/gi, "$1=[redacted]");
+    .replace(
+      /(api[-_ ]?key|authorization)\s*[:=]\s*[^,\s}]+/gi,
+      "$1=[redacted]",
+    );
   return `OpenAI image API error${status ? ` (HTTP ${status})` : ""}: ${message}`;
 }

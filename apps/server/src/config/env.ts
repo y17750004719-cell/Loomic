@@ -16,7 +16,8 @@ export function resolveDefaultAgentModel(env: {
   providerConnections?: ProviderConnection[] | undefined;
 }): string {
   const route = env.providerConnections?.find(
-    (connection) => connection.capabilities.includes("chat") && connection.apiKey,
+    (connection) =>
+      connection.capabilities.includes("chat") && connection.apiKey,
   );
   if (route) return `${route.providerId}/${route.protocol}:${route.models[0]}`;
   const hasGoogle = !!(env.googleApiKey || env.googleVertexProject);
@@ -318,10 +319,18 @@ const CHANGE2PRO_CONNECTIONS = [
   },
 ] as const;
 
-function parseProviderConnections(source: NodeJS.ProcessEnv): ProviderConnection[] {
+function parseProviderConnections(
+  source: NodeJS.ProcessEnv,
+): ProviderConnection[] {
   if (source.LOOMIC_PROVIDER_CHANGE2PRO_ENABLED !== "true") return [];
   const providerIds = normalizeOptionalString(source.LOOMIC_PROVIDER_IDS);
-  if (providerIds && !providerIds.split(",").map((id) => id.trim()).includes("change2pro")) {
+  if (
+    providerIds &&
+    !providerIds
+      .split(",")
+      .map((id) => id.trim())
+      .includes("change2pro")
+  ) {
     return [];
   }
   const providerId = "change2pro";
@@ -331,8 +340,11 @@ function parseProviderConnections(source: NodeJS.ProcessEnv): ProviderConnection
   if (!defaultBaseUrl) return [];
 
   return CHANGE2PRO_CONNECTIONS.flatMap((definition) => {
-    const configuredProtocol = normalizeOptionalString(source[definition.protocolKey]);
-    if (configuredProtocol && configuredProtocol !== definition.protocol) return [];
+    const configuredProtocol = normalizeOptionalString(
+      source[definition.protocolKey],
+    );
+    if (configuredProtocol && configuredProtocol !== definition.protocol)
+      return [];
     const enabled = source[definition.enabled] !== "false";
     const baseUrl =
       normalizeOptionalString(source[definition.base]) ?? defaultBaseUrl;
@@ -345,16 +357,18 @@ function parseProviderConnections(source: NodeJS.ProcessEnv): ProviderConnection
     // Keeping incomplete entries out of the parsed config prevents a route
     // with an empty key from being selected as the default model.
     if (!enabled || models.length === 0 || !apiKey) return [];
-    return [{
-      providerId,
-      connectionId: definition.connectionId,
-      protocol: definition.protocol,
-      ...(apiKey ? { apiKey } : {}),
-      baseUrl,
-      capabilities: definition.capabilities,
-      models,
-      enabled,
-    }];
+    return [
+      {
+        providerId,
+        connectionId: definition.connectionId,
+        protocol: definition.protocol,
+        ...(apiKey ? { apiKey } : {}),
+        baseUrl,
+        capabilities: definition.capabilities,
+        models,
+        enabled,
+      },
+    ];
   });
 }
 

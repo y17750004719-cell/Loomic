@@ -1,11 +1,17 @@
 import type { WorkspaceSettings } from "@loomic/shared";
 
-import type { AuthenticatedUser, UserSupabaseClient } from "../../supabase/user.js";
+import type {
+  AuthenticatedUser,
+  UserSupabaseClient,
+} from "../../supabase/user.js";
 
 const FALLBACK_MODEL = "change2pro/responses:gpt-6-sol";
 const LEGACY_DEFAULT_MODEL = "change2pro/responses:gpt-6-astra";
 
-function normalizeDefaultModel(model: string | null | undefined, fallback: string): string {
+function normalizeDefaultModel(
+  model: string | null | undefined,
+  fallback: string,
+): string {
   if (!model) return fallback;
   return model === LEGACY_DEFAULT_MODEL ? fallback : model;
 }
@@ -74,15 +80,13 @@ export function createSettingsService(options: {
 
     async updateWorkspaceSettings(user, workspaceId, settings) {
       const client = options.createUserClient(user.accessToken);
-      const { error } = await client
-        .from("workspace_settings")
-        .upsert(
-          {
-            workspace_id: workspaceId,
-            default_model: settings.defaultModel,
-          },
-          { onConflict: "workspace_id" },
-        );
+      const { error } = await client.from("workspace_settings").upsert(
+        {
+          workspace_id: workspaceId,
+          default_model: settings.defaultModel,
+        },
+        { onConflict: "workspace_id" },
+      );
 
       if (error) {
         throw new SettingsServiceError(

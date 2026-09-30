@@ -4,23 +4,23 @@ import { ImageUp, Lock, Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useGenerationErrorHandler } from "../../hooks/use-generation-error-handler";
+import {
+  createExcalidrawImageElement,
+  fetchAsDataURL,
+} from "../../lib/canvas-elements";
+import {
+  type ImageGeneratorData,
+  resizeImageGeneratorElement,
+  updateImageGeneratorElement,
+} from "../../lib/canvas-image-generator";
+import { sanitizeErrorMessage } from "../../lib/error-message";
 import type { ImageModelInfo } from "../../lib/server-api";
 import {
   fetchImageModels,
   generateImageDirect,
   getAssetUrl,
 } from "../../lib/server-api";
-import { useGenerationErrorHandler } from "../../hooks/use-generation-error-handler";
-import { sanitizeErrorMessage } from "../../lib/error-message";
-import {
-  updateImageGeneratorElement,
-  resizeImageGeneratorElement,
-  type ImageGeneratorData,
-} from "../../lib/canvas-image-generator";
-import {
-  createExcalidrawImageElement,
-  fetchAsDataURL,
-} from "../../lib/canvas-elements";
 
 type ImageGeneratorPanelProps = {
   elementId: string;
@@ -64,7 +64,9 @@ export function ImageGeneratorPanel({
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showRatioDropdown, setShowRatioDropdown] = useState(false);
   const [showQualityDropdown, setShowQualityDropdown] = useState(false);
-  const [refImages, setRefImages] = useState<Array<{ id: string; dataUrl: string; file: File }>>([]);
+  const [refImages, setRefImages] = useState<
+    Array<{ id: string; dataUrl: string; file: File }>
+  >([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const refInputRef = useRef<HTMLInputElement>(null);
@@ -81,15 +83,22 @@ export function ImageGeneratorPanel({
       .then((r) => {
         if (cancelled) return;
         setModels(r.models);
-        if (!r.models.some((candidate) => candidate.id === model) && r.models[0]) {
+        if (
+          !r.models.some((candidate) => candidate.id === model) &&
+          r.models[0]
+        ) {
           setModel(r.models[0].id);
-          updateImageGeneratorElement(excalidrawApi, elementId, { model: r.models[0].id });
+          updateImageGeneratorElement(excalidrawApi, elementId, {
+            model: r.models[0].id,
+          });
         }
       })
       .catch((err) => {
         console.warn("[image-gen] Failed to fetch models:", err);
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [elementId, excalidrawApi, model]);
 
   // Close dropdowns when clicking outside the panel
@@ -123,8 +132,7 @@ export function ImageGeneratorPanel({
   // Calculate panel screen position from canvas coordinates
   const { scrollX, scrollY, zoom } = canvasScrollZoom;
   const screenX = (elementBounds.x + scrollX) * zoom;
-  const screenY =
-    (elementBounds.y + elementBounds.height + scrollY) * zoom + 8;
+  const screenY = (elementBounds.y + elementBounds.height + scrollY) * zoom + 8;
 
   const currentModel = models.find((m) => m.id === model);
 
@@ -177,13 +185,17 @@ export function ImageGeneratorPanel({
     });
 
     try {
-      const selectedConnectionId = models.find((candidate) => candidate.id === model)?.connectionId;
+      const selectedConnectionId = models.find(
+        (candidate) => candidate.id === model,
+      )?.connectionId;
       const result = await generateImageDirect(
         accessTokenRef.current,
         prompt.trim(),
         {
           model,
-          ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {}),
+          ...(selectedConnectionId
+            ? { connectionId: selectedConnectionId }
+            : {}),
           aspectRatio,
           quality,
         },
@@ -199,7 +211,10 @@ export function ImageGeneratorPanel({
         dataURL = await fetchAsDataURL(result.url);
       } catch (initialError) {
         if (!result.assetId) throw initialError;
-        const refreshed = await getAssetUrl(accessTokenRef.current, result.assetId);
+        const refreshed = await getAssetUrl(
+          accessTokenRef.current,
+          result.assetId,
+        );
         dataURL = await fetchAsDataURL(refreshed.url);
       }
       if (controller.signal.aborted) return;
@@ -225,12 +240,10 @@ export function ImageGeneratorPanel({
       });
 
       // Replace: delete placeholder, add image
-      const elements = excalidrawApi
-        .getSceneElements()
-        .map((el: any) => {
-          if (el.id === elementId) return { ...el, isDeleted: true };
-          return el;
-        });
+      const elements = excalidrawApi.getSceneElements().map((el: any) => {
+        if (el.id === elementId) return { ...el, isDeleted: true };
+        return el;
+      });
       excalidrawApi.updateScene({
         elements: [...elements, imageElement],
         captureUpdate: "IMMEDIATELY",
@@ -249,7 +262,10 @@ export function ImageGeneratorPanel({
       setLoading(false);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         status: "error",
-        errorMessage: sanitizeErrorMessage(err, "图片生成失败，请重试或更换模型。"),
+        errorMessage: sanitizeErrorMessage(
+          err,
+          "图片生成失败，请重试或更换模型。",
+        ),
       });
     }
   }, [
@@ -315,7 +331,8 @@ export function ImageGeneratorPanel({
                 />
               )}
               <span className="text-foreground">
-                {currentModel?.displayName ?? model.split(":").pop()?.split("/").pop()}
+                {currentModel?.displayName ??
+                  model.split(":").pop()?.split("/").pop()}
               </span>
               <svg
                 className="h-3 w-3 text-muted-foreground"
@@ -387,7 +404,11 @@ export function ImageGeneratorPanel({
                 reader.onload = () => {
                   setRefImages((prev) => [
                     ...prev,
-                    { id: generateId(), dataUrl: reader.result as string, file },
+                    {
+                      id: generateId(),
+                      dataUrl: reader.result as string,
+                      file,
+                    },
                   ]);
                 };
                 reader.readAsDataURL(file);
@@ -399,7 +420,9 @@ export function ImageGeneratorPanel({
             type="button"
             onClick={() => refInputRef.current?.click()}
             className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-muted ${
-              refImages.length > 0 ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+              refImages.length > 0
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground"
             }`}
             title="Add reference image"
           >
@@ -417,7 +440,11 @@ export function ImageGeneratorPanel({
                   />
                   <button
                     type="button"
-                    onClick={() => setRefImages((prev) => prev.filter((r) => r.id !== img.id))}
+                    onClick={() =>
+                      setRefImages((prev) =>
+                        prev.filter((r) => r.id !== img.id),
+                      )
+                    }
                     className="absolute -top-1 -right-1 hidden group-hover:flex h-3.5 w-3.5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[8px]"
                   >
                     x

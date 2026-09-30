@@ -25,21 +25,32 @@ function endpoint(baseUrl, suffix) {
 
 async function probe([connectionId, protocol, prefix]) {
   const key = value(`${prefix}_API_KEY`);
-  const baseUrl = value(`${prefix}_BASE_URL`) || value("LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL");
+  const baseUrl =
+    value(`${prefix}_BASE_URL`) || value("LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL");
   if (!key || !baseUrl) return { connectionId, skipped: true, models: [] };
 
   const headers = { Authorization: `Bearer ${key}`, "x-goog-api-key": key };
-  const url = protocol === "gemini" ? endpoint(baseUrl, "v1beta/models") : endpoint(baseUrl, "models");
+  const url =
+    protocol === "gemini"
+      ? endpoint(baseUrl, "v1beta/models")
+      : endpoint(baseUrl, "models");
   try {
     const response = await fetch(url, { headers });
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      return { connectionId, skipped: false, models: [], error: `HTTP ${response.status}` };
+      return {
+        connectionId,
+        skipped: false,
+        models: [],
+        error: `HTTP ${response.status}`,
+      };
     }
     let models = Array.isArray(body?.data)
       ? body.data.map((item) => item?.id).filter((id) => typeof id === "string")
       : Array.isArray(body?.models)
-        ? body.models.map((item) => item?.name?.replace(/^models\//, "") ?? item?.id).filter((id) => typeof id === "string")
+        ? body.models
+            .map((item) => item?.name?.replace(/^models\//, "") ?? item?.id)
+            .filter((id) => typeof id === "string")
         : [];
     // Gemini's list endpoint may return image-only preview models for a chat
     // key. Do not let --write register those as chat models.
@@ -48,7 +59,12 @@ async function probe([connectionId, protocol, prefix]) {
     }
     return { connectionId, skipped: false, models };
   } catch (error) {
-    return { connectionId, skipped: false, models: [], error: error instanceof Error ? error.message : "request failed" };
+    return {
+      connectionId,
+      skipped: false,
+      models: [],
+      error: error instanceof Error ? error.message : "request failed",
+    };
   }
 }
 

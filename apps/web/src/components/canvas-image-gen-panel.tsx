@@ -4,10 +4,10 @@ import { useCallback, useRef, useState } from "react";
 
 import type { ImageArtifact } from "@loomic/shared";
 
-import { generateImageDirect } from "../lib/server-api";
-import { insertImageOnCanvas } from "../lib/canvas-elements";
 import { useGenerationErrorHandler } from "../hooks/use-generation-error-handler";
+import { insertImageOnCanvas } from "../lib/canvas-elements";
 import { sanitizeErrorMessage } from "../lib/error-message";
+import { generateImageDirect } from "../lib/server-api";
 
 type CanvasImageGenPanelProps = {
   accessToken: string;
@@ -34,7 +34,10 @@ export function CanvasImageGenPanel({
     setError(null);
 
     try {
-      const result = await generateImageDirect(accessTokenRef.current, prompt.trim());
+      const result = await generateImageDirect(
+        accessTokenRef.current,
+        prompt.trim(),
+      );
 
       if (excalidrawApi) {
         const artifact: ImageArtifact = {
@@ -45,7 +48,11 @@ export function CanvasImageGenPanel({
           width: result.width,
           height: result.height,
         };
-        await insertImageOnCanvas(excalidrawApi, artifact, accessTokenRef.current);
+        await insertImageOnCanvas(
+          excalidrawApi,
+          artifact,
+          accessTokenRef.current,
+        );
       }
 
       setPrompt("");
