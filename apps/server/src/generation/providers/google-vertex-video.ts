@@ -313,12 +313,21 @@ export class GoogleVertexVideoProvider implements VideoProvider {
     // Build image input for image-to-video.
     let image: { imageBytes: string; mimeType: string } | undefined;
     if (params.inputImages?.length) {
-      const first = await fetchAsBase64(PROVIDER_NAME, params.inputImages[0]!);
+      const firstImage = params.inputImages[0];
+      if (!firstImage)
+        throw new GenerationError(
+          PROVIDER_NAME,
+          "input_error",
+          "Input image is empty",
+        );
+      const first = await fetchAsBase64(PROVIDER_NAME, firstImage);
       image = { imageBytes: first.data, mimeType: first.mimeType };
     }
 
     // Start the asynchronous generation operation.
-    let operation;
+    let operation: Awaited<
+      ReturnType<typeof this.client.models.generateVideos>
+    >;
     try {
       operation = await this.client.models.generateVideos({
         model: apiModel,
@@ -333,7 +342,7 @@ export class GoogleVertexVideoProvider implements VideoProvider {
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      console.error(`[google-vertex-video] generateVideos API error:`, detail);
+      console.error("[google-vertex-video] generateVideos API error:", detail);
       if (
         detail.includes("PERMISSION_DENIED") ||
         detail.includes("403") ||
@@ -369,7 +378,7 @@ export class GoogleVertexVideoProvider implements VideoProvider {
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        console.error(`[google-vertex-video] polling error:`, detail);
+        console.error("[google-vertex-video] polling error:", detail);
         throw new GenerationError(
           PROVIDER_NAME,
           "api_error",
@@ -381,7 +390,7 @@ export class GoogleVertexVideoProvider implements VideoProvider {
     // Check for operation-level errors.
     if (operation.error) {
       console.error(
-        `[google-vertex-video] operation error:`,
+        "[google-vertex-video] operation error:",
         JSON.stringify(operation.error),
       );
       throw new GenerationError(
@@ -416,7 +425,14 @@ export class GoogleVertexVideoProvider implements VideoProvider {
       );
     }
 
-    const generatedVideo = response.generatedVideos[0]!;
+    const generatedVideo = response.generatedVideos[0];
+    if (!generatedVideo) {
+      throw new GenerationError(
+        PROVIDER_NAME,
+        "no_output",
+        "Veo returned no generated videos",
+      );
+    }
     const video = generatedVideo.video;
     const mimeType = video?.mimeType ?? "video/mp4";
     const { width, height } = resolutionToDimensions(resolution, aspectRatio);
@@ -446,7 +462,7 @@ export class GoogleVertexVideoProvider implements VideoProvider {
         authenticatedUrl = `${video.uri}${separator}access_token=${accessToken}`;
       } catch (err) {
         console.error(
-          `[google-vertex-video] Failed to get access token for video download:`,
+          "[google-vertex-video] Failed to get access token for video download:",
           err,
         );
         authenticatedUrl = video.uri;
@@ -471,7 +487,10 @@ export class GoogleVertexVideoProvider implements VideoProvider {
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 function clampToNearest(requested: number, allowed: number[]): number {
-  let closest = allowed[0]!;
+  const firstAllowed = allowed[0];
+  if (firstAllowed === undefined)
+    throw new Error("No allowed video durations configured");
+  let closest = firstAllowed;
   let minDiff = Math.abs(requested - closest);
   for (const v of allowed) {
     const diff = Math.abs(requested - v);

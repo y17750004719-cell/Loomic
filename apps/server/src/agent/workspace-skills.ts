@@ -1,3 +1,4 @@
+import { dynamicFrom } from "../supabase/dynamic.js";
 import type { UserSupabaseClient } from "../supabase/user.js";
 
 /**
@@ -27,6 +28,23 @@ export interface WorkspaceSkillEntry {
   files: SkillFileEntry[];
 }
 
+type WorkspaceSkillRow = {
+  skill: {
+    id: string;
+    slug: string;
+    name: string;
+    description: string;
+    skill_content: string | null;
+    metadata: Record<string, unknown> | null;
+  } | null;
+};
+
+type SkillFileRow = {
+  skill_id: string;
+  file_path: string;
+  content: string;
+};
+
 /**
  * Load enabled skills (both system and user-created) for a given canvas.
  *
@@ -43,36 +61,38 @@ export async function loadWorkspaceSkills(
   if (!workspaceId) return [];
 
   // Step 2: Query enabled workspace skills with full skill data
-  // NOTE: workspace_skills / skills tables may not yet be in the generated
-  // Supabase types — use `as any` to bypass PostgREST type checking.
-  const { data: rows, error } = await (userClient as any)
-    .from("workspace_skills")
+  // These tables are newer than the generated Supabase schema. Keep the
+  // dynamic query isolated and validate its result before mapping it.
+  const { data: rawRows, error } = await dynamicFrom<WorkspaceSkillRow[]>(
+    userClient,
+    "workspace_skills",
+  )
     .select(
       "skill:skills(id, slug, name, description, skill_content, metadata)",
     )
     .eq("workspace_id", workspaceId)
     .eq("enabled", true);
 
-  if (error || !rows?.length) return [];
+  if (error || !Array.isArray(rawRows) || rawRows.length === 0) return [];
+  const rows = rawRows.filter(isWorkspaceSkillRow);
+  if (rows.length === 0) return [];
 
   // Step 3: Batch-load associated files for all enabled skills
-  const skillIds = (rows as any[])
-    .map((r: any) => r.skill?.id)
+  const skillIds = rows
+    .map((r) => r.skill?.id)
     .filter((id: unknown): id is string => typeof id === "string");
 
   const filesBySkillId = new Map<string, SkillFileEntry[]>();
   if (skillIds.length > 0) {
-    const { data: fileRows } = await (userClient as any)
-      .from("skill_files")
+    const { data: rawFileRows } = await dynamicFrom<SkillFileRow[]>(
+      userClient,
+      "skill_files",
+    )
       .select("skill_id, file_path, content")
       .in("skill_id", skillIds);
 
-    if (fileRows?.length) {
-      for (const fr of fileRows as Array<{
-        skill_id: string;
-        file_path: string;
-        content: string;
-      }>) {
+    if (Array.isArray(rawFileRows)) {
+      for (const fr of rawFileRows.filter(isSkillFileRow)) {
         const existing = filesBySkillId.get(fr.skill_id) ?? [];
         existing.push({ path: fr.file_path, content: fr.content });
         filesBySkillId.set(fr.skill_id, existing);
@@ -81,8 +101,8 @@ export async function loadWorkspaceSkills(
   }
 
   // Step 4: Map to WorkspaceSkillEntry, filtering out skills without DB content
-  return (rows as Array<{ skill: Record<string, unknown> | null }>)
-    .map((row: { skill: Record<string, unknown> | null }) => {
+  return rows
+    .map((row) => {
       const skill = row.skill;
       if (!skill?.skill_content) {
         if (skill?.slug) {
@@ -92,16 +112,48 @@ export async function loadWorkspaceSkills(
         }
         return null;
       }
-      const slug = skill.slug as string;
+      const slug = skill.slug;
       return {
         name: slug,
-        description: skill.description as string,
+        description: skill.description,
         path: `/workspace-skills/${slug}/SKILL.md`,
-        content: skill.skill_content as string,
-        files: filesBySkillId.get(skill.id as string) ?? [],
+        content: skill.skill_content,
+        files: filesBySkillId.get(skill.id) ?? [],
       };
     })
     .filter((entry): entry is WorkspaceSkillEntry => entry !== null);
+}
+
+function isWorkspaceSkillRow(value: unknown): value is WorkspaceSkillRow {
+  if (typeof value !== "object" || value === null || !("skill" in value)) {
+    return false;
+  }
+  const skill = (value as { skill: unknown }).skill;
+  return (
+    skill === null ||
+    (isRecord(skill) &&
+      typeof skill.id === "string" &&
+      typeof skill.slug === "string" &&
+      typeof skill.name === "string" &&
+      typeof skill.description === "string" &&
+      (typeof skill.skill_content === "string" || skill.skill_content === null))
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isSkillFileRow(value: unknown): value is SkillFileRow {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    "skill_id" in value &&
+    typeof value.skill_id === "string" &&
+    "file_path" in value &&
+    typeof value.file_path === "string" &&
+    "content" in value &&
+    typeof value.content === "string"
+  );
 }
 
 /**

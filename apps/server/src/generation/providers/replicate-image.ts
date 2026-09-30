@@ -240,7 +240,9 @@ function normalizeAspectRatio(model: string, ratio: string): string {
   if (!supported || supported.includes(ratio)) return ratio;
 
   const target = parseRatio(ratio);
-  let best = supported[0]!;
+  const firstSupported = supported[0];
+  if (!firstSupported) return ratio;
+  let best = firstSupported;
   let bestDiff = Math.abs(parseRatio(best) - target);
 
   for (const candidate of supported) {

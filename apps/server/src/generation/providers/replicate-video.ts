@@ -274,7 +274,8 @@ function buildModelInput(
     case "kwaivgi/kling-v2.6": {
       input.duration = String(duration);
       input.aspect_ratio = aspectRatio;
-      if (hasImage) input.image_url = params.inputImages![0];
+      const firstImage = params.inputImages?.[0];
+      if (hasImage && firstImage) input.image_url = firstImage;
       if (params.enableAudio !== false) input.audio = true;
       break;
     }
@@ -295,7 +296,8 @@ function buildModelInput(
     case "bytedance/seedance-1.5-pro": {
       input.duration = duration;
       input.aspect_ratio = aspectRatio;
-      if (hasImage) input.image = params.inputImages![0];
+      const firstImage = params.inputImages?.[0];
+      if (hasImage && firstImage) input.image = firstImage;
       if (params.enableAudio !== false) input.audio = true;
       break;
     }
@@ -305,7 +307,8 @@ function buildModelInput(
       input.duration = duration;
       input.aspect_ratio = aspectRatio;
       if (params.resolution) input.resolution = params.resolution;
-      if (hasImage) input.image = params.inputImages![0];
+      const firstImage = params.inputImages?.[0];
+      if (hasImage && firstImage) input.image = firstImage;
       if (params.enableAudio !== false) input.enable_audio = true;
       break;
     }
@@ -315,7 +318,8 @@ function buildModelInput(
       input.duration = duration;
       input.resolution = params.resolution ?? "720p";
       input.aspect_ratio = aspectRatio;
-      if (hasImage) input.image_url = params.inputImages![0];
+      const firstImage = params.inputImages?.[0];
+      if (hasImage && firstImage) input.image_url = firstImage;
       break;
     }
 
@@ -330,7 +334,8 @@ function buildModelInput(
     case "google/veo-3.1-fast": {
       input.duration = duration;
       input.aspect_ratio = aspectRatio;
-      if (hasImage) input.image = params.inputImages![0];
+      const firstImage = params.inputImages?.[0];
+      if (hasImage && firstImage) input.image = firstImage;
       if (params.enableAudio !== false) input.generate_audio = true;
       break;
     }
@@ -338,7 +343,8 @@ function buildModelInput(
     case "minimax/hailuo-2.3": {
       input.duration = duration;
       input.aspect_ratio = aspectRatio;
-      if (hasImage) input.image_url = params.inputImages![0];
+      const firstImage = params.inputImages?.[0];
+      if (hasImage && firstImage) input.image_url = firstImage;
       break;
     }
 
@@ -368,12 +374,13 @@ function getVideoDimensions(
   aspectRatio: string,
 ): { width: number; height: number } {
   const base =
-    RESOLUTION_DIMENSIONS[resolution] ?? RESOLUTION_DIMENSIONS["720p"]!;
+    RESOLUTION_DIMENSIONS[resolution] ?? RESOLUTION_DIMENSIONS["720p"];
+  if (!base) throw new Error("Video resolution configuration is missing");
   // For portrait ratios, swap width/height
   if (aspectRatio === "9:16" || aspectRatio === "3:4") {
-    return { width: base!.height, height: base!.width };
+    return { width: base.height, height: base.width };
   }
-  return base!;
+  return base;
 }
 
 // ── Provider implementation ────────────────────────────────────────────────

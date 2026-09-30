@@ -139,7 +139,7 @@ export function findElement(
 /** Return a short human-readable label for log / result messages. */
 export function shortLabel(el: CanvasElement): string {
   if (el.type === "text" && typeof el.text === "string") {
-    const short = el.text.length > 20 ? el.text.slice(0, 17) + "..." : el.text;
+    const short = el.text.length > 20 ? `${el.text.slice(0, 17)}...` : el.text;
     return `text '${short}'`;
   }
   return `${el.type ?? "element"}(${el.id})`;
@@ -292,7 +292,6 @@ export function computeFixedPoint(
   const absDy = Math.abs(dy);
   if (absDx > absDy) {
     return dx > 0 ? [1, 0.5] : [0, 0.5];
-  } else {
-    return dy > 0 ? [0.5, 1] : [0.5, 0];
   }
+  return dy > 0 ? [0.5, 1] : [0.5, 0];
 }

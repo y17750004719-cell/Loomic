@@ -15,14 +15,14 @@ import {
 } from "../features/skills/marketplace-service.js";
 
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
+import { dynamicFrom } from "../supabase/dynamic.js";
 import type {
   RequestAuthenticator,
   UserSupabaseClient,
 } from "../supabase/user.js";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const untypedFrom = (client: UserSupabaseClient, table: string) =>
-  (client as any).from(table);
+const untypedFrom = <T = unknown>(client: UserSupabaseClient, table: string) =>
+  dynamicFrom<T>(client, table);
 
 // ---------------------------------------------------------------------------
 // Skill row mappers (duplicated from skills.ts to avoid circular imports)
@@ -212,29 +212,27 @@ export async function registerMarketplaceRoutes(
       const slug = generateSlug(imported.manifest.name);
 
       // Insert skill
-      const { data: skillData, error: skillError } = await untypedFrom(
-        client,
-        "skills",
-      )
-        .insert({
-          name: imported.manifest.name,
-          slug,
-          description: imported.manifest.description,
-          author: imported.manifest.author ?? "unknown",
-          version: imported.manifest.version ?? "1.0",
-          license: imported.manifest.license ?? null,
-          category: "custom",
-          source: "user",
-          skill_content: imported.skillContent,
-          metadata: {
-            ...(imported.manifest.metadata ?? {}),
-            source_url: `https://www.npmjs.com/package/${packageName}`,
-            package_name: pkgName,
-          },
-          created_by: user.id,
-        })
-        .select("*")
-        .single();
+      const { data: skillData, error: skillError } =
+        await untypedFrom<SkillRow | null>(client, "skills")
+          .insert({
+            name: imported.manifest.name,
+            slug,
+            description: imported.manifest.description,
+            author: imported.manifest.author ?? "unknown",
+            version: imported.manifest.version ?? "1.0",
+            license: imported.manifest.license ?? null,
+            category: "custom",
+            source: "user",
+            skill_content: imported.skillContent,
+            metadata: {
+              ...(imported.manifest.metadata ?? {}),
+              source_url: `https://www.npmjs.com/package/${packageName}`,
+              package_name: pkgName,
+            },
+            created_by: user.id,
+          })
+          .select("*")
+          .single();
 
       if (skillError) {
         request.log.error(
@@ -249,6 +247,13 @@ export async function registerMarketplaceRoutes(
             409,
           );
         }
+        return sendError(
+          reply,
+          "marketplace_install_failed",
+          "Failed to save marketplace skill.",
+        );
+      }
+      if (!skillData) {
         return sendError(
           reply,
           "marketplace_install_failed",
@@ -290,7 +295,10 @@ export async function registerMarketplaceRoutes(
       }
 
       // Return full skill detail with files
-      const { data: fileData } = await untypedFrom(client, "skill_files")
+      const { data: fileData } = await untypedFrom<SkillFileRow[]>(
+        client,
+        "skill_files",
+      )
         .select("*")
         .eq("skill_id", skillData.id)
         .order("file_path", { ascending: true });

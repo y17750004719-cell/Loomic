@@ -65,15 +65,14 @@ export function createPipelineLogger(
       ...baseCtx,
       ...ctx,
     };
-    const line = JSON.stringify(entry) + "\n";
+    const line = `${JSON.stringify(entry)}\n`;
 
     // stdout: human-friendly one-liner
     const ts = new Date(now).toISOString().slice(11, 23);
     const ctxStr = ctx
-      ? " " +
-        Object.entries(ctx)
+      ? ` ${Object.entries(ctx)
           .map(([k, v]) => `${k}=${v}`)
-          .join(" ")
+          .join(" ")}`
       : "";
     process.stdout.write(
       `${ts} [${LEVEL_LABEL[level]}] ${scope}.${event}${ctxStr}\n`,

@@ -13,6 +13,7 @@ import {
   DEFAULT_GOOGLE_AGENT_MODEL,
   type ServerEnv,
 } from "../config/env.js";
+import type { UserSupabaseClient } from "../supabase/user.js";
 import type { ConnectionManager } from "../ws/connection-manager.js";
 import {
   type AgentBackendResult,
@@ -39,7 +40,7 @@ export type LoomicAgentFactory = (options: {
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
   connectionManager?: ConnectionManager;
-  createUserClient?: (accessToken: string) => any;
+  createUserClient?: (accessToken: string) => UserSupabaseClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
   persistImage?: PersistImageFn;
@@ -56,7 +57,7 @@ export function createLoomicDeepAgent(options: {
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
   connectionManager?: ConnectionManager;
-  createUserClient?: (accessToken: string) => any;
+  createUserClient?: (accessToken: string) => UserSupabaseClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
   persistImage?: PersistImageFn;
@@ -84,8 +85,7 @@ export function createLoomicDeepAgent(options: {
     });
 
   let systemPrompt = options.brandKitId
-    ? LOOMIC_SYSTEM_PROMPT +
-      "\n\n当前项目已绑定品牌套件。在进行设计相关工作时，请先使用 get_brand_kit 工具查询品牌信息，确保设计符合品牌规范。"
+    ? `${LOOMIC_SYSTEM_PROMPT}\n\n当前项目已绑定品牌套件。在进行设计相关工作时，请先使用 get_brand_kit 工具查询品牌信息，确保设计符合品牌规范。`
     : LOOMIC_SYSTEM_PROMPT;
 
   // Inject enabled skills (both system and user-created) into the system prompt.
@@ -183,8 +183,11 @@ function createStreamingChatModel(
     case "google":
       // Prefer Vertex AI (service account) when configured; fall back to Developer API key
       if (hasVertexAI) {
-        const vertexProject = env.googleVertexProject!;
-        const vertexLocation = env.googleVertexLocation!;
+        const vertexProject = env.googleVertexProject;
+        const vertexLocation = env.googleVertexLocation;
+        if (!vertexProject || !vertexLocation) {
+          throw new Error("Vertex AI credentials are incomplete.");
+        }
         console.log(
           `[model] Using Vertex AI for: ${modelName} (project=${vertexProject}, location=${vertexLocation})`,
         );
@@ -195,9 +198,12 @@ function createStreamingChatModel(
           streaming: true,
         });
       }
+      if (!env.googleApiKey) {
+        throw new Error("Google API key is not configured.");
+      }
       return new ChatGoogleGenerativeAI({
         model: modelName,
-        apiKey: env.googleApiKey!,
+        apiKey: env.googleApiKey,
         streaming: true,
         thinkingConfig: {
           includeThoughts: true,

@@ -244,9 +244,11 @@ function parseDataURL(dataURL: string): { buffer: Buffer; mimeType: string } {
   if (!match) {
     throw new Error("Invalid data URL");
   }
+  const [, mimeType, encoded] = match;
+  if (!mimeType || !encoded) throw new Error("Invalid data URL");
   return {
-    mimeType: match[1]!,
-    buffer: Buffer.from(match[2]!, "base64"),
+    mimeType,
+    buffer: Buffer.from(encoded, "base64"),
   };
 }
 

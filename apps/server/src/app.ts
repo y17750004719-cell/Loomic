@@ -342,14 +342,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     void registerPaymentRoutes(app, { auth, paymentService, viewerService });
 
     if (env.lemonSqueezyWebhookSecret) {
+      const configuredPaymentService = paymentService;
+      const webhookSecret = env.lemonSqueezyWebhookSecret;
       // Webhook route is registered in an encapsulated plugin so the custom
       // content-type parser (needed for raw body access) does not leak to
       // other routes.
       void app.register(async (webhookScope) => {
         await registerPaymentWebhookRoute(webhookScope, {
           getAdminClient,
-          paymentService: paymentService!,
-          webhookSecret: env.lemonSqueezyWebhookSecret!,
+          paymentService: configuredPaymentService,
+          webhookSecret,
         });
       });
     }

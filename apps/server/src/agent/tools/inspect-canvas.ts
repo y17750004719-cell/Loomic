@@ -1,6 +1,9 @@
 import { tool } from "langchain";
 import { z } from "zod";
 
+import type { UserSupabaseClient } from "../../supabase/user.js";
+import { getAgentConfigurable } from "../agent-config.js";
+
 const inspectCanvasSchema = z.object({
   detail_level: z
     .enum(["summary", "full"])
@@ -43,7 +46,7 @@ function summarizeElement(el: CanvasElement) {
   };
 
   if (el.type === "text" && typeof el.text === "string") {
-    base.text = el.text.length > 50 ? el.text.slice(0, 47) + "..." : el.text;
+    base.text = el.text.length > 50 ? `${el.text.slice(0, 47)}...` : el.text;
     base.fontSize = el.fontSize;
   }
 
@@ -95,10 +98,10 @@ function summarizeElement(el: CanvasElement) {
 
 function computeBoundingBox(elements: CanvasElement[]) {
   if (elements.length === 0) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-  let minX = Number.POSITIVE_INFINITY,
-    minY = Number.POSITIVE_INFINITY,
-    maxX = Number.NEGATIVE_INFINITY,
-    maxY = Number.NEGATIVE_INFINITY;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
   for (const el of elements) {
     const x = Number(el.x) || 0;
     const y = Number(el.y) || 0;
@@ -159,12 +162,13 @@ export function buildCanvasSummaryForContext(
 }
 
 export function createInspectCanvasTool(deps: {
-  createUserClient: (accessToken: string) => any;
+  createUserClient: (accessToken: string) => UserSupabaseClient;
 }) {
   return tool(
     async (input, config) => {
-      const canvasId = (config as any)?.configurable?.canvas_id;
-      const accessToken = (config as any)?.configurable?.access_token;
+      const configurable = getAgentConfigurable(config);
+      const canvasId = configurable.canvas_id;
+      const accessToken = configurable.access_token;
 
       if (!canvasId || !accessToken) {
         return JSON.stringify({
@@ -212,6 +216,7 @@ export function createInspectCanvasTool(deps: {
       let filtered = elements;
 
       if (input.filter_type && input.filter_type.length > 0) {
+        const filterTypes = input.filter_type;
         filtered = filtered.filter((el) => {
           // Resolve logical type: image/embeddable elements with customData.isVideo are treated as "video"
           const customData = el.customData as
@@ -221,7 +226,7 @@ export function createInspectCanvasTool(deps: {
             (el.type === "image" || el.type === "embeddable") &&
             customData?.isVideo === true;
           const logicalType = isVideoElement ? "video" : (el.type as string);
-          return input.filter_type!.includes(logicalType);
+          return filterTypes.includes(logicalType);
         });
       }
 
@@ -254,7 +259,12 @@ export function createInspectCanvasTool(deps: {
         boundingBox: computeBoundingBox(filtered),
         viewport: {
           backgroundColor:
-            (content.appState as any)?.viewBackgroundColor ?? "#ffffff",
+            typeof content.appState === "object" &&
+            content.appState !== null &&
+            "viewBackgroundColor" in content.appState &&
+            typeof content.appState.viewBackgroundColor === "string"
+              ? content.appState.viewBackgroundColor
+              : "#ffffff",
         },
         elements: summaryElements,
       });

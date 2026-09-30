@@ -3,6 +3,7 @@ import {
   getDefaultImageModelId,
   resolveImageProviderName,
 } from "../../../generation/providers/registry.js";
+import type { GeneratedImage } from "../../../generation/types.js";
 import { downloadImageBuffer } from "../../../generation/utils.js";
 import { applyWatermark } from "../../credits/watermark.js";
 // @credits-system — Image generation executor: applies watermark for free-tier users
@@ -76,7 +77,7 @@ registerExecutor(
     try {
       // Generate image via the registered provider
       lap(`${providerName}_call_start`);
-      let generated;
+      let generated: GeneratedImage;
       try {
         generated = await generateImage(providerName, {
           prompt: payload.prompt,

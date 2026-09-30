@@ -1,6 +1,8 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 
+import { getAgentConfigurable } from "../agent-config.js";
+
 import type { ScreenshotResult } from "@loomic/shared";
 import type { ConnectionManager } from "../../ws/connection-manager.js";
 import type { PersistImageFn } from "./image-generate.js";
@@ -41,7 +43,7 @@ export function createScreenshotCanvasTool(deps: {
       "Take a visual screenshot of the canvas to inspect layout, design quality, color harmony, and spatial relationships. Use this to visually verify your changes or understand the current canvas state. Supports full canvas, specific region, or current viewport capture.",
     schema: screenshotCanvasSchema,
     func: async (input, _runManager, config): Promise<string> => {
-      const userId = (config as any)?.configurable?.user_id;
+      const userId = getAgentConfigurable(config).user_id;
 
       if (!userId) {
         return JSON.stringify({

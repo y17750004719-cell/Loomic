@@ -1,6 +1,7 @@
 // apps/server/src/features/canvas/canvas-element-writer.ts
 
 import type { CanvasContent, Json } from "@loomic/shared";
+import type { UserSupabaseClient } from "../../supabase/user.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -200,10 +201,7 @@ const VIDEO_MAX_SIZE = 800;
  * Excalidraw can render it natively (consistent with frontend-inserted images).
  */
 export async function insertImageElement(
-  client: {
-    from: (table: string) => any;
-    storage: { from: (bucket: string) => any };
-  },
+  client: UserSupabaseClient,
   opts: ImageInsertOpts,
   explicitPlacement?: Placement,
 ): Promise<InsertResult> {
@@ -238,8 +236,7 @@ export async function insertImageElement(
     appState: {},
   };
   const elements: CanvasElement[] = (content.elements as CanvasElement[]) ?? [];
-  const files =
-    ((content as any).files as Record<string, Record<string, unknown>>) ?? {};
+  const files = content.files ?? {};
 
   // 3. Placement
   const placement =
@@ -287,10 +284,7 @@ export async function insertImageElement(
  * type with a link URL — no files map entry needed.
  */
 export async function insertVideoElement(
-  client: {
-    from: (table: string) => any;
-    storage: { from: (bucket: string) => any };
-  },
+  client: UserSupabaseClient,
   opts: VideoInsertOpts,
   explicitPlacement?: Placement,
 ): Promise<InsertResult> {

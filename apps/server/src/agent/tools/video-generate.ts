@@ -21,6 +21,11 @@ export type SubmitVideoJobFn = (input: {
   inputImages?: string[];
   inputVideo?: string;
   enableAudio?: boolean;
+  title?: string;
+  placementX?: number;
+  placementY?: number;
+  placementWidth?: number;
+  placementHeight?: number;
 }) => Promise<{
   jobId: string;
   elementId?: string;

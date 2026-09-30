@@ -27,11 +27,9 @@ describe("GET /api/proxy-image", () => {
     try {
       const response = await app.inject({
         method: "GET",
-        url:
-          "/api/proxy-image?url=" +
-          encodeURIComponent(
-            "http://127.0.0.1:54321/storage/v1/object/sign/project-assets/workspace/generated.png?token=test",
-          ),
+        url: `/api/proxy-image?url=${encodeURIComponent(
+          "http://127.0.0.1:54321/storage/v1/object/sign/project-assets/workspace/generated.png?token=test",
+        )}`,
       });
 
       expect(response.statusCode).toBe(200);
@@ -51,9 +49,7 @@ describe("GET /api/proxy-image", () => {
     try {
       const response = await app.inject({
         method: "GET",
-        url:
-          "/api/proxy-image?url=" +
-          encodeURIComponent("https://evil.example/image.png"),
+        url: `/api/proxy-image?url=${encodeURIComponent("https://evil.example/image.png")}`,
       });
 
       expect(response.statusCode).toBe(403);
@@ -77,11 +73,9 @@ describe("GET /api/proxy-image", () => {
     try {
       const response = await app.inject({
         method: "GET",
-        url:
-          "/api/proxy-image?url=" +
-          encodeURIComponent(
-            "http://127.0.0.1:54321/storage/v1/object/sign/project-assets/workspace/generated.png?token=test",
-          ),
+        url: `/api/proxy-image?url=${encodeURIComponent(
+          "http://127.0.0.1:54321/storage/v1/object/sign/project-assets/workspace/generated.png?token=test",
+        )}`,
       });
 
       expect(response.statusCode).toBe(status);

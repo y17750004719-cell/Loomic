@@ -326,12 +326,11 @@ export function createJobService(options: {
 
     async incrementAttempt(jobId) {
       const admin = options.getAdminClient();
-      // NOTE: increment_job_attempt may not be in generated Supabase types yet
-      const { data, error } = await (admin as any).rpc(
-        "increment_job_attempt",
+      const { data, error } = await admin.rpc(
+        "increment_job_attempt" as never,
         {
           p_job_id: jobId,
-        },
+        } as never,
       );
 
       if (error) {
@@ -342,15 +341,29 @@ export function createJobService(options: {
         return { attempt_count: 1, max_attempts: 3 };
       }
 
-      const row = Array.isArray(data) ? data[0] : data;
-      if (row && typeof row === "object") {
+      const row: unknown = Array.isArray(data) ? data[0] : data;
+      if (isAttemptRow(row)) {
         return {
-          attempt_count: (row as any).attempt_count as number,
-          max_attempts: ((row as any).max_attempts as number) ?? 3,
+          attempt_count: row.attempt_count,
+          max_attempts: row.max_attempts ?? 3,
         };
       }
       // Job not found — return safe defaults
       return { attempt_count: 1, max_attempts: 3 };
     },
   };
+}
+
+function isAttemptRow(
+  value: unknown,
+): value is { attempt_count: number; max_attempts?: number | null } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "attempt_count" in value &&
+    typeof value.attempt_count === "number" &&
+    (!("max_attempts" in value) ||
+      value.max_attempts === null ||
+      typeof value.max_attempts === "number")
+  );
 }
