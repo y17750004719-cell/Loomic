@@ -165,10 +165,11 @@ export function useChatSessions({
         if (res.sessions.length > 0) {
           setSessions(res.sessions);
           const target = initialSessionId
-            ? (res.sessions.find(
+            ? res.sessions.find(
                 (s: ChatSessionSummary) => s.id === initialSessionId,
-              ) ?? res.sessions[0]!)
-            : res.sessions[0]!;
+              )
+            : res.sessions[0];
+          if (!target) return;
           setActiveSessionId(target.id);
           onSessionChangeRef.current?.(target.id);
           const msgRes = await fetchMessages(token, target.id);
@@ -195,11 +196,8 @@ export function useChatSessions({
     return () => {
       cancelled = true;
     };
-    // Intentionally depends only on canvasId — accessTokenRef, onSessionChangeRef,
-    // initialSessionId, and msgCacheRef are stable refs that never trigger re-runs.
-    // This effect is a one-time init per canvas, not a token-refresh handler.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasId]);
+    // Token refreshes do not reload sessions; the initial session URL does.
+  }, [canvasId, initialSessionId]);
 
   // ── Session switch ──
   const handleSelectSession = useCallback(
@@ -264,7 +262,8 @@ export function useChatSessions({
       } else {
         setSessions(remaining);
         if (sessionId === activeSessionIdRef.current) {
-          const next = remaining[0]!;
+          const next = remaining[0];
+          if (!next) return;
           setActiveSessionId(next.id);
           onSessionChangeRef.current?.(next.id);
           setMessagesLoading(true);

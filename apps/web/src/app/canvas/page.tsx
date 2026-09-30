@@ -25,6 +25,12 @@ import {
   insertImageOnCanvas,
   insertVideoOnCanvas,
 } from "../../lib/canvas-elements";
+import type {
+  ExcalidrawApi,
+  ExcalidrawElement,
+  ExcalidrawFile,
+} from "../../lib/excalidraw-types";
+import { parseCanvasElements } from "../../lib/excalidraw-types";
 import { ApiAuthError, fetchCanvas, fetchProject } from "../../lib/server-api";
 
 function CanvasPageContent() {
@@ -64,8 +70,10 @@ function CanvasPageContent() {
     CanvasSelectedElement[]
   >([]);
 
-  const excalidrawApiRef = useRef<any>(null);
-  const [excalidrawApi, setExcalidrawApi] = useState<any>(null);
+  const excalidrawApiRef = useRef<ExcalidrawApi | null>(null);
+  const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawApi | null>(
+    null,
+  );
 
   const signOutRef = useRef(signOut);
   signOutRef.current = signOut;
@@ -93,7 +101,7 @@ function CanvasPageContent() {
   const getToken = useCallback(() => accessTokenRef.current ?? null, []);
   const ws = useWebSocket(getToken);
 
-  const handleApiReady = useCallback((api: any) => {
+  const handleApiReady = useCallback((api: ExcalidrawApi) => {
     excalidrawApiRef.current = api;
     setExcalidrawApi(api);
   }, []);
@@ -125,7 +133,7 @@ function CanvasPageContent() {
     if (!api || !token || !canvasData) return;
     try {
       const { canvas } = await fetchCanvas(token, canvasData.id);
-      const elements = canvas.content.elements ?? [];
+      const elements = parseCanvasElements(canvas.content.elements);
       const files = (canvas.content as Record<string, unknown>).files as
         | Record<
             string,
@@ -223,12 +231,15 @@ function CanvasPageContent() {
   const handleRequestCanvasImages = useCallback((): CanvasImageItem[] => {
     const api = excalidrawApiRef.current;
     if (!api) return [];
-    const elements: any[] = api.getSceneElements() ?? [];
-    const files: Record<string, any> = api.getFiles() ?? {};
+    const elements: readonly ExcalidrawElement[] = api.getSceneElements() ?? [];
+    const files: Record<string, ExcalidrawFile> = api.getFiles() ?? {};
     let idx = 0;
     return elements
-      .filter((el: any) => el.type === "image" && !el.isDeleted && el.fileId)
-      .map((el: any) => {
+      .filter(
+        (el): el is ExcalidrawElement & { fileId: string } =>
+          el.type === "image" && !el.isDeleted && typeof el.fileId === "string",
+      )
+      .map((el) => {
         idx++;
         const file = files[el.fileId];
         const dataURL = file?.dataURL ?? "";
@@ -271,7 +282,7 @@ function CanvasPageContent() {
           content: {
             elements: c.content.elements ?? [],
             appState: c.content.appState ?? {},
-            files: (c.content as any).files ?? {},
+            files: c.content.files ?? {},
           },
         });
         setPageLoading(false);

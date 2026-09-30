@@ -10,6 +10,13 @@ import type { WebSocketHandle } from "../hooks/use-websocket";
 import { isVideoUrl } from "../lib/canvas-elements";
 import { normalizeCanvasElements } from "../lib/canvas-normalize";
 import { getServerBaseUrl } from "../lib/env";
+import { toExcalidrawInitialData } from "../lib/excalidraw-types";
+import type {
+  ExcalidrawApi,
+  ExcalidrawAppState,
+  ExcalidrawElement,
+  ExcalidrawFile,
+} from "../lib/excalidraw-types";
 import { saveCanvas, uploadThumbnail } from "../lib/server-api";
 import { CanvasToolMenu } from "./canvas-tool-menu";
 import { VideoCanvasElement } from "./canvas/video-canvas-element";
@@ -58,7 +65,7 @@ type CanvasEditorProps = {
     appState: Record<string, unknown>;
     files: Record<string, Record<string, unknown>>;
   };
-  onApiReady?: (api: any) => void;
+  onApiReady?: (api: ExcalidrawApi) => void;
   ws?: WebSocketHandle;
   leftPanelOpen?: boolean;
   onSelectionChange?: (elements: CanvasSelectedElement[]) => void;
@@ -85,7 +92,9 @@ export function CanvasEditor({
   accessTokenRef.current = accessToken;
   const canvasIdRef = useRef(canvasId);
   canvasIdRef.current = canvasId;
-  const [excalidrawApi, setExcalidrawApi] = useState<any>(null);
+  const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawApi | null>(
+    null,
+  );
   const prevSelectedIdsRef = useRef<string>("");
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
@@ -133,10 +142,11 @@ export function CanvasEditor({
   // Lazily resolve storage URLs and inject into Excalidraw
   useEffect(() => {
     if (!excalidrawApi || pendingUrls.length === 0) return;
+    const api = excalidrawApi;
     let cancelled = false;
 
     async function resolveFiles() {
-      const resolved: Record<string, any> = {};
+      const resolved: Record<string, ExcalidrawFile> = {};
       await Promise.all(
         pendingUrls.map(async ({ fileId, url, meta }) => {
           try {
@@ -155,9 +165,11 @@ export function CanvasEditor({
               reader.readAsDataURL(blob);
             });
             resolved[fileId] = {
-              id: meta.id ?? fileId,
-              mimeType: meta.mimeType ?? blob.type,
-              created: meta.created ?? Date.now(),
+              id: typeof meta.id === "string" ? meta.id : fileId,
+              mimeType:
+                typeof meta.mimeType === "string" ? meta.mimeType : blob.type,
+              created:
+                typeof meta.created === "number" ? meta.created : Date.now(),
               dataURL,
             };
           } catch (err) {
@@ -169,7 +181,7 @@ export function CanvasEditor({
         }),
       );
       if (!cancelled && Object.keys(resolved).length > 0) {
-        excalidrawApi.addFiles(Object.values(resolved));
+        api.addFiles(Object.values(resolved));
         console.log(
           `[canvas-editor] Resolved ${Object.keys(resolved).length} storage files`,
         );
@@ -183,7 +195,7 @@ export function CanvasEditor({
   }, [excalidrawApi, pendingUrls]);
 
   const handleExcalidrawApi = useCallback(
-    (api: any) => {
+    (api: ExcalidrawApi) => {
       setExcalidrawApi(api);
       onApiReady?.(api);
     },
@@ -202,7 +214,7 @@ export function CanvasEditor({
       try {
         const sceneElements = excalidrawApi.getSceneElements();
         // Create mutable copies for normalization
-        const mutableElements = sceneElements.map((el: any) => ({ ...el }));
+        const mutableElements = sceneElements.map((el) => ({ ...el }));
         const { changed } = normalizeCanvasElements(mutableElements);
 
         if (changed) {
@@ -213,7 +225,7 @@ export function CanvasEditor({
           });
           // Persist normalized elements to DB
           const files: Record<string, Record<string, unknown>> = {};
-          const rawFiles = excalidrawApi.getFiles() as Record<string, any>;
+          const rawFiles = excalidrawApi.getFiles();
           for (const [id, file] of Object.entries(rawFiles)) {
             files[id] = {
               id: file.id,
@@ -224,7 +236,7 @@ export function CanvasEditor({
           }
           const appState = excalidrawApi.getAppState();
           saveCanvas(accessTokenRef.current, canvasIdRef.current, {
-            elements: mutableElements.filter((el: any) => !el.isDeleted),
+            elements: mutableElements.filter((el) => !el.isDeleted),
             appState: {
               viewBackgroundColor: appState.viewBackgroundColor,
               gridModeEnabled: appState.gridModeEnabled,
@@ -248,7 +260,7 @@ export function CanvasEditor({
   }, [excalidrawApi]);
 
   const handleChange = useCallback(
-    (elements: readonly any[], appState: any) => {
+    (elements: readonly ExcalidrawElement[], appState: ExcalidrawAppState) => {
       // Skip auto-save until Excalidraw has fully hydrated with initial data.
       // During initialization, onChange may fire with empty/partial elements
       // which would wipe the persisted canvas via FULL REPLACE.
@@ -259,13 +271,13 @@ export function CanvasEditor({
 
       // Mark that a save is pending. The full payload is built lazily inside
       // the timeout to avoid constructing the files map on every drag frame.
-      pendingSaveRef.current = { elements: [] as any, appState: {}, files: {} };
+      pendingSaveRef.current = { elements: [], appState: {}, files: {} };
 
       saveTimerRef.current = setTimeout(() => {
         // Build the full payload only when the debounce fires
         const files: Record<string, Record<string, unknown>> = {};
         if (excalidrawApi) {
-          const rawFiles = excalidrawApi.getFiles() as Record<string, any>;
+          const rawFiles = excalidrawApi.getFiles();
           for (const [id, file] of Object.entries(rawFiles)) {
             files[id] = {
               id: file.id,
@@ -276,7 +288,7 @@ export function CanvasEditor({
           }
         }
         const content = {
-          elements: elements.filter((el: any) => !el.isDeleted) as Record<
+          elements: elements.filter((el) => !el.isDeleted) as Record<
             string,
             unknown
           >[],
@@ -349,11 +361,11 @@ export function CanvasEditor({
             onSelectionChangeRef.current([]);
           } else {
             const idSet = new Set(selectedIds.split(","));
-            const selFiles: Record<string, any> =
+            const selFiles: Record<string, ExcalidrawFile> =
               excalidrawApi?.getFiles() ?? {};
             const selected: CanvasSelectedElement[] = elements
-              .filter((el: any) => idSet.has(el.id) && !el.isDeleted)
-              .map((el: any) => {
+              .filter((el) => idSet.has(el.id) && !el.isDeleted)
+              .map((el) => {
                 const base: CanvasSelectedElement = {
                   id: el.id,
                   type: el.type,
@@ -408,14 +420,14 @@ export function CanvasEditor({
 
       const allElements = excalidrawApi
         .getSceneElements()
-        .filter((e: any) => !e.isDeleted);
+        .filter((e) => !e.isDeleted);
       const appState = excalidrawApi.getAppState();
       const files = excalidrawApi.getFiles();
 
       let elements = allElements;
 
       if (mode === "region" && region) {
-        elements = allElements.filter((el: any) => {
+        elements = allElements.filter((el) => {
           const ex = (el.x as number) ?? 0;
           const ey = (el.y as number) ?? 0;
           const ew = (el.width as number) ?? 0;
@@ -433,7 +445,7 @@ export function CanvasEditor({
         const sy = -((appState.scrollY as number) ?? 0);
         const vw = ((appState.width as number) ?? 1920) / zoom;
         const vh = ((appState.height as number) ?? 1080) / zoom;
-        elements = allElements.filter((el: any) => {
+        elements = allElements.filter((el) => {
           const ex = (el.x as number) ?? 0;
           const ey = (el.y as number) ?? 0;
           const ew = (el.width as number) ?? 0;
@@ -475,7 +487,7 @@ export function CanvasEditor({
     });
 
     return cleanup;
-  }, [ws, excalidrawApi, canvasId]);
+  }, [ws, excalidrawApi]);
 
   // Build a full save payload from current Excalidraw state.
   // Used by both beforeunload and unmount to flush pending changes.
@@ -485,12 +497,12 @@ export function CanvasEditor({
     if (!hydratedRef.current) return null;
     try {
       const sceneElements = excalidrawApi.getSceneElements();
-      const rawFiles = excalidrawApi.getFiles() as Record<string, any>;
+      const rawFiles = excalidrawApi.getFiles();
       const appState = excalidrawApi.getAppState();
 
       // Safety: refuse to save empty when we loaded with elements — prevents
       // race conditions from wiping canvas content during page teardown.
-      const liveCount = sceneElements.filter((el: any) => !el.isDeleted).length;
+      const liveCount = sceneElements.filter((el) => !el.isDeleted).length;
       if (liveCount === 0 && initialElementCountRef.current > 0) {
         console.warn(
           "[canvas-editor] skipping save: 0 elements but loaded with",
@@ -508,7 +520,7 @@ export function CanvasEditor({
         };
       }
       return {
-        elements: sceneElements.filter((el: any) => !el.isDeleted),
+        elements: sceneElements.filter((el) => !el.isDeleted),
         appState: {
           viewBackgroundColor: appState.viewBackgroundColor,
           gridModeEnabled: appState.gridModeEnabled,
@@ -585,20 +597,23 @@ export function CanvasEditor({
   // Render custom embeddable content for video elements on canvas.
   // Excalidraw calls this for every embeddable element; we intercept video URLs
   // and render an inline player, falling back to default for everything else.
-  const renderEmbeddable = useCallback((element: any, _appState: any) => {
-    const link = element?.link;
-    if (typeof link === "string" && isVideoUrl(link)) {
-      return (
-        <VideoCanvasElement
-          src={link}
-          width={element.width ?? 640}
-          height={element.height ?? 360}
-        />
-      );
-    }
-    // Return null to let Excalidraw handle non-video embeddables with default behavior
-    return null;
-  }, []);
+  const renderEmbeddable = useCallback(
+    (element: ExcalidrawElement, _appState: unknown) => {
+      const link = element?.link;
+      if (typeof link === "string" && isVideoUrl(link)) {
+        return (
+          <VideoCanvasElement
+            src={link}
+            width={element.width ?? 640}
+            height={element.height ?? 360}
+          />
+        );
+      }
+      // Return null to let Excalidraw handle non-video embeddables with default behavior
+      return null;
+    },
+    [],
+  );
 
   // Allow any URL as a valid embeddable so our video links are accepted
   const validateEmbeddable = useCallback(() => true, []);
@@ -610,13 +625,15 @@ export function CanvasEditor({
       <div className="h-full w-full relative">
         <Excalidraw
           theme={resolvedTheme === "dark" ? "dark" : "light"}
-          initialData={{
-            elements: initialContent.elements as any,
-            appState: initialContent.appState as any,
-            files: inlineFiles as any,
-          }}
+          initialData={toExcalidrawInitialData({
+            elements: initialContent.elements,
+            appState: initialContent.appState,
+            files: inlineFiles,
+          })}
           onChange={handleChange}
-          excalidrawAPI={handleExcalidrawApi}
+          excalidrawAPI={(api) =>
+            handleExcalidrawApi(api as unknown as ExcalidrawApi)
+          }
           renderEmbeddable={renderEmbeddable}
           validateEmbeddable={validateEmbeddable}
         />

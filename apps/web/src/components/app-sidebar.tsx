@@ -86,6 +86,7 @@ function NavButton({
         />
       )}
       <motion.svg
+        aria-hidden="true"
         viewBox={vb}
         fill="currentColor"
         xmlns="http://www.w3.org/2000/svg"
@@ -117,7 +118,6 @@ function MobileBottomBar() {
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-border bg-card/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)] md:hidden"
-      role="navigation"
       aria-label="Main navigation"
     >
       {TOP_NAV_ITEMS.map((item) => {
@@ -134,6 +134,7 @@ function MobileBottomBar() {
             )}
           >
             <svg
+              aria-hidden="true"
               viewBox={vb}
               fill="currentColor"
               xmlns="http://www.w3.org/2000/svg"
@@ -160,6 +161,7 @@ function MobileBottomBar() {
         )}
       >
         <svg
+          aria-hidden="true"
           viewBox={`0 0 ${SETTINGS_ITEM.viewBox} ${SETTINGS_ITEM.viewBox}`}
           fill="currentColor"
           xmlns="http://www.w3.org/2000/svg"
@@ -234,6 +236,7 @@ export function AppSidebar() {
           className="flex h-11 w-11 items-center justify-center rounded-full md:h-9 md:w-9"
         >
           <motion.svg
+            aria-hidden="true"
             viewBox="0 0 20 20"
             fill="currentColor"
             xmlns="http://www.w3.org/2000/svg"

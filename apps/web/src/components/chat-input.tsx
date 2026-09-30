@@ -105,7 +105,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (!textarea) return;
       textarea.style.height = "auto";
       const maxH = 240; // max-h-60
-      textarea.style.height = `${Math.min(textarea.scrollHeight, maxH)}px`;
+      textarea.style.height = value
+        ? `${Math.min(textarea.scrollHeight, maxH)}px`
+        : "44px";
       textarea.style.overflowY =
         textarea.scrollHeight > maxH ? "auto" : "hidden";
     }, [value]);
@@ -219,6 +221,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 {selectionImageCount > 0 && (
                   <span className="flex items-center gap-1">
                     <svg
+                      aria-hidden="true"
                       className="h-3 w-3 shrink-0"
                       viewBox="0 0 24 24"
                       fill="none"
@@ -239,6 +242,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 {selectionShapeCount > 0 && (
                   <span className="flex items-center gap-1">
                     <svg
+                      aria-hidden="true"
                       className="h-3 w-3 shrink-0"
                       viewBox="0 0 24 24"
                       fill="none"
@@ -279,6 +283,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                     {mention.label}
                   </span>
                   <svg
+                    aria-hidden="true"
                     className="h-3 w-3 text-muted-foreground"
                     viewBox="0 0 24 24"
                     fill="none"
@@ -323,6 +328,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                     title="Attach images"
                   >
                     <svg
+                      aria-hidden="true"
                       className="h-[14px] w-[14px]"
                       viewBox="0 0 24 24"
                       fill="currentColor"
@@ -349,6 +355,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   }`}
                 >
                   <svg
+                    aria-hidden="true"
                     className="h-[14px] w-[14px]"
                     viewBox="0 0 24 24"
                     fill="currentColor"
@@ -364,11 +371,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               </div>
             </div>
             <button
+              type="button"
               onClick={handleSubmit}
               disabled={disabled || !hasContent || isUploading}
               className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed"
             >
               <svg
+                aria-hidden="true"
                 className="h-[14px] w-[14px]"
                 viewBox="0 0 14 14"
                 fill="none"

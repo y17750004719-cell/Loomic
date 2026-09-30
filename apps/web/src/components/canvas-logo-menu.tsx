@@ -31,14 +31,14 @@ import {
   getViewportCenter,
   scaleToFit,
 } from "@/lib/canvas-elements";
+import type { ExcalidrawApi, ExcalidrawElement } from "@/lib/excalidraw-types";
 import { deleteProject } from "@/lib/server-api";
 
 interface CanvasLogoMenuProps {
   accessToken: string;
   projectId: string;
   canvasId: string;
-  // biome-ignore lint/suspicious/noExplicitAny: Excalidraw API has no public type definition
-  excalidrawApi: any | null;
+  excalidrawApi: ExcalidrawApi | null;
 }
 
 function dispatchKeyToExcalidraw(
@@ -85,14 +85,14 @@ export function CanvasLogoMenu({
       appState.selectedElementIds ?? {};
     const allElements = excalidrawApi.getSceneElements();
     const selected = allElements.filter(
-      (el: any) => selectedIds[el.id] && !el.isDeleted,
+      (el: ExcalidrawElement) => selectedIds[el.id] && !el.isDeleted,
     );
 
     if (!selected.length) return;
 
     const OFFSET = 10;
     const newSelectedIds: Record<string, boolean> = {};
-    const clones = selected.map((el: any) => {
+    const clones = selected.map((el: ExcalidrawElement) => {
       const newId = generateFileId();
       newSelectedIds[newId] = true;
       return { ...el, id: newId, x: el.x + OFFSET, y: el.y + OFFSET };

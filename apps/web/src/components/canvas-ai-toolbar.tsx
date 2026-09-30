@@ -3,11 +3,12 @@
 import { useCallback, useState } from "react";
 
 import { createVideoGeneratorElement } from "../lib/canvas-video-generator";
+import type { ExcalidrawApi } from "../lib/excalidraw-types";
 import { CanvasImageGenPanel } from "./canvas-image-gen-panel";
 
 type CanvasAIToolbarProps = {
   accessToken: string;
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi;
 };
 
 export function CanvasAIToolbar({
@@ -32,6 +33,7 @@ export function CanvasAIToolbar({
       {/* AI toolbar buttons — top-right, below the nav bar */}
       <div className="absolute top-3 right-3 z-20 flex gap-0.5 rounded-xl p-1 bg-card/75 backdrop-blur-lg border border-border shadow-card">
         <button
+          type="button"
           onClick={() =>
             setActivePanel(activePanel === "image" ? null : "image")
           }
@@ -42,7 +44,12 @@ export function CanvasAIToolbar({
           }`}
           title="AI Image"
         >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none">
+          <svg
+            aria-hidden="true"
+            className="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
             <path
               fill="currentColor"
               fillOpacity="0.9"
@@ -51,11 +58,17 @@ export function CanvasAIToolbar({
           </svg>
         </button>
         <button
+          type="button"
           onClick={handleCreateVideoGenerator}
           className="flex items-center justify-center h-8 w-8 rounded-lg text-sm transition-colors cursor-pointer text-foreground/60 hover:bg-muted hover:text-foreground"
           title="AI Video"
         >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none">
+          <svg
+            aria-hidden="true"
+            className="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
             <path
               fill="currentColor"
               fillOpacity="0.9"

@@ -78,9 +78,7 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
     }
 
     const serverBase = getServerBaseUrl();
-    const wsUrl =
-      serverBase.replace(/^http/, "ws") +
-      `/api/ws?token=${encodeURIComponent(token)}&connectionId=${encodeURIComponent(connectionIdRef.current)}`;
+    const wsUrl = `${serverBase.replace(/^http/, "ws")}/api/ws?token=${encodeURIComponent(token)}&connectionId=${encodeURIComponent(connectionIdRef.current)}`;
 
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
@@ -146,10 +144,7 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
       }
 
       if (!disposed.current) {
-        const delay = Math.min(
-          30_000,
-          1000 * Math.pow(2, reconnectAttempt.current),
-        );
+        const delay = Math.min(30_000, 1000 * 2 ** reconnectAttempt.current);
         const attempt = reconnectAttempt.current + 1;
         console.log(
           `[ws] scheduling reconnect attempt ${attempt} in ${delay}ms (code: ${event.code})`,

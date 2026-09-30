@@ -83,8 +83,8 @@ const UserMessage = React.memo(function UserMessage({
   // Categorize blocks once per render
   const { text, imageBlocks, mentionBlocks } = useMemo(() => {
     const textParts: string[] = [];
-    const images: ContentBlock[] = [];
-    const mentions: ContentBlock[] = [];
+    const images: Extract<ContentBlock, { type: "image" }>[] = [];
+    const mentions: Extract<ContentBlock, { type: "mention" }>[] = [];
 
     for (const block of contentBlocks) {
       if (block.type === "text") {
@@ -117,17 +117,11 @@ const UserMessage = React.memo(function UserMessage({
           </span>
           {mentionBlocks.length > 0 && (
             <span className="inline">
-              {mentionBlocks.map((block, idx) => (
+              {mentionBlocks.map((block) => (
                 <MentionPill
-                  key={idx}
-                  label={(block as { label: string }).label}
-                  kind={
-                    (
-                      block as {
-                        mentionType: "image-model" | "brand-kit-asset";
-                      }
-                    ).mentionType
-                  }
+                  key={block.id}
+                  label={block.label}
+                  kind={block.mentionType}
                 />
               ))}
             </span>
@@ -136,9 +130,9 @@ const UserMessage = React.memo(function UserMessage({
             <span className="inline">
               {imageBlocks.map((block, idx) => (
                 <ImagePill
-                  key={idx}
-                  src={(block as { url: string }).url}
-                  name={(block as { name?: string }).name ?? `image-${idx + 1}`}
+                  key={block.assetId}
+                  src={block.url}
+                  name={block.name ?? `image-${idx + 1}`}
                 />
               ))}
             </span>
@@ -147,24 +141,18 @@ const UserMessage = React.memo(function UserMessage({
       )}
       {!text && (imageBlocks.length > 0 || mentionBlocks.length > 0) && (
         <div className="inline-block rounded-xl bg-muted px-3 py-2.5">
-          {mentionBlocks.map((block, idx) => (
+          {mentionBlocks.map((block) => (
             <MentionPill
-              key={`mention-${idx}`}
-              label={(block as { label: string }).label}
-              kind={
-                (
-                  block as {
-                    mentionType: "image-model" | "brand-kit-asset";
-                  }
-                ).mentionType
-              }
+              key={block.id}
+              label={block.label}
+              kind={block.mentionType}
             />
           ))}
           {imageBlocks.map((block, idx) => (
             <ImagePill
-              key={idx}
-              src={(block as { url: string }).url}
-              name={(block as { name?: string }).name ?? `image-${idx + 1}`}
+              key={block.assetId}
+              src={block.url}
+              name={block.name ?? `image-${idx + 1}`}
             />
           ))}
         </div>
@@ -189,7 +177,8 @@ const AssistantMessage = React.memo(function AssistantMessage({
   // Find the last text block index for streaming cursor placement
   const lastTextIdx = useMemo(() => {
     for (let i = contentBlocks.length - 1; i >= 0; i--) {
-      if (contentBlocks[i]!.type === "text") return i;
+      const block = contentBlocks[i];
+      if (block?.type === "text") return i;
     }
     return -1;
   }, [contentBlocks]);
@@ -207,6 +196,26 @@ const AssistantMessage = React.memo(function AssistantMessage({
   );
 
   const showThinking = isStreaming && !hasContent;
+
+  const blocksWithKeys = useMemo(() => {
+    const occurrences = new Map<ContentBlock["type"], number>();
+
+    return contentBlocks.map((block) => {
+      if (block.type === "tool") {
+        return { block, key: `tool-${block.toolCallId}` };
+      }
+      if (block.type === "image") {
+        return { block, key: `image-${block.assetId}` };
+      }
+      if (block.type === "mention") {
+        return { block, key: `mention-${block.id}` };
+      }
+
+      const occurrence = occurrences.get(block.type) ?? 0;
+      occurrences.set(block.type, occurrence + 1);
+      return { block, key: `${block.type}-${occurrence}` };
+    });
+  }, [contentBlocks]);
 
   return (
     <motion.div
@@ -232,11 +241,11 @@ const AssistantMessage = React.memo(function AssistantMessage({
           />
         </div>
       )}
-      {contentBlocks.map((block, idx) => {
+      {blocksWithKeys.map(({ block, key }, idx) => {
         if (block.type === "thinking") {
           return (
             <ThinkingBlockView
-              key={`thinking-${idx}`}
+              key={key}
               thinking={block.thinking}
               isStreaming={isStreaming && idx === contentBlocks.length - 1}
             />
@@ -247,7 +256,7 @@ const AssistantMessage = React.memo(function AssistantMessage({
           const showCursor = isStreaming && idx === lastTextIdx;
           return (
             <MarkdownRenderer
-              key={idx}
+              key={key}
               text={block.text}
               showCursor={showCursor}
             />

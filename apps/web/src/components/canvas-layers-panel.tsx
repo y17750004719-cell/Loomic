@@ -1,21 +1,24 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import type {
+  ExcalidrawApi,
+  ExcalidrawElement,
+  ExcalidrawFile,
+} from "../lib/excalidraw-types";
 
 /* -- Types -- */
-// biome-ignore lint/suspicious/noExplicitAny: Excalidraw element has no public type
-type ExcalidrawEl = any;
+type ExcalidrawEl = ExcalidrawElement;
 
 export type CanvasLayersPanelProps = {
-  // biome-ignore lint/suspicious/noExplicitAny: Excalidraw API has no public type definition
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi | null;
   open: boolean;
   onClose: () => void;
 };
 
 /* -- Throttle utility -- */
 /** Simple trailing-edge throttle. Ensures fn fires at most once per `ms`. */
-function throttle<T extends (...args: any[]) => void>(
+function throttle<T extends (...args: never[]) => void>(
   fn: T,
   ms: number,
 ): T & { cancel: () => void } {
@@ -42,7 +45,7 @@ function throttle<T extends (...args: any[]) => void>(
 
 /* -- Icon helpers -- */
 const LockIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" fill="none" className={className}>
+  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className={className}>
     <rect
       x="3.5"
       y="7"
@@ -62,7 +65,7 @@ const LockIcon = ({ className }: { className?: string }) => (
 );
 
 const EyeIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" fill="none" className={className}>
+  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className={className}>
     <path
       d="M1.5 8s2.5-4 6.5-4 6.5 4 6.5 4-2.5 4-6.5 4S1.5 8 1.5 8Z"
       stroke="currentColor"
@@ -74,7 +77,7 @@ const EyeIcon = ({ className }: { className?: string }) => (
 );
 
 const CloseIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" fill="none" className={className}>
+  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className={className}>
     <path
       d="M4.5 4.5l7 7M11.5 4.5l-7 7"
       stroke="currentColor"
@@ -114,7 +117,7 @@ function LayerThumbnail({
   files,
 }: {
   el: ExcalidrawEl;
-  files: Record<string, any>;
+  files: Record<string, ExcalidrawFile>;
 }) {
   const icon = elThumbnailIcon(el);
 
@@ -150,7 +153,7 @@ const LayerRow = memo(function LayerRow({
   onSelect,
 }: {
   el: ExcalidrawEl;
-  files: Record<string, any>;
+  files: Record<string, ExcalidrawFile>;
   selected: boolean;
   onSelect: (id: string) => void;
 }) {
@@ -204,7 +207,7 @@ export function CanvasLayersPanel({
 }: CanvasLayersPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [elements, setElements] = useState<ExcalidrawEl[]>([]);
-  const [files, setFiles] = useState<Record<string, any>>({});
+  const [files, setFiles] = useState<Record<string, ExcalidrawFile>>({});
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
 
   /* -- Refresh elements on open + subscribe to changes -- */

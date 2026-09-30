@@ -106,6 +106,7 @@ function StepCard({ step, isLast }: { step: Step; isLast: boolean }) {
         >
           <div className="size-12 rounded-full bg-background border border-border/60 flex items-center justify-center shadow-sm">
             <svg
+              aria-hidden="true"
               width="14"
               height="14"
               viewBox="0 0 14 14"

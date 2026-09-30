@@ -13,9 +13,14 @@ export function HomeProjectsSkeleton() {
       </div>
 
       {/* Project card skeletons */}
-      {Array.from({ length: 4 }, (_, i) => (
+      {[
+        "home-project-a",
+        "home-project-b",
+        "home-project-c",
+        "home-project-d",
+      ].map((key) => (
         <div
-          key={i}
+          key={key}
           className="aspect-[286/208] rounded-lg bg-card p-2 shadow-card sm:p-3"
         >
           <Skeleton className="aspect-[395/227] w-full rounded-lg" />

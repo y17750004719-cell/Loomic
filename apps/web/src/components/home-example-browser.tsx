@@ -47,7 +47,12 @@ function ExampleChip({
       )}
     >
       {accent === "special" && (
-        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none">
+        <svg
+          aria-hidden="true"
+          className="h-4 w-4 shrink-0"
+          viewBox="0 0 24 24"
+          fill="none"
+        >
           <path
             d="M13.75 10.0833L16.0385 4.80183C16.3152 4.16327 16.9447 3.75 17.6407 3.75C18.5452 3.75 19.3073 4.44094 19.3323 5.34511C19.4072 8.05343 19.0343 10.6168 18.1409 13.25"
             stroke="currentColor"

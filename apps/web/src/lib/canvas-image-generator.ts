@@ -1,4 +1,5 @@
 import { getViewportCenter } from "./canvas-elements";
+import type { ExcalidrawApi, ExcalidrawElement } from "./excalidraw-types";
 
 // Aspect ratio to pixel dimensions mapping (at 1K base)
 const RATIO_DIMENSIONS: Record<string, { w: number; h: number }> = {
@@ -8,6 +9,7 @@ const RATIO_DIMENSIONS: Record<string, { w: number; h: number }> = {
   "4:3": { w: 1024, h: 768 },
   "3:4": { w: 768, h: 1024 },
 };
+const DEFAULT_RATIO_DIMENSIONS = { w: 1024, h: 1024 };
 
 export type ImageGeneratorStatus =
   | "idle"
@@ -40,7 +42,7 @@ export function getDisplayDimensions(
   aspectRatio: string,
   displayMaxSize = 400,
 ): { width: number; height: number } {
-  const dims = RATIO_DIMENSIONS[aspectRatio] ?? RATIO_DIMENSIONS["1:1"]!;
+  const dims = RATIO_DIMENSIONS[aspectRatio] ?? DEFAULT_RATIO_DIMENSIONS;
   const scale = Math.min(displayMaxSize / dims.w, displayMaxSize / dims.h);
   return {
     width: Math.round(dims.w * scale),
@@ -55,7 +57,7 @@ export function getGenerationDimensions(
   aspectRatio: string,
   quality: string,
 ): { width: number; height: number } {
-  const dims = RATIO_DIMENSIONS[aspectRatio] ?? RATIO_DIMENSIONS["1:1"]!;
+  const dims = RATIO_DIMENSIONS[aspectRatio] ?? DEFAULT_RATIO_DIMENSIONS;
   const multiplier = quality === "ultra" ? 4 : quality === "hd" ? 2 : 1;
   return {
     width: dims.w * multiplier,
@@ -68,9 +70,9 @@ export function getGenerationDimensions(
  */
 export function createImageGeneratorElement(
   api: {
-    getAppState: () => any;
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getAppState: ExcalidrawApi["getAppState"];
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   options?: {
     aspectRatio?: string;
@@ -92,7 +94,7 @@ export function createImageGeneratorElement(
   };
 
   const id = generateId();
-  const element: Record<string, unknown> = {
+  const element: ExcalidrawElement = {
     type: "rectangle",
     id,
     x: center.x - width / 2,
@@ -134,15 +136,17 @@ export function createImageGeneratorElement(
  * Check if an Excalidraw element is an image-generator placeholder.
  */
 export function isImageGeneratorElement(
-  element: any,
-): element is { customData: ImageGeneratorData } & Record<string, unknown> {
+  element: ExcalidrawElement,
+): element is ExcalidrawElement & { customData: ImageGeneratorData } {
   return element?.customData?.type === "image-generator";
 }
 
 /**
  * Get the image-generator data from an element, or null if not an image-generator.
  */
-export function getImageGeneratorData(element: any): ImageGeneratorData | null {
+export function getImageGeneratorData(
+  element: ExcalidrawElement,
+): ImageGeneratorData | null {
   if (!isImageGeneratorElement(element)) return null;
   const data = element.customData as ImageGeneratorData;
   return data.model === "change2pro/image-openai:gpt-image-2.5"
@@ -155,13 +159,13 @@ export function getImageGeneratorData(element: any): ImageGeneratorData | null {
  */
 export function updateImageGeneratorElement(
   api: {
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   elementId: string,
   updates: Partial<ImageGeneratorData>,
 ): void {
-  const elements = api.getSceneElements().map((el: any) => {
+  const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId || !isImageGeneratorElement(el)) return el;
     return {
       ...el,
@@ -179,14 +183,14 @@ export function updateImageGeneratorElement(
  */
 export function resizeImageGeneratorElement(
   api: {
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   elementId: string,
   aspectRatio: string,
 ): void {
   const { width, height } = getDisplayDimensions(aspectRatio);
-  const elements = api.getSceneElements().map((el: any) => {
+  const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId) return el;
     // Keep center position, adjust size
     const cx = el.x + el.width / 2;
@@ -198,7 +202,7 @@ export function resizeImageGeneratorElement(
       width,
       height,
       customData: { ...el.customData, aspectRatio },
-      version: (el.version ?? 1) + 1,
+      version: (typeof el.version === "number" ? el.version : 1) + 1,
       versionNonce: Math.floor(Math.random() * 2_000_000_000),
       updated: Date.now(),
     };
@@ -211,12 +215,12 @@ export function resizeImageGeneratorElement(
  */
 export function deleteImageGeneratorElement(
   api: {
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   elementId: string,
 ): void {
-  const elements = api.getSceneElements().map((el: any) => {
+  const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId) return el;
     return { ...el, isDeleted: true };
   });

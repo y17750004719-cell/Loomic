@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HexColorPicker } from "react-colorful";
 import { createPortal } from "react-dom";
+import type { ExcalidrawApi, ExcalidrawElement } from "../lib/excalidraw-types";
 
 /* ── Preset color swatches for background picker ── */
 const BG_PRESETS = [
@@ -23,8 +24,7 @@ const ZOOM_STEP = 1.1;
 
 /* ── Types ── */
 interface CanvasBottomBarProps {
-  // biome-ignore lint/suspicious/noExplicitAny: Excalidraw API has no public type definition
-  excalidrawApi: any | null;
+  excalidrawApi: ExcalidrawApi | null;
   layersOpen: boolean;
   onToggleLayers: () => void;
   filesOpen: boolean;
@@ -46,7 +46,7 @@ const Ico = ({
   vb = "0 0 16 16",
   fill = "none",
 }: IcoProps) => (
-  <svg viewBox={vb} fill={fill} className={className}>
+  <svg aria-hidden="true" viewBox={vb} fill={fill} className={className}>
     {children}
   </svg>
 );
@@ -99,7 +99,7 @@ const CloseIcon = ({ className }: { className?: string }) => (
 
 /* checkerboard pattern for "transparent" swatch */
 const CheckerIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" className={className}>
+  <svg aria-hidden="true" viewBox="0 0 16 16" className={className}>
     <rect width="8" height="8" fill="#ccc" />
     <rect x="8" y="8" width="8" height="8" fill="#ccc" />
     <rect x="8" width="8" height="8" fill="#fff" />
@@ -195,8 +195,7 @@ const btnClass =
   "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors";
 
 /* ── Element helpers for Search ── */
-// biome-ignore lint/suspicious/noExplicitAny: Excalidraw element has no public type
-type ExcalidrawEl = any;
+type ExcalidrawEl = ExcalidrawElement;
 const TYPE_ICONS: Record<string, string> = {
   text: "T",
   image: "🖼",

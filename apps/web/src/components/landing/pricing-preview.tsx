@@ -141,6 +141,7 @@ function PricingCard({ plan }: { plan: PricingPlan }) {
       <div className="mt-8">
         {plan.highlighted ? (
           <button
+            type="button"
             className={cn(
               "w-full rounded-lg py-2.5 text-sm font-medium transition-all duration-200",
               "hover:scale-[1.02] active:scale-[0.98]",

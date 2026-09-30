@@ -100,7 +100,7 @@ export function useImageModelPreference() {
     } catch {
       // Ignore unavailable or malformed browser storage.
     }
-  }, [preference]);
+  }, []);
 
   const setPreference = useCallback((next: ImageModelPreference) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

@@ -228,13 +228,20 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
   const isUploading = attachments.some((a) => a.uploading);
 
   const readyAttachments = attachments
-    .filter((a) => a.assetId && a.url && !a.error)
-    .map((a) => ({
-      assetId: a.assetId!,
-      url: a.url!,
-      mimeType: a.mimeType,
-      source: a.source,
-      ...(a.name ? { name: a.name } : {}),
+    .filter(
+      (
+        attachment,
+      ): attachment is typeof attachment & {
+        assetId: string;
+        url: string;
+      } => Boolean(attachment.assetId && attachment.url && !attachment.error),
+    )
+    .map((attachment) => ({
+      assetId: attachment.assetId,
+      url: attachment.url,
+      mimeType: attachment.mimeType,
+      source: attachment.source,
+      ...(attachment.name ? { name: attachment.name } : {}),
     }));
 
   return {

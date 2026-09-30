@@ -456,6 +456,7 @@ export default function SkillsPage() {
                 {/* Card 2 (overlapping) */}
                 <div className="absolute left-5 top-0 h-14 w-12 rounded-lg border border-border bg-card shadow-sm flex items-center justify-center">
                   <svg
+                    aria-hidden="true"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"

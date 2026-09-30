@@ -11,20 +11,70 @@ import Link from "next/link";
 // ---------------------------------------------------------------------------
 
 const PARTICLES = [
-  { left: "10%", bottom: "15%", delay: "0s", duration: "6s", size: "3px" },
-  { left: "25%", bottom: "8%", delay: "1.2s", duration: "7s", size: "2px" },
+  {
+    id: "particle-left-high",
+    left: "10%",
+    bottom: "15%",
+    delay: "0s",
+    duration: "6s",
+    size: "3px",
+  },
+  {
+    id: "particle-left-low",
+    left: "25%",
+    bottom: "8%",
+    delay: "1.2s",
+    duration: "7s",
+    size: "2px",
+  },
   {
     left: "40%",
+    id: "particle-center-high",
     bottom: "20%",
     delay: "2.5s",
     duration: "5.5s",
     size: "2.5px",
   },
-  { left: "55%", bottom: "12%", delay: "0.8s", duration: "6.5s", size: "3px" },
-  { left: "70%", bottom: "18%", delay: "3s", duration: "7.5s", size: "2px" },
-  { left: "82%", bottom: "10%", delay: "1.8s", duration: "6s", size: "2.5px" },
-  { left: "15%", bottom: "25%", delay: "4s", duration: "5s", size: "2px" },
-  { left: "90%", bottom: "22%", delay: "2s", duration: "7s", size: "3px" },
+  {
+    id: "particle-center-low",
+    left: "55%",
+    bottom: "12%",
+    delay: "0.8s",
+    duration: "6.5s",
+    size: "3px",
+  },
+  {
+    id: "particle-right-high",
+    left: "70%",
+    bottom: "18%",
+    delay: "3s",
+    duration: "7.5s",
+    size: "2px",
+  },
+  {
+    id: "particle-right-low",
+    left: "82%",
+    bottom: "10%",
+    delay: "1.8s",
+    duration: "6s",
+    size: "2.5px",
+  },
+  {
+    id: "particle-left-top",
+    left: "15%",
+    bottom: "25%",
+    delay: "4s",
+    duration: "5s",
+    size: "2px",
+  },
+  {
+    id: "particle-right-top",
+    left: "90%",
+    bottom: "22%",
+    delay: "2s",
+    duration: "7s",
+    size: "3px",
+  },
 ] as const;
 
 function BackgroundOrbs() {
@@ -56,9 +106,9 @@ function BackgroundOrbs() {
       />
 
       {/* Floating particles */}
-      {PARTICLES.map((p, i) => (
+      {PARTICLES.map((p) => (
         <div
-          key={i}
+          key={p.id}
           className="pointer-events-none absolute rounded-full"
           style={{
             left: p.left,
