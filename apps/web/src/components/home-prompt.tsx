@@ -126,10 +126,10 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
 
       const seedImageMentions =
         selectedSeed?.inputMentions?.filter((m) => m.type === "image") ?? [];
-      if (seedImageMentions.length > 0) {
+      if (selectedSeed && seedImageMentions.length > 0) {
         const seedAttachments: ReadyAttachment[] = seedImageMentions.map(
-          (mention, i) => ({
-            assetId: `seed-${selectedSeed!.categoryKey}-${i}`,
+          (mention, index) => ({
+            assetId: `seed-${selectedSeed.categoryKey}-${index}`,
             url: mention.imgSrc,
             mimeType: "image/webp",
             source: "upload" as const,

@@ -111,12 +111,8 @@ export function SkillCard({
   onClick,
   onUninstall,
 }: SkillCardProps) {
-  // SOURCE_CONFIG exhaustively covers all SkillSource values ("system" | "community" | "user")
-  // Non-null assertion is safe: every possible SkillSource key is present in SOURCE_CONFIG.
-  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-  const sourceEntry = (SOURCE_CONFIG[
-    skill.source as keyof typeof SOURCE_CONFIG
-  ] ?? SOURCE_CONFIG.system)!;
+  const sourceEntry =
+    SOURCE_CONFIG[skill.source as SkillSource] ?? SOURCE_CONFIG.system;
   const { label: sourceLabel, icon: SourceIcon } = sourceEntry;
 
   const handleToggle = useCallback(

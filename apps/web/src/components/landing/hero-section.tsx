@@ -297,19 +297,18 @@ export function HeroSection() {
           >
             开始创作
           </Link>
-          <a
-            href="#showcase"
-            onClick={(e) => {
-              e.preventDefault();
+          <button
+            type="button"
+            onClick={() => {
               document
                 .querySelector("#showcase")
                 ?.scrollIntoView({ behavior: "smooth" });
             }}
-            className="group inline-flex items-center gap-2 px-8 py-3 rounded-full text-base font-medium border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-all duration-200"
+            className="group inline-flex items-center gap-2 rounded-full border border-border px-8 py-3 text-base font-medium text-muted-foreground transition-all duration-200 hover:bg-muted hover:text-foreground"
           >
             查看案例
             <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-1" />
-          </a>
+          </button>
         </motion.div>
 
         {/* Mockup */}

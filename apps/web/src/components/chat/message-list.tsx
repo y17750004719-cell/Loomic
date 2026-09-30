@@ -48,9 +48,11 @@ export const MessageList = React.memo(function MessageList({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
+  const latestMessage = messages[messages.length - 1];
+
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, scrollToBottom]);
+    if (latestMessage) scrollToBottom();
+  }, [latestMessage, scrollToBottom]);
 
   return (
     <ErrorBoundary

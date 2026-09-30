@@ -204,6 +204,7 @@ export function ImageModelPreferencePopover({
                 </div>
                 {selected && (
                   <svg
+                    aria-hidden="true"
                     className="h-3.5 w-3.5 shrink-0 text-accent-foreground"
                     viewBox="0 0 14 14"
                     fill="currentColor"

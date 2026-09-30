@@ -1,19 +1,22 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import type {
+  ExcalidrawApi,
+  ExcalidrawElement,
+  ExcalidrawFile,
+} from "../lib/excalidraw-types";
 
-// biome-ignore lint/suspicious/noExplicitAny: Excalidraw API/element has no public type
-type ExcalidrawEl = any;
+type ExcalidrawEl = ExcalidrawElement;
 
 export type CanvasFilesPanelProps = {
-  // biome-ignore lint/suspicious/noExplicitAny: Excalidraw API has no public type definition
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi | null;
   open: boolean;
   onClose: () => void;
 };
 
 /* -- Throttle utility -- */
-function throttle<T extends (...args: any[]) => void>(
+function throttle<T extends (...args: never[]) => void>(
   fn: T,
   ms: number,
 ): T & { cancel: () => void } {
@@ -39,7 +42,7 @@ function throttle<T extends (...args: any[]) => void>(
 }
 
 const CloseIcon = ({ className }: { className?: string }) => (
-  <svg viewBox="0 0 16 16" fill="none" className={className}>
+  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className={className}>
     <path
       d="M4.5 4.5l7 7M11.5 4.5l-7 7"
       stroke="currentColor"
@@ -51,6 +54,7 @@ const CloseIcon = ({ className }: { className?: string }) => (
 
 const DownloadIcon = ({ className }: { className?: string }) => (
   <svg
+    aria-hidden="true"
     viewBox="0 0 24 24"
     fill="currentColor"
     fillOpacity={0.9}
@@ -123,7 +127,8 @@ export function CanvasFilesPanel({
   const refreshFiles = useCallback(() => {
     if (!excalidrawApi) return;
     const allElements = excalidrawApi.getSceneElements() as ExcalidrawEl[];
-    const files: Record<string, any> = excalidrawApi.getFiles() ?? {};
+    const files: Record<string, ExcalidrawFile> =
+      excalidrawApi.getFiles() ?? {};
     const images: ImageFile[] = [];
     let idx = 0;
     for (const el of allElements) {

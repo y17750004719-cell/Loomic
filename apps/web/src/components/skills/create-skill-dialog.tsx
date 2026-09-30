@@ -93,24 +93,29 @@ export function CreateSkillDialog({
   const [category, setCategory] = useState<SkillCategory>("custom");
   const [skillContent, setSkillContent] = useState("");
   const [files, setFiles] = useState<
-    Array<{ filePath: string; content: string }>
+    Array<{ id: string; filePath: string; content: string }>
   >([]);
   const [submitting, setSubmitting] = useState(false);
 
   // -- File management helpers --
 
   const addFile = useCallback(() => {
-    setFiles((prev) => [...prev, { filePath: "", content: "" }]);
+    setFiles((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), filePath: "", content: "" },
+    ]);
   }, []);
 
-  const removeFile = useCallback((index: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+  const removeFile = useCallback((id: string) => {
+    setFiles((prev) => prev.filter((file) => file.id !== id));
   }, []);
 
   const updateFile = useCallback(
-    (index: number, field: "filePath" | "content", value: string) => {
+    (id: string, field: "filePath" | "content", value: string) => {
       setFiles((prev) =>
-        prev.map((f, i) => (i === index ? { ...f, [field]: value } : f)),
+        prev.map((file) =>
+          file.id === id ? { ...file, [field]: value } : file,
+        ),
       );
     },
     [],
@@ -138,9 +143,9 @@ export function CreateSkillDialog({
       if (!name.trim() || !description.trim() || !skillContent.trim()) return;
 
       // Only include files where both filePath and content are non-empty
-      const validFiles = files.filter(
-        (f) => f.filePath.trim() && f.content.trim(),
-      );
+      const validFiles = files
+        .filter((file) => file.filePath.trim() && file.content.trim())
+        .map(({ filePath, content }) => ({ filePath, content }));
 
       setSubmitting(true);
       try {
@@ -253,7 +258,7 @@ export function CreateSkillDialog({
           {/* Attached files (optional) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <Label>附属文件（可选）</Label>
+              <span className="text-sm font-medium">附属文件（可选）</span>
               <Button type="button" variant="ghost" size="xs" onClick={addFile}>
                 <Plus className="size-3" />
                 添加
@@ -262,20 +267,20 @@ export function CreateSkillDialog({
 
             {files.length > 0 && (
               <div className="space-y-3">
-                {files.map((file, index) => {
+                {files.map((file) => {
                   const pathTrimmed = file.filePath.trim();
                   const showPathError =
                     pathTrimmed.length > 0 && !isValidFilePath(pathTrimmed);
 
                   return (
                     <div
-                      key={index}
+                      key={file.id}
                       className="relative rounded-lg border border-border bg-secondary/40 p-3 space-y-2"
                     >
                       {/* Remove button */}
                       <button
                         type="button"
-                        onClick={() => removeFile(index)}
+                        onClick={() => removeFile(file.id)}
                         className="absolute top-2 right-2 p-0.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                         aria-label="删除文件"
                       >
@@ -288,7 +293,7 @@ export function CreateSkillDialog({
                           placeholder="scripts/analyze.py"
                           value={file.filePath}
                           onChange={(e) =>
-                            updateFile(index, "filePath", e.target.value)
+                            updateFile(file.id, "filePath", e.target.value)
                           }
                           className="font-mono text-xs h-7"
                           maxLength={500}
@@ -306,7 +311,7 @@ export function CreateSkillDialog({
                         placeholder="文件内容..."
                         value={file.content}
                         onChange={(e) =>
-                          updateFile(index, "content", e.target.value)
+                          updateFile(file.id, "content", e.target.value)
                         }
                         className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs leading-relaxed outline-none resize-y focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 placeholder:text-muted-foreground"
                       />

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
 import { type VideoResolution, getVideoCreditCost } from "@loomic/shared";
 import { Lock, Plus, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import {
   resizeVideoGeneratorElement,
   updateVideoGeneratorElement,
 } from "../../lib/canvas-video-generator";
+import type { ExcalidrawApi } from "../../lib/excalidraw-types";
 import type { VideoModelInfo } from "../../lib/server-api";
 import { fetchVideoModels, generateVideoDirect } from "../../lib/server-api";
 // No longer needs poster frame extraction -- videos use embeddable elements
@@ -19,7 +21,7 @@ type VideoGeneratorPanelProps = {
   elementId: string;
   elementBounds: { x: number; y: number; width: number; height: number };
   data: VideoGeneratorData;
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi;
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
   onClose: () => void;
@@ -128,7 +130,7 @@ export function VideoGeneratorPanel({
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
+    ta.style.height = prompt ? `${Math.min(ta.scrollHeight, 140)}px` : "44px";
   }, [prompt]);
 
   // Calculate panel screen position from canvas coordinates
@@ -276,11 +278,31 @@ export function VideoGeneratorPanel({
       const newElements = convertToExcalidrawElements([
         {
           type: "embeddable",
+          id: crypto.randomUUID(),
           link: result.url,
           x: elementBounds.x,
           y: elementBounds.y,
           width: elementBounds.width,
           height: elementBounds.height,
+          angle: 0,
+          strokeColor: "transparent",
+          backgroundColor: "transparent",
+          fillStyle: "solid",
+          strokeWidth: 1,
+          strokeStyle: "solid",
+          roughness: 0,
+          opacity: 100,
+          groupIds: [],
+          roundness: null,
+          boundElements: null,
+          frameId: null,
+          index: null,
+          seed: Math.floor(Math.random() * 2_000_000_000),
+          version: 1,
+          versionNonce: Math.floor(Math.random() * 2_000_000_000),
+          isDeleted: false,
+          updated: Date.now(),
+          locked: false,
           customData: {
             isVideo: true,
             mimeType: result.mimeType,
@@ -288,15 +310,13 @@ export function VideoGeneratorPanel({
             title: prompt.trim().slice(0, 60),
             prompt: prompt.trim(),
           },
-        } as any,
+        } satisfies ExcalidrawElementSkeleton,
       ]);
 
       // Replace generator placeholder with video embeddable element
       const elements = excalidrawApi
         .getSceneElements()
-        .map((el: any) =>
-          el.id === elementId ? { ...el, isDeleted: true } : el,
-        );
+        .map((el) => (el.id === elementId ? { ...el, isDeleted: true } : el));
       excalidrawApi.updateScene({
         elements: [...elements, ...newElements],
         captureUpdate: "IMMEDIATELY",
@@ -448,6 +468,7 @@ export function VideoGeneratorPanel({
           >
             <span className="text-foreground">{paramsLabel}</span>
             <svg
+              aria-hidden="true"
               className="h-3 w-3 text-muted-foreground"
               viewBox="0 0 12 24"
               fill="currentColor"
@@ -552,6 +573,7 @@ export function VideoGeneratorPanel({
                 {currentModel?.displayName ?? model.split("/").pop()}
               </span>
               <svg
+                aria-hidden="true"
                 className="h-3 w-3 text-muted-foreground"
                 viewBox="0 0 12 24"
                 fill="currentColor"
@@ -589,6 +611,7 @@ export function VideoGeneratorPanel({
                     )}
                     {m.id === model && (
                       <svg
+                        aria-hidden="true"
                         className="h-3 w-3 text-foreground"
                         viewBox="0 0 14 14"
                         fill="currentColor"
@@ -618,6 +641,7 @@ export function VideoGeneratorPanel({
             ) : (
               <>
                 <svg
+                  aria-hidden="true"
                   className="h-3.5 w-[9.3px] shrink-0"
                   viewBox="0 0 8 10"
                   fill="currentColor"

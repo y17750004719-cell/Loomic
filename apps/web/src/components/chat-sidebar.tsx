@@ -271,9 +271,11 @@ export function ChatSidebar({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
+  const latestMessage = messages[messages.length - 1];
+
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, scrollToBottom]);
+    if (latestMessage) scrollToBottom();
+  }, [latestMessage, scrollToBottom]);
 
   // ── Fetch image models for @mention picker ──
   useEffect(() => {
@@ -385,21 +387,30 @@ export function ChatSidebar({
       // Merge explicitly-attached images with auto-sensed canvas selection images
       let currentAttachments = attachmentsOverride ?? readyAttachments;
       const selectedEls = selectedCanvasElementsRef.current ?? [];
-      const selectedImageEls = selectedEls.filter(
-        (el) =>
-          el.type === "image" && el.fileId && (el.storageUrl || el.dataUrl),
-      );
-      if (selectedImageEls.length > 0 && !attachmentsOverride) {
+      if (!attachmentsOverride) {
         const existingIds = new Set(currentAttachments.map((a) => a.assetId));
-        const selectionAttachments: ReadyAttachment[] = selectedImageEls
-          .filter((el) => !existingIds.has(el.id))
-          .map((el) => ({
-            assetId: el.id,
-            url: el.storageUrl ?? el.dataUrl!,
-            mimeType: "image/png",
-            source: "canvas-ref" as const,
-            name: `Canvas selection ${el.id.slice(0, 6)}`,
-          }));
+        const selectionAttachments: ReadyAttachment[] = selectedEls.flatMap(
+          (el) => {
+            const url = el.storageUrl ?? el.dataUrl;
+            if (
+              el.type !== "image" ||
+              !el.fileId ||
+              !url ||
+              existingIds.has(el.id)
+            ) {
+              return [];
+            }
+            return [
+              {
+                assetId: el.id,
+                url,
+                mimeType: "image/png",
+                source: "canvas-ref" as const,
+                name: `Canvas selection ${el.id.slice(0, 6)}`,
+              },
+            ];
+          },
+        );
         if (selectionAttachments.length > 0) {
           currentAttachments = [...currentAttachments, ...selectionAttachments];
         }
@@ -671,6 +682,9 @@ export function ChatSidebar({
       autoTitleSession,
       accessTokenRef,
       activeSessionIdRef,
+      setStreaming,
+      showTierLimit,
+      showToast,
     ],
   );
 
@@ -925,7 +939,12 @@ export function ChatSidebar({
           type="button"
           className="group inline-flex items-center gap-1 rounded-xl bg-card/80 backdrop-blur-sm border border-border px-2.5 py-1.5 text-xs text-foreground/60 shadow-sm hover:bg-card hover:text-foreground transition-colors cursor-pointer md:px-2.5 md:py-1.5 min-h-[36px] md:min-h-0"
         >
-          <svg className="size-4 md:size-3.5" viewBox="0 0 24 24" fill="none">
+          <svg
+            aria-hidden="true"
+            className="size-4 md:size-3.5"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
             <path
               fill="currentColor"
               fillOpacity={0.9}
@@ -976,7 +995,12 @@ export function ChatSidebar({
           className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0"
           title="Collapse panel"
         >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none">
+          <svg
+            aria-hidden="true"
+            className="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
             <path
               d="M4 3.25a.75.75 0 0 1 .75.75v16a.75.75 0 0 1-1.5 0V4A.75.75 0 0 1 4 3.25m9.47 2.22a.75.75 0 0 1 1.06 0l6 6a.75.75 0 0 1 0 1.06l-6 6a.75.75 0 1 1-1.06-1.06l4.72-4.72H8a.75.75 0 0 1 0-1.5h10.19l-4.72-4.72a.75.75 0 0 1 0-1.06"
               fill="currentColor"
@@ -1081,9 +1105,9 @@ export function ChatSidebar({
   if (isOverlay) {
     return (
       <>
-        {/* Semi-transparent backdrop — click to close */}
-        {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- backdrop is a non-interactive dismissal layer, keyboard close is handled via Escape */}
-        <div
+        <button
+          type="button"
+          aria-label="Close chat panel"
           className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] animate-in fade-in duration-200"
           onClick={onToggle}
         />

@@ -1,6 +1,11 @@
 import type { ImageArtifact, VideoArtifact } from "@loomic/shared";
 
 import { getServerBaseUrl } from "./env";
+import type {
+  ExcalidrawApi,
+  ExcalidrawElement,
+  ExcalidrawFile,
+} from "./excalidraw-types";
 import { getAssetUrl } from "./server-api";
 
 /** Video file extensions recognized for inline playback on canvas. */
@@ -70,8 +75,8 @@ export function createExcalidrawImageElement(opts: {
   title?: string;
   source?: "generated" | "uploaded";
   storageUrl?: string;
-}): Record<string, unknown> {
-  const element: Record<string, unknown> = {
+}): ExcalidrawElement {
+  const element: ExcalidrawElement = {
     type: "image",
     id: generateId(),
     x: opts.x,
@@ -145,17 +150,10 @@ export async function fetchAsDataURL(url: string): Promise<string> {
  * Insert an image artifact onto the Excalidraw canvas.
  */
 export async function insertImageOnCanvas(
-  api: {
-    addFiles: (
-      files: { id: any; dataURL: any; mimeType: string; created: number }[],
-    ) => void;
-    getSceneElements: () => readonly any[];
-    getAppState: () => any;
-    updateScene: (scene: {
-      elements: any[];
-      captureUpdate?: string;
-    }) => void;
-  },
+  api: Pick<
+    ExcalidrawApi,
+    "addFiles" | "getSceneElements" | "getAppState" | "updateScene"
+  >,
   artifact: ImageArtifact,
   accessToken?: string,
 ): Promise<void> {
@@ -173,8 +171,8 @@ export async function insertImageOnCanvas(
 
   api.addFiles([
     {
-      id: fileId as any,
-      dataURL: dataURL as any,
+      id: fileId,
+      dataURL,
       mimeType: artifact.mimeType,
       created: Date.now(),
     },
@@ -197,7 +195,7 @@ export async function insertImageOnCanvas(
     width = scaled.width;
     height = scaled.height;
 
-    const elements = api.getSceneElements().filter((el: any) => !el.isDeleted);
+    const elements = api.getSceneElements().filter((el) => !el.isDeleted);
 
     if (elements.length === 0) {
       // Empty canvas → viewport center
@@ -247,14 +245,7 @@ export async function insertImageOnCanvas(
  * No poster frame extraction needed -- the video plays directly on canvas.
  */
 export async function insertVideoOnCanvas(
-  api: {
-    getSceneElements: () => readonly any[];
-    getAppState: () => any;
-    updateScene: (scene: {
-      elements: any[];
-      captureUpdate?: string;
-    }) => void;
-  },
+  api: Pick<ExcalidrawApi, "getSceneElements" | "getAppState" | "updateScene">,
   artifact: VideoArtifact,
 ): Promise<void> {
   // Dynamic import — excalidraw is client-only and cannot be imported at module level
@@ -278,7 +269,7 @@ export async function insertVideoOnCanvas(
     width = scaled.width;
     height = scaled.height;
 
-    const elements = api.getSceneElements().filter((el: any) => !el.isDeleted);
+    const elements = api.getSceneElements().filter((el) => !el.isDeleted);
 
     if (elements.length === 0) {
       // Empty canvas -- place at viewport center
@@ -317,12 +308,12 @@ export async function insertVideoOnCanvas(
         title: artifact.title?.slice(0, 60),
         prompt: artifact.title,
       },
-    } as any, // ExcalidrawElementSkeleton includes IframeLikeElement but TS needs a nudge
-  ]);
+    },
+  ] as never);
 
   const existing = api.getSceneElements();
   api.updateScene({
-    elements: [...existing, ...newElements],
+    elements: [...existing, ...(newElements as unknown as ExcalidrawElement[])],
     captureUpdate: "IMMEDIATELY",
   });
 }

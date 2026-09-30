@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ExcalidrawApi } from "../lib/excalidraw-types";
 
 type CanvasEmptyHintProps = {
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi | null;
   onOpenChat: () => void;
 };
 
@@ -28,8 +29,8 @@ export function CanvasEmptyHint({
         setHasElements(false);
         return;
       }
-      const elements: any[] = excalidrawApi.getSceneElements?.() ?? [];
-      setHasElements(elements.some((el: any) => !el.isDeleted));
+      const elements = excalidrawApi.getSceneElements?.() ?? [];
+      setHasElements(elements.some((el) => !el.isDeleted));
     }
 
     check();

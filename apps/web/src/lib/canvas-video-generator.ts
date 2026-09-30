@@ -1,10 +1,12 @@
 import { getViewportCenter } from "./canvas-elements";
+import type { ExcalidrawApi, ExcalidrawElement } from "./excalidraw-types";
 
 // Aspect ratio to pixel dimensions mapping (video ratios only)
 const RATIO_DIMENSIONS: Record<string, { w: number; h: number }> = {
   "16:9": { w: 1024, h: 576 },
   "9:16": { w: 576, h: 1024 },
 };
+const DEFAULT_RATIO_DIMENSIONS = { w: 1024, h: 576 };
 
 export type VideoGeneratorStatus =
   | "idle"
@@ -38,7 +40,7 @@ export function getDisplayDimensions(
   aspectRatio: string,
   displayMaxSize = 400,
 ): { width: number; height: number } {
-  const dims = RATIO_DIMENSIONS[aspectRatio] ?? RATIO_DIMENSIONS["16:9"]!;
+  const dims = RATIO_DIMENSIONS[aspectRatio] ?? DEFAULT_RATIO_DIMENSIONS;
   const scale = Math.min(displayMaxSize / dims.w, displayMaxSize / dims.h);
   return {
     width: Math.round(dims.w * scale),
@@ -51,9 +53,9 @@ export function getDisplayDimensions(
  */
 export function createVideoGeneratorElement(
   api: {
-    getAppState: () => any;
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getAppState: ExcalidrawApi["getAppState"];
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   options?: {
     aspectRatio?: string;
@@ -77,7 +79,7 @@ export function createVideoGeneratorElement(
   };
 
   const id = generateId();
-  const element: Record<string, unknown> = {
+  const element: ExcalidrawElement = {
     type: "rectangle",
     id,
     x: center.x - width / 2,
@@ -119,15 +121,17 @@ export function createVideoGeneratorElement(
  * Check if an Excalidraw element is a video-generator placeholder.
  */
 export function isVideoGeneratorElement(
-  element: any,
-): element is { customData: VideoGeneratorData } & Record<string, unknown> {
+  element: ExcalidrawElement,
+): element is ExcalidrawElement & { customData: VideoGeneratorData } {
   return element?.customData?.type === "video-generator";
 }
 
 /**
  * Get the video-generator data from an element, or null if not a video-generator.
  */
-export function getVideoGeneratorData(element: any): VideoGeneratorData | null {
+export function getVideoGeneratorData(
+  element: ExcalidrawElement,
+): VideoGeneratorData | null {
   if (!isVideoGeneratorElement(element)) return null;
   return element.customData as VideoGeneratorData;
 }
@@ -137,13 +141,13 @@ export function getVideoGeneratorData(element: any): VideoGeneratorData | null {
  */
 export function updateVideoGeneratorElement(
   api: {
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   elementId: string,
   updates: Partial<VideoGeneratorData>,
 ): void {
-  const elements = api.getSceneElements().map((el: any) => {
+  const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId || !isVideoGeneratorElement(el)) return el;
     return {
       ...el,
@@ -161,14 +165,14 @@ export function updateVideoGeneratorElement(
  */
 export function resizeVideoGeneratorElement(
   api: {
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   elementId: string,
   aspectRatio: string,
 ): void {
   const { width, height } = getDisplayDimensions(aspectRatio);
-  const elements = api.getSceneElements().map((el: any) => {
+  const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId) return el;
     // Keep center position, adjust size
     const cx = el.x + el.width / 2;
@@ -180,7 +184,7 @@ export function resizeVideoGeneratorElement(
       width,
       height,
       customData: { ...el.customData, aspectRatio },
-      version: (el.version ?? 1) + 1,
+      version: (typeof el.version === "number" ? el.version : 1) + 1,
       versionNonce: Math.floor(Math.random() * 2_000_000_000),
       updated: Date.now(),
     };
@@ -193,12 +197,12 @@ export function resizeVideoGeneratorElement(
  */
 export function deleteVideoGeneratorElement(
   api: {
-    getSceneElements: () => readonly any[];
-    updateScene: (scene: { elements: any[]; captureUpdate?: string }) => void;
+    getSceneElements: ExcalidrawApi["getSceneElements"];
+    updateScene: ExcalidrawApi["updateScene"];
   },
   elementId: string,
 ): void {
-  const elements = api.getSceneElements().map((el: any) => {
+  const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId) return el;
     return { ...el, isDeleted: true };
   });

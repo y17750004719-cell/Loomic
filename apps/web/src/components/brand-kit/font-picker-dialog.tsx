@@ -65,10 +65,11 @@ export function FontPickerDialog({
   }, [open, search, category]);
 
   // Load Google Fonts CSS for visible items (side-effect in useEffect, not during render)
-  const visibleFamilies = open
-    ? fonts.slice(0, visibleCount).map((f) => f.family)
-    : [];
   useEffect(() => {
+    if (!open) return;
+    const visibleFamilies = fonts
+      .slice(0, visibleCount)
+      .map((font) => font.family);
     for (const family of visibleFamilies) {
       if (loadedRef.current.has(family)) continue;
       loadedRef.current.add(family);
@@ -77,7 +78,7 @@ export function FontPickerDialog({
       link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}&display=swap`;
       document.head.appendChild(link);
     }
-  }, [visibleFamilies.join(",")]);
+  }, [open, fonts, visibleCount]);
 
   // Scroll handler for loading more
   const handleScroll = useCallback(() => {
@@ -106,13 +107,18 @@ export function FontPickerDialog({
   // Font CSS is loaded via useEffect above (visibleFamilies), not during render
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
-      onClick={onClose}
-    >
-      <div
-        className="w-[420px] max-h-[520px] bg-popover rounded-xl shadow-lg border flex flex-col"
-        onClick={(e) => e.stopPropagation()}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+      <button
+        type="button"
+        aria-label="Close font picker"
+        className="absolute inset-0 cursor-default"
+        onClick={onClose}
+      />
+      <dialog
+        open
+        aria-modal="true"
+        aria-label="Choose a font"
+        className="static m-0 w-[420px] max-h-[520px] border-0 bg-popover p-0 rounded-xl shadow-lg flex flex-col"
       >
         {/* Search */}
         <div className="p-3 border-b">
@@ -184,7 +190,7 @@ export function FontPickerDialog({
             添加
           </button>
         </div>
-      </div>
+      </dialog>
     </div>
   );
 }

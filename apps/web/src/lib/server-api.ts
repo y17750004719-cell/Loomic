@@ -657,7 +657,16 @@ export async function fetchSkillFiles(
     { headers: authHeaders(accessToken) },
   );
   if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as any;
+  return (await response.json()) as {
+    files: Array<{
+      id: string;
+      filePath: string;
+      content: string;
+      mimeType: string;
+      createdAt: string;
+      updatedAt: string;
+    }>;
+  };
 }
 
 // --- Workspace Skills API ---

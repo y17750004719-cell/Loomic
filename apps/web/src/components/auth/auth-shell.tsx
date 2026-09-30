@@ -1,11 +1,12 @@
 "use client";
 
 import { motion } from "framer-motion";
+import type { Variants } from "framer-motion";
 import type { ReactNode } from "react";
 
 import { LoomicLogoInverted } from "../icons/loomic-logo";
 
-const fadeUp = {
+const fadeUp: Variants = {
   hidden: { opacity: 0, y: 20 },
   visible: (i: number) => ({
     opacity: 1,
@@ -16,7 +17,7 @@ const fadeUp = {
       ease: [0.25, 0.46, 0.45, 0.94],
     },
   }),
-} as any;
+};
 
 interface AuthShellProps {
   title: string;

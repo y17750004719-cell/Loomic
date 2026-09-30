@@ -29,6 +29,7 @@ import {
   getVideoGeneratorData,
   isVideoGeneratorElement,
 } from "../lib/canvas-video-generator";
+import type { ExcalidrawApi, ExcalidrawElement } from "../lib/excalidraw-types";
 import { ImageGeneratorPanel } from "./canvas/image-generator-panel";
 import { VideoGeneratorPanel } from "./canvas/video-generator-panel";
 import { VideoPlayerPanel } from "./canvas/video-player-panel";
@@ -87,7 +88,7 @@ const TOOL_LABELS: Record<ToolType, string> = {
 
 type CanvasToolMenuProps = {
   accessToken: string;
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi;
   leftPanelOpen?: boolean;
 };
 
@@ -121,6 +122,7 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
     >
       <div className="absolute inset-0 flex flex-col items-center justify-center bg-muted">
         <svg
+          aria-hidden="true"
           className="h-12 w-12 text-muted-foreground/40"
           viewBox="0 0 24 24"
           fill="currentColor"
@@ -253,7 +255,7 @@ export function CanvasToolMenu({
     if (!excalidrawApi) return;
 
     const unsubscribe = excalidrawApi.onChange(
-      (elements: any[], appState: any) => {
+      (elements: readonly ExcalidrawElement[], appState) => {
         // --- Tool sync (cheap string comparison, skip if unchanged) ---
         const tool = appState?.activeTool?.type;
         if (tool)
@@ -276,7 +278,7 @@ export function CanvasToolMenu({
         // --- Selection-based panel management ---
         const selectedIds = appState?.selectedElementIds ?? {};
         const selectedElements = elements.filter(
-          (el: any) => selectedIds[el.id] && !el.isDeleted,
+          (el) => selectedIds[el.id] && !el.isDeleted,
         );
 
         const currentId = activeGeneratorIdRef.current;
@@ -284,6 +286,7 @@ export function CanvasToolMenu({
 
         if (selectedElements.length === 1) {
           const sel = selectedElements[0];
+          if (!sel) return;
 
           if (isImageGeneratorElement(sel)) {
             // Only update if the selected generator changed
@@ -383,7 +386,7 @@ export function CanvasToolMenu({
         // --- Generating elements shimmer overlay ---
         // Build a stable key so we skip setState when the generating set is unchanged.
         const generatingRaw = elements.filter(
-          (el: any) =>
+          (el) =>
             !el.isDeleted &&
             (isImageGeneratorElement(el) || isVideoGeneratorElement(el)) &&
             el.customData?.status === "generating",
@@ -391,12 +394,12 @@ export function CanvasToolMenu({
 
         // Quick identity check: IDs + positions as a serialized key
         const genKey = generatingRaw
-          .map((el: any) => `${el.id}:${el.x}:${el.y}:${el.width}:${el.height}`)
+          .map((el) => `${el.id}:${el.x}:${el.y}:${el.width}:${el.height}`)
           .join("|");
 
         if (genKey !== prevGeneratingKeyRef.current) {
           prevGeneratingKeyRef.current = genKey;
-          const generating = generatingRaw.map((el: any) => ({
+          const generating = generatingRaw.map((el) => ({
             id: el.id as string,
             screenX: ((el.x as number) + scrollX) * zoom,
             screenY: ((el.y as number) + scrollY) * zoom,
@@ -431,7 +434,7 @@ export function CanvasToolMenu({
     setActiveGeneratorId(elementId);
     // Read back the created element to populate initial state
     const elements = excalidrawApi.getSceneElements();
-    const el = elements.find((e: any) => e.id === elementId);
+    const el = elements.find((e) => e.id === elementId);
     if (el) {
       setGeneratorData(getImageGeneratorData(el));
       setGeneratorBounds({
@@ -460,7 +463,7 @@ export function CanvasToolMenu({
     setActiveVideoGenId(videoId);
     // Read back the created element to populate initial state
     const elements = excalidrawApi.getSceneElements();
-    const el = elements.find((e: any) => e.id === videoId);
+    const el = elements.find((e) => e.id === videoId);
     if (el) {
       setVideoGenData(getVideoGeneratorData(el));
       setVideoGenBounds({
@@ -497,7 +500,10 @@ export function CanvasToolMenu({
         {TOOL_GROUPS.map((tool, i) => {
           if (tool === null) {
             return (
-              <div key={`sep-${i}`} className="mx-0.5 h-6 w-px bg-border" />
+              <div
+                key={`separator-${TOOL_GROUPS.slice(0, i).filter((item) => item === null).length}`}
+                className="mx-0.5 h-6 w-px bg-border"
+              />
             );
           }
 
@@ -606,11 +612,9 @@ export function CanvasToolMenu({
       {/* Shimmer overlays for generating elements */}
       {generatingElements.length > 0 &&
         createPortal(
-          <>
-            {generatingElements.map((el) => (
-              <GeneratingOverlay key={el.id} {...el} />
-            ))}
-          </>,
+          generatingElements.map((el) => (
+            <GeneratingOverlay key={el.id} {...el} />
+          )),
           document.body,
         )}
     </>

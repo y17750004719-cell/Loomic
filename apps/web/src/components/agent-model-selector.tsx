@@ -27,6 +27,7 @@ function ProviderLogo({ provider }: { provider: string }) {
   if (provider === "openai") {
     return (
       <svg
+        aria-hidden="true"
         className="h-3.5 w-3.5 shrink-0"
         viewBox="0 0 24 24"
         fill="currentColor"
@@ -38,6 +39,7 @@ function ProviderLogo({ provider }: { provider: string }) {
   if (provider === "google") {
     return (
       <svg
+        aria-hidden="true"
         className="h-3.5 w-3.5 shrink-0"
         viewBox="0 0 24 24"
         fill="currentColor"
@@ -138,6 +140,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
         } bg-transparent`}
       >
         <svg
+          aria-hidden="true"
           xmlns="http://www.w3.org/2000/svg"
           width="14"
           height="14"
@@ -178,6 +181,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
               <span className="flex-1 text-left">Auto (workspace default)</span>
               {!isActive && (
                 <svg
+                  aria-hidden="true"
                   className="h-3 w-3 text-accent-foreground"
                   viewBox="0 0 16 16"
                   fill="currentColor"
@@ -192,7 +196,8 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
                 (m) => (m.connectionId ?? m.provider) === group,
               );
               if (providerModels.length === 0) return null;
-              const first = providerModels[0]!;
+              const first = providerModels[0];
+              if (!first) return null;
               const groupLabel = first.connectionId
                 ? `${first.providerId ?? first.provider} / ${first.protocol === "responses" ? "Responses" : first.protocol === "gemini" ? "Gemini" : first.protocol}`
                 : first.provider === "openai"
@@ -230,6 +235,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
                       <span className="flex-1 text-left">{m.name}</span>
                       {model === m.id && (
                         <svg
+                          aria-hidden="true"
                           className="h-3 w-3 text-accent-foreground"
                           viewBox="0 0 16 16"
                           fill="currentColor"

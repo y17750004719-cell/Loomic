@@ -15,6 +15,7 @@ import {
   updateImageGeneratorElement,
 } from "../../lib/canvas-image-generator";
 import { sanitizeErrorMessage } from "../../lib/error-message";
+import type { ExcalidrawApi } from "../../lib/excalidraw-types";
 import type { ImageModelInfo } from "../../lib/server-api";
 import {
   fetchImageModels,
@@ -26,7 +27,7 @@ type ImageGeneratorPanelProps = {
   elementId: string;
   elementBounds: { x: number; y: number; width: number; height: number };
   data: ImageGeneratorData;
-  excalidrawApi: any;
+  excalidrawApi: ExcalidrawApi;
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
   onClose: () => void;
@@ -126,7 +127,7 @@ export function ImageGeneratorPanel({
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
+    ta.style.height = prompt ? `${Math.min(ta.scrollHeight, 140)}px` : "44px";
   }, [prompt]);
 
   // Calculate panel screen position from canvas coordinates
@@ -240,7 +241,7 @@ export function ImageGeneratorPanel({
       });
 
       // Replace: delete placeholder, add image
-      const elements = excalidrawApi.getSceneElements().map((el: any) => {
+      const elements = excalidrawApi.getSceneElements().map((el) => {
         if (el.id === elementId) return { ...el, isDeleted: true };
         return el;
       });
@@ -274,6 +275,7 @@ export function ImageGeneratorPanel({
     model,
     aspectRatio,
     quality,
+    models,
     excalidrawApi,
     elementId,
     elementBounds,
@@ -335,6 +337,7 @@ export function ImageGeneratorPanel({
                   model.split(":").pop()?.split("/").pop()}
               </span>
               <svg
+                aria-hidden="true"
                 className="h-3 w-3 text-muted-foreground"
                 viewBox="0 0 12 24"
                 fill="currentColor"
@@ -372,6 +375,7 @@ export function ImageGeneratorPanel({
                     )}
                     {m.id === model && (
                       <svg
+                        aria-hidden="true"
                         className="h-3 w-3 text-foreground"
                         viewBox="0 0 14 14"
                         fill="currentColor"
@@ -399,7 +403,7 @@ export function ImageGeneratorPanel({
             onChange={(e) => {
               const files = e.target.files;
               if (!files) return;
-              Array.from(files).forEach((file) => {
+              for (const file of Array.from(files)) {
                 const reader = new FileReader();
                 reader.onload = () => {
                   setRefImages((prev) => [
@@ -412,7 +416,7 @@ export function ImageGeneratorPanel({
                   ]);
                 };
                 reader.readAsDataURL(file);
-              });
+              }
               e.target.value = "";
             }}
           />
@@ -468,6 +472,7 @@ export function ImageGeneratorPanel({
                 {QUALITIES.find((q) => q.value === quality)?.label ?? "2K"}
               </span>
               <svg
+                aria-hidden="true"
                 className="h-3 w-3 text-muted-foreground"
                 viewBox="0 0 12 24"
                 fill="currentColor"
@@ -500,6 +505,7 @@ export function ImageGeneratorPanel({
             >
               <span className="text-foreground">{aspectRatio}</span>
               <svg
+                aria-hidden="true"
                 className="h-3 w-3 text-muted-foreground"
                 viewBox="0 0 12 24"
                 fill="currentColor"
@@ -534,6 +540,7 @@ export function ImageGeneratorPanel({
               <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-white/30 border-t-white" />
             ) : (
               <svg
+                aria-hidden="true"
                 className="h-3.5 w-[9.3px] shrink-0"
                 viewBox="0 0 8 10"
                 fill="currentColor"

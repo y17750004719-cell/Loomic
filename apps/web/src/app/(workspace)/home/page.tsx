@@ -318,6 +318,7 @@ export default function HomePage() {
             查看全部
             <span className="flex h-6 w-6 -rotate-90 items-center justify-center">
               <svg
+                aria-hidden="true"
                 xmlns="http://www.w3.org/2000/svg"
                 fill="none"
                 viewBox="0 0 13 8"
@@ -353,6 +354,7 @@ export default function HomePage() {
             >
               <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-xl bg-muted sm:gap-3">
                 <svg
+                  aria-hidden="true"
                   xmlns="http://www.w3.org/2000/svg"
                   fill="none"
                   viewBox="0 0 14 14"

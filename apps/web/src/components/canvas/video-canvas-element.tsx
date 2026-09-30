@@ -50,17 +50,21 @@ export function VideoCanvasElement({
     pause();
   }, [pause]);
 
+  const togglePlayback = useCallback(() => {
+    if (playing) {
+      pause();
+    } else {
+      play();
+    }
+  }, [playing, play, pause]);
+
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
       e.preventDefault();
-      if (playing) {
-        pause();
-      } else {
-        play();
-      }
+      togglePlayback();
     },
-    [playing, play, pause],
+    [togglePlayback],
   );
 
   // Prevent Excalidraw from capturing pointer/wheel events on the video area
@@ -69,9 +73,11 @@ export function VideoCanvasElement({
   }, []);
 
   return (
-    <div
+    <button
+      type="button"
+      aria-label={playing ? "Pause video" : "Play video"}
       style={{ width, height }}
-      className="relative flex items-center justify-center overflow-hidden rounded-lg bg-black"
+      className="relative flex items-center justify-center overflow-hidden rounded-lg bg-black p-0"
       onPointerDown={stopPropagation}
       onPointerUp={stopPropagation}
       onPointerMove={stopPropagation}
@@ -98,6 +104,6 @@ export function VideoCanvasElement({
           </div>
         </div>
       )}
-    </div>
+    </button>
   );
 }
