@@ -511,7 +511,9 @@ export async function generateImageDirect(
       body: JSON.stringify({
         prompt,
         ...(options?.model ? { model: options.model } : {}),
-        ...(options?.connectionId ? { connectionId: options.connectionId } : {}),
+        ...(options?.connectionId
+          ? { connectionId: options.connectionId }
+          : {}),
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.quality ? { quality: options.quality } : {}),
       }),

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ImageGenerationPreference } from "@loomic/shared";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "loomic:image-model-preference";
 const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
@@ -30,7 +30,11 @@ function getSnapshot(): ImageModelPreference {
     if (raw !== cachedRaw) {
       cachedRaw = raw;
       cachedPreference = raw
-        ? normalizePreference(JSON.parse(raw) as Partial<ImageModelPreference> & { model?: string })
+        ? normalizePreference(
+            JSON.parse(raw) as Partial<ImageModelPreference> & {
+              model?: string;
+            },
+          )
         : defaultPreference;
     }
     return cachedPreference;
@@ -55,7 +59,8 @@ function normalizePreference(
 
   const models = Array.isArray(preference.models)
     ? preference.models.filter(
-        (model): model is string => typeof model === "string" && model.length > 0,
+        (model): model is string =>
+          typeof model === "string" && model.length > 0,
       )
     : typeof preference.model === "string" && preference.model.length > 0
       ? [preference.model]
@@ -67,19 +72,26 @@ function normalizePreference(
 
   return {
     mode: preference.mode === "manual" ? "manual" : "auto",
-    models: migratedModels.length > 0 ? migratedModels : defaultPreference.models,
+    models:
+      migratedModels.length > 0 ? migratedModels : defaultPreference.models,
   };
 }
 
 export function useImageModelPreference() {
-  const preference = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const preference = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getServerSnapshot,
+  );
 
   // Persist migration of old local canvas preferences after hydration.
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<ImageModelPreference> & { model?: string };
+      const parsed = JSON.parse(raw) as Partial<ImageModelPreference> & {
+        model?: string;
+      };
       const normalized = normalizePreference(parsed);
       if (JSON.stringify(normalized) !== raw) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));

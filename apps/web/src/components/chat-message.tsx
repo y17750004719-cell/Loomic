@@ -138,10 +138,7 @@ const UserMessage = React.memo(function UserMessage({
                 <ImagePill
                   key={idx}
                   src={(block as { url: string }).url}
-                  name={
-                    (block as { name?: string }).name ??
-                    `image-${idx + 1}`
-                  }
+                  name={(block as { name?: string }).name ?? `image-${idx + 1}`}
                 />
               ))}
             </span>
@@ -167,9 +164,7 @@ const UserMessage = React.memo(function UserMessage({
             <ImagePill
               key={idx}
               src={(block as { url: string }).url}
-              name={
-                (block as { name?: string }).name ?? `image-${idx + 1}`
-              }
+              name={(block as { name?: string }).name ?? `image-${idx + 1}`}
             />
           ))}
         </div>
@@ -243,9 +238,7 @@ const AssistantMessage = React.memo(function AssistantMessage({
             <ThinkingBlockView
               key={`thinking-${idx}`}
               thinking={block.thinking}
-              isStreaming={
-                isStreaming && idx === contentBlocks.length - 1
-              }
+              isStreaming={isStreaming && idx === contentBlocks.length - 1}
             />
           );
         }

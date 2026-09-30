@@ -6,7 +6,11 @@ import type {
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import { aspectRatioToDimensions, fetchAsBase64, GenerationError } from "../utils.js";
+import {
+  GenerationError,
+  aspectRatioToDimensions,
+  fetchAsBase64,
+} from "../utils.js";
 
 // ── Constants ────────────────────────────────────────────────────────────
 
@@ -24,8 +28,7 @@ const MODEL_MAP: Record<string, string> = {
   "google-official/gemini-2.5-flash-image": "gemini-2.5-flash-image",
   "google-official/gemini-3.1-flash-image-preview":
     "gemini-3.1-flash-image-preview",
-  "google-official/gemini-3-pro-image-preview":
-    "gemini-3-pro-image-preview",
+  "google-official/gemini-3-pro-image-preview": "gemini-3-pro-image-preview",
 };
 
 const GOOGLE_IMAGE_MODELS: readonly ModelInfo[] = [
@@ -104,7 +107,8 @@ export class GoogleImageProvider implements ImageProvider {
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
-    const apiModel = this.modelMap[params.model] ??
+    const apiModel =
+      this.modelMap[params.model] ??
       (this.name === PROVIDER_NAME ? undefined : params.model);
     if (!apiModel) {
       throw new GenerationError(
@@ -121,8 +125,7 @@ export class GoogleImageProvider implements ImageProvider {
 
     // Build content parts: text prompt + optional input images.
     const parts: Array<
-      | { text: string }
-      | { inlineData: { mimeType: string; data: string } }
+      { text: string } | { inlineData: { mimeType: string; data: string } }
     > = [{ text: params.prompt }];
 
     if (params.inputImages?.length) {
@@ -202,7 +205,9 @@ export class GoogleImageProvider implements ImageProvider {
 
 function formatGeminiError(error: unknown, apiKey: string): string {
   const status =
-    typeof error === "object" && error !== null && "status" in error &&
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
     typeof error.status === "number"
       ? error.status
       : undefined;
@@ -221,6 +226,9 @@ function formatGeminiError(error: unknown, apiKey: string): string {
   if (apiKey) message = message.split(apiKey).join("[redacted]");
   message = message
     .replace(/https?:\/\/[^\s)]+/gi, "[redacted-url]")
-    .replace(/(api[-_ ]?key|authorization)\s*[:=]\s*[^,\s}]+/gi, "$1=[redacted]");
+    .replace(
+      /(api[-_ ]?key|authorization)\s*[:=]\s*[^,\s}]+/gi,
+      "$1=[redacted]",
+    );
   return `Gemini image API error${status ? ` (HTTP ${status})` : ""}: ${message}`;
 }

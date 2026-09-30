@@ -19,9 +19,9 @@ describe("downloadImageBuffer", () => {
   });
 
   it("downloads hosted image URLs", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response("image bytes", { status: 200 }),
-    );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("image bytes", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const buffer = await downloadImageBuffer(
@@ -35,7 +35,10 @@ describe("downloadImageBuffer", () => {
 
   it("rejects malformed data URLs", async () => {
     await expect(
-      downloadImageBuffer("data:image/png;base64,not base64", "image download failed"),
+      downloadImageBuffer(
+        "data:image/png;base64,not base64",
+        "image download failed",
+      ),
     ).rejects.toThrow("generated image data is invalid");
   });
 });

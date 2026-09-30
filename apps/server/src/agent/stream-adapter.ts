@@ -234,8 +234,13 @@ export async function* adaptDeepAgentStream(
         // suppress its artifacts because the parent will re-emit them.
         const isNestedInSubAgent =
           INNER_SUB_AGENT_TOOLS.has(toolName) && activeSubAgentRuns.size > 0;
-        const extractedArtifacts = isNestedInSubAgent ? undefined : extractArtifacts(output);
-        const extractedOutput = extractOutput(output, (extractedArtifacts?.length ?? 0) > 0);
+        const extractedArtifacts = isNestedInSubAgent
+          ? undefined
+          : extractArtifacts(output);
+        const extractedOutput = extractOutput(
+          output,
+          (extractedArtifacts?.length ?? 0) > 0,
+        );
         yield {
           output: extractedOutput,
           outputSummary: summarizeOutput(output),
@@ -316,7 +321,8 @@ function unwrapCommandOutput(
     const content = messages[0]?.kwargs?.content ?? messages[0]?.content;
     if (typeof content !== "string") return record;
     const inner = JSON.parse(content);
-    if (inner && typeof inner === "object") return inner as Record<string, unknown>;
+    if (inner && typeof inner === "object")
+      return inner as Record<string, unknown>;
   } catch {
     // fall through
   }
@@ -397,7 +403,9 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
       url: record.url,
-      ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
+      ...(typeof record.assetId === "string"
+        ? { assetId: record.assetId }
+        : {}),
       mimeType: (record.mimeType as string) ?? "image/png",
       width: (record.placement as any)?.width ?? 512,
       height: (record.placement as any)?.height ?? 512,
@@ -419,7 +427,9 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
       url: record.imageUrl,
-      ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
+      ...(typeof record.assetId === "string"
+        ? { assetId: record.assetId }
+        : {}),
       mimeType: record.mimeType,
       width: record.width,
       height: record.height,
@@ -441,7 +451,9 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
       url: record.screenshotUrl,
-      ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
+      ...(typeof record.assetId === "string"
+        ? { assetId: record.assetId }
+        : {}),
       mimeType: "image/png",
       width: typeof record.width === "number" ? record.width : 1024,
       height: typeof record.height === "number" ? record.height : 1024,

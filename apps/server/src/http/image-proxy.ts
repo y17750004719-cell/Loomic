@@ -24,11 +24,15 @@ export function registerImageProxyRoute(app: FastifyInstance) {
     }
 
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-      return reply.status(403).send({ error: "Image URL protocol is not allowed" });
+      return reply
+        .status(403)
+        .send({ error: "Image URL protocol is not allowed" });
     }
 
     if (parsedUrl.username || parsedUrl.password) {
-      return reply.status(403).send({ error: "Image URL credentials are not allowed" });
+      return reply
+        .status(403)
+        .send({ error: "Image URL credentials are not allowed" });
     }
 
     if (!isAllowedImageUrl(parsedUrl, allowedOrigins)) {
@@ -39,15 +43,23 @@ export function registerImageProxyRoute(app: FastifyInstance) {
       const response = await fetch(url);
       if (!response.ok) {
         if (response.status === 401) {
-          return reply.status(401).send({ error: "Image URL authorization expired" });
+          return reply
+            .status(401)
+            .send({ error: "Image URL authorization expired" });
         }
         if (response.status === 403) {
-          return reply.status(403).send({ error: "Image URL access was denied" });
+          return reply
+            .status(403)
+            .send({ error: "Image URL access was denied" });
         }
         if (response.status === 404) {
-          return reply.status(404).send({ error: "Image was not found at the source URL" });
+          return reply
+            .status(404)
+            .send({ error: "Image was not found at the source URL" });
         }
-        return reply.status(502).send({ error: `Image source returned HTTP ${response.status}` });
+        return reply
+          .status(502)
+          .send({ error: `Image source returned HTTP ${response.status}` });
       }
 
       const contentType =
@@ -77,15 +89,31 @@ type AllowedOrigin = {
 
 function buildAllowedOrigins(supabaseUrl: string | undefined): AllowedOrigin[] {
   const origins: AllowedOrigin[] = [
-    { protocol: "https:", host: "replicate.delivery", port: "443", kind: "replicate" },
-    { protocol: "https:", host: "replicate.com", port: "443", kind: "replicate" },
-    { protocol: "https:", host: "pbxt.replicate.delivery", port: "443", kind: "replicate" },
+    {
+      protocol: "https:",
+      host: "replicate.delivery",
+      port: "443",
+      kind: "replicate",
+    },
+    {
+      protocol: "https:",
+      host: "replicate.com",
+      port: "443",
+      kind: "replicate",
+    },
+    {
+      protocol: "https:",
+      host: "pbxt.replicate.delivery",
+      port: "443",
+      kind: "replicate",
+    },
   ];
 
   if (supabaseUrl) {
     try {
       const configured = new URL(supabaseUrl);
-      const port = configured.port || (configured.protocol === "https:" ? "443" : "80");
+      const port =
+        configured.port || (configured.protocol === "https:" ? "443" : "80");
       origins.push({
         protocol: configured.protocol as "http:" | "https:",
         host: normalizeHost(configured.hostname),

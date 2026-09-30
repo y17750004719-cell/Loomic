@@ -9,7 +9,9 @@ describe("sanitizeErrorForClient", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     const message = sanitizeErrorForClient(
-      new Error("OpenAI API error: HTTP 404 from https://api.change2pro.com/v1/responses"),
+      new Error(
+        "OpenAI API error: HTTP 404 from https://api.change2pro.com/v1/responses",
+      ),
     );
 
     expect(message).toContain("HTTP 404");

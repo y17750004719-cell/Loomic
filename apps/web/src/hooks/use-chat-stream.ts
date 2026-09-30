@@ -3,8 +3,8 @@
 import { useCallback } from "react";
 
 import type { StreamEvent, ToolBlock } from "@loomic/shared";
-import type { Message } from "./use-chat-sessions";
 import { sanitizeErrorMessage } from "../lib/error-message";
+import type { Message } from "./use-chat-sessions";
 
 type MessageUpdater = (
   targetSessionId: string,
@@ -31,11 +31,14 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
   const applyStreamEvent = useCallback(
     (event: StreamEvent, assistantId: string, sessionId: string) => {
       if (!assistantId || !sessionId) {
-        console.warn("[chat-stream] applyStreamEvent called with missing ids:", {
-          assistantId,
-          sessionId,
-          eventType: event.type,
-        });
+        console.warn(
+          "[chat-stream] applyStreamEvent called with missing ids:",
+          {
+            assistantId,
+            sessionId,
+            eventType: event.type,
+          },
+        );
         return;
       }
 
@@ -99,7 +102,10 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
                 (b) => b.type === "tool" && b.toolCallId === event.toolCallId,
               );
               if (alreadyExists) {
-                console.warn("[chat-stream] duplicate tool.started for:", event.toolCallId);
+                console.warn(
+                  "[chat-stream] duplicate tool.started for:",
+                  event.toolCallId,
+                );
                 return m;
               }
               const newBlock: ToolBlock = {
@@ -167,7 +173,8 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
               const last = blocks[blocks.length - 1];
               const failureText = `抱歉，处理失败：${reason}`;
               const alreadyReported = blocks.some(
-                (block) => block.type === "text" && block.text.includes(failureText),
+                (block) =>
+                  block.type === "text" && block.text.includes(failureText),
               );
               if (alreadyReported) {
                 return { ...m, contentBlocks: blocks };

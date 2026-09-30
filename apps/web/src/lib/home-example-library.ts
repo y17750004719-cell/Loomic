@@ -1,9 +1,9 @@
 import type { Database } from "@loomic/shared";
 
+import { mapHomeAssetUrls, toHomeAssetUrl } from "./home-asset-url";
 import type { HomeExampleCategory, InputMention } from "./home-example-seeds";
 import { homeExampleSeedCategories } from "./home-example-seeds";
 import { getSupabaseBrowserClient } from "./supabase-browser";
-import { mapHomeAssetUrls, toHomeAssetUrl } from "./home-asset-url";
 
 type HomeExampleCategoryRow =
   Database["public"]["Tables"]["home_example_categories"]["Row"];
@@ -28,9 +28,7 @@ export function mapHomeExampleRows(
       key: category.key,
       label: category.label,
       dataType: category.data_type,
-      ...(category.accent === "special"
-        ? { accent: "special" as const }
-        : {}),
+      ...(category.accent === "special" ? { accent: "special" as const } : {}),
       examples: [...(examplesByCategory.get(category.key) ?? [])]
         .sort((left, right) => left.sort_order - right.sort_order)
         .map((example) => ({
@@ -42,18 +40,24 @@ export function mapHomeExampleRows(
     }));
 }
 
-export async function loadHomeExampleCategories(): Promise<HomeExampleCategory[]> {
+export async function loadHomeExampleCategories(): Promise<
+  HomeExampleCategory[]
+> {
   const supabase = getSupabaseBrowserClient();
 
   const [categoriesResult, examplesResult] = await Promise.all([
     supabase
       .from("home_example_categories")
-      .select("key, label, data_type, accent, sort_order, is_active, created_at, updated_at")
+      .select(
+        "key, label, data_type, accent, sort_order, is_active, created_at, updated_at",
+      )
       .eq("is_active", true)
       .order("sort_order", { ascending: true }),
     supabase
       .from("home_example_examples")
-      .select("id, category_key, title, prompt, image_urls, input_mentions, sort_order, is_active, created_at, updated_at")
+      .select(
+        "id, category_key, title, prompt, image_urls, input_mentions, sort_order, is_active, created_at, updated_at",
+      )
       .eq("is_active", true)
       .order("sort_order", { ascending: true }),
   ]);
@@ -85,11 +89,13 @@ function mapInputMentions(value: unknown): InputMention[] {
     ) {
       return [];
     }
-    return [{
-      type: candidate.type,
-      name: candidate.name,
-      imgSrc: toHomeAssetUrl(candidate.imgSrc),
-    }];
+    return [
+      {
+        type: candidate.type,
+        name: candidate.name,
+        imgSrc: toHomeAssetUrl(candidate.imgSrc),
+      },
+    ];
   });
 }
 

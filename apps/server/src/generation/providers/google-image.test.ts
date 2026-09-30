@@ -43,7 +43,8 @@ describe("GoogleImageProvider", () => {
 
     expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
     const request = fetchMock.mock.calls[0]?.[0];
-    const requestUrl = request instanceof Request ? request.url : String(request ?? "");
+    const requestUrl =
+      request instanceof Request ? request.url : String(request ?? "");
     expect(requestUrl).toContain(
       "https://api.change2pro.com/v1beta/models/gemini-image:generateContent",
     );

@@ -1,28 +1,38 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
-import { getAvailableImageModels, clearProviders } from "./registry.js";
 import { registerAllProviders } from "./register-all.js";
+import { clearProviders, getAvailableImageModels } from "./registry.js";
 
 describe("registerAllProviders OpenAI connections", () => {
   afterEach(() => clearProviders());
 
   it("does not register an image provider from the retired generic OpenAI variables", () => {
-    registerAllProviders(loadServerEnv({}, {
-      OPENAI_API_KEY: "legacy-key",
-      OPENAI_API_BASE: "https://legacy.example/v1",
-    }));
+    registerAllProviders(
+      loadServerEnv(
+        {},
+        {
+          OPENAI_API_KEY: "legacy-key",
+          OPENAI_API_BASE: "https://legacy.example/v1",
+        },
+      ),
+    );
 
     expect(getAvailableImageModels()).toEqual([]);
   });
 
   it("registers GPT image models only under the configured image connection", () => {
-    registerAllProviders(loadServerEnv({}, {
-      LOOMIC_PROVIDER_CHANGE2PRO_ENABLED: "true",
-      LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL: "https://api.change2pro.com",
-      LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_API_KEY: "image-key",
-      LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_MODELS: "gpt-image-test",
-    }));
+    registerAllProviders(
+      loadServerEnv(
+        {},
+        {
+          LOOMIC_PROVIDER_CHANGE2PRO_ENABLED: "true",
+          LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL: "https://api.change2pro.com",
+          LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_API_KEY: "image-key",
+          LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_MODELS: "gpt-image-test",
+        },
+      ),
+    );
 
     expect(getAvailableImageModels()).toMatchObject([
       {

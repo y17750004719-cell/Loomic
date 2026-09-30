@@ -24,16 +24,25 @@ function redactProviderDetail(raw: string): string {
 
 function providerErrorMessage(raw: string): string | undefined {
   const detail = redactProviderDetail(raw);
-  const status = detail.match(/\bHTTP\s*(\d{3})\b|\b(4\d{2}|5\d{2})\b/i)?.[1] ??
+  const status =
+    detail.match(/\bHTTP\s*(\d{3})\b|\b(4\d{2}|5\d{2})\b/i)?.[1] ??
     detail.match(/\b(4\d{2}|5\d{2})\b/)?.[1];
 
-  if (status === "401" || status === "403" || /unauthorized|invalid.*key|forbidden/i.test(detail)) {
+  if (
+    status === "401" ||
+    status === "403" ||
+    /unauthorized|invalid.*key|forbidden/i.test(detail)
+  ) {
     return "供应商认证失败（HTTP 401/403），请检查对应分组 API Key。";
   }
   if (status === "404" || /not found|does not exist|endpoint/i.test(detail)) {
     return "供应商接口路径不存在（HTTP 404），请检查该连接是否需要 /v1 或 /v1beta。";
   }
-  if (/model .*not supported|model .*not found|unknown model|模型.*(支持|存在)|not available in this group/i.test(detail)) {
+  if (
+    /model .*not supported|model .*not found|unknown model|模型.*(支持|存在)|not available in this group/i.test(
+      detail,
+    )
+  ) {
     return `供应商未在当前 API 分组开放所选模型：${detail.slice(0, 180)}`;
   }
   if (status && /^4\d\d$/.test(status)) {
@@ -60,11 +69,16 @@ export function sanitizeErrorForClient(error: unknown): string {
     // Log response details if present (Google API errors attach response/details)
     const errAny = error as any;
     if (errAny.response) {
-      console.error("[error-sanitizer] Response status:", errAny.response.status);
+      console.error(
+        "[error-sanitizer] Response status:",
+        errAny.response.status,
+      );
       console.error(
         "[error-sanitizer] Response data:",
         redactProviderDetail(
-          JSON.stringify(errAny.response.data ?? errAny.response.body ?? "").substring(0, 2000),
+          JSON.stringify(
+            errAny.response.data ?? errAny.response.body ?? "",
+          ).substring(0, 2000),
         ),
       );
     }
@@ -75,7 +89,10 @@ export function sanitizeErrorForClient(error: unknown): string {
       );
     }
     if (error.stack) {
-      console.error("[error-sanitizer] Stack:", redactProviderDetail(error.stack));
+      console.error(
+        "[error-sanitizer] Stack:",
+        redactProviderDetail(error.stack),
+      );
     }
   }
 

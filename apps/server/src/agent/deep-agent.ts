@@ -1,17 +1,30 @@
-import type { BaseCheckpointSaver, BaseStore } from "@langchain/langgraph-checkpoint";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatVertexAI } from "@langchain/google-vertexai";
+import type {
+  BaseCheckpointSaver,
+  BaseStore,
+} from "@langchain/langgraph-checkpoint";
 import { ChatOpenAIResponses } from "@langchain/openai";
 import { createDeepAgent } from "deepagents";
 
-import { DEFAULT_AGENT_MODEL, DEFAULT_GOOGLE_AGENT_MODEL, type ServerEnv } from "../config/env.js";
+import {
+  DEFAULT_AGENT_MODEL,
+  DEFAULT_GOOGLE_AGENT_MODEL,
+  type ServerEnv,
+} from "../config/env.js";
 import type { ConnectionManager } from "../ws/connection-manager.js";
-import { createAgentBackend, type AgentBackendResult } from "./backends/index.js";
+import {
+  type AgentBackendResult,
+  createAgentBackend,
+} from "./backends/index.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
 import { createVideoSubAgent } from "./sub-agents.js";
+import type {
+  PersistImageFn,
+  SubmitImageJobFn,
+} from "./tools/image-generate.js";
 import { createMainAgentTools } from "./tools/index.js";
-import type { PersistImageFn, SubmitImageJobFn } from "./tools/image-generate.js";
 import type { SubmitVideoJobFn } from "./tools/video-generate.js";
 import type { WorkspaceSkillEntry } from "./workspace-skills.js";
 
@@ -110,12 +123,20 @@ export function createLoomicDeepAgent(options: {
     tools: createMainAgentTools(backendResult.factory, {
       createUserClient,
       ...(options.brandKitId != null ? { brandKitId: options.brandKitId } : {}),
-      ...(options.connectionManager ? { connectionManager: options.connectionManager } : {}),
+      ...(options.connectionManager
+        ? { connectionManager: options.connectionManager }
+        : {}),
       ...(options.persistImage ? { persistImage: options.persistImage } : {}),
-      ...(backendResult.sandboxDir ? { sandboxDir: backendResult.sandboxDir } : {}),
+      ...(backendResult.sandboxDir
+        ? { sandboxDir: backendResult.sandboxDir }
+        : {}),
 
-      ...(options.submitImageJob ? { submitImageJob: options.submitImageJob } : {}),
-      ...(options.submitVideoJob ? { submitVideoJob: options.submitVideoJob } : {}),
+      ...(options.submitImageJob
+        ? { submitImageJob: options.submitImageJob }
+        : {}),
+      ...(options.submitVideoJob
+        ? { submitVideoJob: options.submitVideoJob }
+        : {}),
     }),
   });
 }
@@ -126,10 +147,14 @@ export function createLoomicDeepAgent(options: {
  * Supported providers are connection-scoped Responses/Gemini routes and the
  * official Google Developer or Vertex AI route.
  */
-function createStreamingChatModel(specifier: string, env: ServerEnv): BaseLanguageModel {
+function createStreamingChatModel(
+  specifier: string,
+  env: ServerEnv,
+): BaseLanguageModel {
   const colonIdx = specifier.indexOf(":");
-  let provider = colonIdx > 0 ? specifier.slice(0, colonIdx) : "change2pro/responses";
-  let modelName = colonIdx > 0 ? specifier.slice(colonIdx + 1) : specifier;
+  let provider =
+    colonIdx > 0 ? specifier.slice(0, colonIdx) : "change2pro/responses";
+  const modelName = colonIdx > 0 ? specifier.slice(colonIdx + 1) : specifier;
 
   let connection = undefined;
   if (provider.includes("/")) {
@@ -149,7 +174,9 @@ function createStreamingChatModel(specifier: string, env: ServerEnv): BaseLangua
   const hasGoogle = hasGoogleApiKey || hasVertexAI;
 
   if (provider === "google" && !hasGoogle) {
-    throw new Error("Google route is not configured. Set GOOGLE_API_KEY or Vertex AI credentials.");
+    throw new Error(
+      "Google route is not configured. Set GOOGLE_API_KEY or Vertex AI credentials.",
+    );
   }
 
   switch (provider) {
@@ -158,7 +185,9 @@ function createStreamingChatModel(specifier: string, env: ServerEnv): BaseLangua
       if (hasVertexAI) {
         const vertexProject = env.googleVertexProject!;
         const vertexLocation = env.googleVertexLocation!;
-        console.log(`[model] Using Vertex AI for: ${modelName} (project=${vertexProject}, location=${vertexLocation})`);
+        console.log(
+          `[model] Using Vertex AI for: ${modelName} (project=${vertexProject}, location=${vertexLocation})`,
+        );
         return new ChatVertexAI({
           model: modelName,
           location: vertexLocation,
@@ -177,7 +206,9 @@ function createStreamingChatModel(specifier: string, env: ServerEnv): BaseLangua
       });
     case "responses":
       if (!connection?.apiKey) {
-        throw new Error(`Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-responses"}`);
+        throw new Error(
+          `Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-responses"}`,
+        );
       }
       return new ChatOpenAIResponses({
         model: modelName,
@@ -187,7 +218,9 @@ function createStreamingChatModel(specifier: string, env: ServerEnv): BaseLangua
       });
     case "gemini":
       if (!connection?.apiKey) {
-        throw new Error(`Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-gemini"}`);
+        throw new Error(
+          `Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-gemini"}`,
+        );
       }
       return new ChatGoogleGenerativeAI({
         model: modelName,
@@ -214,6 +247,9 @@ export function createDefaultModelSpecifier(
   // Auto-detect Google models by name prefix.
   if (GOOGLE_MODEL_PREFIXES.some((p) => model.startsWith(p)))
     return `google:${model}`;
-  const defaultRoute = DEFAULT_AGENT_MODEL.slice(0, DEFAULT_AGENT_MODEL.lastIndexOf(":"));
+  const defaultRoute = DEFAULT_AGENT_MODEL.slice(
+    0,
+    DEFAULT_AGENT_MODEL.lastIndexOf(":"),
+  );
   return `${defaultRoute}:${model}`;
 }

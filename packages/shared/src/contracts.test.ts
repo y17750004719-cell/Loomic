@@ -74,10 +74,7 @@ describe("@loomic/shared contracts", () => {
       prompt: "Generate a campaign key visual",
       imageGenerationPreference: {
         mode: "manual",
-        models: [
-          "google/nano-banana-2",
-          "black-forest-labs/flux-kontext-pro",
-        ],
+        models: ["google/nano-banana-2", "black-forest-labs/flux-kontext-pro"],
       },
     });
 

@@ -91,7 +91,10 @@ export function useAgentModel() {
       if (!raw) return;
       const migrated = normalizeAgentModelValue(raw);
       if (migrated && migrated !== raw) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(selectionFromModelId(migrated)));
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(selectionFromModelId(migrated)),
+        );
         cachedRaw = localStorage.getItem(STORAGE_KEY);
       }
     } catch {
@@ -101,7 +104,8 @@ export function useAgentModel() {
 
   const setModel = useCallback((next: AgentModel | AgentModelSelection) => {
     if (next) {
-      const selection = typeof next === "string" ? selectionFromModelId(next) : next;
+      const selection =
+        typeof next === "string" ? selectionFromModelId(next) : next;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(selection));
     } else {
       localStorage.removeItem(STORAGE_KEY);
@@ -126,8 +130,12 @@ function selectionFromModelId(model: string): AgentModelSelection {
   if (slashIndex <= 0) return { model };
   const providerId = route.slice(0, slashIndex);
   const connectionId = route.slice(slashIndex + 1);
-  const protocol = connectionId === "chat-responses" ? "responses" :
-    connectionId.includes("gemini") ? "gemini" : connectionId;
+  const protocol =
+    connectionId === "chat-responses"
+      ? "responses"
+      : connectionId.includes("gemini")
+        ? "gemini"
+        : connectionId;
   return {
     model: model.slice(colonIndex + 1),
     providerId,

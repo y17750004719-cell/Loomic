@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GenerationError } from "../utils.js";
+import type { GenerationError } from "../utils.js";
 import { OpenAIImageProvider } from "./openai-image.js";
 
 describe("OpenAIImageProvider", () => {
@@ -28,10 +28,9 @@ describe("OpenAIImageProvider", () => {
 
     expect(result.url).toBe("https://cdn.example/image.png");
     const request = fetchMock.mock.calls[0]?.[0];
-    const requestUrl = request instanceof Request ? request.url : String(request);
-    expect(requestUrl).toBe(
-      "https://api.change2pro.com/v1/images/generations",
-    );
+    const requestUrl =
+      request instanceof Request ? request.url : String(request);
+    expect(requestUrl).toBe("https://api.change2pro.com/v1/images/generations");
   });
 
   it("converts b64_json responses to a data URL", async () => {

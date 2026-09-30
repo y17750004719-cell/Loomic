@@ -1,9 +1,9 @@
 import type { Database } from "@loomic/shared";
 
+import { toHomeAssetUrl } from "./home-asset-url";
 import type { HomeDiscoveryCategory } from "./home-discovery-seeds";
 import { homeDiscoverySeedCategories } from "./home-discovery-seeds";
 import { getSupabaseBrowserClient } from "./supabase-browser";
-import { toHomeAssetUrl } from "./home-asset-url";
 
 type HomeDiscoveryCategoryRow =
   Database["public"]["Tables"]["home_discovery_categories"]["Row"];
@@ -42,7 +42,9 @@ export function mapHomeDiscoveryRows(
     }));
 }
 
-export async function loadHomeDiscoveryCategories(): Promise<HomeDiscoveryCategory[]> {
+export async function loadHomeDiscoveryCategories(): Promise<
+  HomeDiscoveryCategory[]
+> {
   const supabase = getSupabaseBrowserClient();
 
   const [categoriesResult, casesResult] = await Promise.all([
