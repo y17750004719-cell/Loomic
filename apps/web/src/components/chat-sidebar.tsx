@@ -560,6 +560,7 @@ export function ChatSidebar({
           if (
             event.type === "tool.completed" &&
             event.artifacts &&
+            // Legacy replay guard: old screenshot events were stored as image artifacts.
             event.toolName !== "screenshot_canvas" &&
             !backendInserted
           ) {
@@ -884,6 +885,7 @@ export function ChatSidebar({
             if (
               evt.type === "tool.completed" &&
               evt.artifacts &&
+              // Legacy replay guard: old screenshot events were stored as image artifacts.
               evt.toolName !== "screenshot_canvas" &&
               !wsBackendInserted
             ) {

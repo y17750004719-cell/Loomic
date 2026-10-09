@@ -225,8 +225,7 @@ export class ConnectionManager {
     // First try connectionId as a direct lookup
     let ws = this.connections.get(connectionId)?.ws;
 
-    // Fallback: treat connectionId as userId for backward compat
-    // (existing callers like screenshot-canvas pass userId)
+    // Fallback: treat connectionId as userId for backward compatibility.
     if (!ws) {
       ws = this.getByUser(connectionId);
     }

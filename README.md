@@ -239,6 +239,17 @@ GOOGLE_API_KEY=your-google-api-key
 
 ### 4. Seed Test Accounts (optional)
 
+本地 Supabase 首次启动或重建后，需要同步首页的封面、头像、示例图片和输入素材。配置好 `.env.local` 中的 `SUPABASE_URL` 和 `SUPABASE_SERVICE_ROLE_KEY` 后，在项目根目录按以下顺序执行：
+
+```bash
+supabase start
+pnpm sync:home-assets
+pnpm seed
+pnpm dev
+```
+
+同步脚本兼容 Node.js 20，从远程公开资源下载图片，写入配置的 Supabase `project-assets/home-seeds/` 路径，保留桶的现有访问权限。重复执行会更新同名文件，不会创建重复资源。仅接受完整的 HTTP 200 响应，拒绝部分响应；检查 MIME 类型、声明与实际大小及 50 MiB 上限，并对 PNG/JPEG/WebP/GIF/SVG 的文件头、结束标记或格式长度进行轻量校验。未压缩响应的 `Content-Length` 必须与实际大小一致。轻量校验不解码像素，不保证图片内部数据完全有效。所有下载通过检查后才开始上传；任一下载或校验失败时不会覆盖已有文件，上传中断时可重新运行。请确认 `SUPABASE_URL` 指向目标本地实例，环境变量会优先于 `.env.local`。
+
 自部署后，跑一下种子脚本就能直接体验各套餐功能，不需要接支付：
 
 ```bash

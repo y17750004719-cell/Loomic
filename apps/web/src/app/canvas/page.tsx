@@ -366,7 +366,6 @@ function CanvasPageContent() {
           accessToken={accessToken}
           initialContent={canvasData.content}
           onApiReady={handleApiReady}
-          ws={ws}
           leftPanelOpen={layersOpen || filesOpen}
           onSelectionChange={setSelectedCanvasElements}
         />

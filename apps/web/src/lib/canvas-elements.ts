@@ -178,48 +178,33 @@ export async function insertImageOnCanvas(
     },
   ]);
 
+  // Smart auto-placement: viewport center if empty, next to elements if not.
+  const scaled = scaleToFit(artifact.width, artifact.height, 600);
+  const width = scaled.width;
+  const height = scaled.height;
+  const elements = api.getSceneElements().filter((el) => !el.isDeleted);
   let x: number;
   let y: number;
-  let width: number;
-  let height: number;
 
-  if (artifact.placement) {
-    // Agent-controlled placement
-    x = artifact.placement.x;
-    y = artifact.placement.y;
-    width = artifact.placement.width;
-    height = artifact.placement.height;
+  if (elements.length === 0) {
+    const center = getViewportCenter(api.getAppState());
+    x = center.x - width / 2;
+    y = center.y - height / 2;
   } else {
-    // Smart auto-placement: viewport center if empty, next to elements if not
-    const scaled = scaleToFit(artifact.width, artifact.height, 600);
-    width = scaled.width;
-    height = scaled.height;
+    const GAP = 40;
+    let maxRight = Number.NEGATIVE_INFINITY;
+    let rightEdgeY = 0;
 
-    const elements = api.getSceneElements().filter((el) => !el.isDeleted);
-
-    if (elements.length === 0) {
-      // Empty canvas → viewport center
-      const center = getViewportCenter(api.getAppState());
-      x = center.x - width / 2;
-      y = center.y - height / 2;
-    } else {
-      // Has elements → place to the right of the rightmost element with gap
-      const GAP = 40;
-      let maxRight = Number.NEGATIVE_INFINITY;
-      let rightEdgeY = 0;
-
-      for (const el of elements) {
-        const elRight = (el.x ?? 0) + (el.width ?? 0);
-        if (elRight > maxRight) {
-          maxRight = elRight;
-          // Vertically align center of new image with center of rightmost element
-          rightEdgeY = (el.y ?? 0) + (el.height ?? 0) / 2;
-        }
+    for (const el of elements) {
+      const elRight = (el.x ?? 0) + (el.width ?? 0);
+      if (elRight > maxRight) {
+        maxRight = elRight;
+        rightEdgeY = (el.y ?? 0) + (el.height ?? 0) / 2;
       }
-
-      x = maxRight + GAP;
-      y = rightEdgeY - height / 2;
     }
+
+    x = maxRight + GAP;
+    y = rightEdgeY - height / 2;
   }
 
   const element = createExcalidrawImageElement({
@@ -253,44 +238,31 @@ export async function insertVideoOnCanvas(
     "@excalidraw/excalidraw"
   );
 
+  // Use 800px max for video elements (larger than images since video benefits from more screen area).
+  const scaled = scaleToFit(artifact.width, artifact.height, 800);
+  const width = scaled.width;
+  const height = scaled.height;
+  const elements = api.getSceneElements().filter((el) => !el.isDeleted);
   let x: number;
   let y: number;
-  let width: number;
-  let height: number;
 
-  if (artifact.placement) {
-    x = artifact.placement.x;
-    y = artifact.placement.y;
-    width = artifact.placement.width;
-    height = artifact.placement.height;
+  if (elements.length === 0) {
+    const center = getViewportCenter(api.getAppState());
+    x = center.x - width / 2;
+    y = center.y - height / 2;
   } else {
-    // Use 800px max for video elements (larger than images since video benefits from more screen area)
-    const scaled = scaleToFit(artifact.width, artifact.height, 800);
-    width = scaled.width;
-    height = scaled.height;
-
-    const elements = api.getSceneElements().filter((el) => !el.isDeleted);
-
-    if (elements.length === 0) {
-      // Empty canvas -- place at viewport center
-      const center = getViewportCenter(api.getAppState());
-      x = center.x - width / 2;
-      y = center.y - height / 2;
-    } else {
-      // Has elements -- place to the right of the rightmost element with gap
-      const GAP = 40;
-      let maxRight = Number.NEGATIVE_INFINITY;
-      let rightEdgeY = 0;
-      for (const el of elements) {
-        const elRight = (el.x ?? 0) + (el.width ?? 0);
-        if (elRight > maxRight) {
-          maxRight = elRight;
-          rightEdgeY = (el.y ?? 0) + (el.height ?? 0) / 2;
-        }
+    const GAP = 40;
+    let maxRight = Number.NEGATIVE_INFINITY;
+    let rightEdgeY = 0;
+    for (const el of elements) {
+      const elRight = (el.x ?? 0) + (el.width ?? 0);
+      if (elRight > maxRight) {
+        maxRight = elRight;
+        rightEdgeY = (el.y ?? 0) + (el.height ?? 0) / 2;
       }
-      x = maxRight + GAP;
-      y = rightEdgeY - height / 2;
     }
+    x = maxRight + GAP;
+    y = rightEdgeY - height / 2;
   }
 
   const newElements = convertToExcalidrawElements([

@@ -6,7 +6,6 @@ import { useTheme } from "next-themes";
 import dynamic from "next/dynamic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { WebSocketHandle } from "../hooks/use-websocket";
 import { isVideoUrl } from "../lib/canvas-elements";
 import { normalizeCanvasElements } from "../lib/canvas-normalize";
 import { getServerBaseUrl } from "../lib/env";
@@ -66,7 +65,6 @@ type CanvasEditorProps = {
     files: Record<string, Record<string, unknown>>;
   };
   onApiReady?: (api: ExcalidrawApi) => void;
-  ws?: WebSocketHandle;
   leftPanelOpen?: boolean;
   onSelectionChange?: (elements: CanvasSelectedElement[]) => void;
 };
@@ -81,7 +79,6 @@ export function CanvasEditor({
   accessToken,
   initialContent,
   onApiReady,
-  ws,
   leftPanelOpen,
   onSelectionChange,
 }: CanvasEditorProps) {
@@ -402,92 +399,6 @@ export function CanvasEditor({
     },
     [canvasId, projectId, excalidrawApi],
   );
-
-  // Register screenshot RPC handler so the server can request canvas captures
-  useEffect(() => {
-    if (!ws || !excalidrawApi) return;
-
-    const cleanup = ws.registerRPC("canvas.screenshot", async (params) => {
-      const {
-        mode,
-        region,
-        max_dimension = 1024,
-      } = params as {
-        mode: string;
-        region?: { x: number; y: number; width: number; height: number };
-        max_dimension?: number;
-      };
-
-      const allElements = excalidrawApi
-        .getSceneElements()
-        .filter((e) => !e.isDeleted);
-      const appState = excalidrawApi.getAppState();
-      const files = excalidrawApi.getFiles();
-
-      let elements = allElements;
-
-      if (mode === "region" && region) {
-        elements = allElements.filter((el) => {
-          const ex = (el.x as number) ?? 0;
-          const ey = (el.y as number) ?? 0;
-          const ew = (el.width as number) ?? 0;
-          const eh = (el.height as number) ?? 0;
-          return !(
-            ex + ew < region.x ||
-            ex > region.x + region.width ||
-            ey + eh < region.y ||
-            ey > region.y + region.height
-          );
-        });
-      } else if (mode === "viewport") {
-        const zoom = (appState.zoom?.value as number) ?? 1;
-        const sx = -((appState.scrollX as number) ?? 0);
-        const sy = -((appState.scrollY as number) ?? 0);
-        const vw = ((appState.width as number) ?? 1920) / zoom;
-        const vh = ((appState.height as number) ?? 1080) / zoom;
-        elements = allElements.filter((el) => {
-          const ex = (el.x as number) ?? 0;
-          const ey = (el.y as number) ?? 0;
-          const ew = (el.width as number) ?? 0;
-          const eh = (el.height as number) ?? 0;
-          return !(
-            ex + ew < sx ||
-            ex > sx + vw ||
-            ey + eh < sy ||
-            ey > sy + vh
-          );
-        });
-      }
-
-      const { exportToBlob } = await import("@excalidraw/excalidraw");
-      const blob = await exportToBlob({
-        elements,
-        appState: { ...appState, exportBackground: true },
-        files,
-        maxWidthOrHeight: max_dimension,
-        mimeType: "image/png",
-      });
-
-      // Convert blob to base64 data URL directly (no upload needed --
-      // the image is passed inline to the model for visual understanding)
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () =>
-          reject(new Error("Failed to convert screenshot to data URL"));
-        reader.readAsDataURL(blob);
-      });
-
-      const bmp = await createImageBitmap(blob);
-      const width = bmp.width;
-      const height = bmp.height;
-      bmp.close();
-
-      return { url: dataUrl, width, height };
-    });
-
-    return cleanup;
-  }, [ws, excalidrawApi]);
 
   // Build a full save payload from current Excalidraw state.
   // Used by both beforeunload and unmount to flush pending changes.

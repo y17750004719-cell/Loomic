@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AvailableVideoModel } from "../../generation/providers/registry.js";
-import { type SubmitVideoJobFn, runVideoGenerate } from "./video-generate.js";
+import {
+  type SubmitVideoJobFn,
+  createVideoGenerateTool,
+  runVideoGenerate,
+} from "./video-generate.js";
 
 const metasoModel: AvailableVideoModel = {
   id: "metaso/minimax-h3",
@@ -77,5 +81,17 @@ describe("runVideoGenerate capability enforcement", () => {
     expect(videoResult.error).toContain("reference-video");
     expect(imageResult.error).toContain("at most 2");
     expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("generate_video schema", () => {
+  it("does not expose canvas placement controls", () => {
+    const tool = createVideoGenerateTool({ availableModels: [] });
+    const shape = (tool.schema as { shape: Record<string, unknown> }).shape;
+
+    expect(shape).not.toHaveProperty("placementX");
+    expect(shape).not.toHaveProperty("placementY");
+    expect(shape).not.toHaveProperty("placementWidth");
+    expect(shape).not.toHaveProperty("placementHeight");
   });
 });

@@ -37,7 +37,7 @@ type AdaptDeepAgentStreamOptions = {
 
 /**
  * Sub-agent parent tool names whose inner tools should have their
- * artifacts suppressed (the parent re-emits them with placement).
+ * artifacts suppressed (the parent re-emits the completed media result).
  */
 const SUB_AGENT_PARENT_TOOLS = new Set(["video_generate"]);
 /** Inner tools that may be suppressed when running inside a sub-agent. */
@@ -255,14 +255,6 @@ export async function* adaptDeepAgentStream(
         if (SUB_AGENT_PARENT_TOOLS.has(toolName)) {
           activeSubAgentRuns.delete(toolCallId);
         }
-
-        if (toolName === "manipulate_canvas") {
-          yield {
-            type: "canvas.sync" as const,
-            runId: options.runId,
-            timestamp: now(),
-          } satisfies StreamEvent;
-        }
       }
     }
   } catch (error) {
@@ -307,7 +299,7 @@ function canceledEvent(runId: string, now: () => string): StreamEvent {
 /**
  * LangChain sub-agent tools return a Command object whose real payload
  * lives inside update.messages[0].kwargs.content (a JSON string).
- * Unwrap it so extractArtifacts can find url/placement at the top level.
+ * Unwrap it so extractArtifacts can find the media result at the top level.
  */
 function unwrapCommandOutput(
   record: Record<string, unknown>,
@@ -335,13 +327,11 @@ function unwrapCommandOutput(
 const ARTIFACT_KEYS = new Set([
   "url",
   "imageUrl",
-  "screenshotUrl",
   "videoUrl",
   "durationSeconds",
   "mimeType",
   "width",
   "height",
-  "placement",
 ]);
 const OUTPUT_SIZE_LIMIT = 10240; // 10KB
 
@@ -401,7 +391,7 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   const artifacts: ToolArtifact[] = [];
   const record = unwrapped;
 
-  // New format: sub-agent structured response with url + placement
+  // New format: sub-agent structured response with a media URL.
   if (typeof record.url === "string" && record.url.length > 0) {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
@@ -410,21 +400,11 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
         ? { assetId: record.assetId }
         : {}),
       mimeType: (record.mimeType as string) ?? "image/png",
-      width:
-        isRecord(record.placement) && typeof record.placement.width === "number"
-          ? record.placement.width
-          : 512,
-      height:
-        isRecord(record.placement) &&
-        typeof record.placement.height === "number"
-          ? record.placement.height
-          : 512,
+      width: typeof record.width === "number" ? record.width : 512,
+      height: typeof record.height === "number" ? record.height : 512,
     };
     if (typeof record.title === "string" && record.title.length > 0) {
       candidate.title = record.title;
-    }
-    if (record.placement && typeof record.placement === "object") {
-      candidate.placement = record.placement;
     }
     const result = imageArtifactSchema.safeParse(candidate);
     if (result.success) {
@@ -447,27 +427,6 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
     if (typeof record.title === "string" && record.title.length > 0) {
       candidate.title = record.title;
     }
-    if (record.placement && typeof record.placement === "object") {
-      candidate.placement = record.placement;
-    }
-    const result = imageArtifactSchema.safeParse(candidate);
-    if (result.success) {
-      artifacts.push(result.data);
-    }
-  }
-
-  // Screenshot format: tool response with screenshotUrl
-  if (artifacts.length === 0 && typeof record.screenshotUrl === "string") {
-    const candidate: Record<string, unknown> = {
-      type: "image" as const,
-      url: record.screenshotUrl,
-      ...(typeof record.assetId === "string"
-        ? { assetId: record.assetId }
-        : {}),
-      mimeType: "image/png",
-      width: typeof record.width === "number" ? record.width : 1024,
-      height: typeof record.height === "number" ? record.height : 1024,
-    };
     const result = imageArtifactSchema.safeParse(candidate);
     if (result.success) {
       artifacts.push(result.data);
@@ -493,9 +452,6 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
       candidate.title = record.prompt.slice(0, 200);
     } else if (typeof record.summary === "string") {
       candidate.title = record.summary.slice(0, 100);
-    }
-    if (record.placement && typeof record.placement === "object") {
-      candidate.placement = record.placement;
     }
     const result = videoArtifactSchema.safeParse(candidate);
     if (result.success) {

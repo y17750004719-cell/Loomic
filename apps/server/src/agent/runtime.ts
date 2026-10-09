@@ -56,7 +56,6 @@ import { adaptDeepAgentStream } from "./stream-adapter.js";
 // execute 工具由 deepagents 内置提供（LocalShellBackend 作为 sandbox backend）
 // 不需要自定义代码执行工具
 import type { SubmitImageJobFn } from "./tools/image-generate.js";
-import { buildCanvasSummaryForContext } from "./tools/inspect-canvas.js";
 import type { SubmitVideoJobFn } from "./tools/video-generate.js";
 import {
   type WorkspaceSkillEntry,
@@ -73,14 +72,8 @@ export function buildUserMessage(
   imageGenerationPreference?: ImageGenerationPreference,
   mentions: MessageMention[] = [],
   videoGenerationPreference?: VideoGenerationPreference,
-  canvasSummary?: string | null,
 ): { text: string } {
   const xmlBlocks: string[] = [];
-
-  // Canvas state context (auto-injected, not user-provided)
-  if (canvasSummary) {
-    xmlBlocks.push(`<canvas_state>\n${canvasSummary}\n</canvas_state>`);
-  }
 
   const inputImagesXml = buildInputImagesXml(attachments);
   if (inputImagesXml) xmlBlocks.push(inputImagesXml);
@@ -630,28 +623,14 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   const writerClient = createClient(
                     accessToken,
                   ) as UserSupabaseClient;
-                  const explicitPlacement =
-                    input.placementX != null && input.placementY != null
-                      ? {
-                          x: input.placementX,
-                          y: input.placementY,
-                          width: input.placementWidth ?? 512,
-                          height: input.placementHeight ?? 512,
-                        }
-                      : undefined;
-
-                  const insertResult = await insertImageElement(
-                    writerClient,
-                    {
-                      canvasId,
-                      objectPath: result.object_path,
-                      width: result.width ?? 1024,
-                      height: result.height ?? 1024,
-                      mimeType: result.mime_type ?? "image/png",
-                      title: input.title,
-                    },
-                    explicitPlacement,
-                  );
+                  const insertResult = await insertImageElement(writerClient, {
+                    canvasId,
+                    objectPath: result.object_path,
+                    width: result.width ?? 1024,
+                    height: result.height ?? 1024,
+                    mimeType: result.mime_type ?? "image/png",
+                    title: input.title,
+                  });
                   elementId = insertResult.elementId;
 
                   // Notify connected frontends to refresh canvas
@@ -889,32 +868,18 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   const writerClient = createClient(
                     accessToken,
                   ) as UserSupabaseClient;
-                  const explicitPlacement =
-                    input.placementX != null && input.placementY != null
-                      ? {
-                          x: input.placementX,
-                          y: input.placementY,
-                          width: input.placementWidth ?? 640,
-                          height: input.placementHeight ?? 360,
-                        }
-                      : undefined;
-
-                  const insertResult = await insertVideoElement(
-                    writerClient,
-                    {
-                      canvasId,
-                      signedUrl: result.signed_url,
-                      width: result.width ?? 1280,
-                      height: result.height ?? 720,
-                      mimeType: result.mime_type ?? "video/mp4",
-                      ...(result.duration_seconds != null
-                        ? { durationSeconds: result.duration_seconds }
-                        : {}),
-                      ...(input.title ? { title: input.title } : {}),
-                      prompt: input.prompt,
-                    },
-                    explicitPlacement,
-                  );
+                  const insertResult = await insertVideoElement(writerClient, {
+                    canvasId,
+                    signedUrl: result.signed_url,
+                    width: result.width ?? 1280,
+                    height: result.height ?? 720,
+                    mimeType: result.mime_type ?? "video/mp4",
+                    ...(result.duration_seconds != null
+                      ? { durationSeconds: result.duration_seconds }
+                      : {}),
+                    ...(input.title ? { title: input.title } : {}),
+                    prompt: input.prompt,
+                  });
                   elementId = insertResult.elementId;
 
                   // Notify connected frontends to refresh canvas
@@ -1175,9 +1140,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             ...(brandKitId ? { brandKitId } : {}),
             ...(run.canvasId ? { canvasId: run.canvasId } : {}),
             ...(persistence ? { checkpointer: persistence.checkpointer } : {}),
-            ...(options.connectionManager
-              ? { connectionManager: options.connectionManager }
-              : {}),
             env: options.env,
             ...(resolvedModel ? { model: resolvedModel } : {}),
             ...(persistImage ? { persistImage } : {}),
@@ -1203,32 +1165,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
 
         let stream: AsyncIterable<unknown>;
         try {
-          // Auto-inject canvas state summary so the agent has immediate awareness
-          // of what's on the canvas without needing to call inspect_canvas first.
-          let canvasSummary: string | null = null;
-          if (run.canvasId && run.accessToken && options.createUserClient) {
-            try {
-              const canvasClient = options.createUserClient(run.accessToken);
-              const { data: canvasData } = await canvasClient
-                .from("canvases")
-                .select("content")
-                .eq("id", run.canvasId)
-                .single();
-              const content = canvasData?.content;
-              if (isRecord(content) && Array.isArray(content.elements)) {
-                const rawElements = content.elements as unknown[];
-                canvasSummary = buildCanvasSummaryForContext(
-                  rawElements.filter(
-                    (value): value is Record<string, unknown> =>
-                      isRecord(value),
-                  ),
-                );
-              }
-            } catch {
-              // Non-critical — agent can still call inspect_canvas manually
-            }
-          }
-
           const attachments = run.attachments ?? [];
           const hasAttachments = attachments.length > 0;
           let userMessage: HumanMessage;
@@ -1300,7 +1236,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               run.imageGenerationPreference,
               run.mentions,
               run.videoGenerationPreference,
-              canvasSummary,
             );
 
             // Build assetId → data URI map for tool-level resolution
@@ -1319,7 +1254,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               run.imageGenerationPreference,
               run.mentions,
               run.videoGenerationPreference,
-              canvasSummary,
             );
             userMessage = new HumanMessage(enrichedPrompt);
           }
@@ -1543,8 +1477,4 @@ async function syncPersistedRunFromEvent(
       new Error(event.error.message),
     );
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
