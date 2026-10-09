@@ -786,6 +786,10 @@ adaptDeepAgentStream() → StreamEvent → WS → Frontend
 - 设计调色板快速参考（9 个浅色填充 + 5 个强调色）
 - 行为边界明确
 
+**历史记录**：
+
+本文档记录的是旧版 Agent 画布编排方案。当前运行时已移除 `inspect_canvas`、`manipulate_canvas` 和 `screenshot_canvas`；以下画布工具分析只用于保留设计演进背景，不代表当前产品能力。
+
 **待改进**：
 - 与行业最佳实践对比，缺少显式的 Reasoning Steps 段落
 - 没有 Few-Shot Examples（行业建议"示例胜过千言万语"）

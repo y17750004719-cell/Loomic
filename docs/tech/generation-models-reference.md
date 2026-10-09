@@ -45,8 +45,8 @@ LLM Agent
 | `quality` | `standard \| hd \| ultra` | `hd` | 语义化质量级别 |
 | `outputFormat` | `png \| jpg \| webp` | (可选) | 输出格式 |
 | `inputImages` | string[] | (可选) | 参考图 URL |
-| `placementX/Y` | number | (可选) | Canvas 放置坐标 |
-| `placementWidth/Height` | number | 512 | Canvas 显示尺寸 |
+
+生成结果由系统自动保存并按媒体原始尺寸放入当前画布。Agent 不传递画布坐标，也不负责画布编排。
 
 ### 2.2 模型清单（12 个）
 

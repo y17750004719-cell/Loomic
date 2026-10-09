@@ -22,10 +22,6 @@ export type SubmitVideoJobFn = (input: {
   inputVideo?: string;
   enableAudio?: boolean;
   title?: string;
-  placementX?: number;
-  placementY?: number;
-  placementWidth?: number;
-  placementHeight?: number;
 }) => Promise<{
   jobId: string;
   elementId?: string;
@@ -115,26 +111,6 @@ function buildVideoGenerateSchema(models: AvailableVideoModel[]) {
       .describe(
         "Generate synchronized audio (dialogue, sound effects, ambient). This option is only sent to models that advertise audio capability.",
       ),
-    placementX: z
-      .number()
-      .optional()
-      .describe(
-        "Canvas X coordinate for video placement. Use inspect_canvas to find a good position.",
-      ),
-    placementY: z
-      .number()
-      .optional()
-      .describe(
-        "Canvas Y coordinate for video placement. Use inspect_canvas to find a good position.",
-      ),
-    placementWidth: z
-      .number()
-      .optional()
-      .describe("Width on canvas (default: 640)"),
-    placementHeight: z
-      .number()
-      .optional()
-      .describe("Height on canvas (default: 360)"),
   });
 }
 
@@ -153,7 +129,6 @@ type VideoGenerateResult = {
   width?: number;
   height?: number;
   durationSeconds?: number;
-  placement?: { x: number; y: number; width: number; height: number };
   error?: string;
   jobId?: string;
   jobType?: "video_generation";
@@ -257,14 +232,6 @@ export async function runVideoGenerate(
           ? { durationSeconds: jobResult.durationSeconds }
           : {}),
       };
-      if (input.placementX != null && input.placementY != null) {
-        result.placement = {
-          x: input.placementX,
-          y: input.placementY,
-          width: input.placementWidth ?? 640,
-          height: input.placementHeight ?? 360,
-        };
-      }
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -303,14 +270,6 @@ export async function runVideoGenerate(
       height: result.height,
       durationSeconds: result.durationSeconds,
     };
-    if (input.placementX != null && input.placementY != null) {
-      directResult.placement = {
-        x: input.placementX,
-        y: input.placementY,
-        width: input.placementWidth ?? 640,
-        height: input.placementHeight ?? 360,
-      };
-    }
     return directResult;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

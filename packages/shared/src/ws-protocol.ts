@@ -96,27 +96,3 @@ export type WsCommand = z.infer<typeof wsCommandSchema>;
 export type WsRpcResponse = z.infer<typeof wsRpcResponseSchema>;
 export type WsClientMessage = z.infer<typeof wsClientMessageSchema>;
 export type WsServerMessage = z.infer<typeof wsServerMessageSchema>;
-
-// --- Screenshot-specific params/result ---
-
-export const screenshotParamsSchema = z.object({
-  mode: z.enum(["full", "region", "viewport"]),
-  region: z
-    .object({
-      x: z.number(),
-      y: z.number(),
-      width: z.number(),
-      height: z.number(),
-    })
-    .optional(),
-  max_dimension: z.number().default(1024),
-});
-
-export const screenshotResultSchema = z.object({
-  url: z.string().min(1),
-  width: z.number(),
-  height: z.number(),
-});
-
-export type ScreenshotParams = z.infer<typeof screenshotParamsSchema>;
-export type ScreenshotResult = z.infer<typeof screenshotResultSchema>;

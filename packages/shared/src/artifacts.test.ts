@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { imageArtifactSchema } from "./artifacts.js";
 
 describe("imageArtifactSchema", () => {
-  it("accepts artifact with placement coordinates", () => {
+  it("strips legacy placement coordinates", () => {
     const result = imageArtifactSchema.parse({
       type: "image",
       url: "https://example.com/img.png",
@@ -11,15 +11,10 @@ describe("imageArtifactSchema", () => {
       height: 512,
       placement: { x: 100, y: 200, width: 512, height: 512 },
     });
-    expect(result.placement).toEqual({
-      x: 100,
-      y: 200,
-      width: 512,
-      height: 512,
-    });
+    expect(result).not.toHaveProperty("placement");
   });
 
-  it("succeeds without placement (backward compat)", () => {
+  it("accepts artifacts without placement", () => {
     const result = imageArtifactSchema.parse({
       type: "image",
       url: "https://example.com/img.png",
@@ -27,6 +22,12 @@ describe("imageArtifactSchema", () => {
       width: 512,
       height: 512,
     });
-    expect(result.placement).toBeUndefined();
+    expect(result).toEqual({
+      type: "image",
+      url: "https://example.com/img.png",
+      mimeType: "image/png",
+      width: 512,
+      height: 512,
+    });
   });
 });

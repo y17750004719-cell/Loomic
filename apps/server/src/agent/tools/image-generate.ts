@@ -1,8 +1,6 @@
 import { tool } from "langchain";
 import { z } from "zod";
 
-import { randomUUID } from "node:crypto";
-
 import { generateImage } from "../../generation/image-generation.js";
 import {
   type AvailableModel,
@@ -75,28 +73,6 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
       .describe(
         "Reference image URLs for editing/transformation. Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
       ),
-    placementX: z
-      .number()
-      .optional()
-      .describe(
-        "Left edge x coordinate on canvas. Use inspect_canvas to determine position.",
-      ),
-    placementY: z
-      .number()
-      .optional()
-      .describe(
-        "Top edge y coordinate on canvas. Use inspect_canvas to determine position.",
-      ),
-    placementWidth: z
-      .number()
-      .optional()
-      .default(512)
-      .describe("Display width on canvas"),
-    placementHeight: z
-      .number()
-      .optional()
-      .default(512)
-      .describe("Display height on canvas"),
   });
 }
 
@@ -108,10 +84,6 @@ type ImageGenerateInput = {
   quality?: string;
   outputFormat?: string;
   inputImages?: string[];
-  placementX?: number;
-  placementY?: number;
-  placementWidth?: number;
-  placementHeight?: number;
 };
 
 type ImageGenerateResult = {
@@ -127,7 +99,6 @@ type ImageGenerateResult = {
   error?: string;
   jobId?: string;
   jobType?: "image_generation";
-  placement?: { x: number; y: number; width: number; height: number };
 };
 
 /**
@@ -151,10 +122,6 @@ export type SubmitImageJobFn = (input: {
   aspectRatio: string;
   inputImages?: string[];
   quality?: string;
-  placementX?: number;
-  placementY?: number;
-  placementWidth?: number;
-  placementHeight?: number;
 }) => Promise<{
   jobId: string;
   assetId?: string;
@@ -261,14 +228,6 @@ export async function runImageGenerate(
           ? { canvasInsertionError: jobResult.canvasInsertionError }
           : {}),
       };
-      if (input.placementX != null && input.placementY != null) {
-        result.placement = {
-          x: input.placementX,
-          y: input.placementY,
-          width: input.placementWidth ?? 512,
-          height: input.placementHeight ?? 512,
-        };
-      }
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -327,14 +286,6 @@ export async function runImageGenerate(
       width: result.width,
       height: result.height,
     };
-    if (input.placementX != null && input.placementY != null) {
-      directResult.placement = {
-        x: input.placementX,
-        y: input.placementY,
-        width: input.placementWidth ?? 512,
-        height: input.placementHeight ?? 512,
-      };
-    }
     return directResult;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

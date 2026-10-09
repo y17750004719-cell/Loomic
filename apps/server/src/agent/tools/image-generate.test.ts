@@ -5,7 +5,7 @@ import {
   clearProviders,
   registerImageProvider,
 } from "../../generation/providers/registry.js";
-import { runImageGenerate } from "./image-generate.js";
+import { createImageGenerateTool, runImageGenerate } from "./image-generate.js";
 
 vi.mock("../../generation/image-generation.js", () => ({
   generateImage: vi.fn(),
@@ -52,5 +52,17 @@ describe("runImageGenerate direct persistence", () => {
       width: 1024,
       height: 768,
     });
+  });
+});
+
+describe("generate_image schema", () => {
+  it("does not expose canvas placement controls", () => {
+    const tool = createImageGenerateTool({ availableModels: [] });
+    const shape = (tool.schema as { shape: Record<string, unknown> }).shape;
+
+    expect(shape).not.toHaveProperty("placementX");
+    expect(shape).not.toHaveProperty("placementY");
+    expect(shape).not.toHaveProperty("placementWidth");
+    expect(shape).not.toHaveProperty("placementHeight");
   });
 });

@@ -194,7 +194,7 @@ const VIDEO_MAX_SIZE = 800;
 
 /**
  * Insert an image element into a canvas. Reads current content, appends element
- * with auto-placement (or explicit placement), writes it back.
+ * with automatic placement, writes it back.
  *
  * The image file is already in Supabase Storage (uploaded by worker executor).
  * We download it and embed as base64 dataURL in the canvas files map so
@@ -203,7 +203,6 @@ const VIDEO_MAX_SIZE = 800;
 export async function insertImageElement(
   client: UserSupabaseClient,
   opts: ImageInsertOpts,
-  explicitPlacement?: Placement,
 ): Promise<InsertResult> {
   // 1. Download image from storage and convert to base64 dataURL
   const { data: blob, error: dlError } = await client.storage
@@ -239,9 +238,12 @@ export async function insertImageElement(
   const files = content.files ?? {};
 
   // 3. Placement
-  const placement =
-    explicitPlacement ??
-    calculateAutoPlacement(elements, opts.width, opts.height, IMAGE_MAX_SIZE);
+  const placement = calculateAutoPlacement(
+    elements,
+    opts.width,
+    opts.height,
+    IMAGE_MAX_SIZE,
+  );
 
   // 4. Build element + files entry with base64 dataURL
   const fileId = generateId();
@@ -286,7 +288,6 @@ export async function insertImageElement(
 export async function insertVideoElement(
   client: UserSupabaseClient,
   opts: VideoInsertOpts,
-  explicitPlacement?: Placement,
 ): Promise<InsertResult> {
   // 1. Read
   const { data, error } = await client
@@ -306,9 +307,12 @@ export async function insertVideoElement(
   const elements: CanvasElement[] = (content.elements as CanvasElement[]) ?? [];
 
   // 2. Placement
-  const placement =
-    explicitPlacement ??
-    calculateAutoPlacement(elements, opts.width, opts.height, VIDEO_MAX_SIZE);
+  const placement = calculateAutoPlacement(
+    elements,
+    opts.width,
+    opts.height,
+    VIDEO_MAX_SIZE,
+  );
 
   // 3. Build element
   const element = buildVideoElement(placement, opts);

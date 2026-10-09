@@ -2,18 +2,14 @@ import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
 
 import type { UserSupabaseClient } from "../../supabase/user.js";
-import type { ConnectionManager } from "../../ws/connection-manager.js";
 import { createBrandKitTool } from "./brand-kit.js";
 import {
   type PersistImageFn,
   type SubmitImageJobFn,
   createImageGenerateTool,
 } from "./image-generate.js";
-import { createInspectCanvasTool } from "./inspect-canvas.js";
-import { createManipulateCanvasTool } from "./manipulate-canvas.js";
 import { createPersistSandboxFileTool } from "./persist-sandbox-file.js";
 import { createProjectSearchTool } from "./project-search.js";
-import { createScreenshotCanvasTool } from "./screenshot-canvas.js";
 import {
   type SubmitVideoJobFn,
   createVideoGenerateTool,
@@ -21,8 +17,6 @@ import {
 
 export { createImageGenerateTool } from "./image-generate.js";
 export { createVideoGenerateTool } from "./video-generate.js";
-export { createInspectCanvasTool } from "./inspect-canvas.js";
-export { createManipulateCanvasTool } from "./manipulate-canvas.js";
 
 // ---------------------------------------------------------------------------
 // deepagents 内置工具参考 (由 FilesystemMiddleware 自动注入)
@@ -57,7 +51,6 @@ export function createMainAgentTools(
   deps: {
     createUserClient: (accessToken: string) => UserSupabaseClient;
     brandKitId?: string | null;
-    connectionManager?: ConnectionManager;
     persistImage?: PersistImageFn;
     sandboxDir?: string;
     submitImageJob?: SubmitImageJobFn;
@@ -66,8 +59,6 @@ export function createMainAgentTools(
 ) {
   const tools: StructuredTool[] = [
     createProjectSearchTool(backend),
-    createInspectCanvasTool(deps),
-    createManipulateCanvasTool(deps),
     createImageGenerateTool({
       ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
       ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
@@ -85,14 +76,6 @@ export function createMainAgentTools(
   ];
   if (deps.brandKitId) {
     tools.push(createBrandKitTool(deps, deps.brandKitId));
-  }
-  if (deps.connectionManager) {
-    tools.push(
-      createScreenshotCanvasTool({
-        connectionManager: deps.connectionManager,
-        ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
-      }),
-    );
   }
   return tools;
 }

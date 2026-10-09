@@ -14,7 +14,6 @@ import {
   type ServerEnv,
 } from "../config/env.js";
 import type { UserSupabaseClient } from "../supabase/user.js";
-import type { ConnectionManager } from "../ws/connection-manager.js";
 import {
   type AgentBackendResult,
   createAgentBackend,
@@ -39,7 +38,6 @@ export type LoomicAgentFactory = (options: {
   brandKitId?: string | null;
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
-  connectionManager?: ConnectionManager;
   createUserClient?: (accessToken: string) => UserSupabaseClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
@@ -56,7 +54,6 @@ export function createLoomicDeepAgent(options: {
   brandKitId?: string | null;
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
-  connectionManager?: ConnectionManager;
   createUserClient?: (accessToken: string) => UserSupabaseClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
@@ -79,9 +76,7 @@ export function createLoomicDeepAgent(options: {
   const createUserClient =
     options.createUserClient ??
     ((_accessToken: string): never => {
-      throw new Error(
-        "inspect_canvas is unavailable: no createUserClient was provided to createLoomicDeepAgent.",
-      );
+      throw new Error("A user client is unavailable for this agent run.");
     });
 
   let systemPrompt = options.brandKitId
@@ -123,9 +118,6 @@ export function createLoomicDeepAgent(options: {
     tools: createMainAgentTools(backendResult.factory, {
       createUserClient,
       ...(options.brandKitId != null ? { brandKitId: options.brandKitId } : {}),
-      ...(options.connectionManager
-        ? { connectionManager: options.connectionManager }
-        : {}),
       ...(options.persistImage ? { persistImage: options.persistImage } : {}),
       ...(backendResult.sandboxDir
         ? { sandboxDir: backendResult.sandboxDir }

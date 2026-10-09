@@ -171,26 +171,6 @@ async function main() {
                   `     ${C.dim}  ids:${C.reset}     ${formatJson(out.createdIds, 200)}`,
                 );
               }
-            } else if (out.elements !== undefined) {
-              // inspect_canvas output
-              console.log(
-                `     ${C.dim}← output:${C.reset} ${out.elementCount ?? out.elements?.length ?? 0} elements`,
-              );
-              if (Array.isArray(out.elements)) {
-                for (const el of out.elements.slice(0, 5)) {
-                  const t = el.type ?? "?";
-                  const id = el.id?.slice(0, 12) ?? "?";
-                  const text = el.text ? ` "${truncate(el.text, 30)}"` : "";
-                  console.log(
-                    `     ${C.dim}  [${t}] ${id} (${Math.round(el.x ?? 0)},${Math.round(el.y ?? 0)}) ${Math.round(el.width ?? 0)}x${Math.round(el.height ?? 0)}${text}${C.reset}`,
-                  );
-                }
-                if (out.elements.length > 5) {
-                  console.log(
-                    `     ${C.dim}  ... +${out.elements.length - 5} more${C.reset}`,
-                  );
-                }
-              }
             } else if (out.summary) {
               console.log(
                 `     ${C.dim}← output:${C.reset} ${truncate(out.summary, 200)}`,

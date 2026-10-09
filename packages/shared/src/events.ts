@@ -14,13 +14,11 @@ import { loomicErrorSchema } from "./errors.js";
 export {
   imageArtifactSchema,
   videoArtifactSchema,
-  placementSchema,
   toolArtifactSchema,
 } from "./artifacts.js";
 export type {
   ImageArtifact,
   VideoArtifact,
-  Placement,
   ToolArtifact,
 } from "./artifacts.js";
 
