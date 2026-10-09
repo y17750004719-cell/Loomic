@@ -94,8 +94,12 @@ export function ProjectList({
                   className="h-full w-full object-cover"
                   loading="lazy"
                   onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display =
-                      "none";
+                    const img = e.currentTarget as HTMLImageElement;
+                    img.style.display = "none";
+                    console.warn(
+                      `Failed to load thumbnail for project: ${project.name}`,
+                      img.src,
+                    );
                   }}
                 />
               )}
