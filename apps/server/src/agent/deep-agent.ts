@@ -19,6 +19,7 @@ import {
   createAgentBackend,
 } from "./backends/index.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
+import { createResponsesFetch } from "./responses-fetch.js";
 import { createVideoSubAgent } from "./sub-agents.js";
 import type {
   PersistImageFn,
@@ -139,7 +140,7 @@ export function createLoomicDeepAgent(options: {
  * Supported providers are connection-scoped Responses/Gemini routes and the
  * official Google Developer or Vertex AI route.
  */
-function createStreamingChatModel(
+export function createStreamingChatModel(
   specifier: string,
   env: ServerEnv,
 ): BaseLanguageModel {
@@ -211,8 +212,16 @@ function createStreamingChatModel(
       return new ChatOpenAIResponses({
         model: modelName,
         streaming: true,
+        maxRetries: 0,
         apiKey: connection.apiKey,
-        configuration: { baseURL: connection.baseUrl },
+        configuration: {
+          baseURL: connection.baseUrl,
+          maxRetries: 0,
+          fetch: createResponsesFetch({
+            connectionId: connection.connectionId,
+            model: modelName,
+          }),
+        },
       });
     case "gemini":
       if (!connection?.apiKey) {

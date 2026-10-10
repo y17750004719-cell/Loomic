@@ -37,8 +37,8 @@
     "tailwindcss": "^4.2.2"
   },
   "scripts": {
-    "build": "next build",
-    "dev": "next dev -p 3000",
+    "build": "node --env-file=../../.env.local ./node_modules/next/dist/bin/next build",
+    "dev": "node --env-file=../../.env.local ./node_modules/next/dist/bin/next dev -p 3000",
     "test": "vitest run test",
     "typecheck": "next typegen && tsc -p tsconfig.json --noEmit"
   }

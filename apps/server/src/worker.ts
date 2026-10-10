@@ -105,6 +105,8 @@ async function main() {
 
   // Graceful shutdown — wait for in-flight jobs then exit
   const shutdown = async () => {
+    if (!running) return;
+    running = false;
     const totalInFlight = [...inFlightByQueue.values()].reduce(
       (n, s) => n + s.size,
       0,
@@ -112,7 +114,6 @@ async function main() {
     console.log(
       `${tag} Shutting down, waiting for ${totalInFlight} in-flight jobs...`,
     );
-    running = false;
     const allTasks = [...inFlightByQueue.values()].flatMap((s) => [...s]);
     if (allTasks.length > 0) {
       await Promise.allSettled(allTasks);

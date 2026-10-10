@@ -152,4 +152,24 @@ describe("ChatWorkbench WebSocket flow", () => {
 
     expect(await screen.findByText(/Hello from Loomic/i)).toBeInTheDocument();
   });
+
+  it("renders a useful fallback when a failed event has an empty error", async () => {
+    const { ws, emit } = createMockWs();
+    renderWorkbench(ws);
+
+    const input = await screen.findByPlaceholderText(/start with an idea/i);
+    await userEvent.type(input, "trigger failure{Enter}");
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalled());
+
+    emit({
+      type: "run.failed",
+      runId: "run_123",
+      error: {},
+      timestamp: "2026-03-23T12:00:02.000Z",
+    } as StreamEvent);
+
+    expect(
+      await screen.findByText("抱歉，处理失败：处理过程中遇到问题，请重试。"),
+    ).toBeInTheDocument();
+  });
 });

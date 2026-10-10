@@ -1403,13 +1403,13 @@ function toFailedEvent(
   now: () => string,
   error: unknown,
 ): StreamEvent {
-  // Log full error detail server-side
-  console.error(`[runtime] Agent run failed for run ${runId}:`, error);
+  const message = sanitizeErrorForClient(error);
+  console.error(`[runtime] Agent run failed for run ${runId}:`, message);
 
   return {
     error: {
       code: "run_failed",
-      message: sanitizeErrorForClient(error),
+      message,
     },
     runId,
     timestamp: now(),

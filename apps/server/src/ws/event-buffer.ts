@@ -1,4 +1,4 @@
-import type { StreamEvent } from "@loomic/shared";
+import { type StreamEvent, normalizeStreamEvent } from "@loomic/shared";
 
 type BufferedEvent = {
   event: StreamEvent;
@@ -23,6 +23,14 @@ export class CanvasEventBuffer {
   }
 
   push(canvasId: string, event: StreamEvent): void {
+    const normalizedEvent = normalizeStreamEvent(event);
+    if (!normalizedEvent) {
+      console.error("[ws] refusing malformed buffered stream event", {
+        eventType: event?.type ?? "unknown",
+      });
+      return;
+    }
+
     let buf = this.buffers.get(canvasId);
     if (!buf) {
       buf = [];
@@ -32,7 +40,7 @@ export class CanvasEventBuffer {
 
     const seq = (this.seqCounters.get(canvasId) ?? 0) + 1;
     this.seqCounters.set(canvasId, seq);
-    buf.push({ event, timestamp: Date.now(), seq });
+    buf.push({ event: normalizedEvent, timestamp: Date.now(), seq });
 
     if (buf.length > this.maxPerCanvas) {
       buf.splice(0, buf.length - this.maxPerCanvas);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { StreamEvent } from "@loomic/shared";
+import { type StreamEvent, normalizeStreamEvent } from "@loomic/shared";
 import type { WebSocket } from "ws";
 
 type PendingRPC = {
@@ -140,7 +140,14 @@ export class ConnectionManager {
   pushToCanvas(canvasId: string, event: StreamEvent): void {
     const ids = this.canvasIndex.get(canvasId);
     if (!ids) return;
-    const payload = JSON.stringify({ type: "event", event });
+    const normalizedEvent = normalizeStreamEvent(event);
+    if (!normalizedEvent) {
+      console.error("[ws] refusing malformed stream event", {
+        eventType: event?.type ?? "unknown",
+      });
+      return;
+    }
+    const payload = JSON.stringify({ type: "event", event: normalizedEvent });
     for (const cid of ids) {
       const entry = this.connections.get(cid);
       if (entry && entry.ws.readyState === 1) {
@@ -153,7 +160,14 @@ export class ConnectionManager {
   pushToUser(userId: string, event: StreamEvent): void {
     const ids = this.userIndex.get(userId);
     if (!ids) return;
-    const payload = JSON.stringify({ type: "event", event });
+    const normalizedEvent = normalizeStreamEvent(event);
+    if (!normalizedEvent) {
+      console.error("[ws] refusing malformed stream event", {
+        eventType: event?.type ?? "unknown",
+      });
+      return;
+    }
+    const payload = JSON.stringify({ type: "event", event: normalizedEvent });
     for (const cid of ids) {
       const entry = this.connections.get(cid);
       if (entry && entry.ws.readyState === 1) {

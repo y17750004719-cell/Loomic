@@ -2,7 +2,11 @@
 
 import { useCallback } from "react";
 
-import type { StreamEvent, ToolBlock } from "@loomic/shared";
+import {
+  type StreamEvent,
+  type ToolBlock,
+  normalizeLoomicError,
+} from "@loomic/shared";
 import { sanitizeErrorMessage } from "../lib/error-message";
 import type { Message } from "./use-chat-sessions";
 
@@ -152,47 +156,53 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           break;
 
         case "run.failed":
-          console.error("[chat-stream] run.failed:", event.error);
-          update((prev) =>
-            prev.map((m) => {
-              if (m.id !== assistantId) return m;
-              const reason = sanitizeErrorMessage(
-                event.error.message,
-                "处理过程中遇到问题，请重试。",
-              );
-              // Mark all running tool blocks as completed so spinners stop
-              const blocks = m.contentBlocks.map((block) =>
-                block.type === "tool" && block.status === "running"
-                  ? {
-                      ...block,
-                      status: "completed" as const,
-                      outputSummary: `处理失败：${reason}`,
-                    }
-                  : block,
-              );
-              const last = blocks[blocks.length - 1];
-              const failureText = `抱歉，处理失败：${reason}`;
-              const alreadyReported = blocks.some(
-                (block) =>
-                  block.type === "text" && block.text.includes(failureText),
-              );
-              if (alreadyReported) {
-                return { ...m, contentBlocks: blocks };
-              }
-              if (last?.type === "text") {
-                blocks[blocks.length - 1] = {
-                  ...last,
-                  text: `${last.text}\n\n${failureText}`,
+          {
+            const error = normalizeLoomicError(event.error);
+            console.error("[chat-stream] run.failed:", {
+              code: error.code,
+              message: error.message,
+            });
+            update((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const reason = sanitizeErrorMessage(
+                  error.message,
+                  "处理过程中遇到问题，请重试。",
+                );
+                // Mark all running tool blocks as completed so spinners stop
+                const blocks = m.contentBlocks.map((block) =>
+                  block.type === "tool" && block.status === "running"
+                    ? {
+                        ...block,
+                        status: "completed" as const,
+                        outputSummary: `处理失败：${reason}`,
+                      }
+                    : block,
+                );
+                const last = blocks[blocks.length - 1];
+                const failureText = `抱歉，处理失败：${reason}`;
+                const alreadyReported = blocks.some(
+                  (block) =>
+                    block.type === "text" && block.text.includes(failureText),
+                );
+                if (alreadyReported) {
+                  return { ...m, contentBlocks: blocks };
+                }
+                if (last?.type === "text") {
+                  blocks[blocks.length - 1] = {
+                    ...last,
+                    text: `${last.text}\n\n${failureText}`,
+                  };
+                } else {
+                  blocks.push({ type: "text" as const, text: failureText });
+                }
+                return {
+                  ...m,
+                  contentBlocks: blocks,
                 };
-              } else {
-                blocks.push({ type: "text" as const, text: failureText });
-              }
-              return {
-                ...m,
-                contentBlocks: blocks,
-              };
-            }),
-          );
+              }),
+            );
+          }
           break;
 
         case "run.canceled":
