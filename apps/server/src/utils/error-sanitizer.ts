@@ -1,6 +1,6 @@
 /**
  * Sanitize error messages before sending to the frontend.
- * Logs full error detail server-side, returns user-friendly message.
+ * Logs redacted error detail server-side, returns user-friendly message.
  */
 
 const PROVIDER_PATTERN =
@@ -12,10 +12,13 @@ const AUTH_PATTERN =
 const INFRA_PATTERN =
   /econnrefused|econnreset|etimedout|dns|socket|tls|certificate/i;
 
-function redactProviderDetail(raw: string): string {
+export function redactProviderDetail(raw: string): string {
   return raw
+    .replace(
+      /(["']?(?:api[_-]?key|(?:access[_-]?)?token|secret|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,}]+)/gi,
+      "$1[redacted]",
+    )
     .replace(/Bearer\s+[^\s,}]+/gi, "Bearer [redacted]")
-    .replace(/(api[_-]?key|token|secret)\s*[:=]\s*[^\s,}]+/gi, "$1=[redacted]")
     .replace(/\b(?:sk-[a-z0-9_-]{12,}|AIza[a-z0-9_-]{20,})\b/gi, "[redacted]")
     .replace(/https?:\/\/[^\s\])}]+/gi, "供应商接口")
     .replace(/\s+/g, " ")
@@ -39,6 +42,13 @@ function providerErrorMessage(raw: string): string | undefined {
     return "供应商接口路径不存在（HTTP 404），请检查该连接是否需要 /v1 或 /v1beta。";
   }
   if (
+    /requires\s+responses\s+for\s+tool\s+calls|only\s+supports\s+chat\s+completions|responses.*tool.*(not supported|unsupported)|tool calls?.*responses/i.test(
+      detail,
+    )
+  ) {
+    return "当前供应商 Key 或分组不支持 Responses 工具调用，请联系供应商切换到支持 Responses 的路由。";
+  }
+  if (
     /model .*not supported|model .*not found|unknown model|模型.*(支持|存在)|not available in this group/i.test(
       detail,
     )
@@ -54,7 +64,7 @@ function providerErrorMessage(raw: string): string | undefined {
 export function sanitizeErrorForClient(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
 
-  // Log full detail server-side for debugging
+  // Keep diagnostic detail without exposing provider credentials.
   console.error("[error-sanitizer] Provider error:", redactProviderDetail(raw));
   if (error instanceof Error) {
     // Log nested cause chain (LangChain wraps errors multiple levels deep)

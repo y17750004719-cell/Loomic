@@ -4,9 +4,12 @@ import { describe, expect, it } from "vitest";
 import type { ZodType } from "zod";
 
 import {
+  DEFAULT_RUN_FAILED_MESSAGE,
   type Database,
   errorCodeValues,
   healthResponseSchema,
+  normalizeLoomicError,
+  normalizeStreamEvent,
   runCancelResponseSchema,
   runCreateRequestSchema,
   runCreateResponseSchema,
@@ -417,6 +420,93 @@ describe("@loomic/shared contracts", () => {
         }
       }).not.toThrow();
     }
+  });
+
+  it("normalizes malformed run failure errors at the event boundary", () => {
+    expect(normalizeLoomicError({})).toEqual({
+      code: "run_failed",
+      message: DEFAULT_RUN_FAILED_MESSAGE,
+    });
+    expect(normalizeLoomicError(undefined)).toEqual({
+      code: "run_failed",
+      message: DEFAULT_RUN_FAILED_MESSAGE,
+    });
+    expect(normalizeLoomicError(new Error("direct error"))).toEqual({
+      code: "run_failed",
+      message: "direct error",
+    });
+    expect(
+      normalizeLoomicError(JSON.parse(JSON.stringify(new Error("lost")))),
+    ).toEqual({
+      code: "run_failed",
+      message: DEFAULT_RUN_FAILED_MESSAGE,
+    });
+    expect(
+      normalizeLoomicError({ code: "run_failed", message: "   " }),
+    ).toEqual({
+      code: "run_failed",
+      message: DEFAULT_RUN_FAILED_MESSAGE,
+    });
+    expect(
+      normalizeLoomicError({ code: "unknown", message: "invalid code" }),
+    ).toEqual({
+      code: "run_failed",
+      message: DEFAULT_RUN_FAILED_MESSAGE,
+    });
+    expect(
+      normalizeLoomicError({
+        code: "run_failed",
+        message: "  provider failed  ",
+      }),
+    ).toEqual({ code: "run_failed", message: "provider failed" });
+    expect(
+      normalizeLoomicError({
+        code: "run_failed",
+        message:
+          "当前供应商 Key 或分组不支持 Responses 工具调用，请联系供应商切换到支持 Responses 的路由。",
+      }).message,
+    ).toContain("不支持 Responses 工具调用");
+  });
+
+  it("repairs malformed run.failed events while rejecting other malformed events", () => {
+    const repaired = normalizeStreamEvent({
+      type: "run.failed",
+      runId: "run_123",
+      timestamp: "2026-03-23T12:00:00.000Z",
+      error: {},
+    });
+
+    expect(repaired).toMatchObject({
+      type: "run.failed",
+      error: {
+        code: "run_failed",
+        message: DEFAULT_RUN_FAILED_MESSAGE,
+      },
+    });
+    expect(
+      normalizeStreamEvent({
+        type: "run.failed",
+        runId: "run_123",
+        timestamp: "2026-03-23T12:00:00.000Z",
+      }),
+    ).toMatchObject({
+      type: "run.failed",
+      error: { code: "run_failed", message: DEFAULT_RUN_FAILED_MESSAGE },
+    });
+    expect(
+      normalizeStreamEvent({
+        type: "tool.started",
+        runId: "run_123",
+        timestamp: "2026-03-23T12:00:00.000Z",
+      }),
+    ).toBeNull();
+    expect(
+      normalizeStreamEvent({
+        type: "run.completed",
+        runId: "run_123",
+        timestamp: "2026-03-23T12:00:00.000Z",
+      }),
+    ).toMatchObject({ type: "run.completed", runId: "run_123" });
   });
 
   it("keeps stable messageId and toolCallId correlation fields", () => {

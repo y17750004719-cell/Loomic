@@ -4,6 +4,7 @@ import type { WebSocket } from "ws";
 
 import {
   type RunCreateRequest,
+  normalizeStreamEvent,
   wsCommandSchema,
   wsRpcResponseSchema,
 } from "@loomic/shared";
@@ -18,6 +19,7 @@ import type {
   AuthenticatedUser,
   RequestAuthenticator,
 } from "../supabase/user.js";
+import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import type { ConnectionManager } from "./connection-manager.js";
 import type { CanvasEventBuffer } from "./event-buffer.js";
 import { createPipelineLogger } from "./logger.js";
@@ -399,49 +401,66 @@ async function handleRunCommand(
   try {
     let firstEvent = true;
     for await (const event of agentRuns.streamRun(runId)) {
+      const normalizedEvent = normalizeStreamEvent(event);
+      if (!normalizedEvent) {
+        log.error("invalid_stream_event", {
+          runId,
+          eventType:
+            typeof event === "object" && event !== null && "type" in event
+              ? String((event as { type?: unknown }).type)
+              : "unknown",
+        });
+        throw new Error("Agent stream emitted an invalid event");
+      }
+
       if (firstEvent) {
         log.lap("first_token", { runId });
         firstEvent = false;
       }
 
       // Buffer for replay on reconnect
-      services.eventBuffer?.push(canvasId, event);
+      services.eventBuffer?.push(canvasId, normalizedEvent);
 
       // Broadcast to all viewers
-      connectionManager.pushToCanvas(canvasId, event);
+      connectionManager.pushToCanvas(canvasId, normalizedEvent);
 
       // Accumulate content for server-side persistence
-      if (event.type === "message.delta") {
+      if (normalizedEvent.type === "message.delta") {
         const lastBlock = assistantBlocks[assistantBlocks.length - 1];
         if (lastBlock && lastBlock.type === "text") {
-          (lastBlock as { type: "text"; text: string }).text += event.delta;
+          (lastBlock as { type: "text"; text: string }).text +=
+            normalizedEvent.delta;
         } else {
-          assistantBlocks.push({ type: "text", text: event.delta });
+          assistantBlocks.push({ type: "text", text: normalizedEvent.delta });
         }
-        assistantText.push(event.delta);
-      } else if (event.type === "tool.started") {
+        assistantText.push(normalizedEvent.delta);
+      } else if (normalizedEvent.type === "tool.started") {
         assistantBlocks.push({
           type: "tool",
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
+          toolCallId: normalizedEvent.toolCallId,
+          toolName: normalizedEvent.toolName,
           status: "running" as const,
-          ...(event.input ? { input: event.input } : {}),
+          ...(normalizedEvent.input ? { input: normalizedEvent.input } : {}),
         });
-      } else if (event.type === "tool.completed") {
+      } else if (normalizedEvent.type === "tool.completed") {
         const idx = assistantBlocks.findIndex(
           (b) =>
             b.type === "tool" &&
-            (b as ToolBlock).toolCallId === event.toolCallId,
+            (b as ToolBlock).toolCallId === normalizedEvent.toolCallId,
         );
         if (idx >= 0) {
           assistantBlocks[idx] = {
             ...(assistantBlocks[idx] as ToolBlock),
             status: "completed" as const,
-            ...(event.output ? { output: event.output } : {}),
-            ...(event.outputSummary
-              ? { outputSummary: event.outputSummary }
+            ...(normalizedEvent.output
+              ? { output: normalizedEvent.output }
               : {}),
-            ...(event.artifacts ? { artifacts: event.artifacts } : {}),
+            ...(normalizedEvent.outputSummary
+              ? { outputSummary: normalizedEvent.outputSummary }
+              : {}),
+            ...(normalizedEvent.artifacts
+              ? { artifacts: normalizedEvent.artifacts }
+              : {}),
           };
         }
       }
@@ -472,19 +491,24 @@ async function handleRunCommand(
       }
     }
   } catch (error) {
+    const message = sanitizeErrorForClient(error);
     log.error("stream_error", {
       runId,
-      error: error instanceof Error ? error.message : "unknown",
+      error: message,
     });
-    const failedEvent = {
+    const failedEvent = normalizeStreamEvent({
       type: "run.failed" as const,
       runId,
       error: {
         code: "run_failed" as const,
-        message: error instanceof Error ? error.message : "Stream failed",
+        message,
       },
       timestamp: new Date().toISOString(),
-    };
+    });
+    if (!failedEvent) {
+      log.error("failed_event_contract_error", { runId });
+      return;
+    }
     services.eventBuffer?.push(canvasId, failedEvent);
     connectionManager.pushToCanvas(canvasId, failedEvent);
   } finally {

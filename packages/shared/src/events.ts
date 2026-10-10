@@ -9,7 +9,7 @@ import {
   timestampSchema,
   toolCallIdSchema,
 } from "./contracts.js";
-import { loomicErrorSchema } from "./errors.js";
+import { loomicErrorSchema, normalizeLoomicError } from "./errors.js";
 
 export {
   imageArtifactSchema,
@@ -127,3 +127,19 @@ export const streamEventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type StreamEvent = z.infer<typeof streamEventSchema>;
+
+/**
+ * Parse an untrusted wire event and repair the error payload on run.failed.
+ * Returning null keeps malformed lifecycle events out of application state.
+ */
+export function normalizeStreamEvent(value: unknown): StreamEvent | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const candidate =
+    record.type === "run.failed"
+      ? { ...record, error: normalizeLoomicError(record.error) }
+      : value;
+  const result = streamEventSchema.safeParse(candidate);
+  return result.success ? result.data : null;
+}

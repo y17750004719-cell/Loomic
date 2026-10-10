@@ -8,6 +8,7 @@ import type {
   WsCommandAck,
   WsRpcRequest,
 } from "@loomic/shared";
+import { normalizeStreamEvent } from "@loomic/shared";
 import { getServerBaseUrl } from "../lib/env";
 
 type EventCallback = (event: StreamEvent) => void;
@@ -99,10 +100,16 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
       }
 
       if (msg.type === "event") {
-        const streamEvent = msg.event as StreamEvent;
-        // Defensive: skip malformed events without proper structure
-        if (!streamEvent || typeof streamEvent !== "object") {
-          console.warn("[ws] received malformed stream event:", msg);
+        const streamEvent = normalizeStreamEvent(msg.event);
+        if (!streamEvent) {
+          const eventRecord =
+            msg.event && typeof msg.event === "object"
+              ? (msg.event as Record<string, unknown>)
+              : undefined;
+          console.warn("[ws] received malformed stream event", {
+            messageType: msg.type,
+            eventType: eventRecord?.type ?? null,
+          });
           return;
         }
         for (const cb of eventListeners.current) {

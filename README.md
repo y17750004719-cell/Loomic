@@ -273,7 +273,7 @@ pnpm seed
 pnpm dev
 ```
 
-This starts all services simultaneously:
+This starts Web, API, and Worker simultaneously:
 
 | Service | URL | Description |
 |---------|-----|-------------|
@@ -282,6 +282,14 @@ This starts all services simultaneously:
 | Worker | — | Background job processor |
 
 Open http://localhost:3000 and start creating!
+
+When starting the API manually, open a second terminal and run:
+
+```bash
+pnpm dev:worker
+```
+
+Confirm the terminal contains `[worker:<id>] Started` before testing image or video generation. The API process does not start an extra Worker automatically.
 
 模型选择器会从 API 服务端读取已启用且有 Key 的模型，不会向浏览器返回任何 API Key。修改 `.env.local` 后需要重启服务。填写供应商 Key 后，可以先查看模型：
 
@@ -302,17 +310,18 @@ pnpm install
 cp .env.example .env.local
 ```
 
-然后编辑 `.env.local`，填写 Supabase 配置以及至少一个 AI Provider 的 API Key。配置完成后双击 `start.command`，它会依次检查依赖、环境变量和 3000/3001 端口，然后启动 Web、API 和 Worker，并在 Web 就绪后自动打开 `http://localhost:3000`。
+然后编辑 `.env.local`，填写 Supabase 配置以及至少一个 AI Provider 的 API Key。配置完成后双击 `start.command`，它会依次检查依赖和环境变量，自动清理 3000/3001 端口，然后启动 Web、API 和 Worker，并在 Web 就绪后自动打开 `http://localhost:3000`。
 
 启动日志会显示在同一个 Terminal 窗口中。按 `Ctrl+C` 或关闭该窗口可以停止本次启动的全部服务。
 
-启动文件不会自动安装依赖、创建环境文件或终止其他项目占用的端口。如果提示端口占用，请先停止占用 3000 或 3001 的服务；如果提示环境变量缺失，请根据错误信息补充 `.env.local`。
+启动文件不会自动安装依赖或创建环境文件。它只会清理 Loomic 要使用的 3000（Web）和 3001（API）端口，不会处理其他端口；清理失败时会显示 PID 和命令并停止启动。如果提示环境变量缺失，请根据错误信息补充 `.env.local`。
 
 不使用一键启动文件时，也可以分别执行：
 
 ```bash
 pnpm --filter @loomic/web dev       # 仅前端
-pnpm --filter @loomic/server dev    # API + Worker
+pnpm --filter @loomic/server dev:server # 仅 API
+pnpm dev:worker                       # 独立 Worker
 ```
 
 ---
