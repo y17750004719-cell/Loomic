@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import OpenAI, { toFile } from "openai";
 
 import type {
   GeneratedImage,
@@ -6,7 +6,7 @@ import type {
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import { GenerationError, aspectRatioToDimensions } from "../utils.js";
+import { GenerationError, aspectRatioToDimensions, downloadImageBuffer } from "../utils.js";
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name: string;
@@ -44,6 +44,54 @@ export class OpenAIImageProvider implements ImageProvider {
     const size = `${width}x${height}`;
 
     try {
+      // Internal routing: use images.edit() when inputImages provided
+      if (params.inputImages?.length) {
+        console.log(`[${this.name}] Using images.edit() for image editing`);
+
+        // Download first input image and convert to Uploadable
+        const imageUrl = params.inputImages[0];
+        if (!imageUrl) {
+          throw new GenerationError(
+            this.name,
+            "invalid_input",
+            "inputImages array is empty"
+          );
+        }
+        const buffer = await downloadImageBuffer(
+          imageUrl,
+          `${this.name}: failed to download input image for editing`
+        );
+        const imageFile = await toFile(buffer, "input.png", { type: "image/png" });
+
+        const response = await this.client.images.edit({
+          image: imageFile,
+          prompt: params.prompt,
+          model: this.modelMap[params.model] ?? params.model,
+          size: size as "1024x1024",
+          n: 1,
+        });
+
+        const output = response.data?.[0];
+        if (output?.b64_json) {
+          return {
+            url: `data:image/png;base64,${output.b64_json}`,
+            mimeType: "image/png",
+            width,
+            height,
+          };
+        }
+        if (output?.url) {
+          return { url: output.url, mimeType: "image/png", width, height };
+        }
+
+        throw new GenerationError(
+          this.name,
+          "no_output",
+          "OpenAI edit API returned no image data"
+        );
+      }
+
+      // Text-to-image path: use images.generate()
       const response = await this.client.images.generate({
         model: this.modelMap[params.model] ?? params.model,
         prompt: params.prompt,

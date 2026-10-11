@@ -1280,6 +1280,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                       ...(Object.keys(attachmentDataMap).length > 0
                         ? { user_attachment_map: attachmentDataMap }
                         : {}),
+                      ...(options.createUserClient
+                        ? { createUserClient: options.createUserClient }
+                        : {}),
                     },
                   }
                 : {}),
