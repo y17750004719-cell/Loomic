@@ -29,12 +29,14 @@ function HeroBadge() {
 
 // ---------------------------------------------------------------------------
 // Animated cursor inside mockup canvas
+// Fixed: Use initial prop to ensure consistent SSR/client hydration
 // ---------------------------------------------------------------------------
 
 function MockupCursor() {
   return (
     <motion.div
       className="absolute z-10 pointer-events-none will-change-transform"
+      initial={{ x: 40, y: 30 }}
       animate={{
         x: [40, 120, 180, 60, 40],
         y: [30, 80, 40, 120, 30],
