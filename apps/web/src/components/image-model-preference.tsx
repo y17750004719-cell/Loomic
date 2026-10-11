@@ -130,28 +130,6 @@ export function ImageModelPreferencePopover({
             <span className="text-sm font-semibold text-foreground">
               {activeTab === "image" ? "Image Model" : "Video Model"}
             </span>
-            <button
-              type="button"
-              onClick={() =>
-                currentSetMode(
-                  currentPreference.mode === "auto" ? "manual" : "auto",
-                )
-              }
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                currentPreference.mode === "auto"
-                  ? "bg-accent/15 text-accent-foreground"
-                  : "bg-muted text-muted-foreground hover:bg-muted/80"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  currentPreference.mode === "auto"
-                    ? "bg-accent"
-                    : "bg-muted-foreground"
-                }`}
-              />
-              {currentPreference.mode === "auto" ? "Auto" : "Manual"}
-            </button>
           </div>
           <span className="text-[11px] text-muted-foreground">
             {currentPreference.mode === "auto"

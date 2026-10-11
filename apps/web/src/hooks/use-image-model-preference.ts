@@ -10,7 +10,7 @@ const LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5";
 export type ImageModelPreference = ImageGenerationPreference;
 
 const defaultPreference: ImageModelPreference = {
-  mode: "auto",
+  mode: "manual",
   models: [DEFAULT_MODEL],
 };
 
@@ -70,10 +70,14 @@ function normalizePreference(
     model === LEGACY_DEFAULT_MODEL ? DEFAULT_MODEL : model,
   );
 
+  // 🔄 迁移：如果有多个模型，只保留第一个（单选模式）
+  const finalModels =
+    migratedModels.length > 1 ? [migratedModels[0]] : migratedModels;
+
   return {
     mode: preference.mode === "manual" ? "manual" : "auto",
     models:
-      migratedModels.length > 0 ? migratedModels : defaultPreference.models,
+      finalModels.length > 0 ? finalModels : defaultPreference.models,
   };
 }
 
@@ -124,7 +128,7 @@ export function useImageModelPreference() {
 
       const models = isSelected
         ? preference.models.filter((item) => item !== model)
-        : [...preference.models, model];
+        : [model];  // 单选模式：直接替换，而不是追加
 
       setPreference({
         mode: "manual",
