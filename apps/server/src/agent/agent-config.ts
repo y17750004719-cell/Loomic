@@ -1,9 +1,12 @@
+import type { UserSupabaseClient } from "../supabase/user.js";
+
 /** Runtime values passed to agent tools through LangChain's configurable map. */
 export type AgentConfigurable = {
   access_token?: string;
   canvas_id?: string;
   user_id?: string;
   user_attachment_map?: Record<string, string>;
+  createUserClient?: (accessToken: string) => UserSupabaseClient;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,6 +35,9 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
       if (typeof value === "string") attachmentMap[key] = value;
     }
     result.user_attachment_map = attachmentMap;
+  }
+  if (typeof configurable.createUserClient === "function") {
+    result.createUserClient = configurable.createUserClient as (accessToken: string) => UserSupabaseClient;
   }
   return result;
 }

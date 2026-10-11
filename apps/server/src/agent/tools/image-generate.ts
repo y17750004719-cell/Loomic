@@ -9,6 +9,7 @@ import {
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
 import { getAgentConfigurable } from "../agent-config.js";
+import { resolveAssetImages } from "./resolve-asset-images.js";
 
 // Keep chat image generation aligned with the direct canvas default. The
 // provider registry may also contain official Google/Replicate models; using
@@ -139,6 +140,7 @@ export async function runImageGenerate(
   persistImage?: PersistImageFn,
   submitImageJob?: SubmitImageJobFn,
   attachmentMap?: Record<string, string>,
+  config?: unknown,
 ): Promise<ImageGenerateResult> {
   const t0 = Date.now();
   let input = initialInput;
@@ -149,40 +151,39 @@ export async function runImageGenerate(
     );
   };
 
-  // Resolve assetId references in inputImages to base64 data URIs
-  if (input.inputImages?.length && attachmentMap) {
-    input = {
-      ...input,
-      inputImages: input.inputImages.map((ref) => attachmentMap[ref] ?? ref),
-    };
-  }
-
-  // Filter out invalid image references — only keep valid URLs.
-  // Agent may pass canvas element IDs or unresolved assetIds that aren't
-  // in the attachmentMap. These would cause Replicate 422 errors.
+  // Resolve assetId references in inputImages to data URIs
+  // Supports: 1) attachmentMap (current request), 2) URLs, 3) UUID assetIds (conversation history)
   if (input.inputImages?.length) {
-    const validImages = input.inputImages.filter(
-      (img) =>
-        img.startsWith("http://") ||
-        img.startsWith("https://") ||
-        img.startsWith("data:"),
-    );
-    if (validImages.length !== input.inputImages.length) {
-      lap("filtered_invalid_refs", {
-        before: input.inputImages.length,
-        after: validImages.length,
-        dropped: input.inputImages.filter(
-          (img) =>
-            !img.startsWith("http://") &&
-            !img.startsWith("https://") &&
-            !img.startsWith("data:"),
-        ),
-      });
+    lap("resolving_asset_images", { count: input.inputImages.length });
+
+    // Get Supabase client from config for database queries
+    let supabaseClient;
+    if (config) {
+      const configurable = getAgentConfigurable(config);
+      if (configurable.createUserClient && configurable.access_token) {
+        supabaseClient = configurable.createUserClient(configurable.access_token);
+      }
     }
-    input =
-      validImages.length > 0
-        ? { ...input, inputImages: validImages }
-        : { ...input, inputImages: [] };
+
+    const { resolved, errors } = await resolveAssetImages(
+      input.inputImages,
+      attachmentMap,
+      supabaseClient,
+    );
+
+    if (errors.length > 0) {
+      console.warn(`[generate_image] Failed to resolve some assets:`, errors);
+    }
+
+    if (resolved.length === 0 && input.inputImages.length > 0) {
+      return {
+        summary: `No valid input images could be resolved. ${errors.length > 0 ? `Errors: ${errors.map((e) => `${e.assetId.slice(0, 8)}: ${e.error}`).join("; ")}` : "Please provide valid image URLs or select images from the canvas."}`,
+        error: "missing_input_images",
+      };
+    }
+
+    input = { ...input, inputImages: resolved };
+    lap("asset_images_resolved", { resolved: resolved.length, errors: errors.length });
   }
 
   // Job mode: submit to PGMQ and wait for worker to complete
@@ -316,6 +317,7 @@ export function createImageGenerateTool(deps?: {
         deps?.persistImage,
         deps?.submitImageJob,
         attachmentMap,
+        config,
       );
     },
     {
