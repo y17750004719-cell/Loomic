@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
@@ -33,6 +34,26 @@ import type {
 import { parseCanvasElements } from "../../lib/excalidraw-types";
 import { ApiAuthError, fetchCanvas, fetchProject } from "../../lib/server-api";
 
+// ── Agent button animation variants ──
+const agentButtonVariants = {
+  hidden: {
+    opacity: 0,
+    scale: 0.9,
+    transition: {
+      duration: 0, // Instant exit to prevent layout shift
+    },
+  },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    transition: {
+      duration: 0.2,
+      delay: 0.3, // Wait for sidebar width animation to complete (300ms)
+      ease: [0, 0, 0.2, 1] as const, // ease-out
+    },
+  },
+};
+
 function CanvasPageContent() {
   const searchParams = useSearchParams();
   const canvasId = searchParams.get("id");
@@ -62,7 +83,15 @@ function CanvasPageContent() {
     if (typeof window === "undefined") return true;
     return window.innerWidth >= 1024;
   });
+  const [sidebarWidth, setSidebarWidth] = useState(400);
   const [layersOpen, setLayersOpen] = useState(false);
+
+  // Debug: log sidebar width changes
+  const handleSidebarWidthChange = useCallback((width: number) => {
+    console.log('Canvas: received sidebarWidth', width);
+    setSidebarWidth(width);
+  }, []);
+
   const [filesOpen, setFilesOpen] = useState(false);
   const [brandKitId, setBrandKitId] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("Untitled");
@@ -356,10 +385,48 @@ function CanvasPageContent() {
       </div>
       {/* Canvas always takes full width; on mobile/tablet, ChatSidebar overlays instead of side-by-side */}
       <div className="flex-1 relative min-w-0 overflow-hidden">
-        {/* Credits button — canvas area top-right, NOT chatbar */}
-        <div className="absolute top-3 right-3 z-20">
+        {/* Header buttons group — canvas area top-right */}
+        <motion.div
+          className="absolute top-3 right-3 z-20 flex items-center gap-2"
+          animate={{
+            // When chat opens: move left to align CreditHeaderButton (not the reserved space) with sidebar edge
+            // Calculation: -(sidebarWidth - right-padding - gap - reserved-space-width)
+            x: chatOpen && sidebarWidth > 0 ? -(sidebarWidth - 12 - 8 - 72) : 0,
+          }}
+          transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
+        >
           <CreditHeaderButton />
-        </div>
+          {/* Reserve space for Agent button to prevent layout shift */}
+          <div className="relative w-[72px] h-[30px]">
+            <AnimatePresence>
+              {!chatOpen && (
+                <motion.button
+                  onClick={handleOpenChat}
+                  type="button"
+                  className="absolute inset-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground hover:bg-accent transition-colors"
+                  initial="hidden"
+                  animate="visible"
+                  exit="hidden"
+                  variants={agentButtonVariants}
+                >
+                <svg
+                  aria-hidden="true"
+                  className="size-4 md:size-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                >
+                  <path
+                    fill="currentColor"
+                    fillOpacity={0.9}
+                    d="M18.25 3c2.071 0 3.946 2.16 3.946 4.23L22 15.75a3.75 3.75 0 0 1-3.75 3.75h-2.874a.25.25 0 0 0-.16.058l-2.098 1.738a1.75 1.75 0 0 1-2.24-.007l-2.065-1.73a.25.25 0 0 0-.162-.059H5.75A3.75 3.75 0 0 1 2 15.75v-9A3.75 3.75 0 0 1 5.75 3zM7.5 10q-.053 0-.104.005a1.25 1.25 0 0 0-1.14 1.117l-.006.128.007.128a1.25 1.25 0 1 0 1.37-1.371l-.02-.002A1 1 0 0 0 7.5 10m4.5 0q-.053 0-.104.005a1.25 1.25 0 0 0-1.14 1.117l-.006.128.007.128a1.25 1.25 0 1 0 1.37-1.371l-.02-.002A1 1 0 0 0 12 10m4.5 0q-.053 0-.105.005a1.25 1.25 0 0 0-1.138 1.117l-.007.128.007.128a1.25 1.25 0 1 0 1.37-1.371l-.02-.002A1 1 0 0 0 16.5 10"
+                  />
+                </svg>
+                Agent
+              </motion.button>
+            )}
+          </AnimatePresence>
+          </div>
+        </motion.div>
         <CanvasEditor
           canvasId={canvasData.id}
           projectId={canvasData.projectId}
@@ -367,6 +434,8 @@ function CanvasPageContent() {
           initialContent={canvasData.content}
           onApiReady={handleApiReady}
           leftPanelOpen={layersOpen || filesOpen}
+          chatOpen={chatOpen}
+          sidebarWidth={sidebarWidth}
           onSelectionChange={setSelectedCanvasElements}
         />
         <CanvasEmptyHint
@@ -408,6 +477,7 @@ function CanvasPageContent() {
         currentBrandKitId={brandKitId}
         ws={ws}
         selectedCanvasElements={selectedCanvasElements}
+        onWidthChange={handleSidebarWidthChange}
       />
     </div>
   );

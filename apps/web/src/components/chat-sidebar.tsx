@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
@@ -70,6 +71,33 @@ type ChatSidebarProps = {
   currentBrandKitId?: string | null;
   ws: WebSocketHandle;
   selectedCanvasElements?: CanvasSelectedElement[];
+  onWidthChange?: (width: number) => void;
+};
+
+// ── Animation variants for sidebar slide in/out ──
+const sidebarVariants = {
+  closed: {
+    opacity: 0,
+    transition: {
+      opacity: {
+        duration: 0.15,
+        ease: [0.4, 0, 1, 1] as const, // ease-in
+      },
+    },
+  },
+  open: () => ({
+    opacity: 1,
+    transition: {
+      width: {
+        duration: 0.3,
+        ease: [0.4, 0, 0.2, 1] as const, // easeInOut
+      },
+      opacity: {
+        duration: 0.2,
+        ease: [0, 0, 0.2, 1] as const, // ease-out
+      },
+    },
+  }),
 };
 
 export function ChatSidebar({
@@ -88,6 +116,7 @@ export function ChatSidebar({
   currentBrandKitId,
   ws,
   selectedCanvasElements,
+  onWidthChange,
 }: ChatSidebarProps) {
   const breakpoint = useBreakpoint();
   const isOverlay = breakpoint !== "desktop";
@@ -187,6 +216,12 @@ export function ChatSidebar({
   const SIDEBAR_KEYBOARD_STEP = 20;
   const [sidebarWidth, setSidebarWidth] = useState(400);
   const isResizing = useRef(false);
+
+  // Notify parent when sidebar width changes
+  useEffect(() => {
+    console.log('ChatSidebar: calling onWidthChange with', sidebarWidth);
+    onWidthChange?.(sidebarWidth);
+  }, [sidebarWidth, onWidthChange]);
 
   const clampWidth = useCallback(
     (w: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, w)),
@@ -623,6 +658,11 @@ export function ChatSidebar({
                     imageGenerationPreference: currentImageGenerationPreference,
                   }
                 : {}),
+              // 🔍 DEBUG: 前端发送的模型偏好
+              ...(() => {
+                console.log('[DEBUG] 前端发送模型偏好:', currentImageGenerationPreference);
+                return {};
+              })(),
               ...(currentVideoGenerationPreference
                 ? {
                     videoGenerationPreference: currentVideoGenerationPreference,
@@ -933,31 +973,7 @@ export function ChatSidebar({
   ]);
 
   // ── Collapsed state ──
-  if (!open) {
-    return (
-      <div className="absolute right-3 top-3 z-20">
-        <button
-          onClick={onToggle}
-          type="button"
-          className="group inline-flex items-center gap-1 rounded-xl bg-card/80 backdrop-blur-sm border border-border px-2.5 py-1.5 text-xs text-foreground/60 shadow-sm hover:bg-card hover:text-foreground transition-colors cursor-pointer md:px-2.5 md:py-1.5 min-h-[36px] md:min-h-0"
-        >
-          <svg
-            aria-hidden="true"
-            className="size-4 md:size-3.5"
-            viewBox="0 0 24 24"
-            fill="none"
-          >
-            <path
-              fill="currentColor"
-              fillOpacity={0.9}
-              d="M18.25 3c2.071 0 3.946 2.16 3.946 4.23L22 15.75a3.75 3.75 0 0 1-3.75 3.75h-2.874a.25.25 0 0 0-.16.058l-2.098 1.738a1.75 1.75 0 0 1-2.24-.007l-2.065-1.73a.25.25 0 0 0-.162-.059H5.75A3.75 3.75 0 0 1 2 15.75v-9A3.75 3.75 0 0 1 5.75 3zM7.5 10q-.053 0-.104.005a1.25 1.25 0 0 0-1.14 1.117l-.006.128.007.128a1.25 1.25 0 1 0 1.37-1.371l-.02-.002A1 1 0 0 0 7.5 10m4.5 0q-.053 0-.104.005a1.25 1.25 0 0 0-1.14 1.117l-.006.128.007.128a1.25 1.25 0 1 0 1.37-1.371l-.02-.002A1 1 0 0 0 12 10m4.5 0q-.053 0-.105.005a1.25 1.25 0 0 0-1.138 1.117l-.007.128.007.128a1.25 1.25 0 1 0 1.37-1.371l-.02-.002A1 1 0 0 0 16.5 10"
-            />
-          </svg>
-          对话
-        </button>
-      </div>
-    );
-  }
+  // Note: We no longer return null here, AnimatePresence handles the exit animation
 
   // Shared event isolation — prevent keyboard/clipboard events from bleeding
   // into Excalidraw canvas when the sidebar has focus.
@@ -1131,27 +1147,43 @@ export function ChatSidebar({
 
   // ── Desktop: inline side-by-side with resize handle ──
   return (
-    <div
-      className="flex h-full shrink-0"
-      style={{ width: sidebarWidth }}
-      {...eventIsolationProps}
-    >
-      {/* Resize handle -- supports mouse, touch, and keyboard (ArrowLeft/ArrowRight) */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize chat panel"
-        aria-valuenow={sidebarWidth}
-        aria-valuemin={SIDEBAR_MIN}
-        aria-valuemax={SIDEBAR_MAX}
-        tabIndex={0}
-        className="w-2 shrink-0 cursor-col-resize bg-gradient-to-r from-transparent via-border to-transparent shadow-[1px_0_10px_rgba(15,23,42,0.06)] transition-all hover:via-muted-foreground/40 hover:shadow-[1px_0_14px_rgba(15,23,42,0.1)] active:via-muted-foreground/60 active:shadow-[1px_0_16px_rgba(15,23,42,0.14)] outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onMouseDown={handleMouseDown}
-        onTouchStart={handleTouchStart}
-        onKeyDown={handleResizeKeyDown}
-      />
-      <div className="flex flex-1 flex-col bg-card min-w-0">{panelContent}</div>
-      {creditDialogEl}
-    </div>
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          className="absolute right-0 top-0 z-30 flex h-full shrink-0 overflow-hidden"
+          style={{ width: sidebarWidth }}
+          initial="closed"
+          animate="open"
+          exit="closed"
+          variants={sidebarVariants}
+          {...eventIsolationProps}
+        >
+          <motion.div
+            className="flex h-full w-full"
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
+          >
+            {/* Resize handle -- supports mouse, touch, and keyboard (ArrowLeft/ArrowRight) */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize chat panel"
+              aria-valuenow={sidebarWidth}
+              aria-valuemin={SIDEBAR_MIN}
+              aria-valuemax={SIDEBAR_MAX}
+              tabIndex={0}
+              className="w-2 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-border/30 active:bg-border/50 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onMouseDown={handleMouseDown}
+              onTouchStart={handleTouchStart}
+              onKeyDown={handleResizeKeyDown}
+            />
+            <div className="flex flex-1 flex-col bg-card min-w-0 border-l border-border">{panelContent}</div>
+          </motion.div>
+          {creditDialogEl}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
