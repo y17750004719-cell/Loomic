@@ -66,6 +66,8 @@ type CanvasEditorProps = {
   };
   onApiReady?: (api: ExcalidrawApi) => void;
   leftPanelOpen?: boolean;
+  chatOpen?: boolean;
+  sidebarWidth?: number;
   onSelectionChange?: (elements: CanvasSelectedElement[]) => void;
 };
 
@@ -80,6 +82,8 @@ export function CanvasEditor({
   initialContent,
   onApiReady,
   leftPanelOpen,
+  chatOpen,
+  sidebarWidth,
   onSelectionChange,
 }: CanvasEditorProps) {
   const { resolvedTheme } = useTheme();
@@ -553,6 +557,8 @@ export function CanvasEditor({
             accessToken={accessToken}
             excalidrawApi={excalidrawApi}
             leftPanelOpen={leftPanelOpen ?? false}
+            chatOpen={chatOpen ?? false}
+            sidebarWidth={sidebarWidth ?? 400}
           />
         )}
       </div>
