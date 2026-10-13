@@ -28,6 +28,7 @@ type ChatInputProps = {
   onRetryAttachment?: (id: string) => void;
   isUploading?: boolean;
   onAtQuery?: (query: string | null) => void;
+  onSlashQuery?: (query: string | null) => void;
   mentions?: MessageMention[];
   onRemoveMention?: (mention: MessageMention) => void;
   selectedCanvasElements?: CanvasSelectedElement[];
@@ -36,6 +37,8 @@ type ChatInputProps = {
 export type ChatInputHandle = {
   /** Remove the @query text from input after picker selection */
   clearAtQuery: () => void;
+  /** Remove the /query text from input after skill picker selection */
+  clearSlashQuery: () => void;
 };
 
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
@@ -49,6 +52,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onRetryAttachment,
       isUploading,
       onAtQuery,
+      onSlashQuery,
       mentions,
       onRemoveMention,
       selectedCanvasElements,
@@ -69,6 +73,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           const lastAtIdx = prev.lastIndexOf("@");
           if (lastAtIdx === -1) return prev;
           return prev.slice(0, lastAtIdx);
+        });
+      },
+      clearSlashQuery() {
+        setValue((prev) => {
+          const lastSlashIdx = prev.lastIndexOf("/");
+          if (lastSlashIdx === -1) return prev;
+          return prev.slice(0, lastSlashIdx);
         });
       },
     }));
@@ -117,33 +128,54 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         const newValue = e.target.value;
         setValue(newValue);
 
-        if (!onAtQuery) return;
-
-        // Find last @ in text to detect mention mode
-        const lastAtIdx = newValue.lastIndexOf("@");
-        if (lastAtIdx === -1) {
-          onAtQuery(null); // close picker
-          return;
+        // Handle @ mention
+        if (onAtQuery) {
+          // Find last @ in text to detect mention mode
+          const lastAtIdx = newValue.lastIndexOf("@");
+          if (lastAtIdx === -1) {
+            onAtQuery(null); // close picker
+          } else {
+            // Only trigger if @ is at start or preceded by whitespace
+            const charBefore = lastAtIdx > 0 ? newValue[lastAtIdx - 1] : " ";
+            if (charBefore !== " " && charBefore !== "\n" && lastAtIdx !== 0) {
+              onAtQuery(null);
+            } else {
+              // Extract query after @
+              const query = newValue.slice(lastAtIdx + 1);
+              // Close if user typed a space after query (finished mentioning)
+              if (query.includes(" ") || query.includes("\n")) {
+                onAtQuery(null);
+              } else {
+                onAtQuery(query);
+              }
+            }
+          }
         }
 
-        // Only trigger if @ is at start or preceded by whitespace
-        const charBefore = lastAtIdx > 0 ? newValue[lastAtIdx - 1] : " ";
-        if (charBefore !== " " && charBefore !== "\n" && lastAtIdx !== 0) {
-          onAtQuery(null);
-          return;
+        // Handle / skill command
+        if (onSlashQuery) {
+          const lastSlashIdx = newValue.lastIndexOf("/");
+          if (lastSlashIdx === -1) {
+            onSlashQuery(null);
+          } else {
+            // Only trigger if / is at start or preceded by whitespace
+            const charBefore = lastSlashIdx > 0 ? newValue[lastSlashIdx - 1] : " ";
+            if (charBefore !== " " && charBefore !== "\n" && lastSlashIdx !== 0) {
+              onSlashQuery(null);
+            } else {
+              // Extract query after /
+              const query = newValue.slice(lastSlashIdx + 1);
+              // Close if user typed a space after query (finished command)
+              if (query.includes(" ") || query.includes("\n")) {
+                onSlashQuery(null);
+              } else {
+                onSlashQuery(query);
+              }
+            }
+          }
         }
-
-        // Extract query after @
-        const query = newValue.slice(lastAtIdx + 1);
-        // Close if user typed a space after query (finished mentioning)
-        if (query.includes(" ") || query.includes("\n")) {
-          onAtQuery(null);
-          return;
-        }
-
-        onAtQuery(query);
       },
-      [onAtQuery],
+      [onAtQuery, onSlashQuery],
     );
 
     const handleFileChange = useCallback(
@@ -303,7 +335,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder='Start with an idea, or type "@" to mention'
+            placeholder='Start with an idea, or type "@" for resources, "/" for skills'
             aria-label="输入消息"
             rows={1}
             style={{ scrollbarWidth: "none" }}
