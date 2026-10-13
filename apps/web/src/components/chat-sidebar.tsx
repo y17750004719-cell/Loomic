@@ -53,6 +53,7 @@ import { useTierLimitToast } from "./credits/tier-limit-toast";
 import { ErrorBoundary } from "./error-boundary";
 import { SessionSelector } from "./session-selector";
 import { useToast } from "./toast";
+import { SkillCommandPicker, type SkillCommandItem } from "./skill-command-picker";
 
 type ChatSidebarProps = {
   accessToken: string;
@@ -152,6 +153,7 @@ export function ChatSidebar({
 
   // ── Mention & attachment state ──
   const [atQuery, setAtQuery] = useState<string | null>(null);
+  const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [messageMentions, setMessageMentions] = useState<MessageMention[]>([]);
   const [brandKitMentionItems, setBrandKitMentionItems] = useState<
     BrandKitMentionItem[]
@@ -729,13 +731,20 @@ export function ChatSidebar({
     ],
   );
 
-  // ── Mention picker ──
+  // ── Mention picker (只保留 Canvas Images 和 Brand Kit，移除 Skills) ──
   const mentionPickerItems: MessageMentionPickerItem[] = [
     ...(onRequestCanvasImages ? onRequestCanvasImages() : []),
     ...brandKitMentionItems,
-    ...imageModelMentionItems,
-    ...skillMentionItems,
   ];
+
+  // ── Skill command items (从 skillMentionItems 转换) ──
+  const skillCommandItems: SkillCommandItem[] = skillMentionItems.map((item) => ({
+    id: item.id,
+    label: item.label,
+    slug: item.slug,
+    description: item.description,
+    category: "Custom", // TODO: 从 API 获取实际 category
+  }));
 
   const handleMentionSelect = useCallback(
     (item: MessageMentionPickerItem) => {
@@ -751,20 +760,7 @@ export function ChatSidebar({
 
       setMessageMentions((prev) => {
         let nextMention: MessageMention;
-        if (item.kind === "image-model") {
-          nextMention = {
-            mentionType: "image-model",
-            id: item.id,
-            label: item.label,
-          };
-        } else if (item.kind === "skill") {
-          nextMention = {
-            mentionType: "skill",
-            id: item.id,
-            label: item.label,
-            slug: item.slug,
-          };
-        } else {
+        if (item.kind === "brand-kit-asset") {
           nextMention = {
             mentionType: "brand-kit-asset",
             id: item.id,
@@ -775,6 +771,9 @@ export function ChatSidebar({
               : {}),
             ...(item.fileUrl !== undefined ? { fileUrl: item.fileUrl } : {}),
           };
+        } else {
+          // 不应该走到这里（已移除 image-model 和 skill）
+          return prev;
         }
 
         if (
@@ -788,9 +787,33 @@ export function ChatSidebar({
         }
         return [...prev, nextMention];
       });
+      chatInputRef.current?.clearAtQuery();
+      setAtQuery(null);
     },
     [addCanvasRef],
   );
+
+  const handleSkillSelect = useCallback((skill: SkillCommandItem) => {
+    setMessageMentions((prev) => {
+      const nextMention: MessageMention = {
+        mentionType: "skill",
+        id: skill.id,
+        label: skill.label,
+        slug: skill.slug,
+      };
+
+      if (
+        prev.some(
+          (m) => m.mentionType === "skill" && m.id === nextMention.id,
+        )
+      ) {
+        return prev;
+      }
+      return [...prev, nextMention];
+    });
+    chatInputRef.current?.clearSlashQuery();
+    setSlashQuery(null);
+  }, []);
 
   const handleRemoveMention = useCallback((mention: MessageMention) => {
     setMessageMentions((prev) =>
@@ -1087,6 +1110,14 @@ export function ChatSidebar({
             onClose={() => setAtQuery(null)}
           />
         )}
+        {slashQuery !== null && skillCommandItems.length > 0 && (
+          <SkillCommandPicker
+            items={skillCommandItems}
+            query={slashQuery}
+            onSelect={handleSkillSelect}
+            onClose={() => setSlashQuery(null)}
+          />
+        )}
         <ChatInput
           ref={chatInputRef}
           onSend={handleSend}
@@ -1097,6 +1128,7 @@ export function ChatSidebar({
           onRetryAttachment={retryUpload}
           isUploading={isUploading}
           onAtQuery={setAtQuery}
+          onSlashQuery={setSlashQuery}
           mentions={messageMentions}
           onRemoveMention={handleRemoveMention}
           {...(selectedCanvasElements ? { selectedCanvasElements } : {})}
