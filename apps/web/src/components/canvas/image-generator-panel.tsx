@@ -132,7 +132,9 @@ export function ImageGeneratorPanel({
 
   // Calculate panel screen position from canvas coordinates
   const { scrollX, scrollY, zoom } = canvasScrollZoom;
-  const screenX = (elementBounds.x + scrollX) * zoom;
+  // Calculate element center X coordinate for centering the panel
+  const elementCenterX = (elementBounds.x + elementBounds.width / 2 + scrollX) * zoom;
+  const screenX = elementCenterX;
   const screenY = (elementBounds.y + elementBounds.height + scrollY) * zoom + 8;
 
   const currentModel = models.find((m) => m.id === model);
@@ -286,7 +288,7 @@ export function ImageGeneratorPanel({
   return createPortal(
     <div
       ref={panelRef}
-      style={{ left: screenX, top: screenY }}
+      style={{ left: screenX, top: screenY, transform: "translateX(-50%)" }}
       className="fixed z-[100] w-[450px] rounded-xl border-[0.5px] border-border bg-card/95 p-2 shadow-card backdrop-blur-lg"
       onKeyDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
