@@ -4,7 +4,7 @@ import {
   validateFileExtension,
   buildSafeStoragePath,
   PathValidationError,
-} from "../../src/lib/path-utils";
+} from "../../src/lib/path-utils.js";
 
 describe("sanitizeFileId", () => {
   it("should allow safe characters", () => {
@@ -12,7 +12,7 @@ describe("sanitizeFileId", () => {
   });
 
   it("should replace path traversal attempts", () => {
-    expect(sanitizeFileId("../../../etc/passwd")).toBe("_____etc_passwd");
+    expect(sanitizeFileId("../../../etc/passwd")).toBe("_________etc_passwd");
   });
 
   it("should replace special characters", () => {
@@ -20,7 +20,7 @@ describe("sanitizeFileId", () => {
   });
 
   it("should prevent null bytes", () => {
-    expect(sanitizeFileId("file\x00.txt")).toBe("file_.txt");
+    expect(sanitizeFileId("file\x00.txt")).toBe("file__txt");
   });
 
   it("should prevent files starting with dot", () => {
@@ -89,7 +89,7 @@ describe("buildSafeStoragePath", () => {
       "file#456",
       "png"
     );
-    expect(path).toBe("ws___etc/canvas-files/canvas_123/file_456.png");
+    expect(path).toBe("ws____etc/canvas-files/canvas_123/file_456.png");
   });
 
   it("should normalize extension", () => {

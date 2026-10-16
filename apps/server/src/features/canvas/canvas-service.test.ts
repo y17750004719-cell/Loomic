@@ -18,7 +18,8 @@ const content: CanvasContent = {
   files: {
     image1: {
       id: "image1",
-      dataURL: "data:image/png;base64,aGVsbG8=",
+      dataURL:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
       mimeType: "image/png",
     },
   },
@@ -31,7 +32,10 @@ function setup() {
     update: vi.fn().mockReturnThis(),
     single: vi
       .fn()
-      .mockResolvedValueOnce({ data: { project_id: "project-1" }, error: null })
+      .mockResolvedValueOnce({
+        data: { project_id: "project-1", version: 1 },
+        error: null,
+      })
       .mockResolvedValue({ data: { id: canvasId }, error: null }),
   };
   const project = {
@@ -47,9 +51,12 @@ function setup() {
     error: null,
   }));
   const list = vi.fn().mockResolvedValue({ data: [], error: null });
+  const remove = vi.fn().mockResolvedValue({ error: null });
   const client = {
     from: vi.fn((table) => (table === "canvases" ? canvas : project)),
-    storage: { from: vi.fn(() => ({ upload, createSignedUrl, list })) },
+    storage: {
+      from: vi.fn(() => ({ upload, createSignedUrl, list, remove })),
+    },
   };
   const logger = { error: vi.fn() };
   const createUserClient = vi.fn(() => client as never);
@@ -62,12 +69,32 @@ function setup() {
     upload,
     createSignedUrl,
     list,
+    remove,
     logger,
     createUserClient,
   };
 }
 
 describe("canvas storage", () => {
+  it("rejects stale versions before uploading files", async () => {
+    const { service, canvas, upload, project } = setup();
+    canvas.single
+      .mockReset()
+      .mockResolvedValue({
+        data: { project_id: "project-1", version: 3 },
+        error: null,
+      });
+
+    await expect(
+      service.saveCanvasContent(user, canvasId, content, 2),
+    ).rejects.toMatchObject({
+      code: "canvas_version_conflict",
+      statusCode: 409,
+    });
+    expect(upload).not.toHaveBeenCalled();
+    expect(project.single).not.toHaveBeenCalled();
+  });
+
   it("saves files under the canvas workspace and verifies the updated row", async () => {
     const { service, canvas, project, upload, createUserClient } = setup();
     await service.saveCanvasContent(user, canvasId, content);
@@ -76,7 +103,10 @@ describe("canvas storage", () => {
     expect(project.eq).toHaveBeenCalledWith("id", "project-1");
     expect(upload).toHaveBeenCalledWith(
       `${workspaceId}/canvas-files/${canvasId}/image1.png`,
-      Buffer.from("hello"),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
       { contentType: "image/png", upsert: true },
     );
     expect(canvas.update).toHaveBeenCalledWith({
@@ -89,11 +119,13 @@ describe("canvas storage", () => {
           },
         },
       },
+      version: 2,
+      updated_at: expect.any(String),
     });
-    expect(canvas.select).toHaveBeenLastCalledWith("id");
+    expect(canvas.select).toHaveBeenLastCalledWith("version");
     expect(canvas.single).toHaveBeenCalledTimes(2);
     expect(content.files!.image1!.dataURL).toBe(
-      "data:image/png;base64,aGVsbG8=",
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     );
   });
 
@@ -119,30 +151,61 @@ describe("canvas storage", () => {
     );
   });
 
+  it("rolls back uploaded files when the canvas update fails", async () => {
+    const { service, canvas, remove } = setup();
+    canvas.single
+      .mockReset()
+      .mockResolvedValueOnce({
+        data: { project_id: "project-1", version: 1 },
+        error: null,
+      })
+      .mockResolvedValue({
+        data: null,
+        error: { code: "42501", message: "Permission denied" },
+      });
+
+    await expect(
+      service.saveCanvasContent(user, canvasId, content),
+    ).rejects.toMatchObject({ code: "canvas_save_failed" });
+    expect(remove).toHaveBeenCalledWith([
+      `${workspaceId}/canvas-files/${canvasId}/image1.png`,
+    ]);
+  });
+
   it.each([
-    [null, "canvas_update_no_rows"],
+    [null, "canvas_update", "canvas_version_conflict"],
     [
       { code: "PGRST116", message: "No rows", details: "0 rows" },
-      "canvas_update_no_rows",
+      "canvas_update",
+      "canvas_version_conflict",
     ],
     [
       { code: "42501", message: "Permission denied", details: "policy" },
       "canvas_update",
+      "canvas_save_failed",
     ],
-  ])("rejects an unsuccessful canvas update (%s)", async (error, stage) => {
+  ])("rejects an unsuccessful canvas update (%s)", async (error, stage, code) => {
     const { service, canvas, logger } = setup();
-    canvas.single.mockResolvedValue({ data: null, error });
+    canvas.single
+      .mockReset()
+      .mockResolvedValueOnce({
+        data: { project_id: "project-1", version: 1 },
+        error: null,
+      })
+      .mockResolvedValue({ data: null, error });
     await expect(
       service.saveCanvasContent(user, canvasId, {
         elements: [],
         appState: {},
         files: {},
       }),
-    ).rejects.toMatchObject({ code: "canvas_save_failed" });
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ canvasId, stage }),
-      "canvas.save failed",
-    );
+    ).rejects.toMatchObject({ code });
+    if (code === "canvas_save_failed") {
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ canvasId, stage }),
+        "canvas.save failed",
+      );
+    }
   });
 
   it("does not upload anything if the canvas is invisible to the caller", async () => {
@@ -155,7 +218,7 @@ describe("canvas storage", () => {
       });
     await expect(
       service.saveCanvasContent(user, canvasId, content),
-    ).rejects.toMatchObject({ code: "canvas_save_failed" });
+    ).rejects.toMatchObject({ code: "canvas_not_found" });
     expect(upload).not.toHaveBeenCalled();
     expect(project.single).not.toHaveBeenCalled();
     expect(canvas.update).not.toHaveBeenCalled();

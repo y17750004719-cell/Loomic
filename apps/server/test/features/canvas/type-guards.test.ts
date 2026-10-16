@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { isCanvasFile, validateCanvasContent } from "../../src/features/canvas/type-guards";
+import {
+  isCanvasFile,
+  validateCanvasContent,
+} from "../../../src/features/canvas/type-guards.js";
 
 describe("isCanvasFile", () => {
   it("should accept valid file with dataURL", () => {
@@ -101,7 +104,7 @@ describe("validateCanvasContent", () => {
           { id: "1", type: "rectangle", x: 0, y: 0, width: 100, height: 50 },
         ],
         appState: { viewBackgroundColor: "#fff" },
-        files: ,
+        files: {},
       })
     ).not.toThrow();
   });

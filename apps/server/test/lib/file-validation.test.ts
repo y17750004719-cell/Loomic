@@ -3,7 +3,7 @@ import {
   validateFileType,
   validateFileSize,
   FileValidationError,
-} from "../../src/lib/file-validation";
+} from "../../src/lib/file-validation.js";
 
 describe("validateFileSize", () => {
   it("should accept files within size limit", () => {
