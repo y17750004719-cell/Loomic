@@ -29,22 +29,34 @@ function HeroBadge() {
 
 // ---------------------------------------------------------------------------
 // Animated cursor inside mockup canvas
-// Fixed: Use initial prop to ensure consistent SSR/client hydration
+// Fixed: Disable animation during SSR to prevent hydration mismatch
 // ---------------------------------------------------------------------------
 
 function MockupCursor() {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   return (
     <motion.div
       className="absolute z-10 pointer-events-none will-change-transform"
-      initial={{ x: 40, y: 30 }}
-      animate={{
-        x: [40, 120, 180, 60, 40],
-        y: [30, 80, 40, 120, 30],
-      }}
+      initial={{ x: 40, y: 30, opacity: 0 }}
+      animate={
+        mounted
+          ? {
+              x: [40, 120, 180, 60, 40],
+              y: [30, 80, 40, 120, 30],
+              opacity: 1,
+            }
+          : { x: 40, y: 30, opacity: 0 }
+      }
       transition={{
         duration: 8,
         repeat: Number.POSITIVE_INFINITY,
         ease: "easeInOut",
+        opacity: { duration: 0.3 },
       }}
     >
       {/* Cursor arrow */}
@@ -136,19 +148,25 @@ function HeroMockup() {
 
 // ---------------------------------------------------------------------------
 // ScrollIndicator -- smooth sine wave
+// Fixed: Disable motion values during SSR to prevent hydration mismatch
 // ---------------------------------------------------------------------------
 
 function ScrollIndicator() {
+  const [mounted, setMounted] = useState(false);
   const { scrollY } = useScroll();
   const opacity = useTransform(scrollY, [0, 200], [1, 0]);
 
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   return (
     <motion.div
-      style={{ opacity }}
+      style={mounted ? { opacity } : { opacity: 1 }}
       className="absolute bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1"
     >
       <motion.div
-        animate={{ y: [0, 8, 0] }}
+        animate={mounted ? { y: [0, 8, 0] } : { y: 0 }}
         transition={{
           repeat: Number.POSITIVE_INFINITY,
           duration: 2.4,
