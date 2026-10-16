@@ -198,16 +198,18 @@ export async function saveCanvas(
     appState: Record<string, unknown>;
     files: Record<string, Record<string, unknown>>;
   },
-): Promise<void> {
+  expectedVersion?: number,
+): Promise<{ version: number }> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/canvases/${canvasId}`,
     {
       method: "PUT",
       headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, expectedVersion }),
     },
   );
   if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as { version: number };
 }
 
 export async function uploadThumbnail(
