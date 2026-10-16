@@ -48,6 +48,7 @@ export function useDragAndDrop<T>(
 
       const newItems = [...options.items];
       const [draggedItem] = newItems.splice(draggedIndex, 1);
+      if (draggedItem === undefined) return;
       newItems.splice(targetIndex, 0, draggedItem);
 
       options.onReorder(newItems);

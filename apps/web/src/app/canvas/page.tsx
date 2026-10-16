@@ -312,6 +312,7 @@ function CanvasPageContent() {
           );
       })
       .catch((err) => {
+        console.error("[canvas] failed to load canvas:", err);
         if (err instanceof ApiAuthError) {
           signOutRef.current().then(() => routerRef.current.replace("/login"));
           return;
