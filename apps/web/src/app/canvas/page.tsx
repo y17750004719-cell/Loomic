@@ -11,7 +11,10 @@ import type { CanvasSelectedElement } from "../../components/canvas-editor";
 import { CanvasEditor } from "../../components/canvas-editor";
 import { CanvasEmptyHint } from "../../components/canvas-empty-hint";
 import { CanvasFilesPanel } from "../../components/canvas-files-panel";
-import type { CanvasImageItem } from "../../components/canvas-image-picker";
+import {
+  type CanvasImageItem,
+  getCanvasImageItems,
+} from "../../components/canvas-image-picker";
 import { CanvasLayersPanel } from "../../components/canvas-layers-panel";
 import { CanvasLogoMenu } from "../../components/canvas-logo-menu";
 import { ChatSidebar } from "../../components/chat-sidebar";
@@ -182,7 +185,11 @@ function CanvasPageContent() {
       if (files && Object.keys(files).length > 0) {
         const resolvedFiles = await Promise.all(
           Object.entries(files).map(async ([fileId, file]) => {
-            if (typeof file.dataURL === "string" && file.dataURL.length > 0) {
+            if (
+              typeof file.dataURL === "string" &&
+              file.dataURL.length > 0 &&
+              !file.dataURL.startsWith("oss://")
+            ) {
               return {
                 id: file.id ?? fileId,
                 dataURL: file.dataURL,
@@ -262,29 +269,8 @@ function CanvasPageContent() {
     if (!api) return [];
     const elements: readonly ExcalidrawElement[] = api.getSceneElements() ?? [];
     const files: Record<string, ExcalidrawFile> = api.getFiles() ?? {};
-    let idx = 0;
-    return elements
-      .filter(
-        (el): el is ExcalidrawElement & { fileId: string } =>
-          el.type === "image" && !el.isDeleted && typeof el.fileId === "string",
-      )
-      .map((el) => {
-        idx++;
-        const file = files[el.fileId];
-        const dataURL = file?.dataURL ?? "";
-        const title =
-          el.customData?.title || el.customData?.label || `Image ${idx}`;
-        return {
-          kind: "canvas-image",
-          id: el.id,
-          name: title,
-          thumbnailUrl: dataURL,
-          assetId: el.id,
-          url: dataURL,
-          mimeType: file?.mimeType ?? "image/png",
-        };
-      });
-  }, []);
+    return getCanvasImageItems(elements, files, canvasData?.content.files ?? {});
+  }, [canvasData]);
 
   // Only re-fetch when canvasId changes or on initial auth resolution.
   // Token refreshes (e.g. tab switch back) should NOT trigger a reload —

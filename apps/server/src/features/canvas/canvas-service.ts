@@ -1,16 +1,32 @@
-import type { CanvasContent, CanvasDetail, Json } from "@loomic/shared";
+import type { CanvasDetail, Json } from "@loomic/shared";
+import type { FastifyBaseLogger } from "fastify";
 
 import type {
   AuthenticatedUser,
   UserSupabaseClient,
 } from "../../supabase/user.js";
+import type { CanvasContent, CanvasFileRecord } from "./types.js";
+import { validateCanvasContent } from "./type-guards.js";
+import { buildSafeStoragePath } from "../../lib/path-utils.js";
+import {
+  validateFileType,
+  validateFileSize,
+} from "../../lib/file-validation.js";
 
 export class CanvasServiceError extends Error {
   readonly statusCode: number;
-  readonly code: "canvas_not_found" | "canvas_save_failed";
+  readonly code:
+    | "canvas_not_found"
+    | "canvas_save_failed"
+    | "invalid_content"
+    | "canvas_version_conflict";
 
   constructor(
-    code: "canvas_not_found" | "canvas_save_failed",
+    code:
+      | "canvas_not_found"
+      | "canvas_save_failed"
+      | "invalid_content"
+      | "canvas_version_conflict",
     message: string,
     statusCode: number,
   ) {
@@ -26,7 +42,8 @@ export type CanvasService = {
     user: AuthenticatedUser,
     canvasId: string,
     content: CanvasContent,
-  ): Promise<void>;
+    expectedVersion?: number,
+  ): Promise<{ version: number }>;
 };
 
 /**
@@ -38,6 +55,7 @@ const CANVAS_FILES_BUCKET = "project-assets";
 
 export function createCanvasService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
+  logger?: Pick<FastifyBaseLogger, "error">;
 }): CanvasService {
   return {
     async getCanvas(user, canvasId) {
@@ -61,8 +79,20 @@ export function createCanvasService(options: {
         appState: {},
       };
 
+      const { data: project, error: projectError } = await client
+        .from("projects")
+        .select("workspace_id")
+        .eq("id", data.project_id)
+        .single();
+
       // Resolve OSS-stored files back to base64 dataURLs for the frontend
-      const resolvedContent = await resolveFilesFromStorage(client, content);
+      const resolvedContent = await resolveFilesFromStorage(
+        client,
+        content,
+        projectError || !project
+          ? undefined
+          : { workspaceId: project.workspace_id, canvasId },
+      );
 
       return {
         id: data.id,
@@ -72,27 +102,114 @@ export function createCanvasService(options: {
       };
     },
 
-    async saveCanvasContent(user, canvasId, content) {
-      const client = options.createUserClient(user.accessToken);
-
-      // Extract base64 files to Storage, replacing dataURLs with oss:// markers
-      const leanContent = await extractFilesToStorage(
-        client,
-        canvasId,
-        content,
-      );
-
-      const { error } = await client
-        .from("canvases")
-        .update({ content: leanContent as unknown as Json })
-        .eq("id", canvasId);
-
-      if (error) {
+    async saveCanvasContent(user, canvasId, content, expectedVersion) {
+      // Validate content structure
+      try {
+        validateCanvasContent(content);
+      } catch (error) {
         throw new CanvasServiceError(
-          "canvas_save_failed",
-          "Unable to save canvas.",
-          500,
+          "invalid_content",
+          `Invalid canvas content: ${(error as Error).message}`,
+          400,
         );
+      }
+
+      const client = options.createUserClient(user.accessToken);
+      const uploadedFiles: string[] = []; // Track uploaded files for rollback
+
+      try {
+        const { data: canvas, error: canvasError } = await client
+          .from("canvases")
+          .select("project_id, version")
+          .eq("id", canvasId)
+          .single();
+        if (canvasError || !canvas) {
+          failCanvasSave(canvasId, "canvas_lookup", canvasError, options.logger);
+        }
+
+        // Verify version if provided (optimistic locking)
+        if (
+          expectedVersion !== undefined &&
+          canvas.version !== expectedVersion
+        ) {
+          throw new CanvasServiceError(
+            "canvas_version_conflict",
+            `Canvas has been modified by another user. Expected version ${expectedVersion}, but current is ${canvas.version}.`,
+            409,
+          );
+        }
+
+        const { data: project, error: projectError } = await client
+          .from("projects")
+          .select("workspace_id")
+          .eq("id", canvas.project_id)
+          .single();
+        if (projectError || !project) {
+          failCanvasSave(
+            canvasId,
+            "workspace_lookup",
+            projectError,
+            options.logger,
+          );
+        }
+
+        // Extract base64 files to Storage, replacing dataURLs with oss:// markers
+        const leanContent = await extractFilesToStorage(
+          client,
+          project.workspace_id,
+          canvasId,
+          content,
+          uploadedFiles,
+          options.logger,
+        );
+
+        // Update with version increment
+        const newVersion = canvas.version + 1;
+        const { data, error } = await client
+          .from("canvases")
+          .update({
+            content: leanContent as unknown as Json,
+            version: newVersion,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", canvasId)
+          .eq("version", canvas.version) // Optimistic lock check
+          .select("version")
+          .single();
+
+        if (error) {
+          failCanvasSave(canvasId, "canvas_update", error, options.logger);
+        }
+
+        // If no data returned, version conflict occurred
+        if (!data) {
+          throw new CanvasServiceError(
+            "canvas_version_conflict",
+            "Canvas was modified by another user during save",
+            409,
+          );
+        }
+
+        return { version: newVersion };
+      } catch (error) {
+        // Rollback uploaded files on any error
+        if (uploadedFiles.length > 0) {
+          options.logger?.error(
+            { canvasId, fileCount: uploadedFiles.length },
+            "Rolling back uploaded files due to error",
+          );
+
+          await client.storage
+            .from(CANVAS_FILES_BUCKET)
+            .remove(uploadedFiles)
+            .catch((cleanupError) => {
+              options.logger?.error(
+                { canvasId, cleanupError },
+                "Failed to cleanup files during rollback",
+              );
+            });
+        }
+        throw error;
       }
     },
   };
@@ -102,15 +219,24 @@ export function createCanvasService(options: {
 // File extraction (save path): base64 dataURL → Supabase Storage + oss:// marker
 // ---------------------------------------------------------------------------
 
-type CanvasFileRecord = Record<string, Record<string, unknown>>;
-
 async function extractFilesToStorage(
   client: UserSupabaseClient,
+  workspaceId: string,
   canvasId: string,
   content: CanvasContent,
+  uploadedFiles: string[],
+  logger?: Pick<FastifyBaseLogger, "error">,
 ): Promise<CanvasContent> {
-  const files = (content as { files?: CanvasFileRecord }).files;
-  if (!files || Object.keys(files).length === 0) {
+  const files = content.files;
+  if (
+    !files &&
+    !content.elements?.some((element) => {
+      const candidate = element as Record<string, unknown>;
+      return (
+        candidate.type === "image" && typeof candidate.fileId === "string"
+      );
+    })
+  ) {
     return content;
   }
 
@@ -132,30 +258,66 @@ async function extractFilesToStorage(
         return;
       }
 
+      let parsed: ReturnType<typeof parseDataURL>;
       try {
-        const { buffer, mimeType } = parseDataURL(dataURL);
-        const ext = mimeToExt(mimeType);
-        const objectPath = `canvas-files/${canvasId}/${fileId}.${ext}`;
-
-        // Upsert: the same file ID may be re-saved
-        const { error: uploadError } = await client.storage
-          .from(CANVAS_FILES_BUCKET)
-          .upload(objectPath, buffer, { contentType: mimeType, upsert: true });
-
-        if (uploadError) {
-          // On upload failure, keep the original base64 (graceful degradation)
-          updatedFiles[fileId] = fileData;
-          return;
-        }
-
-        updatedFiles[fileId] = {
-          ...fileData,
-          dataURL: `${OSS_MARKER_PREFIX}${CANVAS_FILES_BUCKET}/${objectPath}`,
-        };
+        parsed = parseDataURL(dataURL);
       } catch {
-        // Unparseable dataURL — keep as-is
+        // Preserve the existing behavior for unparseable file data.
         updatedFiles[fileId] = fileData;
+        return;
       }
+      const { buffer, mimeType } = parsed;
+
+      // Validate file size
+      try {
+        validateFileSize(buffer.length);
+      } catch (error) {
+        logger?.error(
+          { fileId, size: buffer.length, error: (error as Error).message },
+          "File size validation failed",
+        );
+        updatedFiles[fileId] = fileData;
+        return;
+      }
+
+      // Validate file type
+      try {
+        await validateFileType(buffer, mimeType);
+      } catch (error) {
+        logger?.error(
+          { fileId, mimeType, error: (error as Error).message },
+          "File type validation failed",
+        );
+        updatedFiles[fileId] = fileData;
+        return;
+      }
+
+      const ext = mimeToExt(mimeType);
+
+      // Build safe storage path
+      const objectPath = buildSafeStoragePath(
+        workspaceId,
+        canvasId,
+        fileId,
+        ext,
+      );
+
+      // Upsert: the same file ID may be re-saved
+      const { error: uploadError } = await client.storage
+        .from(CANVAS_FILES_BUCKET)
+        .upload(objectPath, buffer, { contentType: mimeType, upsert: true });
+
+      if (uploadError) {
+        failCanvasSave(canvasId, "file_upload", uploadError, logger);
+      }
+
+      // Track uploaded file for potential rollback
+      uploadedFiles.push(objectPath);
+
+      updatedFiles[fileId] = {
+        ...fileData,
+        dataURL: `${OSS_MARKER_PREFIX}${CANVAS_FILES_BUCKET}/${objectPath}`,
+      };
     }),
   );
 
@@ -172,9 +334,13 @@ async function extractFilesToStorage(
 async function resolveFilesFromStorage(
   client: UserSupabaseClient,
   content: CanvasContent,
+  canvas?: { workspaceId: string; canvasId: string },
 ): Promise<CanvasContent> {
   const files = (content as { files?: CanvasFileRecord }).files;
-  if (!files || Object.keys(files).length === 0) {
+  if (!files && !content.elements?.some((element) => {
+    const candidate = element as Record<string, unknown>;
+    return candidate.type === "image" && typeof candidate.fileId === "string";
+  })) {
     return content;
   }
 
@@ -187,7 +353,7 @@ async function resolveFilesFromStorage(
     objectPath: string;
   }> = [];
 
-  for (const [fileId, fileData] of Object.entries(files)) {
+  for (const [fileId, fileData] of Object.entries(files ?? {})) {
     const dataURL = fileData.dataURL as string | undefined;
     if (!dataURL?.startsWith(OSS_MARKER_PREFIX)) {
       updatedFiles[fileId] = fileData;
@@ -205,28 +371,74 @@ async function resolveFilesFromStorage(
     });
   }
 
-  if (ossEntries.length === 0) {
-    return content;
-  }
-
   // Resolve private objects with short-lived signed URLs. The canvas editor
   // fetches these URLs and converts them into Excalidraw file data in memory.
-  await Promise.all(
-    ossEntries.map(async (entry) => {
-      const { data, error } = await client.storage
-        .from(entry.bucket)
-        .createSignedUrl(entry.objectPath, 3600);
-      if (error || !data?.signedUrl) {
-        updatedFiles[entry.fileId] = entry.fileData;
-        return;
+  if (ossEntries.length > 0) {
+    await Promise.all(
+      ossEntries.map(async (entry) => {
+        const { data, error } = await client.storage
+          .from(entry.bucket)
+          .createSignedUrl(entry.objectPath, 3600);
+        if (error || !data?.signedUrl) {
+          return;
+        }
+        updatedFiles[entry.fileId] = {
+          ...entry.fileData,
+          dataURL: undefined,
+          storageUrl: data.signedUrl,
+        };
+      }),
+    );
+  }
+
+  // Older saves can contain image elements whose files map was cleared by an
+  // early Excalidraw change event. Recover those files from the canvas folder
+  // using the element's fileId, so the scene remains renderable after reload.
+  if (canvas) {
+    const missingFileIds = new Set(
+      ((content.elements as unknown[]) ?? [])
+        .filter((element): element is Record<string, unknown> =>
+          typeof element === "object" && element !== null,
+        )
+        .filter((element) => element.type === "image")
+        .map((element) => element.fileId)
+        .filter(
+          (fileId): fileId is string =>
+            typeof fileId === "string" && !updatedFiles[fileId],
+        ),
+    );
+
+    if (missingFileIds.size > 0) {
+      const folders = [
+        `${canvas.workspaceId}/canvas-files/${canvas.canvasId}`,
+        `canvas-files/${canvas.canvasId}`,
+      ];
+      for (const folder of folders) {
+        const { data: objects } = await client.storage
+          .from(CANVAS_FILES_BUCKET)
+          .list(folder, { limit: 1000 });
+        for (const object of objects ?? []) {
+          const fileId = [...missingFileIds].find(
+            (id) => object.name.startsWith(`${id}.`),
+          );
+          if (!fileId) continue;
+          const objectPath = `${folder}/${object.name}`;
+          const { data, error } = await client.storage
+            .from(CANVAS_FILES_BUCKET)
+            .createSignedUrl(objectPath, 3600);
+          if (error || !data?.signedUrl) continue;
+          updatedFiles[fileId] = {
+            id: fileId,
+            dataURL: undefined,
+            storageUrl: data.signedUrl,
+            mimeType: mimeFromFilename(object.name),
+          };
+          missingFileIds.delete(fileId);
+        }
+        if (missingFileIds.size === 0) break;
       }
-      updatedFiles[entry.fileId] = {
-        ...entry.fileData,
-        dataURL: undefined,
-        storageUrl: data.signedUrl,
-      };
-    }),
-  );
+    }
+  }
 
   return {
     ...content,
@@ -237,6 +449,29 @@ async function resolveFilesFromStorage(
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
+
+function failCanvasSave(
+  canvasId: string,
+  stage: string,
+  error: { code?: string; message: string; details?: string } | null,
+  logger?: Pick<FastifyBaseLogger, "error">,
+): never {
+  logger?.error(
+    {
+      canvasId,
+      stage,
+      code: error?.code,
+      message: error?.message,
+      details: error?.details,
+    },
+    "canvas.save failed",
+  );
+  throw new CanvasServiceError(
+    "canvas_save_failed",
+    "Unable to save canvas.",
+    500,
+  );
+}
 
 function parseDataURL(dataURL: string): { buffer: Buffer; mimeType: string } {
   // Format: data:[<mediatype>][;base64],<data>
@@ -266,5 +501,22 @@ function mimeToExt(mimeType: string): string {
       return "gif";
     default:
       return "bin";
+  }
+}
+
+function mimeFromFilename(filename: string): string {
+  switch (filename.split(".").pop()?.toLowerCase()) {
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "webp":
+      return "image/webp";
+    case "gif":
+      return "image/gif";
+    case "svg":
+      return "image/svg+xml";
+    case "png":
+    default:
+      return "image/png";
   }
 }

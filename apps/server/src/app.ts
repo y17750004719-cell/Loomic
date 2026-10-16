@@ -162,7 +162,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const brandKitService =
     options.brandKitService ?? createBrandKitService({ createUserClient });
   const canvasService =
-    options.canvasService ?? createCanvasService({ createUserClient });
+    options.canvasService ??
+    createCanvasService({ createUserClient, logger: app.log });
   const threadService =
     options.threadService ?? createThreadService({ createUserClient });
   const chatService =

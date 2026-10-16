@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { ExcalidrawElement, ExcalidrawFile } from "../lib/excalidraw-types";
 
 export type CanvasImageItem = {
   kind: "canvas-image";
@@ -11,6 +12,35 @@ export type CanvasImageItem = {
   url: string;
   mimeType: string;
 };
+
+export function getCanvasImageItems(
+  elements: readonly ExcalidrawElement[],
+  files: Record<string, ExcalidrawFile>,
+  storedFiles: Record<string, Record<string, unknown>>,
+): CanvasImageItem[] {
+  let index = 0;
+  return elements.flatMap((element) => {
+    if (element.type !== "image" || element.isDeleted || !element.fileId) return [];
+    index++;
+    const file = files[element.fileId];
+    const stored = storedFiles[element.fileId];
+    const url = file?.dataURL ||
+      (typeof stored?.storageUrl === "string" ? stored.storageUrl : "");
+    if (!url || url.startsWith("oss://")) return [];
+    return [
+      {
+        kind: "canvas-image" as const,
+        id: element.id,
+        name: element.customData?.title || element.customData?.label || `Image ${index}`,
+        thumbnailUrl: url,
+        assetId: element.id,
+        url,
+        mimeType: file?.mimeType ??
+          (typeof stored?.mimeType === "string" ? stored.mimeType : "image/png"),
+      },
+    ];
+  });
+}
 
 export type BrandKitMentionItem = {
   kind: "brand-kit-asset";
@@ -118,7 +148,7 @@ export function MessageMentionPicker({
   // Close on Escape
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.isComposing) onClose();
     }
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
@@ -132,7 +162,7 @@ export function MessageMentionPicker({
       >
         <p className="text-xs text-muted-foreground">
           {items.length === 0
-            ? "No items available to mention"
+            ? "暂无可用资产"
             : `No match for "${query}"`}
         </p>
       </div>
@@ -159,6 +189,7 @@ export function MessageMentionPicker({
                 <button
                   key={`${item.kind}:${item.id}`}
                   type="button"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     onSelect(item);
                     onClose();

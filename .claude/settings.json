@@ -1,0 +1,27 @@
+{
+  "sandbox": {
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "ssh.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "codeload.github.com",
+        "raw.githubusercontent.com",
+        "*.githubusercontent.com",
+        "registry.npmjs.org",
+        "*.npmjs.org",
+        "registry.yarnpkg.com",
+        "*.cloudflare.com",
+        "*.cloudflare.net",
+        "fastly.com",
+        "*.fastly.net",
+        "unpkg.com",
+        "cdn.jsdelivr.net",
+        "esm.sh",
+        "*.supabase.co",
+        "*.supabase.com"
+      ]
+    }
+  }
+}

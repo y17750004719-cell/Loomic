@@ -3,9 +3,7 @@
 import {
   forwardRef,
   useCallback,
-  useEffect,
   useImperativeHandle,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -15,30 +13,37 @@ import type { ImageAttachmentState } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import { AgentModelSelector } from "./agent-model-selector";
-import type { CanvasSelectedElement } from "./canvas-editor";
-import { ImageAttachmentBar } from "./image-attachment-bar";
 import { ImageModelPreferencePopover } from "./image-model-preference";
+import {
+  RichTextInput,
+  type RichTextImage,
+  type RichTextInputHandle,
+} from "./rich-text-input";
 
 type ChatInputProps = {
   onSend: (message: string) => void;
   disabled?: boolean;
   attachments?: ImageAttachmentState[];
-  onAddFiles?: (files: File[]) => void;
+  onAddFiles?: (files: File[]) => ImageAttachmentState[] | void;
   onRemoveAttachment?: (id: string) => void;
   onRetryAttachment?: (id: string) => void;
   isUploading?: boolean;
   onAtQuery?: (query: string | null) => void;
   onSlashQuery?: (query: string | null) => void;
-  mentions?: MessageMention[];
-  onRemoveMention?: (mention: MessageMention) => void;
-  selectedCanvasElements?: CanvasSelectedElement[];
 };
 
 export type ChatInputHandle = {
-  /** Remove the @query text from input after picker selection */
-  clearAtQuery: () => void;
-  /** Remove the /query text from input after skill picker selection */
-  clearSlashQuery: () => void;
+  /** Insert a mention at cursor position */
+  insertMention: (mention: MessageMention) => void;
+  replaceTriggerWithMention: (mention: MessageMention, trigger: "@" | "/") => void;
+  insertImage: (image: RichTextImage) => void;
+  replaceTriggerWithImage: (image: RichTextImage, trigger: "@" | "/") => void;
+  removeImage: (imageId: string) => void;
+  /** Get all mentions from the rich text input */
+  getMentions: () => MessageMention[];
+  getInlineBlocks: () => import("@loomic/shared").ContentBlock[];
+  /** Clear the entire input (text and mentions) */
+  clearInput: () => void;
 };
 
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
@@ -53,14 +58,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       isUploading,
       onAtQuery,
       onSlashQuery,
-      mentions,
-      onRemoveMention,
-      selectedCanvasElements,
     },
     ref,
   ) {
     const [value, setValue] = useState("");
-    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const [inlineBlockCount, setInlineBlockCount] = useState(0);
+    const richTextInputRef = useRef<RichTextInputHandle>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const { preference } = useImageModelPreference();
     const { preference: videoPreference } = useVideoModelPreference();
@@ -68,35 +71,50 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const modelBtnRef = useRef<HTMLButtonElement>(null);
 
     useImperativeHandle(ref, () => ({
-      clearAtQuery() {
-        setValue((prev) => {
-          const lastAtIdx = prev.lastIndexOf("@");
-          if (lastAtIdx === -1) return prev;
-          return prev.slice(0, lastAtIdx);
-        });
+      insertMention(mention: MessageMention) {
+        richTextInputRef.current?.insertMention(mention);
       },
-      clearSlashQuery() {
-        setValue((prev) => {
-          const lastSlashIdx = prev.lastIndexOf("/");
-          if (lastSlashIdx === -1) return prev;
-          return prev.slice(0, lastSlashIdx);
-        });
+      replaceTriggerWithMention(mention: MessageMention, trigger: "@" | "/") {
+        richTextInputRef.current?.replaceTriggerWithMention(mention, trigger);
+      },
+      insertImage(image: RichTextImage) {
+        richTextInputRef.current?.insertImage(image);
+      },
+      replaceTriggerWithImage(image: RichTextImage, trigger: "@" | "/") {
+        richTextInputRef.current?.replaceTriggerWithImage(image, trigger);
+      },
+      removeImage(imageId: string) {
+        richTextInputRef.current?.removeImage(imageId);
+      },
+      getMentions() {
+        return richTextInputRef.current?.getMentions() || [];
+      },
+      getInlineBlocks() {
+        return richTextInputRef.current?.getInlineBlocks() || [];
+      },
+      clearInput() {
+        richTextInputRef.current?.clear();
+        setValue("");
+        setInlineBlockCount(0);
       },
     }));
 
     const handleSubmit = useCallback(() => {
       const trimmed = value.trim();
+      const hasInlineContent = (richTextInputRef.current?.getInlineBlocks().length ?? 0) > 0;
+      const hasReadyAttachment = attachments?.some(
+        (attachment) => Boolean(attachment.assetId && attachment.url && !attachment.error),
+      );
       if (
-        (!trimmed && (!attachments || attachments.length === 0)) ||
+        (!trimmed && !hasInlineContent && !hasReadyAttachment) ||
         disabled ||
         isUploading
       )
         return;
       onSend(trimmed);
       setValue("");
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
+      richTextInputRef.current?.clear();
+      setInlineBlockCount(0);
     }, [value, disabled, isUploading, onSend, attachments]);
 
     const handleKeyDown = useCallback(
@@ -110,83 +128,37 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       [handleSubmit],
     );
 
-    // Auto-resize textarea when value changes
-    useEffect(() => {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      textarea.style.height = "auto";
-      const maxH = 240; // max-h-60
-      textarea.style.height = value
-        ? `${Math.min(textarea.scrollHeight, maxH)}px`
-        : "44px";
-      textarea.style.overflowY =
-        textarea.scrollHeight > maxH ? "auto" : "hidden";
-    }, [value]);
+    const handleChange = useCallback((newValue: string) => {
+      setValue(newValue);
+    }, []);
 
-    const handleChange = useCallback(
-      (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        const newValue = e.target.value;
-        setValue(newValue);
-
-        // Handle @ mention
-        if (onAtQuery) {
-          // Find last @ in text to detect mention mode
-          const lastAtIdx = newValue.lastIndexOf("@");
-          if (lastAtIdx === -1) {
-            onAtQuery(null); // close picker
-          } else {
-            // Only trigger if @ is at start or preceded by whitespace
-            const charBefore = lastAtIdx > 0 ? newValue[lastAtIdx - 1] : " ";
-            if (charBefore !== " " && charBefore !== "\n" && lastAtIdx !== 0) {
-              onAtQuery(null);
-            } else {
-              // Extract query after @
-              const query = newValue.slice(lastAtIdx + 1);
-              // Close if user typed a space after query (finished mentioning)
-              if (query.includes(" ") || query.includes("\n")) {
-                onAtQuery(null);
-              } else {
-                onAtQuery(query);
-              }
-            }
-          }
-        }
-
-        // Handle / skill command
-        if (onSlashQuery) {
-          const lastSlashIdx = newValue.lastIndexOf("/");
-          if (lastSlashIdx === -1) {
-            onSlashQuery(null);
-          } else {
-            // Only trigger if / is at start or preceded by whitespace
-            const charBefore = lastSlashIdx > 0 ? newValue[lastSlashIdx - 1] : " ";
-            if (charBefore !== " " && charBefore !== "\n" && lastSlashIdx !== 0) {
-              onSlashQuery(null);
-            } else {
-              // Extract query after /
-              const query = newValue.slice(lastSlashIdx + 1);
-              // Close if user typed a space after query (finished command)
-              if (query.includes(" ") || query.includes("\n")) {
-                onSlashQuery(null);
-              } else {
-                onSlashQuery(query);
-              }
-            }
-          }
-        }
-      },
-      [onAtQuery, onSlashQuery],
-    );
+    const insertAttachments = useCallback((next: ImageAttachmentState[] | void) => {
+      for (const attachment of next ?? []) {
+        richTextInputRef.current?.insertImage({
+          id: attachment.id,
+          ...(attachment.assetId ? { assetId: attachment.assetId } : {}),
+          url: attachment.url ?? attachment.preview,
+          mimeType: attachment.mimeType,
+          source: attachment.source,
+          ...(attachment.name ? { name: attachment.name } : {}),
+          uploading: attachment.uploading,
+          ...(attachment.error ? { error: attachment.error } : {}),
+          managed: true,
+        });
+      }
+    }, []);
 
     const handleFileChange = useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = e.target.files;
         if (files && files.length > 0 && onAddFiles) {
-          onAddFiles(Array.from(files));
+          insertAttachments(onAddFiles(Array.from(files)));
+          // The file dialog restores focus after change handlers finish.
+          queueMicrotask(() => richTextInputRef.current?.focus());
         }
         e.target.value = "";
       },
-      [onAddFiles],
+      [insertAttachments, onAddFiles],
     );
 
     const handleDrop = useCallback(
@@ -197,48 +169,32 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           f.type.startsWith("image/"),
         );
         if (files.length > 0) {
-          onAddFiles(files);
+          insertAttachments(onAddFiles(files));
         }
       },
-      [onAddFiles],
+      [insertAttachments, onAddFiles],
     );
 
     const handleDragOver = useCallback((e: React.DragEvent) => {
       e.preventDefault();
     }, []);
 
-    const handlePaste = useCallback(
-      (e: React.ClipboardEvent) => {
-        if (!onAddFiles) return;
-        const files = Array.from(e.clipboardData.items)
-          .filter((item) => item.type.startsWith("image/"))
-          .map((item) => item.getAsFile())
-          .filter((f): f is File => f !== null);
-        if (files.length > 0) {
-          e.preventDefault();
-          onAddFiles(files);
-        }
-      },
-      [onAddFiles],
-    );
+    const handlePaste = useCallback((e: React.ClipboardEvent) => {
+      if (!onAddFiles) return;
+      const files = Array.from(e.clipboardData.items)
+        .filter((item) => item.type.startsWith("image/"))
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null);
+      if (files.length > 0) {
+        e.preventDefault();
+        insertAttachments(onAddFiles(files));
+      }
+    }, [insertAttachments, onAddFiles]);
 
     const hasContent =
-      value.trim().length > 0 || (attachments && attachments.length > 0);
-
-    // Memoize canvas selection summary -- selectedCanvasElements changes on every
-    // canvas interaction, but the counts only change when the selection actually differs
-    const selectionSummary = useMemo(() => {
-      const imageCount =
-        selectedCanvasElements?.filter((el) => el.type === "image").length ?? 0;
-      const totalCount = selectedCanvasElements?.length ?? 0;
-      return {
-        selectionImageCount: imageCount,
-        selectionShapeCount: totalCount - imageCount,
-        hasSelection: totalCount > 0,
-      };
-    }, [selectedCanvasElements]);
-    const { selectionImageCount, selectionShapeCount, hasSelection } =
-      selectionSummary;
+      value.trim().length > 0 ||
+      inlineBlockCount > 0 ||
+      Boolean(attachments?.some((attachment) => attachment.assetId && attachment.url && !attachment.error));
 
     return (
       <div className="px-2 pb-2">
@@ -247,99 +203,20 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           onDrop={handleDrop}
           onDragOver={handleDragOver}
         >
-          {hasSelection && (
-            <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground bg-muted/50 rounded-lg">
-              <div className="flex items-center gap-1.5 min-w-0">
-                {selectionImageCount > 0 && (
-                  <span className="flex items-center gap-1">
-                    <svg
-                      aria-hidden="true"
-                      className="h-3 w-3 shrink-0"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={1.5}
-                    >
-                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                      <circle cx="8.5" cy="8.5" r="1.5" />
-                      <path d="m21 15-5-5L5 21" />
-                    </svg>
-                    {selectionImageCount}{" "}
-                    {selectionImageCount === 1 ? "image" : "images"}
-                  </span>
-                )}
-                {selectionImageCount > 0 && selectionShapeCount > 0 && (
-                  <span className="text-muted-foreground/40">&middot;</span>
-                )}
-                {selectionShapeCount > 0 && (
-                  <span className="flex items-center gap-1">
-                    <svg
-                      aria-hidden="true"
-                      className="h-3 w-3 shrink-0"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={1.5}
-                    >
-                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                    </svg>
-                    {selectionShapeCount}{" "}
-                    {selectionShapeCount === 1 ? "shape" : "shapes"}
-                  </span>
-                )}
-                <span className="text-[10px] text-muted-foreground/60">
-                  selected on canvas
-                </span>
-              </div>
-            </div>
-          )}
-          {attachments && onRemoveAttachment && (
-            <ImageAttachmentBar
-              attachments={attachments}
-              onRemove={onRemoveAttachment}
-              {...(onRetryAttachment ? { onRetry: onRetryAttachment } : {})}
-            />
-          )}
-          {mentions && mentions.length > 0 && onRemoveMention && (
-            <div className="flex flex-wrap items-center gap-1 px-2 py-1">
-              {mentions.map((mention) => (
-                <button
-                  key={`${mention.mentionType}:${mention.id}`}
-                  type="button"
-                  onClick={() => onRemoveMention(mention)}
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-[11px] text-foreground transition-colors hover:bg-muted/80"
-                  title="Remove mention"
-                >
-                  <span className="text-muted-foreground">@</span>
-                  <span className="max-w-[180px] truncate">
-                    {mention.label}
-                  </span>
-                  <svg
-                    aria-hidden="true"
-                    className="h-3 w-3 text-muted-foreground"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea
-            ref={textareaRef}
-            data-chat-input
+          <RichTextInput
+            ref={richTextInputRef}
             value={value}
             onChange={handleChange}
+            onAtQuery={onAtQuery}
+            onSlashQuery={onSlashQuery}
+            onInlineBlocksChange={(blocks) => setInlineBlockCount(blocks.length)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
+            {...(attachments ? { attachments } : {})}
+            {...(onRemoveAttachment ? { onRemoveAttachment } : {})}
+            {...(onRetryAttachment ? { onRetryAttachment } : {})}
             placeholder='Start with an idea, or type "@" for resources, "/" for skills'
-            aria-label="输入消息"
-            rows={1}
-            style={{ scrollbarWidth: "none" }}
-            className="min-h-[48px] max-h-60 resize-none bg-transparent px-1 text-sm leading-[1.8] text-foreground placeholder:text-muted-foreground focus:outline-none [&::-webkit-scrollbar]:hidden"
+            className="min-h-[48px]"
           />
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1">
@@ -355,6 +232,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   />
                   <button
                     type="button"
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => fileInputRef.current?.click()}
                     className="flex h-8 w-8 items-center justify-center rounded-full border-[0.5px] border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     title="Attach images"

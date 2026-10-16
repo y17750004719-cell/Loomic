@@ -16,8 +16,13 @@ import type {
   ExcalidrawElement,
   ExcalidrawFile,
 } from "../lib/excalidraw-types";
-import { saveCanvas, uploadThumbnail } from "../lib/server-api";
+import {
+  ApiApplicationError,
+  saveCanvas,
+  uploadThumbnail,
+} from "../lib/server-api";
 import { CanvasToolMenu } from "./canvas-tool-menu";
+import { getCanvasImageItems } from "./canvas-image-picker";
 import { VideoCanvasElement } from "./canvas/video-canvas-element";
 import { ErrorBoundary } from "./error-boundary";
 
@@ -51,6 +56,8 @@ export type CanvasSelectedElement = {
   text?: string;
   fileId?: string;
   dataUrl?: string;
+  name?: string;
+  mimeType?: string;
   /** Supabase storage public URL -- prefer over dataUrl for message attachments */
   storageUrl?: string;
 };
@@ -75,6 +82,17 @@ const SAVE_DEBOUNCE_MS = 1500;
 const THUMBNAIL_DEBOUNCE_MS = 10_000;
 const THUMBNAIL_MAX_SIZE = 400;
 
+function logCanvasSaveError(canvasId: string, error: unknown) {
+  console.error(
+    "[canvas-editor] save failed:",
+    {
+      canvasId,
+      code: error instanceof ApiApplicationError ? error.code : undefined,
+    },
+    error,
+  );
+}
+
 export function CanvasEditor({
   canvasId,
   projectId,
@@ -96,7 +114,7 @@ export function CanvasEditor({
   const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawApi | null>(
     null,
   );
-  const prevSelectedIdsRef = useRef<string>("");
+  const prevSelectionRef = useRef<CanvasSelectedElement[]>([]);
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
   // Tracks whether the one-time normalization pass has already run
@@ -106,6 +124,7 @@ export function CanvasEditor({
   // Without this, a page reload can fire onChange with empty elements before
   // initialData is applied, causing a FULL REPLACE that wipes existing content.
   const hydratedRef = useRef(false);
+  const storageFilesReadyRef = useRef(false);
   const initialElementCountRef = useRef(
     initialContent.elements.filter((e) => !e.isDeleted).length,
   );
@@ -133,10 +152,15 @@ export function CanvasEditor({
     for (const [fileId, fileData] of Object.entries(initialContent.files)) {
       if (typeof fileData.storageUrl === "string" && fileData.storageUrl) {
         pending.push({ fileId, url: fileData.storageUrl, meta: fileData });
-      } else {
+      } else if (
+        typeof fileData.dataURL === "string" &&
+        fileData.dataURL.length > 0 &&
+        !fileData.dataURL.startsWith("oss://")
+      ) {
         inline[fileId] = fileData;
       }
     }
+    storageFilesReadyRef.current = pending.length === 0;
     return { inlineFiles: inline, pendingUrls: pending };
   }, [initialContent.files]);
 
@@ -186,6 +210,9 @@ export function CanvasEditor({
         console.log(
           `[canvas-editor] Resolved ${Object.keys(resolved).length} storage files`,
         );
+      }
+      if (!cancelled && Object.keys(resolved).length === pendingUrls.length) {
+        storageFilesReadyRef.current = true;
       }
     }
 
@@ -243,9 +270,7 @@ export function CanvasEditor({
               gridModeEnabled: appState.gridModeEnabled,
             },
             files,
-          }).catch((err: Error) =>
-            console.warn("[canvas-editor] normalization save failed:", err),
-          );
+          }).catch((error) => logCanvasSaveError(canvasIdRef.current, error));
         }
       } catch (err) {
         console.warn("[canvas-editor] normalization failed:", err);
@@ -266,6 +291,7 @@ export function CanvasEditor({
       // During initialization, onChange may fire with empty/partial elements
       // which would wipe the persisted canvas via FULL REPLACE.
       if (!hydratedRef.current) return;
+      if (!storageFilesReadyRef.current) return;
 
       // --- 1. Debounced save ---
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -307,7 +333,7 @@ export function CanvasEditor({
               pendingSaveRef.current = null;
             }
           })
-          .catch((err) => console.error("[canvas-editor] save failed:", err));
+          .catch((error) => logCanvasSaveError(canvasId, error));
       }, SAVE_DEBOUNCE_MS);
 
       // --- 2. Debounced thumbnail (runs much less frequently than save) ---
@@ -344,60 +370,61 @@ export function CanvasEditor({
       }, THUMBNAIL_DEBOUNCE_MS);
 
       // --- 3. Selection change detection ---
-      // Cheap string comparison avoids unnecessary downstream re-renders.
-      const selectedIds = appState.selectedElementIds
-        ? Object.keys(appState.selectedElementIds as Record<string, boolean>)
-            .filter(
-              (id) =>
-                (appState.selectedElementIds as Record<string, boolean>)[id],
-            )
-            .sort()
-            .join(",")
-        : "";
-
-      if (selectedIds !== prevSelectedIdsRef.current) {
-        prevSelectedIdsRef.current = selectedIds;
-        if (onSelectionChangeRef.current) {
-          if (!selectedIds) {
-            onSelectionChangeRef.current([]);
-          } else {
-            const idSet = new Set(selectedIds.split(","));
-            const selFiles: Record<string, ExcalidrawFile> =
-              excalidrawApi?.getFiles() ?? {};
-            const selected: CanvasSelectedElement[] = elements
-              .filter((el) => idSet.has(el.id) && !el.isDeleted)
-              .map((el) => {
-                const base: CanvasSelectedElement = {
-                  id: el.id,
-                  type: el.type,
-                  x: el.x ?? 0,
-                  y: el.y ?? 0,
-                  width: el.width ?? 0,
-                  height: el.height ?? 0,
-                };
-                if (el.type === "text" && el.text) {
-                  base.text = el.text;
-                }
-                if (el.type === "image" && el.fileId) {
-                  base.fileId = el.fileId;
-                  const file = selFiles[el.fileId];
-                  if (file?.dataURL) {
-                    base.dataUrl = file.dataURL;
-                  }
-                  // Prefer storage URL over base64 dataUrl for message attachments.
-                  // Sources: 1) element customData (model-generated images)
-                  //          2) initial canvas content files (server-resolved URLs)
-                  const sUrl =
-                    el.customData?.storageUrl ??
-                    initialFilesRef.current[el.fileId]?.storageUrl;
-                  if (typeof sUrl === "string" && sUrl) {
-                    base.storageUrl = sUrl;
-                  }
-                }
-                return base;
-              });
-            onSelectionChangeRef.current(selected);
-          }
+      if (onSelectionChangeRef.current) {
+        const selectedIds = appState.selectedElementIds as Record<string, boolean> | undefined;
+        const selFiles: Record<string, ExcalidrawFile> =
+          excalidrawApi?.getFiles() ?? {};
+        const imageItems = new Map(
+          getCanvasImageItems(elements, selFiles, initialFilesRef.current).map((item) => [item.assetId, item]),
+        );
+        const selected: CanvasSelectedElement[] = elements
+          .filter((el) => selectedIds?.[el.id] && !el.isDeleted)
+          .map((el) => {
+            const base: CanvasSelectedElement = {
+              id: el.id,
+              type: el.type,
+              x: el.x ?? 0,
+              y: el.y ?? 0,
+              width: el.width ?? 0,
+              height: el.height ?? 0,
+            };
+            if (el.type === "text" && el.text) {
+              base.text = el.text;
+            }
+            if (el.type === "image" && el.fileId) {
+              base.fileId = el.fileId;
+              const item = imageItems.get(el.id);
+              if (item) {
+                base.name = item.name;
+                base.mimeType = item.mimeType;
+              }
+              const file = selFiles[el.fileId];
+              if (file?.dataURL) {
+                base.dataUrl = file.dataURL;
+              }
+              // Prefer storage URL over base64 dataUrl for message attachments.
+              // Sources: 1) element customData (model-generated images)
+              //          2) initial canvas content files (server-resolved URLs)
+              const sUrl =
+                el.customData?.storageUrl ??
+                initialFilesRef.current[el.fileId]?.storageUrl;
+              if (typeof sUrl === "string" && sUrl) {
+                base.storageUrl = sUrl;
+              }
+            }
+            return base;
+          });
+        // File recovery must propagate even when the selected IDs stay the same.
+        const previous = prevSelectionRef.current;
+        if (selected.length !== previous.length || selected.some((element, index) => {
+          const prev = previous[index];
+          return !prev || element.id !== prev.id || element.type !== prev.type ||
+            element.fileId !== prev.fileId || element.dataUrl !== prev.dataUrl ||
+            element.storageUrl !== prev.storageUrl || element.name !== prev.name ||
+            element.mimeType !== prev.mimeType || element.text !== prev.text;
+        })) {
+          prevSelectionRef.current = selected;
+          onSelectionChangeRef.current(selected);
         }
       }
     },
@@ -410,6 +437,7 @@ export function CanvasEditor({
     if (!excalidrawApi) return null;
     // Never flush before hydration — Excalidraw may not have loaded elements yet
     if (!hydratedRef.current) return null;
+    if (!storageFilesReadyRef.current) return null;
     try {
       const sceneElements = excalidrawApi.getSceneElements();
       const rawFiles = excalidrawApi.getFiles();
@@ -502,7 +530,7 @@ export function CanvasEditor({
             accessTokenRef.current,
             canvasIdRef.current,
             payload,
-          ).catch(console.error);
+          ).catch((error) => logCanvasSaveError(canvasIdRef.current, error));
         }
         pendingSaveRef.current = null;
       }

@@ -32,7 +32,6 @@ import type { WebSocketHandle } from "../hooks/use-websocket";
 import { fetchBrandKit } from "../lib/brand-kit-api";
 import { claimDailyCredits } from "../lib/credits-api";
 import {
-  fetchImageModels,
   fetchWorkspaceSkills,
   saveMessage,
 } from "../lib/server-api";
@@ -40,7 +39,6 @@ import type { CanvasSelectedElement } from "./canvas-editor";
 import {
   type BrandKitMentionItem,
   type CanvasImageItem,
-  type ImageModelMentionItem,
   MessageMentionPicker,
   type MessageMentionPickerItem,
   type SkillMentionItem,
@@ -74,6 +72,15 @@ type ChatSidebarProps = {
   selectedCanvasElements?: CanvasSelectedElement[];
   onWidthChange?: (width: number) => void;
 };
+
+function mentionToBlock(mention: MessageMention): Extract<ContentBlock, { type: "mention" }> {
+  return { type: "mention", ...mention } as Extract<ContentBlock, { type: "mention" }>;
+}
+
+function blockToMention(block: Extract<ContentBlock, { type: "mention" }>): MessageMention {
+  const { type: _type, ...mention } = block;
+  return mention as MessageMention;
+}
 
 // ── Animation variants for sidebar slide in/out ──
 const sidebarVariants = {
@@ -154,12 +161,8 @@ export function ChatSidebar({
   // ── Mention & attachment state ──
   const [atQuery, setAtQuery] = useState<string | null>(null);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
-  const [messageMentions, setMessageMentions] = useState<MessageMention[]>([]);
   const [brandKitMentionItems, setBrandKitMentionItems] = useState<
     BrandKitMentionItem[]
-  >([]);
-  const [imageModelMentionItems, setImageModelMentionItems] = useState<
-    ImageModelMentionItem[]
   >([]);
   const [skillMentionItems, setSkillMentionItems] = useState<
     SkillMentionItem[]
@@ -176,10 +179,9 @@ export function ChatSidebar({
   const initialPromptSent = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef(false);
-  const messageMentionsRef = useRef(messageMentions);
-  messageMentionsRef.current = messageMentions;
-  const selectedCanvasElementsRef = useRef(selectedCanvasElements);
-  selectedCanvasElementsRef.current = selectedCanvasElements;
+  const canvasSelectionRef = useRef(new Set<string>());
+  const automaticCanvasRefsRef = useRef(new Map<string, string>());
+  const suppressedCanvasRefsRef = useRef(new Set<string>());
   const prevConnectedRef = useRef(false);
 
   const {
@@ -190,8 +192,51 @@ export function ChatSidebar({
     removeAttachment,
     clearAll: clearAttachments,
     isUploading,
-    readyAttachments,
   } = useImageAttachments(accessToken);
+
+  const canvasImageItems = onRequestCanvasImages?.() ?? [];
+
+  useEffect(() => {
+    const selectedIds = new Set(
+      (selectedCanvasElements ?? [])
+        .filter((element) => element.type === "image" && element.fileId)
+        .map((element) => element.id),
+    );
+    for (const assetId of canvasSelectionRef.current) {
+      if (selectedIds.has(assetId)) continue;
+      suppressedCanvasRefsRef.current.delete(assetId);
+      const attachmentId = automaticCanvasRefsRef.current.get(assetId);
+      if (attachmentId) removeAttachment(attachmentId);
+      automaticCanvasRefsRef.current.delete(assetId);
+    }
+    canvasSelectionRef.current = selectedIds;
+
+    for (const item of canvasImageItems) {
+      if (!selectedIds.has(item.assetId) || suppressedCanvasRefsRef.current.has(item.assetId)) continue;
+      const existing = imageAttachments.find(
+        (attachment) => attachment.source === "canvas-ref" && attachment.assetId === item.assetId,
+      );
+      const id = addCanvasRef({ assetId: item.assetId, url: item.url, mimeType: item.mimeType, name: item.name });
+      if (!existing) automaticCanvasRefsRef.current.set(item.assetId, id);
+    }
+  }, [selectedCanvasElements, canvasImageItems, imageAttachments, addCanvasRef, removeAttachment]);
+
+  const handleRemoveAttachment = useCallback((id: string) => {
+    const attachment = imageAttachments.find((item) => item.id === id);
+    if (attachment?.source === "canvas-ref" && attachment.assetId) {
+      automaticCanvasRefsRef.current.delete(attachment.assetId);
+      if (canvasSelectionRef.current.has(attachment.assetId)) {
+        suppressedCanvasRefsRef.current.add(attachment.assetId);
+      }
+    }
+    removeAttachment(id);
+  }, [imageAttachments, removeAttachment]);
+
+  const clearComposerAttachments = useCallback(() => {
+    for (const assetId of canvasSelectionRef.current) suppressedCanvasRefsRef.current.add(assetId);
+    automaticCanvasRefsRef.current.clear();
+    clearAttachments();
+  }, [clearAttachments]);
 
   const { activeImageGenerationPreference } = useImageModelPreference();
   const activeImageGenerationPreferenceRef = useRef(
@@ -314,33 +359,7 @@ export function ChatSidebar({
     if (latestMessage) scrollToBottom();
   }, [latestMessage, scrollToBottom]);
 
-  // ── Fetch image models for @mention picker ──
-  useEffect(() => {
-    let cancelled = false;
-
-    fetchImageModels()
-      .then((data) => {
-        if (cancelled) return;
-        setImageModelMentionItems(
-          data.models.map((model) => ({
-            kind: "image-model",
-            id: model.id,
-            label: model.displayName,
-            description: model.description,
-            ...(model.iconUrl ? { iconUrl: model.iconUrl } : {}),
-          })),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setImageModelMentionItems([]);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Fetch enabled workspace skills for @ mention
+  // Fetch enabled workspace skills for / command
   useEffect(() => {
     if (!accessToken) return;
     let cancelled = false;
@@ -421,109 +440,66 @@ export function ChatSidebar({
       const currentSessionId = activeSessionIdRef.current;
       if (streaming || !currentSessionId) return;
 
-      // Merge explicitly-attached images with auto-sensed canvas selection images
-      let currentAttachments = attachmentsOverride ?? readyAttachments;
-      const selectedEls = selectedCanvasElementsRef.current ?? [];
-      if (!attachmentsOverride) {
-        const existingIds = new Set(currentAttachments.map((a) => a.assetId));
-        const selectionAttachments: ReadyAttachment[] = selectedEls.flatMap(
-          (el) => {
-            const url = el.storageUrl ?? el.dataUrl;
-            if (
-              el.type !== "image" ||
-              !el.fileId ||
-              !url ||
-              existingIds.has(el.id)
-            ) {
-              return [];
-            }
-            return [
-              {
-                assetId: el.id,
-                url,
-                mimeType: "image/png",
-                source: "canvas-ref" as const,
-                name: `Canvas selection ${el.id.slice(0, 6)}`,
-              },
-            ];
-          },
-        );
-        if (selectionAttachments.length > 0) {
-          currentAttachments = [...currentAttachments, ...selectionAttachments];
-        }
-      }
       const currentImageGenerationPreference =
         imageGenerationPreferenceOverride ??
         activeImageGenerationPreferenceRef.current;
       const currentVideoGenerationPreference =
         activeVideoGenerationPreferenceRef.current;
-      const currentMentions = mentionsOverride ?? messageMentionsRef.current;
 
-      // Add user message locally
-      const imageBlocks: ContentBlock[] = currentAttachments.map((a) => ({
-        type: "image" as const,
-        assetId: a.assetId,
-        url: a.url,
-        mimeType: a.mimeType,
-        source: a.source,
-        ...(a.name ? { name: a.name } : {}),
-      }));
-      const mentionBlocks: ContentBlock[] = currentMentions.map((mention) =>
-        mention.mentionType === "image-model"
-          ? {
-              type: "mention" as const,
-              mentionType: "image-model" as const,
-              id: mention.id,
-              label: mention.label,
-            }
-          : mention.mentionType === "brand-kit-asset"
-            ? {
-                type: "mention" as const,
-                mentionType: "brand-kit-asset" as const,
-                id: mention.id,
-                label: mention.label,
-                assetType: mention.assetType,
-                ...(mention.textContent !== undefined
-                  ? { textContent: mention.textContent }
-                  : {}),
-                ...(mention.fileUrl !== undefined
-                  ? { fileUrl: mention.fileUrl }
-                  : {}),
-              }
-            : {
-                type: "mention" as const,
-                mentionType: "skill" as const,
-                id: mention.id,
-                label: mention.label,
-                slug: mention.slug,
-              },
+      const inlineBlocks = attachmentsOverride !== undefined || mentionsOverride !== undefined
+        ? [
+            ...(text ? [{ type: "text" as const, text }] : []),
+            ...(mentionsOverride ?? []).map((mention) => mentionToBlock(mention)),
+          ]
+        : (chatInputRef.current?.getInlineBlocks() ?? []);
+      const inlineImageIds = new Set(
+        inlineBlocks.flatMap((block) =>
+          block.type === "image" ? [block.assetId] : [],
+        ),
       );
+      const contentBlocks: ContentBlock[] = [
+        ...(inlineBlocks.length > 0 ? inlineBlocks : text ? [{ type: "text" as const, text }] : []),
+      ];
+      for (const attachment of attachmentsOverride ?? []) {
+        if (inlineImageIds.has(attachment.assetId)) continue;
+        inlineImageIds.add(attachment.assetId);
+        contentBlocks.push({ type: "image", ...attachment });
+      }
+      const attachmentIds = new Set<string>();
+      const currentAttachments: ReadyAttachment[] = contentBlocks.flatMap((block) => {
+        if (block.type !== "image" || attachmentIds.has(block.assetId)) return [];
+        attachmentIds.add(block.assetId);
+        const { type: _type, name, ...attachment } = block;
+        return [{ ...attachment, ...(name ? { name } : {}) }];
+      });
+      const currentMentions = contentBlocks.flatMap((block) =>
+        block.type === "mention" ? [blockToMention(block)] : [],
+      );
+      const promptText = contentBlocks
+        .filter((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text")
+        .map((block) => block.text)
+        .join("")
+        .trim();
       const userMsg = {
         id: `user-${Date.now()}`,
         role: "user" as const,
-        contentBlocks: [
-          { type: "text" as const, text },
-          ...mentionBlocks,
-          ...imageBlocks,
-        ],
+        contentBlocks,
       };
+      clearComposerAttachments();
+      chatInputRef.current?.clearInput();
       updateSessionMessages(currentSessionId, (prev) => [...prev, userMsg]);
 
       // Persist user message (fire-and-forget)
       saveMessage(accessTokenRef.current, currentSessionId, {
         role: "user",
-        content: text,
-        contentBlocks: [
-          { type: "text" as const, text },
-          ...mentionBlocks,
-          ...imageBlocks,
-        ],
+        content: promptText,
+        contentBlocks,
       }).catch((err) =>
         console.error("[chat] Failed to save user message:", err),
       );
 
       // Auto-title from first user message
-      autoTitleSession(text);
+      autoTitleSession(promptText);
 
       // Create assistant placeholder
       const assistantId = `assistant-${Date.now()}`;
@@ -646,7 +622,7 @@ export function ChatSidebar({
             {
               sessionId: currentSessionId,
               conversationId: canvasId,
-              prompt: text,
+              prompt: promptText,
               canvasId,
               accessToken: accessTokenRef.current,
               ...(currentAttachments.length > 0
@@ -686,9 +662,6 @@ export function ChatSidebar({
             },
           );
         });
-        clearAttachments();
-        setMessageMentions([]);
-
         await streamDone;
         cleanup();
       } catch {
@@ -719,8 +692,7 @@ export function ChatSidebar({
       onVideoGenerated,
       onCanvasSync,
       onStreamEvent,
-      readyAttachments,
-      clearAttachments,
+      clearComposerAttachments,
       ws,
       autoTitleSession,
       accessTokenRef,
@@ -733,7 +705,7 @@ export function ChatSidebar({
 
   // ── Mention picker (只保留 Canvas Images 和 Brand Kit，移除 Skills) ──
   const mentionPickerItems: MessageMentionPickerItem[] = [
-    ...(onRequestCanvasImages ? onRequestCanvasImages() : []),
+    ...canvasImageItems,
     ...brandKitMentionItems,
   ];
 
@@ -742,86 +714,65 @@ export function ChatSidebar({
     id: item.id,
     label: item.label,
     slug: item.slug,
-    description: item.description,
+    description: item.description || "", // 确保 description 不是 undefined
     category: "Custom", // TODO: 从 API 获取实际 category
   }));
 
   const handleMentionSelect = useCallback(
     (item: MessageMentionPickerItem) => {
       if (item.kind === "canvas-image") {
-        addCanvasRef({
+        automaticCanvasRefsRef.current.delete(item.assetId);
+        suppressedCanvasRefsRef.current.delete(item.assetId);
+        const id = addCanvasRef({
           assetId: item.assetId,
           url: item.url,
           mimeType: item.mimeType,
           name: item.name,
         });
+        chatInputRef.current?.replaceTriggerWithImage({
+          id,
+          assetId: item.assetId,
+          url: item.url,
+          mimeType: item.mimeType,
+          source: "canvas-ref",
+          name: item.name,
+          managed: true,
+        }, "@");
+        setAtQuery(null);
         return;
       }
 
-      setMessageMentions((prev) => {
-        let nextMention: MessageMention;
-        if (item.kind === "brand-kit-asset") {
-          nextMention = {
-            mentionType: "brand-kit-asset",
-            id: item.id,
-            label: item.label,
-            assetType: item.assetType,
-            ...(item.textContent !== undefined
-              ? { textContent: item.textContent }
-              : {}),
-            ...(item.fileUrl !== undefined ? { fileUrl: item.fileUrl } : {}),
-          };
-        } else {
-          // 不应该走到这里（已移除 image-model 和 skill）
-          return prev;
-        }
+      // Brand Kit Asset: 插入到富文本输入框
+      if (item.kind === "brand-kit-asset") {
+        const nextMention: MessageMention = {
+          mentionType: "brand-kit-asset",
+          id: item.id,
+          label: item.label,
+          assetType: item.assetType,
+          ...(item.textContent !== undefined
+            ? { textContent: item.textContent }
+            : {}),
+          ...(item.fileUrl !== undefined ? { fileUrl: item.fileUrl } : {}),
+        };
 
-        if (
-          prev.some(
-            (m) =>
-              m.mentionType === nextMention.mentionType &&
-              m.id === nextMention.id,
-          )
-        ) {
-          return prev;
-        }
-        return [...prev, nextMention];
-      });
-      chatInputRef.current?.clearAtQuery();
+        chatInputRef.current?.replaceTriggerWithMention(nextMention, "@");
+      }
+
       setAtQuery(null);
     },
     [addCanvasRef],
   );
 
   const handleSkillSelect = useCallback((skill: SkillCommandItem) => {
-    setMessageMentions((prev) => {
-      const nextMention: MessageMention = {
-        mentionType: "skill",
-        id: skill.id,
-        label: skill.label,
-        slug: skill.slug,
-      };
+    const nextMention: MessageMention = {
+      mentionType: "skill",
+      id: skill.id,
+      label: skill.label,
+      slug: skill.slug,
+    };
 
-      if (
-        prev.some(
-          (m) => m.mentionType === "skill" && m.id === nextMention.id,
-        )
-      ) {
-        return prev;
-      }
-      return [...prev, nextMention];
-    });
-    chatInputRef.current?.clearSlashQuery();
+    chatInputRef.current?.replaceTriggerWithMention(nextMention, "/");
     setSlashQuery(null);
-  }, []);
-
-  const handleRemoveMention = useCallback((mention: MessageMention) => {
-    setMessageMentions((prev) =>
-      prev.filter(
-        (item) =>
-          !(item.mentionType === mention.mentionType && item.id === mention.id),
-      ),
-    );
   }, []);
 
   // ── Auto-send initial prompt ──
@@ -872,7 +823,7 @@ export function ChatSidebar({
       initialPromptSent.current = true;
       void handleSend(
         initialPrompt,
-        storedAttachments,
+        storedAttachments ?? [],
         storedImageGenerationPreference,
       );
     }, 0);
@@ -1098,19 +1049,18 @@ export function ChatSidebar({
 
       {/* Input */}
       <div className="relative">
-        {atQuery !== null && mentionPickerItems.length > 0 && (
+        {atQuery !== null && (
           <MessageMentionPicker
             items={mentionPickerItems}
             query={atQuery}
             onSelect={(item) => {
               handleMentionSelect(item);
-              chatInputRef.current?.clearAtQuery();
               setAtQuery(null);
             }}
             onClose={() => setAtQuery(null)}
           />
         )}
-        {slashQuery !== null && skillCommandItems.length > 0 && (
+        {slashQuery !== null && (
           <SkillCommandPicker
             items={skillCommandItems}
             query={slashQuery}
@@ -1124,14 +1074,11 @@ export function ChatSidebar({
           disabled={streaming || sessionsLoading}
           attachments={imageAttachments}
           onAddFiles={addFiles}
-          onRemoveAttachment={removeAttachment}
+          onRemoveAttachment={handleRemoveAttachment}
           onRetryAttachment={retryUpload}
           isUploading={isUploading}
           onAtQuery={setAtQuery}
           onSlashQuery={setSlashQuery}
-          mentions={messageMentions}
-          onRemoveMention={handleRemoveMention}
-          {...(selectedCanvasElements ? { selectedCanvasElements } : {})}
         />
       </div>
     </>
