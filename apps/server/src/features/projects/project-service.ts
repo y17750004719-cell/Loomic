@@ -14,6 +14,7 @@ import {
 } from "../bootstrap/ensure-user-foundation.js";
 
 const THUMBNAIL_BUCKET = "project-assets";
+const THUMBNAIL_SIGNED_URL_EXPIRY = 604800; // 7 days in seconds
 const PROJECT_QUERY_FAILED_MESSAGE = "Unable to load projects.";
 const PROJECT_CREATE_FAILED_MESSAGE = "Unable to create project.";
 const PROJECT_DELETE_FAILED_MESSAGE = "Unable to delete project.";
@@ -335,7 +336,7 @@ export function createProjectService(options: {
 
       const { data: urlData, error: urlError } = await client.storage
         .from(THUMBNAIL_BUCKET)
-        .createSignedUrl(objectPath, 3600);
+        .createSignedUrl(objectPath, THUMBNAIL_SIGNED_URL_EXPIRY);
       if (urlError || !urlData?.signedUrl) {
         throw new ProjectServiceError(
           "project_create_failed",
@@ -524,8 +525,15 @@ async function generateThumbnailUrls(
       if (!project.thumbnail_path) return;
       const { data, error } = await client.storage
         .from(THUMBNAIL_BUCKET)
-        .createSignedUrl(project.thumbnail_path, 3600);
-      if (!error && data?.signedUrl) urlMap.set(project.id, data.signedUrl);
+        .createSignedUrl(project.thumbnail_path, THUMBNAIL_SIGNED_URL_EXPIRY);
+      if (error) {
+        console.error(
+          `[project-service] Failed to create signed URL for project ${project.id}:`,
+          error,
+        );
+      } else if (data?.signedUrl) {
+        urlMap.set(project.id, data.signedUrl);
+      }
     }),
   );
 
