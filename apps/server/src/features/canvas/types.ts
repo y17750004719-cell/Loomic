@@ -47,4 +47,13 @@ export interface CanvasContent {
 /**
  * Excalidraw 元素基础接口
  */
-export type ExcalidrawElement = Record<string, unknown>;
+export interface ExcalidrawElement {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  isDeleted?: boolean | undefined;
+  [key: string]: unknown;
+}
