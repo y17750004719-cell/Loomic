@@ -139,6 +139,7 @@ export const canvasDetailSchema = z.object({
   id: canvasIdSchema,
   name: z.string().min(1),
   projectId: projectIdSchema,
+  version: z.number().int().positive().default(1),
   content: canvasContentSchema,
 });
 

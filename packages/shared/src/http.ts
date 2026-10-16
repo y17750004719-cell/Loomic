@@ -77,6 +77,7 @@ export const applicationErrorCodeSchema = z.enum([
   "brand_kit_asset_create_failed",
   "canvas_not_found",
   "canvas_save_failed",
+  "canvas_version_conflict",
   "chat_error",
   "profile_update_failed",
   "project_query_failed",
@@ -134,10 +135,12 @@ export const canvasGetResponseSchema = z.object({
 
 export const canvasSaveRequestSchema = z.object({
   content: canvasContentSchema,
+  expectedVersion: z.number().int().positive().optional(),
 });
 
 export const canvasSaveResponseSchema = z.object({
   ok: z.literal(true),
+  version: z.number().int().positive(),
 });
 
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
