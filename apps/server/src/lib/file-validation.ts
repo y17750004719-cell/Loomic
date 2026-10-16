@@ -105,9 +105,14 @@ export async function validateFileType(
         `File type mismatch: declared ${declaredMimeType}, detected ${detectedType.mime}`
       );
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     // file-type 未安装或失败，使用 fallback
-    if (error.code === "ERR_MODULE_NOT_FOUND") {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ERR_MODULE_NOT_FOUND"
+    ) {
       console.warn(
         "file-type package not installed, using basic magic bytes validation"
       );
