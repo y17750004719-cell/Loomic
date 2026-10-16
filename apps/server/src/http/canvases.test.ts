@@ -7,7 +7,7 @@ describe("PUT /api/canvases/:canvasId", () => {
   it.each(["success", "storage failure", "invalid body"])(
     "handles %s without exposing internal diagnostics",
     async (scenario) => {
-      const saveCanvasContent = vi.fn().mockResolvedValue(undefined);
+      const saveCanvasContent = vi.fn().mockResolvedValue({ version: 2 });
       if (scenario === "storage failure")
         saveCanvasContent.mockRejectedValue(
           new CanvasServiceError(
@@ -45,7 +45,7 @@ describe("PUT /api/canvases/:canvasId", () => {
               : 500,
         );
         if (scenario === "success")
-          expect(response.json()).toEqual({ ok: true });
+          expect(response.json()).toEqual({ ok: true, version: 2 });
         if (scenario === "storage failure")
           expect(response.json()).toEqual({
             error: {
