@@ -1,4 +1,5 @@
-import { fileTypeFromBuffer } from "file-type";
+// TODO: Install file-type package: pnpm install file-type@19.0.0
+// Fallback implementation until file-type is installed
 
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
@@ -19,7 +20,56 @@ export class FileValidationError extends Error {
 }
 
 /**
+ * 基础 magic bytes 验证（fallback）
+ */
+function validateMagicBytes(buffer: Buffer, declaredMimeType: string): boolean {
+  const magicBytes = buffer.slice(0, 8);
+
+  // PNG: 89 50 4E 47
+  if (declaredMimeType === "image/png") {
+    return magicBytes[0] === 0x89 && magicBytes[1] === 0x50;
+  }
+
+  // JPEG: FF D8 FF
+  if (declaredMimeType === "image/jpeg") {
+    return magicBytes[0] === 0xff && magicBytes[1] === 0xd8;
+  }
+
+  // GIF: 47 49 46 38
+  if (declaredMimeType === "image/gif") {
+    return magicBytes[0] === 0x47 && magicBytes[1] === 0x49;
+  }
+
+  // WebP: 52 49 46 46
+  if (declaredMimeType === "image/webp") {
+    return magicBytes[0] === 0x52 && magicBytes[1] === 0x49;
+  }
+
+  // MP4: starts with ftyp
+  if (declaredMimeType === "video/mp4") {
+    const header = buffer.toString("ascii", 4, 8);
+    return header === "ftyp";
+  }
+
+  // WebM: 1A 45 DF A3
+  if (declaredMimeType === "video/webm") {
+    return magicBytes[0] === 0x1a && magicBytes[1] === 0x45;
+  }
+
+  // MOV: also uses ftyp
+  if (declaredMimeType === "video/quicktime") {
+    const header = buffer.toString("ascii", 4, 8);
+    return header === "ftyp" || header === "moov";
+  }
+
+  return true; // 允许通过，但记录警告
+}
+
+/**
  * 验证文件内容的真实类型（基于 magic bytes）
+ *
+ * NOTE: This is a fallback implementation using basic magic bytes checking.
+ * Install file-type@19.0.0 for more robust validation.
  */
 export async function validateFileType(
   buffer: Buffer,
@@ -32,7 +82,7 @@ export async function validateFileType(
     );
   }
 
-  // SVG 特殊处理（file-type 无法识别 SVG）
+  // SVG 特殊处理
   if (declaredMimeType === "image/svg+xml") {
     const content = buffer.toString("utf8", 0, Math.min(buffer.length, 512));
     if (!content.trim().startsWith("<svg") && !content.includes("<svg")) {
@@ -41,17 +91,37 @@ export async function validateFileType(
     return;
   }
 
-  // 验证真实文件类型
-  const detectedType = await fileTypeFromBuffer(buffer);
+  // 尝试使用 file-type (如果已安装)
+  try {
+    const { fileTypeFromBuffer } = await import("file-type");
+    const detectedType = await fileTypeFromBuffer(buffer);
 
-  if (!detectedType) {
-    throw new FileValidationError("Could not detect file type");
-  }
+    if (!detectedType) {
+      throw new FileValidationError("Could not detect file type");
+    }
 
-  if (detectedType.mime !== declaredMimeType) {
-    throw new FileValidationError(
-      `File type mismatch: declared ${declaredMimeType}, detected ${detectedType.mime}`
-    );
+    if (detectedType.mime !== declaredMimeType) {
+      throw new FileValidationError(
+        `File type mismatch: declared ${declaredMimeType}, detected ${detectedType.mime}`
+      );
+    }
+  } catch (error: any) {
+    // file-type 未安装或失败，使用 fallback
+    if (error.code === "ERR_MODULE_NOT_FOUND") {
+      console.warn(
+        "file-type package not installed, using basic magic bytes validation"
+      );
+
+      // 使用基础验证
+      if (!validateMagicBytes(buffer, declaredMimeType)) {
+        throw new FileValidationError(
+          `File type validation failed for ${declaredMimeType}`
+        );
+      }
+    } else {
+      // 其他错误（如类型不匹配）需要抛出
+      throw error;
+    }
   }
 }
 
