@@ -71,8 +71,8 @@ function normalizePreference(
   );
 
   // 🔄 迁移：如果有多个模型，只保留第一个（单选模式）
-  const finalModels =
-    migratedModels.length > 1 ? [migratedModels[0]] : migratedModels;
+  const finalModels: string[] =
+    migratedModels.length > 1 ? [migratedModels[0]!] : migratedModels;
 
   return {
     mode: preference.mode === "manual" ? "manual" : "auto",

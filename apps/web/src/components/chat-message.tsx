@@ -48,7 +48,7 @@ export const ChatMessage = React.memo(
     const isUser = role === "user";
 
     if (isUser) {
-      return <UserMessage contentBlocks={contentBlocks} />;
+      return <UserMessage contentBlocks={contentBlocks} {...(accessToken ? { accessToken } : {})} />;
     }
 
     return (
@@ -77,32 +77,11 @@ export const ChatMessage = React.memo(
 
 const UserMessage = React.memo(function UserMessage({
   contentBlocks,
+  accessToken,
 }: {
   contentBlocks: ContentBlock[];
+  accessToken?: string;
 }) {
-  // Categorize blocks once per render
-  const { text, imageBlocks, mentionBlocks } = useMemo(() => {
-    const textParts: string[] = [];
-    const images: Extract<ContentBlock, { type: "image" }>[] = [];
-    const mentions: Extract<ContentBlock, { type: "mention" }>[] = [];
-
-    for (const block of contentBlocks) {
-      if (block.type === "text") {
-        textParts.push(block.text);
-      } else if (block.type === "image") {
-        images.push(block);
-      } else if (block.type === "mention") {
-        mentions.push(block);
-      }
-    }
-
-    return {
-      text: textParts.join(""),
-      imageBlocks: images,
-      mentionBlocks: mentions,
-    };
-  }, [contentBlocks]);
-
   return (
     <motion.div
       initial={{ opacity: 0, x: 12 }}
@@ -110,51 +89,26 @@ const UserMessage = React.memo(function UserMessage({
       transition={{ duration: 0.3, ease: "easeOut" }}
       className="flex w-full flex-col items-end gap-2 pl-10"
     >
-      {text && (
+      {contentBlocks.length > 0 && (
         <div className="inline-block rounded-xl bg-muted px-3 py-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-foreground">
-          <span className="cursor-text select-text [word-break:break-word]">
-            {text}
-          </span>
-          {mentionBlocks.length > 0 && (
-            <span className="inline">
-              {mentionBlocks.map((block) => (
-                <MentionPill
-                  key={block.id}
-                  label={block.label}
-                  kind={block.mentionType}
-                />
-              ))}
-            </span>
-          )}
-          {imageBlocks.length > 0 && (
-            <span className="inline">
-              {imageBlocks.map((block, idx) => (
+          {contentBlocks.map((block, idx) => {
+            if (block.type === "text") {
+              return <span key={`text-${idx}`} className="cursor-text select-text [word-break:break-word]">{block.text}</span>;
+            }
+            if (block.type === "mention") return <MentionPill key={`mention-${block.id}`} mention={block} {...(accessToken ? { accessToken } : {})} />;
+            if (block.type === "image") {
+              return (
                 <ImagePill
-                  key={block.assetId}
+                  key={`image-${block.assetId}-${idx}`}
                   src={block.url}
                   name={block.name ?? `image-${idx + 1}`}
+                  assetId={block.assetId}
+                  {...(accessToken ? { accessToken } : {})}
                 />
-              ))}
-            </span>
-          )}
-        </div>
-      )}
-      {!text && (imageBlocks.length > 0 || mentionBlocks.length > 0) && (
-        <div className="inline-block rounded-xl bg-muted px-3 py-2.5">
-          {mentionBlocks.map((block) => (
-            <MentionPill
-              key={block.id}
-              label={block.label}
-              kind={block.mentionType}
-            />
-          ))}
-          {imageBlocks.map((block, idx) => (
-            <ImagePill
-              key={block.assetId}
-              src={block.url}
-              name={block.name ?? `image-${idx + 1}`}
-            />
-          ))}
+              );
+            }
+            return null;
+          })}
         </div>
       )}
     </motion.div>

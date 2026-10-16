@@ -62,7 +62,9 @@ export async function registerCanvasRoutes(
       } catch (error) {
         request.log.error(
           { canvasId: request.params.canvasId, err: error },
-          "canvas.save FAILED",
+          isZodError(error)
+            ? "canvas.save invalid request body"
+            : "canvas.save FAILED",
         );
         return sendCanvasError(error, reply);
       }

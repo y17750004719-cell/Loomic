@@ -5,6 +5,13 @@
 - **生产质量优先**：代码旨在为高效生产和高质量要求而不是MVP搭建DEMO完成，完成功能要考虑产品特性和整体交互，阅读以及撰写时思维需要有大局观，以第一性原理直击痛点。
 - **日志与注释**：在相关代码加入对应日志便于后续线上或本地排查，以及TODO或相关备注 为后续他人接手提供更好的桥梁。赠人玫瑰手留余香。
 - **先查文档再动手**：对于任何框架（langchain, nextjs, excalidraw等）不理解或者不熟悉的地方，一定要先去看文档或者源码再开始！确保先获取信息上下文再开干，不然容易导致返工。
+- **参考成熟实现**：在进行大型修改或新增功能前，先通过 GitHub 搜索成熟案例和可复用代码。本项目主要参考以下画布类项目的实现：
+  - **minimax design** - 设计工具参考
+  - **Toonflow-app** - https://github.com/HBAI-Ltd/Toonflow-app
+  - **Loomic** - https://github.com/fancyboi999/Loomic
+  - **infinite-canvas** - https://github.com/basketikun/infinite-canvas
+  
+  使用 GitHub 搜索关键词（如 "excalidraw canvas", "tiptap editor integration", "canvas element management"）找到相关实现，优先复用经过验证的代码模式，避免重复造轮子。
 
 ---
 

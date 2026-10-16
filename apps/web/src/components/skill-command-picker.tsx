@@ -52,7 +52,7 @@ export function SkillCommandPicker({
   // ESC 关闭
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.isComposing) {
         onClose();
       }
     };
@@ -60,19 +60,22 @@ export function SkillCommandPicker({
     return () => document.removeEventListener("keydown", handleEsc);
   }, [onClose]);
 
-  if (filteredItems.length === 0) {
-    return null;
-  }
-
   return (
     <div
       ref={containerRef}
       className="absolute bottom-full left-0 mb-2 w-64 max-h-64 overflow-y-auto rounded-xl border border-border bg-card shadow-lg"
     >
       <div className="p-2 space-y-1">
+        {filteredItems.length === 0 && (
+          <p className="p-1 text-xs text-muted-foreground">
+            {items.length === 0 ? "暂无可用 Skill" : "未找到匹配的 Skill"}
+          </p>
+        )}
         {filteredItems.map((item) => (
           <button
             key={item.id}
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onSelect(item)}
             className="w-full flex items-start gap-2 p-2 rounded-md hover:bg-muted transition-colors text-left"
           >
