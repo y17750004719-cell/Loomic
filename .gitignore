@@ -61,3 +61,9 @@ docs/home-discovery-library.md
 docs/lovart-deep-analysis-*.md
 docs/tech/pricing-profitability-report.md
 docs/tech/replicate-models-pricing.md
+# Code review artifacts
+*_REVIEW_*.md
+*_PLAN_*.md
+*_VERIFICATION_*.md
+ACTION_ITEMS.md
+CODE_REVIEW_*.md
