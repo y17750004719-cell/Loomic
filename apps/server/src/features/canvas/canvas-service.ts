@@ -62,7 +62,7 @@ export function createCanvasService(options: {
       const client = options.createUserClient(user.accessToken);
       const { data, error } = await client
         .from("canvases")
-        .select("id, name, project_id, content")
+        .select("id, name, project_id, content, version")
         .eq("id", canvasId)
         .single();
 
@@ -74,9 +74,10 @@ export function createCanvasService(options: {
         );
       }
 
-      const content = (data.content as CanvasContent) ?? {
+      const content = (data.content as unknown as CanvasContent) ?? {
         elements: [],
         appState: {},
+        files: {},
       };
 
       const { data: project, error: projectError } = await client
@@ -98,6 +99,7 @@ export function createCanvasService(options: {
         id: data.id,
         name: data.name,
         projectId: data.project_id,
+        version: data.version ?? 1,
         content: resolvedContent,
       };
     },
@@ -124,17 +126,23 @@ export function createCanvasService(options: {
           .eq("id", canvasId)
           .single();
         if (canvasError || !canvas) {
-          failCanvasSave(canvasId, "canvas_lookup", canvasError, options.logger);
+          throw new CanvasServiceError(
+            "canvas_not_found",
+            "Canvas not found.",
+            404,
+          );
         }
+
+        const currentVersion = canvas.version ?? 1;
 
         // Verify version if provided (optimistic locking)
         if (
           expectedVersion !== undefined &&
-          canvas.version !== expectedVersion
+          currentVersion !== expectedVersion
         ) {
           throw new CanvasServiceError(
             "canvas_version_conflict",
-            `Canvas has been modified by another user. Expected version ${expectedVersion}, but current is ${canvas.version}.`,
+            `Canvas has been modified by another user. Expected version ${expectedVersion}, but current is ${currentVersion}.`,
             409,
           );
         }
@@ -164,7 +172,7 @@ export function createCanvasService(options: {
         );
 
         // Update with version increment
-        const newVersion = canvas.version + 1;
+        const newVersion = currentVersion + 1;
         const { data, error } = await client
           .from("canvases")
           .update({
@@ -173,11 +181,18 @@ export function createCanvasService(options: {
             updated_at: new Date().toISOString(),
           })
           .eq("id", canvasId)
-          .eq("version", canvas.version) // Optimistic lock check
+          .eq("version", currentVersion) // Optimistic lock check
           .select("version")
           .single();
 
         if (error) {
+          if (error.code === "PGRST116") {
+            throw new CanvasServiceError(
+              "canvas_version_conflict",
+              "Canvas was modified by another user during save",
+              409,
+            );
+          }
           failCanvasSave(canvasId, "canvas_update", error, options.logger);
         }
 
@@ -199,15 +214,17 @@ export function createCanvasService(options: {
             "Rolling back uploaded files due to error",
           );
 
-          await client.storage
-            .from(CANVAS_FILES_BUCKET)
-            .remove(uploadedFiles)
-            .catch((cleanupError) => {
-              options.logger?.error(
-                { canvasId, cleanupError },
-                "Failed to cleanup files during rollback",
-              );
-            });
+          try {
+            const { error: cleanupError } = await client.storage
+              .from(CANVAS_FILES_BUCKET)
+              .remove(uploadedFiles);
+            if (cleanupError) throw cleanupError;
+          } catch (cleanupError) {
+            options.logger?.error(
+              { canvasId, cleanupError },
+              "Failed to cleanup files during rollback",
+            );
+          }
         }
         throw error;
       }
@@ -384,7 +401,6 @@ async function resolveFilesFromStorage(
         }
         updatedFiles[entry.fileId] = {
           ...entry.fileData,
-          dataURL: undefined,
           storageUrl: data.signedUrl,
         };
       }),
@@ -429,7 +445,6 @@ async function resolveFilesFromStorage(
           if (error || !data?.signedUrl) continue;
           updatedFiles[fileId] = {
             id: fileId,
-            dataURL: undefined,
             storageUrl: data.signedUrl,
             mimeType: mimeFromFilename(object.name),
           };

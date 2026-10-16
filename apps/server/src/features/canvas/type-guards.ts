@@ -1,4 +1,4 @@
-import type { CanvasFile, CanvasContent } from "./types";
+import type { CanvasFile, CanvasContent } from "./types.js";
 
 /**
  * 检查值是否为有效的 CanvasFile
@@ -46,12 +46,20 @@ export function validateCanvasContent(
   }
 
   // 验证 appState
-  if (typeof c.appState !== "object" || c.appState === null) {
+  if (
+    typeof c.appState !== "object" ||
+    c.appState === null ||
+    Array.isArray(c.appState)
+  ) {
     throw new TypeError("Content.appState must be an object");
   }
 
   // 验证 files
-  if (typeof c.files !== "object" || c.files === null) {
+  if (
+    typeof c.files !== "object" ||
+    c.files === null ||
+    Array.isArray(c.files)
+  ) {
     throw new TypeError("Content.files must be an object");
   }
 

@@ -3,19 +3,19 @@
  */
 export interface CanvasFile {
   /** 文件唯一标识 */
-  id?: string;
+  id?: string | undefined;
 
   /** Base64 编码的 dataURL */
-  dataURL?: string;
+  dataURL?: string | undefined;
 
   /** Supabase Storage 的公共 URL */
-  storageUrl?: string;
+  storageUrl?: string | undefined;
 
   /** MIME 类型 */
-  mimeType?: string;
+  mimeType?: string | undefined;
 
   /** 创建时间戳 */
-  created?: number;
+  created?: number | undefined;
 
   /** 允许 Excalidraw 的其他扩展字段 */
   [key: string]: unknown;
@@ -47,13 +47,4 @@ export interface CanvasContent {
 /**
  * Excalidraw 元素基础接口
  */
-export interface ExcalidrawElement {
-  id: string;
-  type: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  isDeleted?: boolean;
-  [key: string]: unknown;
-}
+export type ExcalidrawElement = Record<string, unknown>;
