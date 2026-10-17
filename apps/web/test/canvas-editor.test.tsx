@@ -72,4 +72,39 @@ describe("canvas selection media bridge", () => {
     act(() => { mocks.onChange!(elements, { ...state, selectedElementIds: {} }); });
     expect(onSelectionChange).toHaveBeenLastCalledWith([]);
   });
+
+  it("keeps stored file markers in autosave payloads", () => {
+    const storedFile = {
+      id: "file",
+      dataURL: "oss://project-assets/workspace/canvas/file.png",
+      mimeType: "image/png",
+      created: 0,
+    };
+    files.file = {
+      ...storedFile,
+      dataURL: "data:image/png;base64,large-resolved-image",
+    };
+
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{ elements, appState: {}, files: { file: storedFile } }}
+      />,
+    );
+    act(() => { vi.advanceTimersByTime(2); });
+    act(() => { mocks.onChange!(elements, state); });
+    act(() => { vi.advanceTimersByTime(1500); });
+
+    expect(mocks.save).toHaveBeenCalledWith(
+      "token",
+      "canvas",
+      expect.objectContaining({
+        files: {
+          file: expect.objectContaining({ dataURL: storedFile.dataURL }),
+        },
+      }),
+    );
+  });
 });
