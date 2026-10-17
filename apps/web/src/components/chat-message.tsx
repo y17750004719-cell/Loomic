@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import React, { useMemo } from "react";
 
 import type { ContentBlock, ToolArtifact, ToolBlock } from "@loomic/shared";
+import { AgentStatusBar } from "./chat/agent-status-bar";
 import { ImagePill } from "./chat/image-lightbox";
 import { MarkdownRenderer } from "./chat/markdown-renderer";
 import { MentionPill } from "./chat/mention-pill";
@@ -25,6 +26,7 @@ type ChatMessageProps = {
   contentBlocks: ContentBlock[];
   isStreaming?: boolean;
   accessToken?: string;
+  startTime?: number; // Unix timestamp when run.started
 };
 
 /**
@@ -44,6 +46,7 @@ export const ChatMessage = React.memo(
     contentBlocks,
     isStreaming,
     accessToken,
+    startTime,
   }: ChatMessageProps) {
     const isUser = role === "user";
 
@@ -56,6 +59,7 @@ export const ChatMessage = React.memo(
         contentBlocks={contentBlocks}
         isStreaming={isStreaming ?? false}
         {...(accessToken ? { accessToken } : {})}
+        {...(startTime != null ? { startTime } : {})}
       />
     );
   },
@@ -66,7 +70,8 @@ export const ChatMessage = React.memo(
       prev.role === next.role &&
       prev.contentBlocks === next.contentBlocks &&
       prev.isStreaming === next.isStreaming &&
-      prev.accessToken === next.accessToken
+      prev.accessToken === next.accessToken &&
+      prev.startTime === next.startTime
     );
   },
 );
@@ -123,10 +128,12 @@ const AssistantMessage = React.memo(function AssistantMessage({
   contentBlocks,
   isStreaming,
   accessToken,
+  startTime,
 }: {
   contentBlocks: ContentBlock[];
   isStreaming: boolean;
   accessToken?: string;
+  startTime?: number;
 }) {
   // Find the last text block index for streaming cursor placement
   const lastTextIdx = useMemo(() => {
@@ -230,6 +237,12 @@ const AssistantMessage = React.memo(function AssistantMessage({
         // ImageBlock -- skip in assistant messages (user-side only)
         return null;
       })}
+      {isStreaming && startTime && (
+        <AgentStatusBar
+          startTime={startTime}
+          contentBlocks={contentBlocks}
+        />
+      )}
     </motion.div>
   );
 });

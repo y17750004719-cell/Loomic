@@ -18,6 +18,7 @@ export type Message = {
   id: string;
   role: "user" | "assistant";
   contentBlocks: ContentBlock[];
+  startTime?: number; // Unix timestamp when run.started
 };
 
 // ── LRU message cache ────────────────────────────────────────
