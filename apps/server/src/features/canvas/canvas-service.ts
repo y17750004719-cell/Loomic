@@ -153,7 +153,7 @@ export function createCanvasService(options: {
           .eq("id", canvas.project_id)
           .single();
         if (projectError || !project) {
-          failCanvasSave(
+          return failCanvasSave(
             canvasId,
             "workspace_lookup",
             projectError,
@@ -193,7 +193,7 @@ export function createCanvasService(options: {
               409,
             );
           }
-          failCanvasSave(canvasId, "canvas_update", error, options.logger);
+          return failCanvasSave(canvasId, "canvas_update", error, options.logger);
         }
 
         // If no data returned, version conflict occurred
