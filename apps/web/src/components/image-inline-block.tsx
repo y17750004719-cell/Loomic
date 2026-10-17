@@ -1,7 +1,7 @@
 // image-inline-block.tsx - Display and remove inline images
 
 import React from "react";
-import type { RichTextImage } from "../hooks/use-inline-blocks";
+import type { RichTextImage } from "./rich-text-dom";
 
 interface ImageInlineBlockProps {
   image: RichTextImage;
