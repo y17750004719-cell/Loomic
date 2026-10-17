@@ -144,20 +144,6 @@ const AssistantMessage = React.memo(function AssistantMessage({
     return -1;
   }, [contentBlocks]);
 
-  // Show thinking indicator when streaming but no content has arrived yet
-  const hasContent = useMemo(
-    () =>
-      contentBlocks.some(
-        (b) =>
-          (b.type === "text" && b.text.length > 0) ||
-          b.type === "tool" ||
-          b.type === "thinking",
-      ),
-    [contentBlocks],
-  );
-
-  const showThinking = isStreaming && !hasContent;
-
   const blocksWithKeys = useMemo(() => {
     const occurrences = new Map<ContentBlock["type"], number>();
 
@@ -185,23 +171,6 @@ const AssistantMessage = React.memo(function AssistantMessage({
       transition={{ duration: 0.3, ease: "easeOut" }}
       className="flex w-full flex-col gap-2 pr-10"
     >
-      {showThinking && (
-        <div className="flex items-center gap-1 text-sm text-muted-foreground">
-          <span>{"\u601d\u8003\u4e2d"}</span>
-          <span
-            className="inline-block h-1 w-1 rounded-full bg-muted-foreground animate-bounce-dot"
-            style={{ animationDelay: "0ms" }}
-          />
-          <span
-            className="inline-block h-1 w-1 rounded-full bg-muted-foreground animate-bounce-dot"
-            style={{ animationDelay: "150ms" }}
-          />
-          <span
-            className="inline-block h-1 w-1 rounded-full bg-muted-foreground animate-bounce-dot"
-            style={{ animationDelay: "300ms" }}
-          />
-        </div>
-      )}
       {blocksWithKeys.map(({ block, key }, idx) => {
         if (block.type === "thinking") {
           return (
