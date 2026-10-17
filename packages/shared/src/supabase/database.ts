@@ -210,6 +210,85 @@ export type Database = {
           },
         ]
       }
+      assets: {
+        Row: {
+          canvas_element_id: string | null
+          created_at: string
+          created_by: string | null
+          height: number | null
+          id: string
+          mime_type: string | null
+          model: string | null
+          parent_asset_id: string | null
+          project_id: string | null
+          prompt: string | null
+          title: string | null
+          updated_at: string
+          url: string
+          version: number
+          width: number | null
+          workspace_id: string
+        }
+        Insert: {
+          canvas_element_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          height?: number | null
+          id?: string
+          mime_type?: string | null
+          model?: string | null
+          parent_asset_id?: string | null
+          project_id?: string | null
+          prompt?: string | null
+          title?: string | null
+          updated_at?: string
+          url: string
+          version?: number
+          width?: number | null
+          workspace_id: string
+        }
+        Update: {
+          canvas_element_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          height?: number | null
+          id?: string
+          mime_type?: string | null
+          model?: string | null
+          parent_asset_id?: string | null
+          project_id?: string | null
+          prompt?: string | null
+          title?: string | null
+          updated_at?: string
+          url?: string
+          version?: number
+          width?: number | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "assets_parent_asset_id_fkey"
+            columns: ["parent_asset_id"]
+            isOneToOne: false
+            referencedRelation: "assets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "assets_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "assets_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       asset_objects: {
         Row: {
           bucket: string

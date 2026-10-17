@@ -9,6 +9,7 @@ import {
   type SubmitImageJobFn,
   createImageGenerateTool,
 } from "./image-generate.js";
+import { createImageEditTool } from "./image-edit.js";
 import { createInspectCanvasTool } from "./inspect-canvas.js";
 import { createManipulateCanvasTool } from "./manipulate-canvas.js";
 import { createPersistSandboxFileTool } from "./persist-sandbox-file.js";
@@ -20,6 +21,7 @@ import {
 } from "./video-generate.js";
 
 export { createImageGenerateTool } from "./image-generate.js";
+export { createImageEditTool } from "./image-edit.js";
 export { createVideoGenerateTool } from "./video-generate.js";
 export { createInspectCanvasTool } from "./inspect-canvas.js";
 export { createManipulateCanvasTool } from "./manipulate-canvas.js";
@@ -69,6 +71,12 @@ export function createMainAgentTools(
     createInspectCanvasTool(deps),
     createManipulateCanvasTool(deps),
     createImageGenerateTool({
+      createUserClient: deps.createUserClient,
+      ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
+      ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
+    }),
+    createImageEditTool({
+      createUserClient: deps.createUserClient,
       ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
       ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
     }),

@@ -10,7 +10,9 @@ import {
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
+import type { UserSupabaseClient } from "../../supabase/user.js";
 import { getAgentConfigurable } from "../agent-config.js";
+import { createAsset } from "./asset-service.js";
 
 // Keep chat image generation aligned with the direct canvas default. The
 // provider registry may also contain official Google/Replicate models; using
@@ -171,7 +173,11 @@ export async function runImageGenerate(
   initialInput: ImageGenerateInput,
   persistImage?: PersistImageFn,
   submitImageJob?: SubmitImageJobFn,
+  userClient?: UserSupabaseClient,
   attachmentMap?: Record<string, string>,
+  workspaceId?: string,
+  projectId?: string,
+  canvasId?: string,
 ): Promise<ImageGenerateResult> {
   const t0 = Date.now();
   let input = initialInput;
@@ -318,6 +324,28 @@ export async function runImageGenerate(
       }
     }
 
+    // Save to assets table if userClient and workspaceId are available
+    if (!assetId && userClient && workspaceId) {
+      try {
+        assetId = await createAsset(userClient, {
+          workspaceId,
+          ...(projectId ? { projectId } : {}),
+          url: imageUrl,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
+          title: input.title,
+          prompt: input.prompt,
+          model: input.model,
+          version: 1,
+        });
+        lap("asset_created", { assetId });
+      } catch (error) {
+        // Non-critical — image still generated, just not tracked
+        console.error("[generate_image] Failed to create asset record:", error);
+      }
+    }
+
     const directResult: ImageGenerateResult = {
       summary: `Generated image (${result.width}x${result.height}) via ${input.model}`,
       title: input.title,
@@ -346,6 +374,7 @@ export async function runImageGenerate(
 }
 
 export function createImageGenerateTool(deps?: {
+  createUserClient?: (accessToken: string) => UserSupabaseClient;
   persistImage?: PersistImageFn;
   submitImageJob?: SubmitImageJobFn;
   /** Override for testing — defaults to querying the provider registry. */
@@ -358,13 +387,28 @@ export function createImageGenerateTool(deps?: {
     : "No models available";
 
   return tool(
-    async (input: ImageGenerateInput, config) => {
-      const attachmentMap = getAgentConfigurable(config).user_attachment_map;
+    async (input: ImageGenerateInput, config: unknown) => {
+      const configurable = getAgentConfigurable(config);
+      const attachmentMap = configurable.user_attachment_map;
+      const accessToken = configurable.access_token;
+      const workspaceId = configurable.workspace_id;
+      const projectId = configurable.project_id;
+      const canvasId = configurable.canvas_id;
+
+      let userClient: UserSupabaseClient | undefined;
+      if (accessToken && deps?.createUserClient) {
+        userClient = deps.createUserClient(accessToken);
+      }
+
       return await runImageGenerate(
         input,
         deps?.persistImage,
         deps?.submitImageJob,
+        userClient,
         attachmentMap,
+        workspaceId,
+        projectId,
+        canvasId,
       );
     },
     {

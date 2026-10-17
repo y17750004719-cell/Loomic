@@ -63,6 +63,14 @@ function summarizeElement(el: CanvasElement) {
       if (customData?.title) {
         base.title = customData.title;
       }
+      // Expose assetId for continuous image editing
+      if (customData?.assetId) {
+        base.assetId = customData.assetId;
+      }
+      // Expose version for tracking edit history
+      if (customData?.version !== undefined) {
+        base.version = customData.version;
+      }
     }
   }
 

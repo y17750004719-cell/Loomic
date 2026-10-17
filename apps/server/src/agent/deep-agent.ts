@@ -21,6 +21,7 @@ import {
 } from "./backends/index.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
 import { createVideoSubAgent } from "./sub-agents.js";
+import { fetchSourceAsset } from "./tools/asset-service.js";
 import type {
   PersistImageFn,
   SubmitImageJobFn,
