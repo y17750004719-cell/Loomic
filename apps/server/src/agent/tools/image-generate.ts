@@ -8,7 +8,9 @@ import {
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
+import type { UserSupabaseClient } from "../../supabase/user.js";
 import { getAgentConfigurable } from "../agent-config.js";
+import { createAsset } from "./asset-service.js";
 import { resolveAssetImages } from "./resolve-asset-images.js";
 
 // Keep chat image generation aligned with the direct canvas default. The
@@ -144,6 +146,11 @@ export async function runImageGenerate(
 ): Promise<ImageGenerateResult> {
   const t0 = Date.now();
   let input = initialInput;
+  const configurable = getAgentConfigurable(config);
+  let supabaseClient: UserSupabaseClient | undefined;
+  if (configurable.createUserClient && configurable.access_token) {
+    supabaseClient = configurable.createUserClient(configurable.access_token);
+  }
   const lap = (label: string, extra?: Record<string, unknown>) => {
     console.log(
       `[generate_image] ${label} +${Date.now() - t0}ms`,
@@ -155,15 +162,6 @@ export async function runImageGenerate(
   // Supports: 1) attachmentMap (current request), 2) URLs, 3) UUID assetIds (conversation history)
   if (input.inputImages?.length) {
     lap("resolving_asset_images", { count: input.inputImages.length });
-
-    // Get Supabase client from config for database queries
-    let supabaseClient;
-    if (config) {
-      const configurable = getAgentConfigurable(config);
-      if (configurable.createUserClient && configurable.access_token) {
-        supabaseClient = configurable.createUserClient(configurable.access_token);
-      }
-    }
 
     const { resolved, errors } = await resolveAssetImages(
       input.inputImages,
@@ -275,6 +273,29 @@ export async function runImageGenerate(
         lap("persist_image_done");
       } catch {
         // Fall back to ephemeral URL if upload fails
+      }
+    }
+
+    if (!assetId && supabaseClient && configurable.workspace_id) {
+      try {
+        assetId = await createAsset(supabaseClient, {
+          workspaceId: configurable.workspace_id,
+          ...(configurable.project_id
+            ? { projectId: configurable.project_id }
+            : {}),
+          url: imageUrl,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
+          title: input.title,
+          prompt: input.prompt,
+          model: input.model,
+          version: 1,
+        });
+        lap("asset_created", { assetId });
+      } catch (error) {
+        // Image generation remains successful when asset indexing is unavailable.
+        console.error("[generate_image] Failed to create asset record:", error);
       }
     }
 

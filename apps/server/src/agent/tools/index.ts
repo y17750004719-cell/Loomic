@@ -8,6 +8,7 @@ import {
   type SubmitImageJobFn,
   createImageGenerateTool,
 } from "./image-generate.js";
+import { createImageEditTool } from "./image-edit.js";
 import { createPersistSandboxFileTool } from "./persist-sandbox-file.js";
 import { createProjectSearchTool } from "./project-search.js";
 import {
@@ -16,6 +17,7 @@ import {
 } from "./video-generate.js";
 
 export { createImageGenerateTool } from "./image-generate.js";
+export { createImageEditTool } from "./image-edit.js";
 export { createVideoGenerateTool } from "./video-generate.js";
 
 // ---------------------------------------------------------------------------
@@ -60,6 +62,11 @@ export function createMainAgentTools(
   const tools: StructuredTool[] = [
     createProjectSearchTool(backend),
     createImageGenerateTool({
+      ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
+      ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
+    }),
+    createImageEditTool({
+      createUserClient: deps.createUserClient,
       ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
       ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
     }),
