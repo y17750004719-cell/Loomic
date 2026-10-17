@@ -61,6 +61,14 @@ export async function registerProjectRoutes(
       }
 
       const projects = await options.projectService.listProjects(user);
+      console.log(
+        "[GET /api/projects] Returning projects:",
+        projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          thumbnailUrl: p.thumbnailUrl,
+        })),
+      );
       return reply
         .code(200)
         .send(projectListResponseSchema.parse({ projects }));

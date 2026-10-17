@@ -14,7 +14,6 @@ import {
 } from "../bootstrap/ensure-user-foundation.js";
 
 const THUMBNAIL_BUCKET = "project-assets";
-const THUMBNAIL_SIGNED_URL_EXPIRY = 604800; // 7 days in seconds
 const PROJECT_QUERY_FAILED_MESSAGE = "Unable to load projects.";
 const PROJECT_CREATE_FAILED_MESSAGE = "Unable to create project.";
 const PROJECT_DELETE_FAILED_MESSAGE = "Unable to delete project.";
@@ -334,10 +333,11 @@ export function createProjectService(options: {
         );
       }
 
-      const { data: urlData, error: urlError } = await client.storage
+      const { data: urlData } = client.storage
         .from(THUMBNAIL_BUCKET)
-        .createSignedUrl(objectPath, THUMBNAIL_SIGNED_URL_EXPIRY);
-      if (urlError || !urlData?.signedUrl) {
+        .getPublicUrl(objectPath);
+
+      if (!urlData?.publicUrl) {
         throw new ProjectServiceError(
           "project_create_failed",
           "Thumbnail URL creation failed.",
@@ -345,7 +345,7 @@ export function createProjectService(options: {
         );
       }
 
-      return { thumbnailUrl: urlData.signedUrl };
+      return { thumbnailUrl: urlData.publicUrl };
     },
 
     async updateProject(user, projectId, input) {
@@ -518,24 +518,35 @@ async function generateThumbnailUrls(
   projects: Array<{ id: string; thumbnail_path: string | null }>,
 ): Promise<Map<string, string>> {
   const urlMap = new Map<string, string>();
-  if (projects.length === 0) return urlMap;
+  if (projects.length === 0) {
+    console.log("[generateThumbnailUrls] No projects to process");
+    return urlMap;
+  }
 
-  await Promise.all(
-    projects.map(async (project) => {
-      if (!project.thumbnail_path) return;
-      const { data, error } = await client.storage
-        .from(THUMBNAIL_BUCKET)
-        .createSignedUrl(project.thumbnail_path, THUMBNAIL_SIGNED_URL_EXPIRY);
-      if (error) {
-        console.error(
-          `[project-service] Failed to create signed URL for project ${project.id}:`,
-          error,
-        );
-      } else if (data?.signedUrl) {
-        urlMap.set(project.id, data.signedUrl);
-      }
-    }),
+  console.log(
+    "[generateThumbnailUrls] Processing projects:",
+    projects.map((p) => ({ id: p.id, thumbnail_path: p.thumbnail_path })),
   );
 
+  projects.forEach((project) => {
+    if (!project.thumbnail_path) return;
+    const { data } = client.storage
+      .from(THUMBNAIL_BUCKET)
+      .getPublicUrl(project.thumbnail_path);
+    if (data?.publicUrl) {
+      console.log(
+        `[project-service] Generated public URL for project ${project.id}`,
+      );
+      urlMap.set(project.id, data.publicUrl);
+    } else {
+      console.warn(
+        `[project-service] No public URL returned for project ${project.id}`,
+      );
+    }
+  });
+
+  console.log(
+    `[generateThumbnailUrls] Generated ${urlMap.size} URLs out of ${projects.length} projects`,
+  );
   return urlMap;
 }
