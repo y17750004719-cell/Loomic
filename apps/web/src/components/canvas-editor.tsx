@@ -6,7 +6,7 @@ import { useTheme } from "next-themes";
 import dynamic from "next/dynamic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { isVideoUrl } from "../lib/canvas-elements";
+import { fetchAsDataURL, isVideoUrl } from "../lib/canvas-elements";
 import { normalizeCanvasElements } from "../lib/canvas-normalize";
 import { getServerBaseUrl } from "../lib/env";
 import { toExcalidrawInitialData } from "../lib/excalidraw-types";
@@ -19,10 +19,11 @@ import type {
 import {
   ApiApplicationError,
   saveCanvas,
+  uploadFile,
   uploadThumbnail,
 } from "../lib/server-api";
-import { CanvasToolMenu } from "./canvas-tool-menu";
 import { getCanvasImageItems } from "./canvas-image-picker";
+import { CanvasToolMenu } from "./canvas-tool-menu";
 import { VideoCanvasElement } from "./canvas/video-canvas-element";
 import { ErrorBoundary } from "./error-boundary";
 
@@ -93,6 +94,77 @@ function logCanvasSaveError(canvasId: string, error: unknown) {
   );
 }
 
+async function serializeCanvasFiles(
+  rawFiles: Record<string, ExcalidrawFile>,
+  initialFiles: Record<string, Record<string, unknown>>,
+  accessToken: string,
+  projectId: string,
+  uploadingFilesRef?: React.MutableRefObject<Set<string>>,
+) {
+  const files: Record<string, Record<string, unknown>> = {};
+
+  for (const [id, file] of Object.entries(rawFiles)) {
+    const storedDataURL = initialFiles[id]?.dataURL;
+
+    // Already uploaded (has oss:// reference)
+    if (typeof storedDataURL === "string" && storedDataURL.startsWith("oss://")) {
+      files[id] = {
+        id: file.id,
+        dataURL: storedDataURL,
+        mimeType: file.mimeType,
+        created: file.created,
+      };
+      continue;
+    }
+
+    // New file - upload it first
+    if (file.dataURL && file.dataURL.startsWith("data:")) {
+      try {
+        // Mark file as uploading
+        if (uploadingFilesRef) {
+          uploadingFilesRef.current.add(id);
+        }
+
+        const sizeKB = Math.round(file.dataURL.length / 1024);
+        console.log(`[canvas-editor] uploading new file ${id} (${sizeKB} KB)`);
+
+        // Convert dataURL to Blob
+        const response = await fetch(file.dataURL);
+        const blob = await response.blob();
+        const fileToUpload = new File([blob], `canvas-image-${id}`, {
+          type: file.mimeType || "image/png",
+        });
+
+        // Upload to server
+        const uploadResult = await uploadFile(accessToken, fileToUpload, projectId);
+
+        // Mark upload complete
+        if (uploadingFilesRef) {
+          uploadingFilesRef.current.delete(id);
+        }
+
+        // Store with oss:// reference
+        files[id] = {
+          id: file.id,
+          dataURL: `oss://${uploadResult.asset.id}`,
+          mimeType: file.mimeType,
+          created: file.created,
+        };
+        console.log(`[canvas-editor] uploaded file ${id} → ${uploadResult.asset.id}`);
+      } catch (error) {
+        // Mark upload failed
+        if (uploadingFilesRef) {
+          uploadingFilesRef.current.delete(id);
+        }
+        console.error(`[canvas-editor] failed to upload file ${id}:`, error);
+        // Skip this file on error
+      }
+    }
+  }
+
+  return files;
+}
+
 export function CanvasEditor({
   canvasId,
   projectId,
@@ -141,6 +213,9 @@ export function CanvasEditor({
   const initialFilesRef = useRef(initialContent.files);
   initialFilesRef.current = initialContent.files;
 
+  // Track files currently being uploaded to prevent data loss on tab close
+  const uploadingFilesRef = useRef<Set<string>>(new Set());
+
   // Separate inline files (ready) from storage URLs (need async fetch)
   const { inlineFiles, pendingUrls } = useMemo(() => {
     const inline: Record<string, Record<string, unknown>> = {};
@@ -175,24 +250,14 @@ export function CanvasEditor({
       await Promise.all(
         pendingUrls.map(async ({ fileId, url, meta }) => {
           try {
-            const resp = await fetch(url);
-            if (!resp.ok) {
-              console.warn(
-                `[canvas-editor] Failed to fetch file ${fileId}: ${resp.status}`,
-              );
-              return;
-            }
-            const blob = await resp.blob();
-            const reader = new FileReader();
-            const dataURL = await new Promise<string>((resolve, reject) => {
-              reader.onload = () => resolve(reader.result as string);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
+            const dataURL = await fetchAsDataURL(url);
+            const mimeType = dataURL.match(/^data:([^;,]+)/)?.[1];
             resolved[fileId] = {
               id: typeof meta.id === "string" ? meta.id : fileId,
               mimeType:
-                typeof meta.mimeType === "string" ? meta.mimeType : blob.type,
+                typeof meta.mimeType === "string"
+                  ? meta.mimeType
+                  : (mimeType ?? "image/png"),
               created:
                 typeof meta.created === "number" ? meta.created : Date.now(),
               dataURL,
@@ -238,7 +303,7 @@ export function CanvasEditor({
 
     // Run normalization after Excalidraw has loaded fonts.
     // Store the handle so we can cancel on unmount to prevent memory leaks.
-    const idleHandle = ric(() => {
+    const idleHandle = ric(async () => {
       try {
         const sceneElements = excalidrawApi.getSceneElements();
         // Create mutable copies for normalization
@@ -252,16 +317,13 @@ export function CanvasEditor({
             captureUpdate: "NONE",
           });
           // Persist normalized elements to DB
-          const files: Record<string, Record<string, unknown>> = {};
-          const rawFiles = excalidrawApi.getFiles();
-          for (const [id, file] of Object.entries(rawFiles)) {
-            files[id] = {
-              id: file.id,
-              dataURL: file.dataURL,
-              mimeType: file.mimeType,
-              created: file.created,
-            };
-          }
+          const files = await serializeCanvasFiles(
+            excalidrawApi.getFiles(),
+            initialFilesRef.current,
+            accessTokenRef.current,
+            projectId,
+            uploadingFilesRef,
+          );
           const appState = excalidrawApi.getAppState();
           saveCanvas(accessTokenRef.current, canvasIdRef.current, {
             elements: mutableElements.filter((el) => !el.isDeleted),
@@ -300,20 +362,17 @@ export function CanvasEditor({
       // the timeout to avoid constructing the files map on every drag frame.
       pendingSaveRef.current = { elements: [], appState: {}, files: {} };
 
-      saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = setTimeout(async () => {
         // Build the full payload only when the debounce fires
-        const files: Record<string, Record<string, unknown>> = {};
-        if (excalidrawApi) {
-          const rawFiles = excalidrawApi.getFiles();
-          for (const [id, file] of Object.entries(rawFiles)) {
-            files[id] = {
-              id: file.id,
-              dataURL: file.dataURL,
-              mimeType: file.mimeType,
-              created: file.created,
-            };
-          }
-        }
+        const files = excalidrawApi
+          ? await serializeCanvasFiles(
+              excalidrawApi.getFiles(),
+              initialFilesRef.current,
+              accessTokenRef.current,
+              projectId,
+              uploadingFilesRef,
+            )
+          : {};
         const content = {
           elements: elements.filter((el) => !el.isDeleted) as Record<
             string,
@@ -371,11 +430,15 @@ export function CanvasEditor({
 
       // --- 3. Selection change detection ---
       if (onSelectionChangeRef.current) {
-        const selectedIds = appState.selectedElementIds as Record<string, boolean> | undefined;
+        const selectedIds = appState.selectedElementIds as
+          | Record<string, boolean>
+          | undefined;
         const selFiles: Record<string, ExcalidrawFile> =
           excalidrawApi?.getFiles() ?? {};
         const imageItems = new Map(
-          getCanvasImageItems(elements, selFiles, initialFilesRef.current).map((item) => [item.assetId, item]),
+          getCanvasImageItems(elements, selFiles, initialFilesRef.current).map(
+            (item) => [item.assetId, item],
+          ),
         );
         const selected: CanvasSelectedElement[] = elements
           .filter((el) => selectedIds?.[el.id] && !el.isDeleted)
@@ -416,13 +479,23 @@ export function CanvasEditor({
           });
         // File recovery must propagate even when the selected IDs stay the same.
         const previous = prevSelectionRef.current;
-        if (selected.length !== previous.length || selected.some((element, index) => {
-          const prev = previous[index];
-          return !prev || element.id !== prev.id || element.type !== prev.type ||
-            element.fileId !== prev.fileId || element.dataUrl !== prev.dataUrl ||
-            element.storageUrl !== prev.storageUrl || element.name !== prev.name ||
-            element.mimeType !== prev.mimeType || element.text !== prev.text;
-        })) {
+        if (
+          selected.length !== previous.length ||
+          selected.some((element, index) => {
+            const prev = previous[index];
+            return (
+              !prev ||
+              element.id !== prev.id ||
+              element.type !== prev.type ||
+              element.fileId !== prev.fileId ||
+              element.dataUrl !== prev.dataUrl ||
+              element.storageUrl !== prev.storageUrl ||
+              element.name !== prev.name ||
+              element.mimeType !== prev.mimeType ||
+              element.text !== prev.text
+            );
+          })
+        ) {
           prevSelectionRef.current = selected;
           onSelectionChangeRef.current(selected);
         }
@@ -431,73 +504,60 @@ export function CanvasEditor({
     [canvasId, projectId, excalidrawApi],
   );
 
-  // Build a full save payload from current Excalidraw state.
-  // Used by both beforeunload and unmount to flush pending changes.
-  const buildSavePayload = useCallback(() => {
-    if (!excalidrawApi) return null;
-    // Never flush before hydration — Excalidraw may not have loaded elements yet
-    if (!hydratedRef.current) return null;
-    if (!storageFilesReadyRef.current) return null;
-    try {
-      const sceneElements = excalidrawApi.getSceneElements();
-      const rawFiles = excalidrawApi.getFiles();
-      const appState = excalidrawApi.getAppState();
-
-      // Safety: refuse to save empty when we loaded with elements — prevents
-      // race conditions from wiping canvas content during page teardown.
-      const liveCount = sceneElements.filter((el) => !el.isDeleted).length;
-      if (liveCount === 0 && initialElementCountRef.current > 0) {
-        console.warn(
-          "[canvas-editor] skipping save: 0 elements but loaded with",
-          initialElementCountRef.current,
-        );
-        return null;
-      }
-      const files: Record<string, Record<string, unknown>> = {};
-      for (const [id, file] of Object.entries(rawFiles)) {
-        files[id] = {
-          id: file.id,
-          dataURL: file.dataURL,
-          mimeType: file.mimeType,
-          created: file.created,
-        };
-      }
-      return {
-        elements: sceneElements.filter((el) => !el.isDeleted),
-        appState: {
-          viewBackgroundColor: appState.viewBackgroundColor,
-          gridModeEnabled: appState.gridModeEnabled,
-        },
-        files,
-      };
-    } catch (err) {
-      console.warn(
-        "[canvas-editor] failed to build save payload on flush:",
-        err,
-      );
-      return null;
-    }
-  }, [excalidrawApi]);
-
-  // Keep buildSavePayload accessible without stale closures
-  const buildSavePayloadRef = useRef(buildSavePayload);
-  buildSavePayloadRef.current = buildSavePayload;
-
   // Flush pending save on page close (beforeunload) and component unmount
   useEffect(() => {
-    const flushBeforeUnload = () => {
+    const flushBeforeUnload = (event: BeforeUnloadEvent) => {
+      // Warn user if uploads are in progress
+      if (uploadingFilesRef.current.size > 0) {
+        const msg = "Files are still uploading. Closing now will lose unsaved work.";
+        event.preventDefault();
+        event.returnValue = msg;
+        return msg;
+      }
+
       if (!pendingSaveRef.current) return;
 
-      // Build the real payload since pendingSaveRef may hold a placeholder
-      const payload = buildSavePayloadRef.current();
-      if (!payload) return;
+      // Build the real payload synchronously (skip uploading new images)
+      if (!excalidrawApi) return;
+      if (!hydratedRef.current) return;
+      if (!storageFilesReadyRef.current) return;
 
-      // Use fetch with keepalive to ensure the request survives page teardown.
-      // keepalive requests are limited to 64 KiB total in-flight per page; for
-      // canvases with very large embedded files this may exceed the limit, but
-      // it's the best-effort approach -- sendBeacon has the same constraint.
-      const url = `${getServerBaseUrl()}/api/canvases/${canvasIdRef.current}`;
       try {
+        const sceneElements = excalidrawApi.getSceneElements();
+        const rawFiles = excalidrawApi.getFiles();
+        const appState = excalidrawApi.getAppState();
+
+        const liveCount = sceneElements.filter((el) => !el.isDeleted).length;
+        if (liveCount === 0 && initialElementCountRef.current > 0) {
+          return;
+        }
+
+        // Synchronous serialization: only save already-uploaded files
+        const files: Record<string, ExcalidrawFile> = {};
+        for (const [fileId, file] of Object.entries(rawFiles)) {
+          const initial = initialFilesRef.current[fileId];
+          const storageUrl = initial?.storageUrl;
+          if (typeof storageUrl === "string" && storageUrl.startsWith("oss://")) {
+            files[fileId] = {
+              id: fileId,
+              dataURL: storageUrl,
+              mimeType: file.mimeType,
+              created: file.created,
+            };
+          }
+        }
+
+        const payload = {
+          elements: sceneElements.filter((el) => !el.isDeleted),
+          appState: {
+            viewBackgroundColor: appState.viewBackgroundColor,
+            gridModeEnabled: appState.gridModeEnabled,
+          },
+          files,
+        };
+
+        // Use fetch with keepalive to ensure the request survives page teardown.
+        const url = `${getServerBaseUrl()}/api/canvases/${canvasIdRef.current}`;
         fetch(url, {
           method: "PUT",
           headers: {
@@ -523,14 +583,43 @@ export function CanvasEditor({
       if (thumbnailTimerRef.current) clearTimeout(thumbnailTimerRef.current);
 
       // Flush pending save on component unmount (e.g. SPA navigation)
-      if (pendingSaveRef.current) {
-        const payload = buildSavePayloadRef.current();
-        if (payload) {
+      if (pendingSaveRef.current && excalidrawApi) {
+        // Synchronous version: only save already-uploaded files
+        try {
+          const sceneElements = excalidrawApi.getSceneElements();
+          const rawFiles = excalidrawApi.getFiles();
+          const appState = excalidrawApi.getAppState();
+
+          const files: Record<string, ExcalidrawFile> = {};
+          for (const [fileId, file] of Object.entries(rawFiles)) {
+            const initial = initialFilesRef.current[fileId];
+            const storageUrl = initial?.storageUrl;
+            if (typeof storageUrl === "string" && storageUrl.startsWith("oss://")) {
+              files[fileId] = {
+                id: fileId,
+                dataURL: storageUrl,
+                mimeType: file.mimeType,
+                created: file.created,
+              };
+            }
+          }
+
+          const payload = {
+            elements: sceneElements.filter((el) => !el.isDeleted),
+            appState: {
+              viewBackgroundColor: appState.viewBackgroundColor,
+              gridModeEnabled: appState.gridModeEnabled,
+            },
+            files,
+          };
+
           saveCanvas(
             accessTokenRef.current,
             canvasIdRef.current,
             payload,
           ).catch((error) => logCanvasSaveError(canvasIdRef.current, error));
+        } catch (err) {
+          console.warn("[canvas-editor] unmount save failed:", err);
         }
         pendingSaveRef.current = null;
       }
