@@ -93,7 +93,8 @@ async function handleErrorResponse(response: Response): Promise<never> {
   }
   const body = await response.json().catch(() => null);
   const code = body?.error?.code ?? "application_error";
-  const message = body?.error?.message ?? "Request failed";
+  const message =
+    body?.error?.message ?? `Request failed (HTTP ${response.status})`;
   throw new ApiApplicationError(code, message);
 }
 

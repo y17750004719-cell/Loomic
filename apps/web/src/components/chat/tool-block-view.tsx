@@ -169,24 +169,58 @@ export const ToolBlockView = React.memo(function ToolBlockView({
   const showCard =
     config.showCard && isCompleted && (block.outputSummary || hasOutput);
 
-  // Extract artifacts for generate_image / generate_video inline preview
-  const imageArtifact = block.artifacts?.find(
-    (artifact): artifact is ImageArtifact => artifact.type === "image",
-  );
+  const inputData = block.input as Record<string, unknown> | undefined;
+  const outputData = block.output as Record<string, unknown> | undefined;
   const isImageTool = block.toolName === "generate_image";
   const isVideoTool = block.toolName === "generate_video";
   const isMediaTool = isImageTool || isVideoTool;
+  const modelName = inputData?.model as string | undefined;
+  const aspectRatio =
+    (inputData?.aspectRatio as string) ??
+    (inputData?.aspect_ratio as string) ??
+    (isVideoTool ? "16:9" : "1:1");
+
+  // Old messages stored imageUrl in output before tool artifacts were persisted.
+  const legacyImageUrl =
+    typeof outputData?.imageUrl === "string" && outputData.imageUrl.length > 0
+      ? outputData.imageUrl
+      : undefined;
+  const legacyImageArtifact: ImageArtifact | undefined = legacyImageUrl
+    ? {
+        type: "image",
+        url: legacyImageUrl,
+        assetId:
+          typeof outputData?.assetId === "string"
+            ? outputData.assetId
+            : undefined,
+        title:
+          typeof outputData?.title === "string" ? outputData.title : undefined,
+        mimeType:
+          typeof outputData?.mimeType === "string"
+            ? outputData.mimeType
+            : "image/png",
+        width:
+          typeof outputData?.width === "number" && outputData.width > 0
+            ? outputData.width
+            : 1024,
+        height:
+          typeof outputData?.height === "number" && outputData.height > 0
+            ? outputData.height
+            : 1024,
+      }
+    : undefined;
+
+  // Extract artifacts for generate_image / generate_video inline preview.
+  const imageArtifact =
+    block.artifacts?.find(
+      (artifact): artifact is ImageArtifact => artifact.type === "image",
+    ) ?? (isImageTool ? legacyImageArtifact : undefined);
   const mediaError =
     isMediaTool && isCompleted && !imageArtifact
       ? ((block.output as Record<string, unknown> | undefined)?.error as
           | string
           | undefined)
       : undefined;
-  const inputData = block.input as Record<string, unknown> | undefined;
-  const modelName = inputData?.model as string | undefined;
-  const aspectRatio =
-    (inputData?.aspectRatio as string) ?? (isVideoTool ? "16:9" : "1:1");
-
   const handleOpenPanel = useCallback(() => {
     const rect = findSidebarRect(containerRef.current);
     if (rect) {
@@ -240,6 +274,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           artifact={imageArtifact}
           cardTitle={cardTitle}
           modelName={modelName}
+          aspectRatio={aspectRatio}
           hasDetails={!!hasDetails}
           onOpenPanel={handleOpenPanel}
           {...(accessToken ? { accessToken } : {})}
@@ -424,6 +459,7 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
   artifact,
   cardTitle,
   modelName,
+  aspectRatio,
   hasDetails,
   onOpenPanel,
   accessToken,
@@ -431,17 +467,56 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
   artifact: ImageArtifact;
   cardTitle: string;
   modelName: string | undefined;
+  aspectRatio: string;
   hasDetails: boolean;
   onOpenPanel: () => void;
   accessToken?: string;
 }) {
   const [imageSrc, setImageSrc] = useState(artifact.url);
   const [refreshAttempted, setRefreshAttempted] = useState(false);
+  const imageRef = useRef<HTMLImageElement>(null);
+
+  const getAspectRatio = useCallback((width: number, height: number) => {
+    if (
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width <= 0 ||
+      height <= 0
+    ) {
+      return undefined;
+    }
+
+    const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+    const divisor = gcd(width, height);
+    const ratio = width / height;
+
+    if (Math.abs(ratio - 1) < 0.01) return "1:1";
+    if (Math.abs(ratio - 16 / 9) < 0.01) return "16:9";
+    if (Math.abs(ratio - 9 / 16) < 0.01) return "9:16";
+    if (Math.abs(ratio - 4 / 3) < 0.01) return "4:3";
+    if (Math.abs(ratio - 3 / 4) < 0.01) return "3:4";
+    if (Math.abs(ratio - 3 / 2) < 0.01) return "3:2";
+    if (Math.abs(ratio - 2 / 3) < 0.01) return "2:3";
+    return `${width / divisor}:${height / divisor}`;
+  }, []);
+
+  const [actualAspectRatio, setActualAspectRatio] = useState(
+    () => getAspectRatio(artifact.width, artifact.height) ?? aspectRatio,
+  );
 
   useEffect(() => {
     setImageSrc(artifact.url);
     setRefreshAttempted(false);
-  }, [artifact.url]);
+    setActualAspectRatio(
+      getAspectRatio(artifact.width, artifact.height) ?? aspectRatio,
+    );
+  }, [
+    artifact.height,
+    artifact.url,
+    artifact.width,
+    aspectRatio,
+    getAspectRatio,
+  ]);
 
   const refreshImage = useCallback(async () => {
     if (!artifact.assetId || !accessToken) return false;
@@ -467,21 +542,51 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
       .catch(() => window.open(imageSrc, "_blank"));
   }, [artifact.title, imageSrc]);
 
+  const handleImageLoad = useCallback(
+    (img: HTMLImageElement) => {
+      const nextRatio = getAspectRatio(img.naturalWidth, img.naturalHeight);
+      if (nextRatio) setActualAspectRatio(nextRatio);
+    },
+    [getAspectRatio],
+  );
+
+  useEffect(() => {
+    if (!imageSrc) return;
+    const img = imageRef.current;
+    if (img?.complete) handleImageLoad(img);
+  }, [handleImageLoad, imageSrc]);
+
+  const [ratioWidth = 1, ratioHeight = 1] = actualAspectRatio
+    .split(":")
+    .map(Number);
+  const maxWidth =
+    ratioWidth > 0 && ratioHeight > 0
+      ? Math.max(1, Math.round(280 * (ratioWidth / ratioHeight)))
+      : 280;
+
   return (
-    <div className="group relative overflow-hidden rounded-xl border-[0.5px] border-border transition-shadow hover:shadow-md">
-      {/* Image preview */}
-      <div className="relative">
+    <div className="group">
+      {/* Image container with border */}
+      <div
+        className="relative max-w-full overflow-hidden rounded-xl border-[0.5px] border-border transition-shadow hover:shadow-md"
+        style={{ width: `min(100%, ${maxWidth}px)` }}
+      >
         <button
           type="button"
           aria-label={`View ${artifact.title ?? "generated image"}`}
           onClick={onOpenPanel}
-          className="relative block aspect-square max-h-[280px] w-full overflow-hidden border-0 bg-muted p-0 text-left"
+          className="relative block max-h-[280px] w-full overflow-hidden border-0 bg-muted p-0 text-left"
+          style={{
+            aspectRatio: actualAspectRatio.replace(":", " / "),
+          }}
         >
           <img
+            ref={imageRef}
             src={imageSrc}
             alt={artifact.title ?? "Generated image"}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+            className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-[1.03]"
             loading="lazy"
+            onLoad={(event) => handleImageLoad(event.currentTarget)}
             onError={() => {
               if (!refreshAttempted && artifact.assetId && accessToken) {
                 setRefreshAttempted(true);
@@ -489,7 +594,6 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
               }
             }}
           />
-          <span className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
         </button>
         <button
           type="button"
@@ -508,31 +612,33 @@ const ImageArtifactCard = React.memo(function ImageArtifactCard({
           </svg>
         </button>
       </div>
-      {/* Title + model info */}
-      <button
-        type="button"
-        onClick={onOpenPanel}
-        className="block w-full bg-transparent px-3 py-2.5 text-left"
-      >
+      {/* Title + model info - outside border */}
+      <div className="mt-2">
         <div className="text-sm font-semibold text-foreground line-clamp-1">
           {artifact.title ?? cardTitle}
         </div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          {modelName && (
-            <span className="truncate">
-              {formatModelDisplayName(modelName)}
-            </span>
-          )}
-          {hasDetails && (
-            <>
-              <span>&middot;</span>
-              <span className="hover:text-foreground transition-colors">
-                查看详情
+        {(modelName || hasDetails) && (
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            {modelName && (
+              <span className="truncate">
+                {formatModelDisplayName(modelName)}
               </span>
-            </>
-          )}
-        </div>
-      </button>
+            )}
+            {hasDetails && (
+              <>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={onOpenPanel}
+                  className="hover:text-foreground transition-colors"
+                >
+                  查看详情
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 });
