@@ -5,6 +5,8 @@ export type AgentConfigurable = {
   access_token?: string;
   canvas_id?: string;
   user_id?: string;
+  workspace_id?: string;
+  project_id?: string;
   user_attachment_map?: Record<string, string>;
   createUserClient?: (accessToken: string) => UserSupabaseClient;
 };
@@ -26,6 +28,12 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
   }
   if (typeof configurable.user_id === "string") {
     result.user_id = configurable.user_id;
+  }
+  if (typeof configurable.workspace_id === "string") {
+    result.workspace_id = configurable.workspace_id;
+  }
+  if (typeof configurable.project_id === "string") {
+    result.project_id = configurable.project_id;
   }
   if (isRecord(configurable.user_attachment_map)) {
     const attachmentMap: Record<string, string> = {};
