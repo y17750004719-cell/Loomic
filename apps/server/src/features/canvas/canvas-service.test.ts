@@ -52,8 +52,20 @@ function setup() {
   }));
   const list = vi.fn().mockResolvedValue({ data: [], error: null });
   const remove = vi.fn().mockResolvedValue({ error: null });
+  const backgroundJobs = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    order: vi.fn().mockReturnThis(),
+    limit: vi.fn().mockResolvedValue({ data: [], error: null }),
+  };
   const client = {
-    from: vi.fn((table) => (table === "canvases" ? canvas : project)),
+    from: vi.fn((table) =>
+      table === "canvases"
+        ? canvas
+        : table === "background_jobs"
+          ? backgroundJobs
+          : project,
+    ),
     storage: {
       from: vi.fn(() => ({ upload, createSignedUrl, list, remove })),
     },
@@ -70,6 +82,7 @@ function setup() {
     createSignedUrl,
     list,
     remove,
+    backgroundJobs,
     logger,
     createUserClient,
   };
@@ -299,6 +312,59 @@ describe("canvas storage", () => {
       storageUrl:
         `https://storage.example.test/${workspaceId}/canvas-files/${canvasId}/image-1.webp`,
       mimeType: "image/webp",
+    });
+  });
+
+  it("recovers generated files from successful image jobs by title", async () => {
+    const { service, canvas, list, createSignedUrl, backgroundJobs } = setup();
+    const stored: CanvasContent = {
+      elements: [
+        {
+          id: "element-1",
+          type: "image",
+          fileId: "image-1",
+          customData: { title: "Recovered Poster" },
+        },
+      ],
+      appState: {},
+      files: {},
+    };
+    canvas.single.mockReset().mockResolvedValue({
+      data: {
+        id: canvasId,
+        name: "Canvas",
+        project_id: "project-1",
+        content: stored,
+      },
+      error: null,
+    });
+    list.mockResolvedValue({ data: [], error: null });
+    backgroundJobs.limit.mockResolvedValue({
+      data: [
+        {
+          id: "job-1",
+          created_at: "2026-10-17T04:25:45.030Z",
+          payload: { title: "Recovered Poster" },
+          result: {
+            object_path: `${workspaceId}/generated/poster.png`,
+            mime_type: "image/png",
+          },
+        },
+      ],
+      error: null,
+    });
+
+    const result = await service.getCanvas(user, canvasId);
+
+    expect(createSignedUrl).toHaveBeenCalledWith(
+      `${workspaceId}/generated/poster.png`,
+      3600,
+    );
+    expect(result.content.files?.["image-1"]).toMatchObject({
+      dataURL: `oss://project-assets/${workspaceId}/generated/poster.png`,
+      storageUrl:
+        `https://storage.example.test/${workspaceId}/generated/poster.png`,
+      mimeType: "image/png",
     });
   });
 });

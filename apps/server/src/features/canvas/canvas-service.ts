@@ -5,7 +5,7 @@ import type {
   AuthenticatedUser,
   UserSupabaseClient,
 } from "../../supabase/user.js";
-import type { CanvasContent, CanvasFileRecord } from "./types.js";
+import type { CanvasContent, CanvasFileRecord, CanvasFile } from "./types.js";
 import { validateCanvasContent } from "./type-guards.js";
 import { buildSafeStoragePath } from "../../lib/path-utils.js";
 import {
@@ -52,6 +52,16 @@ export type CanvasService = {
  */
 const OSS_MARKER_PREFIX = "oss://";
 const CANVAS_FILES_BUCKET = "project-assets";
+
+/**
+ * In-memory cache for canvas file recovery to reduce repeated database queries.
+ * Key: `${canvasId}:${version}`, Value: recovered files + timestamp
+ */
+const recoveryCache = new Map<string, {
+  files: CanvasFileRecord;
+  timestamp: number;
+}>();
+const RECOVERY_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function createCanvasService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
@@ -445,12 +455,165 @@ async function resolveFilesFromStorage(
           if (error || !data?.signedUrl) continue;
           updatedFiles[fileId] = {
             id: fileId,
+            dataURL: `${OSS_MARKER_PREFIX}${CANVAS_FILES_BUCKET}/${objectPath}`,
             storageUrl: data.signedUrl,
             mimeType: mimeFromFilename(object.name),
           };
           missingFileIds.delete(fileId);
         }
         if (missingFileIds.size === 0) break;
+      }
+    }
+
+    // Generated images are also persisted in project-assets and linked to the
+    // canvas through their successful background job. Recover them by title
+    // when an older save dropped the files map before the canvas-file copy.
+    const missingGeneratedElements = ((content.elements as unknown[]) ?? [])
+      .filter(isRecord)
+      .filter(
+        (element) =>
+          element.type === "image" &&
+          typeof element.fileId === "string" &&
+          !updatedFiles[element.fileId] &&
+          isRecord(element.customData) &&
+          typeof element.customData.title === "string",
+      );
+    const missingSourceElements = ((content.elements as unknown[]) ?? [])
+      .filter(isRecord)
+      .filter(
+        (element) =>
+          element.type === "image" &&
+          typeof element.fileId === "string" &&
+          !updatedFiles[element.fileId] &&
+          (!isRecord(element.customData) ||
+            typeof element.customData.title !== "string"),
+      );
+
+    if (missingGeneratedElements.length > 0 || missingSourceElements.length === 1) {
+      // Check cache first to avoid repeated queries
+      // Use canvasId as key since we don't have version here
+      const cacheKey = canvas.canvasId;
+      const cached = recoveryCache.get(cacheKey);
+      const now = Date.now();
+
+      if (cached && (now - cached.timestamp) < RECOVERY_CACHE_TTL) {
+        console.log(`[Canvas Recovery] Cache hit for ${canvas.canvasId}`);
+        Object.assign(updatedFiles, cached.files);
+      } else {
+        // shortcut: O(n) query + signed URL calls on every getCanvas with missing files,
+        // when to upgrade: add Redis cache or 'files_recovered' flag on canvases table
+        const startTime = Date.now();
+        const recoveryMetrics = {
+          canvasId: canvas.canvasId,
+          missingCount: missingGeneratedElements.length,
+          jobsQueried: 0,
+          filesRecovered: 0,
+          durationMs: 0,
+        };
+
+        const { data: jobs, error: jobsError } = await client
+          .from("background_jobs")
+          .select("id, created_at, payload, result")
+          .eq("canvas_id", canvas.canvasId)
+          .eq("job_type", "image_generation")
+          .eq("status", "succeeded")
+          .order("created_at", { ascending: false })
+          .limit(1000);
+
+        recoveryMetrics.jobsQueried = jobs?.length ?? 0;
+
+        if (!jobsError) {
+          const usedJobs = new Set<string>();
+          for (const element of missingGeneratedElements) {
+            const fileId = element.fileId;
+            const title = (element.customData as Record<string, unknown>).title;
+            if (typeof fileId !== "string") continue;
+            const job = (jobs ?? []).find((candidate) => {
+              if (usedJobs.has(candidate.id)) return false;
+              const payload = isRecord(candidate.payload)
+                ? candidate.payload
+                : null;
+              return payload?.title === title;
+            });
+            if (!job) continue;
+
+            const result = isRecord(job.result) ? job.result : null;
+            const objectPath = result?.object_path;
+            if (typeof objectPath !== "string" || !objectPath) continue;
+
+            const { data, error } = await client.storage
+              .from("project-assets")
+              .createSignedUrl(objectPath, 3600);
+            if (error || !data?.signedUrl) continue;
+
+            usedJobs.add(job.id);
+            updatedFiles[fileId] = {
+              id: fileId,
+              dataURL: `${OSS_MARKER_PREFIX}project-assets/${objectPath}`,
+              storageUrl: data.signedUrl,
+              mimeType:
+                typeof result?.mime_type === "string"
+                  ? result.mime_type
+                  : "image/png",
+              created: Date.parse(job.created_at) || Date.now(),
+            };
+          }
+
+          if (missingSourceElements.length === 1) {
+            const sourceDataURL = (jobs ?? [])
+              .flatMap((job) => {
+                const payload = isRecord(job.payload) ? job.payload : null;
+                return Array.isArray(payload?.input_images)
+                  ? payload.input_images
+                  : [];
+              })
+              .find(
+                (value): value is string =>
+                  typeof value === "string" && value.startsWith("data:"),
+              );
+            const sourceElement = missingSourceElements[0];
+            const sourceFileId = sourceElement?.fileId;
+            if (typeof sourceFileId === "string" && sourceDataURL) {
+              updatedFiles[sourceFileId] = {
+                id: sourceFileId,
+                dataURL: sourceDataURL,
+                mimeType:
+                  sourceDataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png",
+                created: Date.now(),
+              };
+            }
+          }
+        }
+
+        // Calculate recovery metrics and log if slow
+        recoveryMetrics.filesRecovered = Object.keys(updatedFiles).length - Object.keys(content.files ?? {}).length;
+        recoveryMetrics.durationMs = Date.now() - startTime;
+
+        if (recoveryMetrics.durationMs > 1000) {
+          console.warn("[Canvas Recovery] Slow recovery:", recoveryMetrics);
+        }
+
+        // Cache recovered files for future requests
+        if (recoveryMetrics.filesRecovered > 0) {
+          const recoveredFiles: CanvasFileRecord = {};
+          for (const [fileId, file] of Object.entries(updatedFiles)) {
+            if (!(fileId in (content.files ?? {}))) {
+              recoveredFiles[fileId] = file;
+            }
+          }
+          recoveryCache.set(cacheKey, {
+            files: recoveredFiles,
+            timestamp: Date.now(),
+          });
+
+          // Cleanup old cache entries (prevent memory leak)
+          if (recoveryCache.size > 1000) {
+            const oldestKey = Array.from(recoveryCache.keys())[0];
+            if (oldestKey) {
+              recoveryCache.delete(oldestKey);
+            }
+          }
+        }
       }
     }
   }
@@ -464,6 +627,10 @@ async function resolveFilesFromStorage(
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
 function failCanvasSave(
   canvasId: string,
