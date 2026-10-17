@@ -1,0 +1,4 @@
+interface:
+  display_name: "Modular Watercolor Collage"
+  short_description: "Compile modular watercolor collage image prompts"
+  default_prompt: "Use $modular-watercolor-collage-v0-1 to compile a final four-paragraph modular watercolor collage prompt from my request."
