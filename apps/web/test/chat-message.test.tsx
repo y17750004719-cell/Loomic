@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ChatMessage } from "../src/components/chat-message";
@@ -36,5 +36,41 @@ describe("ChatMessage inline content", () => {
     expect(bubble?.textContent).toContain("before Colorize after Vogue Coverupload.png");
     expect(bubble?.querySelector('[title="Vogue Cover"]')).toBeInTheDocument();
     expect(bubble?.querySelector('[aria-label="upload.png"]')).toBeInTheDocument();
+  });
+
+  it("uses generated image dimensions and corrects them from the loaded image", () => {
+    render(
+      <ChatMessage
+        role="assistant"
+        contentBlocks={[
+          {
+            type: "tool",
+            toolCallId: "tool-1",
+            toolName: "generate_image",
+            status: "completed",
+            artifacts: [
+              {
+                type: "image",
+                url: "https://example.com/generated.png",
+                mimeType: "image/png",
+                width: 1024,
+                height: 576,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    const image = screen.getByRole("img", { name: "Generated image" });
+    const preview = image.closest("button");
+    expect(preview).toHaveStyle({ aspectRatio: "16 / 9" });
+    expect(image).toHaveClass("object-contain");
+
+    Object.defineProperty(image, "naturalWidth", { configurable: true, value: 600 });
+    Object.defineProperty(image, "naturalHeight", { configurable: true, value: 800 });
+    fireEvent.load(image);
+
+    expect(preview).toHaveStyle({ aspectRatio: "3 / 4" });
   });
 });
