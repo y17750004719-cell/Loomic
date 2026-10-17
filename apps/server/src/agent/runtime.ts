@@ -561,6 +561,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               model: input.model,
               aspect_ratio: input.aspectRatio,
               ...(input.inputImages ? { input_images: input.inputImages } : {}),
+              quality: input.quality,
             },
           });
 

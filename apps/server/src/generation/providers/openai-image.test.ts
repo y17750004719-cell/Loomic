@@ -55,6 +55,33 @@ describe("OpenAIImageProvider", () => {
     expect(result.mimeType).toBe("image/png");
   });
 
+  it.each([
+    ["standard", "1024x1024"],
+    ["hd", "2048x2048"],
+    ["ultra", "2880x2880"],
+  ])("maps %s quality to size %s", async (quality, size) => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ data: [{ url: "https://cdn.example/image.png" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const provider = new OpenAIImageProvider(
+      "image-key",
+      "https://api.change2pro.com/v1",
+      { fetch: fetchMock },
+    );
+    await provider.generate({
+      model: "gpt-image-2",
+      prompt: "A cat",
+      quality: quality as "standard" | "hd" | "ultra",
+    });
+
+    const body = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ size });
+  });
+
   it("returns a redacted diagnostic for upstream auth errors", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ error: { message: "invalid key" } }), {
