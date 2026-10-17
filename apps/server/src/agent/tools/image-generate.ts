@@ -194,6 +194,7 @@ export async function runImageGenerate(
         model: input.model,
         aspectRatio: input.aspectRatio ?? "1:1",
         ...(input.inputImages ? { inputImages: input.inputImages } : {}),
+        quality: input.quality ?? "hd",
       });
 
       if (jobResult.error) {

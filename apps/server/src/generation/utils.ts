@@ -10,6 +10,12 @@ function roundTo64(value: number): number {
   return Math.round(value / 64) * 64;
 }
 
+/**
+ * GPT-Image 2.5 constraint: total pixels must be ≤ 8.3 MP (8,294,400 pixels).
+ * Auto-scale down if the initial dimensions exceed this limit.
+ */
+const MAX_TOTAL_PIXELS = 8_294_400; // 8.3 MP
+
 export function aspectRatioToDimensions(
   aspectRatio: string,
   baseSize = 1024,
@@ -23,10 +29,28 @@ export function aspectRatioToDimensions(
   if (!w || !h) return { width: baseSize, height: baseSize };
 
   const ratio = w / h;
+  let width: number, height: number;
+
   if (ratio >= 1) {
-    return { width: roundTo64(baseSize), height: roundTo64(baseSize / ratio) };
+    width = roundTo64(baseSize);
+    height = roundTo64(baseSize / ratio);
+  } else {
+    width = roundTo64(baseSize * ratio);
+    height = roundTo64(baseSize);
   }
-  return { width: roundTo64(baseSize * ratio), height: roundTo64(baseSize) };
+
+  // Auto-scale down if exceeding 8.3 MP limit
+  const totalPixels = width * height;
+  if (totalPixels > MAX_TOTAL_PIXELS) {
+    const scaleFactor = Math.sqrt(MAX_TOTAL_PIXELS / totalPixels);
+    width = Math.floor((width * scaleFactor) / 64) * 64;
+    height = Math.floor((height * scaleFactor) / 64) * 64;
+    console.warn(
+      `[aspectRatioToDimensions] Downscaled from ${baseSize}px base (${totalPixels.toLocaleString()} pixels) to ${width}x${height} (${(width * height).toLocaleString()} pixels) to fit 8.3 MP limit`,
+    );
+  }
+
+  return { width, height };
 }
 
 /**

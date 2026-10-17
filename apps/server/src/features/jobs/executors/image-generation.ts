@@ -3,7 +3,7 @@ import {
   getDefaultImageModelId,
   resolveImageProviderName,
 } from "../../../generation/providers/registry.js";
-import type { GeneratedImage } from "../../../generation/types.js";
+import type { GeneratedImage, ImageQuality } from "../../../generation/types.js";
 import { downloadImageBuffer } from "../../../generation/utils.js";
 import { applyWatermark } from "../../credits/watermark.js";
 // @credits-system — Image generation executor: applies watermark for free-tier users
@@ -42,6 +42,7 @@ registerExecutor(
       aspect_ratio?: string;
       title?: string;
       input_images?: string[];
+      quality?: string;
     };
 
     if (!payload.prompt)
@@ -88,6 +89,9 @@ registerExecutor(
           ...(payload.input_images?.length
             ? { inputImages: payload.input_images }
             : {}),
+          ...(payload.quality
+            ? { quality: payload.quality as ImageQuality }
+            : { quality: "hd" }),
         });
       } catch (genError) {
         const detail =

@@ -5,8 +5,16 @@ import type {
   ImageGenerateParams,
   ImageProvider,
   ModelInfo,
+  ImageQuality,
 } from "../types.js";
 import { GenerationError, aspectRatioToDimensions, downloadImageBuffer } from "../utils.js";
+
+// Quality to base resolution mapping (GPT-Image 2.5 max: 3840×2160)
+const QUALITY_TO_BASE_SIZE: Record<ImageQuality, number> = {
+  standard: 1024, // 1K
+  hd: 2048,       // 2K (default)
+  ultra: 3840,    // 4K (max supported by GPT-Image 2.5)
+};
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name: string;
@@ -38,8 +46,11 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
+    // Use quality parameter to determine base resolution
+    const baseSize = QUALITY_TO_BASE_SIZE[params.quality ?? "hd"];
     const { width, height } = aspectRatioToDimensions(
       params.aspectRatio ?? "1:1",
+      baseSize,
     );
     const size = `${width}x${height}`;
 

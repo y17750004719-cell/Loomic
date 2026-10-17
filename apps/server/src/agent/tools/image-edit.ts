@@ -238,7 +238,7 @@ export async function runImageEdit(
         model: initialInput.model,
         aspectRatio,
         inputImages: [sourceImageUrl],
-        ...(initialInput.quality ? { quality: initialInput.quality } : {}),
+        quality: initialInput.quality ?? "hd",
         ...(initialInput.placementX !== undefined ? { placementX: initialInput.placementX } : {}),
         ...(initialInput.placementY !== undefined ? { placementY: initialInput.placementY } : {}),
         ...(initialInput.placementWidth || sourceAsset.width ? { placementWidth: initialInput.placementWidth || sourceAsset.width } : {}),

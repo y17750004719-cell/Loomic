@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { downloadImageBuffer } from "./utils.js";
+import { aspectRatioToDimensions, downloadImageBuffer } from "./utils.js";
+
+describe("aspectRatioToDimensions", () => {
+  it("keeps high-resolution dimensions within the 8.3 MP limit", () => {
+    const { width, height } = aspectRatioToDimensions("16:9", 3840);
+
+    expect(width * height).toBeLessThanOrEqual(8_294_400);
+    expect(width % 64).toBe(0);
+    expect(height % 64).toBe(0);
+  });
+});
 
 describe("downloadImageBuffer", () => {
   afterEach(() => vi.unstubAllGlobals());
