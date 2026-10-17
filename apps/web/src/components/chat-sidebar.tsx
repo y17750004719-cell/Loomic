@@ -512,11 +512,17 @@ export function ChatSidebar({
       // Auto-title from first user message
       autoTitleSession(promptText);
 
-      // Create assistant placeholder
+      // Create assistant placeholder with initial startTime
       const assistantId = `assistant-${Date.now()}`;
+      const initialStartTime = Date.now();
       updateSessionMessages(currentSessionId, (prev) => [
         ...prev,
-        { id: assistantId, role: "assistant" as const, contentBlocks: [] },
+        {
+          id: assistantId,
+          role: "assistant" as const,
+          contentBlocks: [],
+          startTime: initialStartTime,
+        },
       ]);
       setStreaming(true);
       abortRef.current = false;
@@ -1046,6 +1052,7 @@ export function ChatSidebar({
                 role={msg.role}
                 contentBlocks={msg.contentBlocks}
                 accessToken={accessToken}
+                {...(msg.startTime ? { startTime: msg.startTime } : {})}
                 isStreaming={
                   streaming &&
                   msg.role === "assistant" &&
