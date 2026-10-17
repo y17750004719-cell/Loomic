@@ -350,7 +350,11 @@ export function isRangeAtEnd(range: Range, root: HTMLDivElement | null): boolean
   const end = document.createRange();
   end.selectNodeContents(root);
   end.collapse(false);
-  return range.compareBoundaryPoints(Range.END_TO_END, end) === 0;
+  if (!range.collapsed) return false;
+  const tail = document.createRange();
+  tail.setStart(range.endContainer, range.endOffset);
+  tail.setEnd(end.endContainer, end.endOffset);
+  return readPlainText(tail.cloneContents(), "\ufffc").trim() === "";
 }
 
 export function findMentionNode(root: HTMLDivElement | null, id: string): HTMLElement | null {

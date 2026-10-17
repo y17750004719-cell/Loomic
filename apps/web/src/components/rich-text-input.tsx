@@ -45,8 +45,8 @@ export interface RichTextInputHandle {
 }
 
 interface RichTextInputProps {
-  // value prop removed - this is an uncontrolled component with DOM as source of truth
-  // Use ref.getValue() to read current value, ref.clear() to reset
+  // Kept for compatibility with the previous controlled API; the DOM is the source of truth.
+  value?: string;
   onChange: (value: string) => void;
   onAtQuery?: ((query: string | null) => void) | undefined;
   onSlashQuery?: ((query: string | null) => void) | undefined;
