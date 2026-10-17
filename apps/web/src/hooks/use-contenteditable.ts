@@ -1,128 +1,76 @@
 // use-contenteditable.ts - Contenteditable DOM management and cursor operations
 
-import { useRef, useCallback } from "react";
-
-export interface UseContenteditableOptions {
-  onValueChange?: ((value: string) => void) | undefined;
-  onKeyDown?: ((e: React.KeyboardEvent) => void) | undefined;
-}
+import { useRef, useCallback, useMemo } from "react";
+import { readPlainText } from "../components/rich-text-dom";
 
 export interface UseContenteditableReturn {
   editorRef: React.RefObject<HTMLDivElement | null>;
-  focus: () => void;
+  focus: (range?: Range | null) => void;
   getValue: () => string;
   clear: () => void;
-  insertTextAtCursor: (text: string) => void;
-  deleteLastCharacter: () => boolean;
-  getCursorPosition: () => { node: Node; offset: number } | null;
-  setCursorPosition: (node: Node, offset: number) => void;
+  rememberSelection: () => Range | null;
+  getSelectionRange: () => Range | null;
+  setSelectionRange: (range: Range) => void;
 }
 
-export function useContenteditable(
-  options: UseContenteditableOptions = {}
-): UseContenteditableReturn {
+export function useContenteditable(): UseContenteditableReturn {
   const editorRef = useRef<HTMLDivElement>(null);
+  const savedRangeRef = useRef<Range | null>(null);
 
-  const focus = useCallback(() => {
-    if (!editorRef.current) return;
-    editorRef.current.focus();
-
-    // Move cursor to end
-    const range = document.createRange();
-    const sel = window.getSelection();
-    range.selectNodeContents(editorRef.current);
-    range.collapse(false);
-    sel?.removeAllRanges();
-    sel?.addRange(range);
+  const getSelectionRange = useCallback(() => {
+    const root = editorRef.current;
+    const selection = window.getSelection();
+    if (root && selection?.rangeCount) {
+      const range = selection.getRangeAt(0);
+      if (root.contains(range.commonAncestorContainer)) return range.cloneRange();
+    }
+    return savedRangeRef.current?.cloneRange() ?? null;
   }, []);
 
-  const getValue = useCallback(() => {
-    if (!editorRef.current) return "";
-    return editorRef.current.textContent || "";
+  const rememberSelection = useCallback(() => {
+    const range = getSelectionRange();
+    if (range) savedRangeRef.current = range.cloneRange();
+    return range;
+  }, [getSelectionRange]);
+
+  const setSelectionRange = useCallback((range: Range) => {
+    const root = editorRef.current;
+    if (!root || !root.contains(range.commonAncestorContainer)) return;
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    savedRangeRef.current = range.cloneRange();
   }, []);
+
+  const focus = useCallback((range?: Range | null) => {
+    const root = editorRef.current;
+    if (!root) return;
+    root.focus({ preventScroll: true });
+    const next = range ?? savedRangeRef.current;
+    if (next && root.contains(next.commonAncestorContainer)) {
+      setSelectionRange(next);
+      return;
+    }
+    const end = document.createRange();
+    end.selectNodeContents(root);
+    end.collapse(false);
+    setSelectionRange(end);
+  }, [setSelectionRange]);
+
+  const getValue = useCallback(() => (editorRef.current ? readPlainText(editorRef.current) : ""), []);
 
   const clear = useCallback(() => {
-    if (!editorRef.current) return;
-    editorRef.current.innerHTML = "";
-    options.onValueChange?.("");
-  }, [options]);
-
-  const insertTextAtCursor = useCallback(
-    (text: string) => {
-      if (!editorRef.current) return;
-
-      const sel = window.getSelection();
-      if (!sel || sel.rangeCount === 0) return;
-
-      const range = sel.getRangeAt(0);
-      range.deleteContents();
-      range.insertNode(document.createTextNode(text));
-
-      // Move cursor after inserted text
-      range.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(range);
-
-      options.onValueChange?.(getValue());
-    },
-    [getValue, options]
-  );
-
-  const deleteLastCharacter = useCallback((): boolean => {
-    if (!editorRef.current) return false;
-
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return false;
-
-    const range = sel.getRangeAt(0);
-    if (!range.collapsed) return false;
-
-    // Check if at start
-    if (
-      range.startOffset === 0 &&
-      range.startContainer === editorRef.current
-    ) {
-      return false;
-    }
-
-    // Delete previous character
-    range.setStart(range.startContainer, Math.max(0, range.startOffset - 1));
-    range.deleteContents();
-
-    options.onValueChange?.(getValue());
-    return true;
-  }, [getValue, options]);
-
-  const getCursorPosition = useCallback(() => {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return null;
-
-    const range = sel.getRangeAt(0);
-    return {
-      node: range.startContainer,
-      offset: range.startOffset,
-    };
+    editorRef.current?.replaceChildren();
+    savedRangeRef.current = null;
   }, []);
 
-  const setCursorPosition = useCallback((node: Node, offset: number) => {
-    const range = document.createRange();
-    const sel = window.getSelection();
-
-    range.setStart(node, offset);
-    range.collapse(true);
-
-    sel?.removeAllRanges();
-    sel?.addRange(range);
-  }, []);
-
-  return {
+  return useMemo(() => ({
     editorRef,
     focus,
     getValue,
     clear,
-    insertTextAtCursor,
-    deleteLastCharacter,
-    getCursorPosition,
-    setCursorPosition,
-  };
+    rememberSelection,
+    getSelectionRange,
+    setSelectionRange,
+  }), [clear, focus, getSelectionRange, getValue, rememberSelection, setSelectionRange]);
 }
