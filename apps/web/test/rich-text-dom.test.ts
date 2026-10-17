@@ -22,6 +22,7 @@ describe('rich-text-dom', () => {
         id: 'test-1',
         label: 'Test User',
         mentionType: 'brand-kit-asset',
+        assetType: 'image',
       };
 
       const node = createMentionNode(mention);
@@ -39,7 +40,7 @@ describe('rich-text-dom', () => {
         id: 'skill-1',
         label: 'Generate Image',
         mentionType: 'skill',
-        skillName: 'generate-image',
+        slug: 'generate-image',
       };
 
       const node = createMentionNode(mention);
@@ -54,6 +55,7 @@ describe('rich-text-dom', () => {
         id: 'brand-1',
         label: 'Logo',
         mentionType: 'brand-kit-asset',
+        assetType: 'logo',
         fileUrl: 'https://example.com/logo.png',
       };
 
@@ -71,6 +73,7 @@ describe('rich-text-dom', () => {
         id: 'test-1',
         label: 'Test',
         mentionType: 'brand-kit-asset',
+        assetType: 'image',
         fileUrl: 'https://example.com/image.png',
       };
 
@@ -80,12 +83,12 @@ describe('rich-text-dom', () => {
       expect(extracted).toEqual(original);
     });
 
-    it('should extract skill mention with skillName', () => {
+    it('should extract skill mention with slug', () => {
       const original: MessageMention = {
         id: 'skill-1',
         label: 'Generate',
         mentionType: 'skill',
-        skillName: 'generate-image',
+        slug: 'generate-image',
       };
 
       const node = createMentionNode(original);
@@ -353,8 +356,8 @@ describe('rich-text-dom', () => {
   describe('findMentionNode', () => {
     it('should find mention by id', () => {
       const root = document.createElement('div');
-      const mention1 = createMentionNode({ id: 'a', label: 'A', mentionType: 'skill' });
-      const mention2 = createMentionNode({ id: 'b', label: 'B', mentionType: 'skill' });
+      const mention1 = createMentionNode({ id: 'a', label: 'A', mentionType: 'skill', slug: 'a' });
+      const mention2 = createMentionNode({ id: 'b', label: 'B', mentionType: 'skill', slug: 'b' });
 
       root.appendChild(mention1);
       root.appendChild(document.createTextNode(' '));
@@ -390,7 +393,7 @@ describe('rich-text-dom', () => {
   describe('previousAtomicSibling', () => {
     it('should find previous inline node', () => {
       const root = document.createElement('div');
-      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill' });
+      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill', slug: 'test' });
       const text = document.createTextNode(' cursor here');
 
       root.appendChild(mention);
@@ -417,7 +420,7 @@ describe('rich-text-dom', () => {
 
     it('should skip whitespace text nodes', () => {
       const root = document.createElement('div');
-      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill' });
+      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill', slug: 'test' });
       const whitespace = document.createTextNode('   ');
       const text = document.createTextNode('cursor');
 
@@ -436,7 +439,7 @@ describe('rich-text-dom', () => {
   describe('trailingAtomicSibling', () => {
     it('should find last inline node', () => {
       const root = document.createElement('div');
-      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill' });
+      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill', slug: 'test' });
 
       root.appendChild(document.createTextNode('text '));
       root.appendChild(mention);
@@ -446,7 +449,7 @@ describe('rich-text-dom', () => {
 
     it('should skip trailing whitespace', () => {
       const root = document.createElement('div');
-      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill' });
+      const mention = createMentionNode({ id: '1', label: 'Test', mentionType: 'skill', slug: 'test' });
 
       root.appendChild(mention);
       root.appendChild(document.createTextNode('   '));
