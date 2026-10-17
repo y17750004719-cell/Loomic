@@ -82,6 +82,7 @@ export const MessageList = React.memo(function MessageList({
                   contentBlocks={msg.contentBlocks}
                   {...(accessToken ? { accessToken } : {})}
                   isStreaming={isStreamingMessage}
+                  {...(msg.startTime != null ? { startTime: msg.startTime } : {})}
                 />
               </MessageErrorBoundary>
             );

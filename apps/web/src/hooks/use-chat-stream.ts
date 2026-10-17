@@ -50,6 +50,17 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
         updateSessionMessages(sessionId, updater);
 
       switch (event.type) {
+        case "run.started": {
+          // Record the start time for status bar timing
+          update((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantId) return m;
+              return { ...m, startTime: Date.parse(event.timestamp) };
+            }),
+          );
+          break;
+        }
+
         case "message.delta": {
           // Skip truly empty deltas -- they cause unnecessary re-renders
           const delta = event.delta;
