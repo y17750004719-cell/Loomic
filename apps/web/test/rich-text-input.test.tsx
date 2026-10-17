@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
-import { RichTextInput } from "../src/components/rich-text-input";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRef } from "react";
+import { RichTextInput, type RichTextInputHandle } from "../src/components/rich-text-input";
 import type { MessageMention } from "@loomic/shared";
+
+afterEach(cleanup);
 
 describe("RichTextInput", () => {
   it("renders with placeholder", () => {
@@ -19,6 +22,10 @@ describe("RichTextInput", () => {
 
     const editor = screen.getByRole("textbox");
     expect(editor).toHaveAttribute("data-placeholder", "Type something...");
+    expect(editor).toHaveAttribute("placeholder", "Type something...");
+    expect(editor).toHaveAttribute("aria-multiline", "true");
+    expect(editor).not.toHaveClass("border");
+    expect(editor).not.toHaveClass("focus:ring-2");
   });
 
   it("calls onChange when typing", async () => {
@@ -74,6 +81,30 @@ describe("RichTextInput", () => {
     );
 
     expect(container).toBeInTheDocument();
+  });
+
+  it("syncs the mention mirror when a native selection deletes a pill", async () => {
+    const ref = createRef<RichTextInputHandle>();
+    const user = userEvent.setup();
+    const mention = {
+      mentionType: "skill" as const,
+      id: "skill-1",
+      label: "Polish",
+      slug: "polish",
+    };
+
+    render(<RichTextInput ref={ref} value="" onChange={vi.fn()} />);
+    const editor = screen.getByRole("textbox");
+    await user.click(editor);
+    act(() => ref.current?.insertMention(mention));
+
+    const pill = editor.querySelector('[data-inline-node="mention"]');
+    expect(pill).toBeInTheDocument();
+    expect(ref.current?.getMentions()).toEqual([mention]);
+    pill?.remove();
+    fireEvent.input(editor, { inputType: "deleteByCut" });
+
+    expect(ref.current?.getMentions()).toEqual([]);
   });
 
   it("supports disabled state", () => {

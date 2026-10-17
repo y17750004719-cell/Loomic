@@ -211,6 +211,17 @@ export function ChatSidebar({
     }
     canvasSelectionRef.current = selectedIds;
 
+    // A node can be removed directly by the editor (Backspace, selection delete,
+    // or a DOM input event) before the attachment callback reaches this effect.
+    // Treat the missing automatic attachment as suppressed while its canvas item
+    // remains selected so the next candidate refresh cannot resurrect it.
+    for (const [assetId, attachmentId] of automaticCanvasRefsRef.current) {
+      if (selectedIds.has(assetId) && !imageAttachments.some((attachment) => attachment.id === attachmentId)) {
+        suppressedCanvasRefsRef.current.add(assetId);
+        automaticCanvasRefsRef.current.delete(assetId);
+      }
+    }
+
     for (const item of canvasImageItems) {
       if (!selectedIds.has(item.assetId) || suppressedCanvasRefsRef.current.has(item.assetId)) continue;
       const existing = imageAttachments.find(

@@ -1,19 +1,25 @@
 // use-inline-blocks.ts - Manage Mention Pills and Images insertion/deletion/serialization
 
 import type { ContentBlock, MessageMention } from "@loomic/shared";
-import { useState, useCallback } from "react";
+import { useCallback, useState } from "react";
+import {
+  appendBlocks,
+  type RichTextImage,
+} from "../components/rich-text-dom";
 
-export type RichTextImage = {
-  id: string;
-  assetId?: string;
-  url: string;
-  mimeType: string;
-  source: "upload" | "canvas-ref";
-  name?: string;
-  uploading?: boolean;
-  error?: string;
-  managed?: boolean;
-};
+export type { RichTextImage } from "../components/rich-text-dom";
+
+/** Serialize the editor's actual child order; arrays must never be concatenated. */
+export function serializeInlineBlocks(
+  root: HTMLDivElement | null,
+  mentions: readonly MessageMention[],
+): ContentBlock[] {
+  const blocks: ContentBlock[] = [];
+  if (root) {
+    for (const node of Array.from(root.childNodes)) appendBlocks(node, blocks, [...mentions]);
+  }
+  return blocks;
+}
 
 export interface UseInlineBlocksReturn {
   mentions: MessageMention[];
@@ -26,54 +32,24 @@ export interface UseInlineBlocksReturn {
   removeImage: (imageId: string) => void;
 
   getMentions: () => MessageMention[];
-  getInlineBlocks: () => ContentBlock[];
+  getInlineBlocks: (root?: HTMLDivElement | null) => ContentBlock[];
 
   clearAll: () => void;
 }
 
 export function useInlineBlocks(
   onChange?: (blocks: ContentBlock[]) => void,
-  onMentionsChange?: (mentions: MessageMention[]) => void
+  onMentionsChange?: (mentions: MessageMention[]) => void,
 ): UseInlineBlocksReturn {
   const [mentions, setMentions] = useState<MessageMention[]>([]);
   const [images, setImages] = useState<RichTextImage[]>([]);
 
-  const notifyChange = useCallback(() => {
-    const blocks: ContentBlock[] = [
-      ...mentions.map((m): ContentBlock => {
-        if (m.mentionType === "image-model") {
-          return { type: "mention", mentionType: "image-model", id: m.id, label: m.label };
-        } else if (m.mentionType === "brand-kit-asset") {
-          return {
-            type: "mention",
-            mentionType: "brand-kit-asset",
-            id: m.id,
-            label: m.label,
-            assetType: m.assetType,
-            textContent: m.textContent,
-            fileUrl: m.fileUrl,
-          };
-        } else {
-          return {
-            type: "mention",
-            mentionType: "skill",
-            id: m.id,
-            label: m.label,
-            slug: m.slug,
-          };
-        }
-      }),
-      ...images.map((img): ContentBlock => ({
-        type: "image",
-        assetId: img.assetId || "",
-        url: img.url,
-        mimeType: img.mimeType,
-        source: img.source,
-        name: img.name,
-      })),
-    ];
-    onChange?.(blocks);
-  }, [mentions, images, onChange]);
+  const notifyChange = useCallback(
+    (root?: HTMLDivElement | null) => {
+      onChange?.(serializeInlineBlocks(root ?? null, mentions));
+    },
+    [mentions, onChange],
+  );
 
   const insertMention = useCallback(
     (mention: MessageMention) => {
@@ -117,41 +93,11 @@ export function useInlineBlocks(
 
   const getMentions = useCallback(() => mentions, [mentions]);
 
-  const getInlineBlocks = useCallback((): ContentBlock[] => {
-    return [
-      ...mentions.map((m): ContentBlock => {
-        if (m.mentionType === "image-model") {
-          return { type: "mention", mentionType: "image-model", id: m.id, label: m.label };
-        } else if (m.mentionType === "brand-kit-asset") {
-          return {
-            type: "mention",
-            mentionType: "brand-kit-asset",
-            id: m.id,
-            label: m.label,
-            assetType: m.assetType,
-            textContent: m.textContent,
-            fileUrl: m.fileUrl,
-          };
-        } else {
-          return {
-            type: "mention",
-            mentionType: "skill",
-            id: m.id,
-            label: m.label,
-            slug: m.slug,
-          };
-        }
-      }),
-      ...images.map((img): ContentBlock => ({
-        type: "image",
-        assetId: img.assetId || "",
-        url: img.url,
-        mimeType: img.mimeType,
-        source: img.source,
-        name: img.name,
-      })),
-    ];
-  }, [mentions, images]);
+  const getInlineBlocks = useCallback(
+    (root?: HTMLDivElement | null): ContentBlock[] =>
+      serializeInlineBlocks(root ?? null, mentions),
+    [mentions],
+  );
 
   const clearAll = useCallback(() => {
     setMentions([]);

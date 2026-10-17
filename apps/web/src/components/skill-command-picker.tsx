@@ -76,6 +76,13 @@ export function SkillCommandPicker({
             key={item.id}
             type="button"
             onMouseDown={(event) => event.preventDefault()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                onSelect(item);
+                onClose();
+              }
+            }}
             onClick={() => onSelect(item)}
             className="w-full flex items-start gap-2 p-2 rounded-md hover:bg-muted transition-colors text-left"
           >

@@ -1,0 +1,401 @@
+import type { ContentBlock, MessageMention } from "@loomic/shared";
+
+export type RichTextImage = {
+  id: string;
+  assetId?: string;
+  url: string;
+  mimeType: string;
+  source: "upload" | "canvas-ref";
+  name?: string;
+  uploading?: boolean;
+  error?: string;
+  managed?: boolean;
+};
+
+export type DeletionSnapshot = {
+  pill: HTMLElement;
+  linePrefix: string;
+  breaks: Set<Element>;
+};
+
+export const INLINE_NODE_SELECTOR = "[data-inline-node]";
+
+export function createMentionNode(mention: MessageMention): HTMLSpanElement {
+  const node = document.createElement("span");
+  node.contentEditable = "false";
+  node.tabIndex = 0;
+  node.setAttribute("aria-label", mention.label);
+
+  // Store complete mention data for undo/redo recovery
+  node.dataset.mentionData = JSON.stringify(mention);
+
+  // Keep individual fields for backward compatibility
+  node.dataset.inlineNode = "mention";
+  node.dataset.mentionId = mention.id;
+  node.dataset.mentionType = mention.mentionType;
+  node.className = mention.mentionType === "skill"
+    ? "inline-flex h-[23px] items-center gap-1 rounded-md px-0.5 align-middle text-[13px] font-medium text-blue-600 cursor-default dark:text-blue-300"
+    : "inline-flex h-[23px] items-center gap-1 rounded-full border border-border bg-card px-1.5 align-middle text-[13px] text-foreground cursor-default";
+
+  if (mention.mentionType === "brand-kit-asset" && mention.fileUrl) {
+    const image = document.createElement("img");
+    image.src = mention.fileUrl;
+    image.alt = "";
+    image.draggable = false;
+    image.className = "h-5 w-5 shrink-0 rounded object-cover";
+    node.appendChild(image);
+    node.dataset.inlinePreviewSrc = mention.fileUrl;
+    node.dataset.inlinePreviewLabel = mention.label;
+  } else if (mention.mentionType === "skill") {
+    node.appendChild(createSkillIcon());
+  }
+
+  const label = document.createElement("span");
+  label.dataset.inlineLabel = "true";
+  label.textContent = mention.label;
+  label.className = "max-w-[130px] truncate leading-none";
+  node.appendChild(label);
+  return node;
+}
+
+export function createImageNode(image: RichTextImage): HTMLSpanElement {
+  const node = document.createElement("span");
+  node.contentEditable = "false";
+  node.tabIndex = 0;
+  node.setAttribute("aria-label", image.name ?? "Image");
+  node.dataset.inlineNode = "image";
+  node.dataset.inlineId = image.id;
+  node.dataset.inlineManaged = image.managed ? "attachment" : "direct";
+  node.className = "group relative inline-flex h-[23px] max-w-[170px] items-center gap-1 rounded-md border border-muted-foreground/70 bg-card px-1 align-middle text-[12px] text-foreground";
+  setImageData(node, image);
+
+  const thumb = document.createElement("img");
+  thumb.dataset.inlineThumb = "true";
+  if (image.url) thumb.src = image.url;
+  thumb.alt = image.name ?? "Image";
+  thumb.draggable = false;
+  thumb.className = "h-[18px] w-[18px] shrink-0 rounded-sm object-cover";
+  node.appendChild(thumb);
+  attachImageErrorHandler(thumb);
+
+  const label = document.createElement("span");
+  label.dataset.inlineLabel = "true";
+  label.textContent = image.name ?? "Image";
+  label.className = "max-w-[120px] truncate leading-none";
+  node.appendChild(label);
+
+  if (image.uploading) appendSpinner(node);
+  else if (image.error) appendRetryButton(node, image);
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.dataset.inlineAction = "remove";
+  remove.dataset.inlineId = image.id;
+  remove.setAttribute("aria-label", `Remove ${image.name ?? "image"}`);
+  remove.textContent = "×";
+  remove.className = "absolute -right-2 -top-2 hidden h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-primary text-[11px] leading-none text-primary-foreground group-hover:inline-flex";
+  node.appendChild(remove);
+  return node;
+}
+
+export function updateImageNode(node: HTMLElement, image: RichTextImage) {
+  setImageData(node, image);
+  node.dataset.inlineManaged = image.managed ? "attachment" : "direct";
+  node.setAttribute("aria-label", image.name ?? "Image");
+  node.querySelector('[data-inline-action="remove"]')?.setAttribute("aria-label", `Remove ${image.name ?? "image"}`);
+  const thumb = node.querySelector<HTMLImageElement>("[data-inline-thumb]");
+  if (thumb) {
+    delete thumb.dataset.inlineImageError;
+    thumb.classList.remove("bg-muted");
+    if (image.url) thumb.src = image.url;
+    else thumb.removeAttribute("src");
+    thumb.alt = image.name ?? "Image";
+  }
+  const label = node.querySelector<HTMLElement>("[data-inline-label]");
+  if (label) label.textContent = image.name ?? "Image";
+  const status = node.querySelector<HTMLElement>("[data-inline-status]");
+  if (image.uploading && !status) appendSpinner(node);
+  else if (!image.uploading) status?.remove();
+  const retry = node.querySelector<HTMLElement>('[data-inline-action="retry"]');
+  if (image.error && !retry) appendRetryButton(node, image);
+  if (!image.error) retry?.remove();
+}
+
+function appendSpinner(node: HTMLElement) {
+  const spinner = document.createElement("span");
+  spinner.dataset.inlineStatus = "true";
+  spinner.className = "ml-0.5 h-3 w-3 animate-spin rounded-full border border-muted-foreground/30 border-t-foreground";
+  node.appendChild(spinner);
+}
+
+function appendRetryButton(node: HTMLElement, image: RichTextImage) {
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.dataset.inlineAction = "retry";
+  retry.dataset.inlineId = image.id;
+  if (image.error) retry.title = image.error;
+  retry.textContent = "↻";
+  retry.className = "ml-0.5 cursor-pointer text-[13px] text-destructive";
+  node.appendChild(retry);
+}
+
+function attachImageErrorHandler(image: HTMLImageElement) {
+  image.addEventListener("error", () => {
+    image.dataset.inlineImageError = "true";
+    image.removeAttribute("src");
+    image.classList.add("bg-muted");
+  });
+}
+
+function setImageData(node: HTMLElement, image: RichTextImage) {
+  if (image.assetId) node.dataset.assetId = image.assetId;
+  else delete node.dataset.assetId;
+  node.dataset.url = image.url;
+  node.dataset.mimeType = image.mimeType;
+  node.dataset.source = image.source;
+  node.dataset.name = image.name ?? "Image";
+  if (image.url) {
+    node.dataset.inlinePreviewSrc = image.url;
+    node.dataset.inlinePreviewLabel = image.name ?? "Image";
+  } else {
+    delete node.dataset.inlinePreviewSrc;
+    delete node.dataset.inlinePreviewLabel;
+  }
+}
+
+function createSkillIcon(): SVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "h-4 w-4 shrink-0");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const d of ["m12 3 8 5v8l-8 5-8-5V8l8-5Z", "m4 8 8 5 8-5", "M12 13v8"]) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+export function appendBlocks(node: Node, blocks: ContentBlock[], mentions: MessageMention[]) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (node.textContent) blocks.push({ type: "text", text: node.textContent });
+    return;
+  }
+  if (!(node instanceof HTMLElement)) return;
+  const inlineType = node.dataset.inlineNode;
+  if (inlineType === "mention") {
+    const mention = mentions.find((item) => item.id === node.dataset.mentionId && item.mentionType === node.dataset.mentionType);
+    if (mention) blocks.push({ type: "mention", ...mention });
+    return;
+  }
+  if (inlineType === "image") {
+    const assetId = node.dataset.assetId;
+    const url = node.dataset.url;
+    const mimeType = node.dataset.mimeType;
+    const source = node.dataset.source;
+    if (assetId && url && mimeType && (source === "upload" || source === "canvas-ref")) {
+      blocks.push({ type: "image", assetId, url, mimeType, source, ...(node.dataset.name ? { name: node.dataset.name } : {}) });
+    }
+    return;
+  }
+  if (node.tagName === "BR") {
+    blocks.push({ type: "text", text: "\n" });
+    return;
+  }
+  const isBlock = node.tagName === "DIV" || node.tagName === "P";
+  const previous = blocks.at(-1);
+  if (isBlock && previous && !(previous.type === "text" && previous.text.endsWith("\n"))) blocks.push({ type: "text", text: "\n" });
+  for (const child of Array.from(node.childNodes)) appendBlocks(child, blocks, mentions);
+  const last = blocks.at(-1);
+  if (isBlock && node.nextSibling && !(last?.type === "text" && last.text.endsWith("\n"))) blocks.push({ type: "text", text: "\n" });
+}
+
+export function readPlainText(root: Node, inlineSeparator = ""): string {
+  let text = "";
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      text += node.textContent ?? "";
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+    if (node.matches(INLINE_NODE_SELECTOR)) {
+      text += inlineSeparator;
+      return;
+    }
+    if (node.tagName === "BR") {
+      text += "\n";
+      return;
+    }
+    const isBlock = node.tagName === "DIV" || node.tagName === "P";
+    if (isBlock && text && !text.endsWith("\n")) text += "\n";
+    for (const child of Array.from(node.childNodes)) visit(child);
+    if (isBlock && node.nextSibling && !text.endsWith("\n")) text += "\n";
+  };
+  for (const node of Array.from(root.childNodes)) visit(node);
+  return text;
+}
+
+export function triggerBeforeCaret(root: HTMLDivElement | null, caret: Range, trigger: "@" | "/") {
+  if (!root || !caret.collapsed || !root.contains(caret.startContainer)) return null;
+  const container = caret.startContainer instanceof HTMLElement ? caret.startContainer : caret.startContainer.parentElement;
+  if (container?.closest(INLINE_NODE_SELECTOR)) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(root);
+  prefix.setEnd(caret.startContainer, caret.startOffset);
+  const text = readPlainText(prefix.cloneContents(), "\ufffc");
+  const escaped = trigger === "@" ? "@" : "/";
+  const match = text.match(new RegExp(`(?:^|[\\s\\ufffc])${escaped}([^\\s@/\\ufffc]*)$`));
+  if (!match) return null;
+  const query = match[1] ?? "";
+  let remaining = query.length + 1;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (!node.parentElement?.closest(INLINE_NODE_SELECTOR) && prefix.intersectsNode(node)) nodes.push(node);
+  }
+  for (const node of nodes.reverse()) {
+    const length = node === caret.startContainer ? caret.startOffset : node.length;
+    if (remaining <= length) {
+      const range = caret.cloneRange();
+      range.setStart(node, length - remaining);
+      return { query, range };
+    }
+    remaining -= length;
+  }
+  return null;
+}
+
+export function deleteTriggerBeforeCaret(root: HTMLDivElement | null, range: Range, trigger: "@" | "/"): boolean {
+  const match = triggerBeforeCaret(root, range, trigger);
+  if (!match) return false;
+  range.setStart(match.range.startContainer, match.range.startOffset);
+  range.deleteContents();
+  range.collapse(true);
+  return true;
+}
+
+export function snapshotDeletion(root: HTMLDivElement): DeletionSnapshot | null {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return null;
+  for (const pill of Array.from(root.querySelectorAll<HTMLElement>(INLINE_NODE_SELECTOR))) {
+    const prefix = document.createRange();
+    prefix.selectNodeContents(root);
+    prefix.setEndBefore(pill);
+    if (range.compareBoundaryPoints(Range.END_TO_END, prefix) > 0) continue;
+    const text = readPlainText(prefix.cloneContents(), "\ufffc");
+    const lineStart = Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\ufffc")) + 1;
+    if (lineStart === text.length) return null;
+    return { pill, linePrefix: text.slice(0, lineStart), breaks: new Set(root.querySelectorAll("br, div, p")) };
+  }
+  return null;
+}
+
+export function removeDeletionPlaceholder(root: HTMLDivElement | null, before: DeletionSnapshot | null) {
+  if (!root || !before || !root.contains(before.pill)) return;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(root);
+  prefix.setEndBefore(before.pill);
+  const fragment = prefix.cloneContents();
+  const text = readPlainText(fragment, "\ufffc");
+  if (!text.startsWith(before.linePrefix) || !/^\n+$/.test(text.slice(before.linePrefix.length))) return;
+  const originals = Array.from(root.querySelectorAll("br, div, p")).filter((node) => prefix.intersectsNode(node));
+  const clones = Array.from(fragment.querySelectorAll("br, div, p"));
+  if (originals.length !== clones.length) return;
+  const added = originals.filter((node) => !before.breaks.has(node));
+  for (let i = clones.length - 1; i >= 0; i--) if (!before.breaks.has(originals[i]!)) unwrapBreak(clones[i]!);
+  if (!added.length || readPlainText(fragment, "\ufffc") !== before.linePrefix) return;
+  for (const node of added.reverse()) unwrapBreak(node);
+  if (root.contains(document.activeElement)) {
+    const range = document.createRange();
+    range.setStartBefore(before.pill);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+}
+
+function unwrapBreak(node: Element) {
+  if (node.tagName === "BR") node.remove();
+  else node.replaceWith(...Array.from(node.childNodes));
+}
+
+export function previousAtomicSibling(range: Range): HTMLElement | null {
+  let node: Node | null = range.startContainer;
+  if (node.nodeType === Node.TEXT_NODE && range.startOffset > 0) {
+    if ((node.textContent?.slice(0, range.startOffset) ?? "").trim() !== "") return null;
+    node = node.previousSibling;
+  } else if (node.nodeType === Node.TEXT_NODE) node = node.previousSibling;
+  else if (node.nodeType === Node.ELEMENT_NODE) node = node.childNodes[range.startOffset - 1] ?? null;
+  while (node && node.nodeType === Node.TEXT_NODE && !(node.textContent ?? "").trim()) node = node.previousSibling;
+  return node instanceof HTMLElement && node.matches(INLINE_NODE_SELECTOR) ? node : null;
+}
+
+export function trailingAtomicSibling(root: HTMLDivElement | null): HTMLElement | null {
+  if (!root) return null;
+  let node: Node | null = root.lastChild;
+  while (node && node.nodeType === Node.TEXT_NODE && !(node.textContent ?? "").trim()) node = node.previousSibling;
+  return node instanceof HTMLElement && node.matches(INLINE_NODE_SELECTOR) ? node : null;
+}
+
+export function isRangeAtEnd(range: Range, root: HTMLDivElement | null): boolean {
+  if (!root || !root.contains(range.endContainer)) return false;
+  const end = document.createRange();
+  end.selectNodeContents(root);
+  end.collapse(false);
+  return range.compareBoundaryPoints(Range.END_TO_END, end) === 0;
+}
+
+export function findMentionNode(root: HTMLDivElement | null, id: string): HTMLElement | null {
+  return root ? Array.from(root.querySelectorAll<HTMLElement>('[data-inline-node="mention"]')).find((node) => node.dataset.mentionId === id) ?? null : null;
+}
+
+export function findImageNode(root: HTMLDivElement | null, id: string): HTMLElement | null {
+  return root ? Array.from(root.querySelectorAll<HTMLElement>('[data-inline-node="image"]')).find((node) => node.dataset.inlineId === id) ?? null : null;
+}
+
+/**
+ * Extract MessageMention from a DOM node
+ * Used to reconstruct mention data after undo/redo operations
+ *
+ * @param node - DOM element with data-inline-node="mention"
+ * @returns MessageMention object or null if extraction fails
+ */
+export function extractMentionFromNode(node: HTMLElement): MessageMention | null {
+  try {
+    // Primary: restore from complete JSON data
+    if (node.dataset.mentionData) {
+      const mention = JSON.parse(node.dataset.mentionData) as MessageMention;
+      return mention;
+    }
+
+    // Fallback: reconstruct from individual fields (legacy nodes)
+    const id = node.dataset.mentionId;
+    const mentionType = node.dataset.mentionType as MessageMention['mentionType'];
+    const label = node.querySelector('[data-inline-label]')?.textContent?.trim() || 'Unknown';
+
+    if (!id || !mentionType) {
+      console.warn('Cannot extract mention: missing id or mentionType', node);
+      return null;
+    }
+
+    console.warn('Reconstructing mention from legacy node (missing mentionData):', id);
+
+    // Note: fileUrl, skillName, etc. are lost in legacy nodes
+    return {
+      id,
+      mentionType,
+      label,
+    } as MessageMention;
+  } catch (error) {
+    console.error('Failed to extract mention from node:', error, node);
+    return null;
+  }
+}
