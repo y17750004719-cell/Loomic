@@ -71,13 +71,11 @@ function normalizePreference(
   );
 
   // 🔄 迁移：如果有多个模型，只保留第一个（单选模式）
-  const finalModels: string[] =
-    migratedModels.length > 1 ? [migratedModels[0]!] : migratedModels;
+  const finalModels = migratedModels.slice(0, 1);
 
   return {
     mode: preference.mode === "manual" ? "manual" : "auto",
-    models:
-      finalModels.length > 0 ? finalModels : defaultPreference.models,
+    models: finalModels.length > 0 ? finalModels : defaultPreference.models,
   };
 }
 
@@ -128,7 +126,7 @@ export function useImageModelPreference() {
 
       const models = isSelected
         ? preference.models.filter((item) => item !== model)
-        : [model];  // 单选模式：直接替换，而不是追加
+        : [model]; // 单选模式：直接替换，而不是追加
 
       setPreference({
         mode: "manual",

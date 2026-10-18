@@ -1,27 +1,15 @@
 "use client";
 
 import { ImageUp, Lock, Zap } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { useGenerationErrorHandler } from "../../hooks/use-generation-error-handler";
 import {
-  createExcalidrawImageElement,
-  fetchAsDataURL,
-} from "../../lib/canvas-elements";
-import {
-  type ImageGeneratorData,
-  resizeImageGeneratorElement,
-  updateImageGeneratorElement,
-} from "../../lib/canvas-image-generator";
-import { sanitizeErrorMessage } from "../../lib/error-message";
+  createGeneratorId,
+  useImageGeneratorPanel,
+} from "../../hooks/use-image-generator-panel";
+import type { ImageGeneratorData } from "../../lib/canvas-image-generator";
 import type { ExcalidrawApi } from "../../lib/excalidraw-types";
-import type { ImageModelInfo } from "../../lib/server-api";
-import {
-  fetchImageModels,
-  generateImageDirect,
-  getAssetUrl,
-} from "../../lib/server-api";
 
 type ImageGeneratorPanelProps = {
   elementId: string;
@@ -40,12 +28,6 @@ const QUALITIES = [
   { value: "ultra", label: "4K" },
 ] as const;
 
-function generateId(): string {
-  return (
-    Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
-  ).slice(0, 20);
-}
-
 export function ImageGeneratorPanel({
   elementId,
   elementBounds,
@@ -55,235 +37,43 @@ export function ImageGeneratorPanel({
   canvasScrollZoom,
   onClose,
 }: ImageGeneratorPanelProps) {
-  const [prompt, setPrompt] = useState(data.prompt);
-  const [model, setModel] = useState(data.model);
-  const [aspectRatio, setAspectRatio] = useState(data.aspectRatio);
-  const [quality, setQuality] = useState(data.quality);
-  const [loading, setLoading] = useState(data.status === "generating");
-  const [error, setError] = useState<string | null>(data.errorMessage ?? null);
-  const [models, setModels] = useState<ImageModelInfo[]>([]);
-  const [showModelDropdown, setShowModelDropdown] = useState(false);
-  const [showRatioDropdown, setShowRatioDropdown] = useState(false);
-  const [showQualityDropdown, setShowQualityDropdown] = useState(false);
-  const [refImages, setRefImages] = useState<
-    Array<{ id: string; dataUrl: string; file: File }>
-  >([]);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const refInputRef = useRef<HTMLInputElement>(null);
-  const accessTokenRef = useRef(accessToken);
-  accessTokenRef.current = accessToken;
-  const { handleGenerationError } = useGenerationErrorHandler();
-  // AbortController for in-flight generation requests so we can cancel on unmount
-  const abortRef = useRef<AbortController | null>(null);
-
-  // Fetch available models with error logging
-  useEffect(() => {
-    let cancelled = false;
-    fetchImageModels()
-      .then((r) => {
-        if (cancelled) return;
-        setModels(r.models);
-        if (
-          !r.models.some((candidate) => candidate.id === model) &&
-          r.models[0]
-        ) {
-          setModel(r.models[0].id);
-          updateImageGeneratorElement(excalidrawApi, elementId, {
-            model: r.models[0].id,
-          });
-        }
-      })
-      .catch((err) => {
-        console.warn("[image-gen] Failed to fetch models:", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [elementId, excalidrawApi, model]);
-
-  // Close dropdowns when clicking outside the panel
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        setShowModelDropdown(false);
-        setShowRatioDropdown(false);
-        setShowQualityDropdown(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  // Cancel in-flight generation on unmount to prevent memory leaks
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
-
-  // Auto-resize textarea
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    ta.style.height = prompt ? `${Math.min(ta.scrollHeight, 140)}px` : "44px";
-  }, [prompt]);
-
-  // Calculate panel screen position from canvas coordinates
-  const { scrollX, scrollY, zoom } = canvasScrollZoom;
-  // Calculate element center X coordinate for centering the panel
-  const elementCenterX = (elementBounds.x + elementBounds.width / 2 + scrollX) * zoom;
-  const screenX = elementCenterX;
-  const screenY = (elementBounds.y + elementBounds.height + scrollY) * zoom + 8;
-
-  const currentModel = models.find((m) => m.id === model);
-
-  const handleAspectRatioChange = useCallback(
-    (ratio: string) => {
-      setAspectRatio(ratio);
-      setShowRatioDropdown(false);
-      resizeImageGeneratorElement(excalidrawApi, elementId, ratio);
-      updateImageGeneratorElement(excalidrawApi, elementId, {
-        aspectRatio: ratio,
-      });
-    },
-    [excalidrawApi, elementId],
-  );
-
-  const handleQualityChange = useCallback(
-    (q: string) => {
-      setQuality(q);
-      setShowQualityDropdown(false);
-      updateImageGeneratorElement(excalidrawApi, elementId, { quality: q });
-    },
-    [excalidrawApi, elementId],
-  );
-
-  const handleModelChange = useCallback(
-    (m: string) => {
-      setModel(m);
-      setShowModelDropdown(false);
-      updateImageGeneratorElement(excalidrawApi, elementId, { model: m });
-    },
-    [excalidrawApi, elementId],
-  );
-
-  const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || loading) return;
-
-    // Cancel any previous in-flight request
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
-    setError(null);
-    updateImageGeneratorElement(excalidrawApi, elementId, {
-      status: "generating",
-      prompt: prompt.trim(),
-      model,
-      aspectRatio,
-      quality,
-    });
-
-    try {
-      const selectedConnectionId = models.find(
-        (candidate) => candidate.id === model,
-      )?.connectionId;
-      const result = await generateImageDirect(
-        accessTokenRef.current,
-        prompt.trim(),
-        {
-          model,
-          ...(selectedConnectionId
-            ? { connectionId: selectedConnectionId }
-            : {}),
-          aspectRatio,
-          quality,
-        },
-      );
-
-      // Check if this generation was cancelled while awaiting
-      if (controller.signal.aborted) return;
-
-      // Download and insert as real image element at same position. Generated
-      // assets are private, so refresh the signed URL once if it expired.
-      let dataURL: string;
-      try {
-        dataURL = await fetchAsDataURL(result.url);
-      } catch (initialError) {
-        if (!result.assetId) throw initialError;
-        const refreshed = await getAssetUrl(
-          accessTokenRef.current,
-          result.assetId,
-        );
-        dataURL = await fetchAsDataURL(refreshed.url);
-      }
-      if (controller.signal.aborted) return;
-
-      const fileId = generateId();
-      excalidrawApi.addFiles([
-        {
-          id: fileId,
-          dataURL,
-          mimeType: result.mimeType,
-          created: Date.now(),
-        },
-      ]);
-
-      const imageElement = createExcalidrawImageElement({
-        fileId,
-        x: elementBounds.x,
-        y: elementBounds.y,
-        width: elementBounds.width,
-        height: elementBounds.height,
-        title: prompt.trim().slice(0, 60),
-        storageUrl: result.url,
-      });
-
-      // Replace: delete placeholder, add image
-      const elements = excalidrawApi.getSceneElements().map((el) => {
-        if (el.id === elementId) return { ...el, isDeleted: true };
-        return el;
-      });
-      excalidrawApi.updateScene({
-        elements: [...elements, imageElement],
-        captureUpdate: "IMMEDIATELY",
-      });
-
-      onClose();
-    } catch (err) {
-      // Ignore aborted requests (user cancelled or component unmounted)
-      if (controller.signal.aborted) return;
-
-      console.error("[image-gen] Generation error:", err);
-      const handled = handleGenerationError(err);
-      if (!handled) {
-        setError(sanitizeErrorMessage(err, "图片生成失败，请重试或更换模型。"));
-      }
-      setLoading(false);
-      updateImageGeneratorElement(excalidrawApi, elementId, {
-        status: "error",
-        errorMessage: sanitizeErrorMessage(
-          err,
-          "图片生成失败，请重试或更换模型。",
-        ),
-      });
-    }
-  }, [
+  const {
     prompt,
-    loading,
+    setPrompt,
     model,
     aspectRatio,
     quality,
+    loading,
+    error,
     models,
-    excalidrawApi,
+    currentModel,
+    showModelDropdown,
+    setShowModelDropdown,
+    showRatioDropdown,
+    setShowRatioDropdown,
+    showQualityDropdown,
+    setShowQualityDropdown,
+    panelRef,
+    textareaRef,
+    screenX,
+    screenY,
+    handleAspectRatioChange,
+    handleQualityChange,
+    handleModelChange,
+    handleGenerate,
+  } = useImageGeneratorPanel({
     elementId,
     elementBounds,
+    data,
+    excalidrawApi,
+    accessToken,
+    canvasScrollZoom,
     onClose,
-    handleGenerationError,
-  ]);
+  });
+  const [refImages, setRefImages] = useState<
+    Array<{ id: string; dataUrl: string; file: File }>
+  >([]);
+  const refInputRef = useRef<HTMLInputElement>(null);
 
   return createPortal(
     <div
@@ -411,7 +201,7 @@ export function ImageGeneratorPanel({
                   setRefImages((prev) => [
                     ...prev,
                     {
-                      id: generateId(),
+                      id: createGeneratorId(),
                       dataUrl: reader.result as string,
                       file,
                     },
