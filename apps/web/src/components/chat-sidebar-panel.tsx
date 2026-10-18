@@ -1,0 +1,208 @@
+"use client";
+
+import type {
+  ChatSessionSummary,
+  ContentBlock,
+  ImageGenerationPreference,
+  MessageMention,
+} from "@loomic/shared";
+import React from "react";
+
+import type { Message } from "../hooks/use-chat-sessions";
+import type {
+  ImageAttachmentState,
+  ReadyAttachment,
+} from "../hooks/use-image-attachments";
+import {
+  MessageMentionPicker,
+  type MessageMentionPickerItem,
+} from "./canvas-image-picker";
+import type { ChatInputHandle } from "./chat-input";
+import { ChatInput } from "./chat-input";
+import { ChatMessage } from "./chat-message";
+import { ChatSkills } from "./chat-skills";
+import { ErrorBoundary } from "./error-boundary";
+import { SessionSelector } from "./session-selector";
+import {
+  type SkillCommandItem,
+  SkillCommandPicker,
+} from "./skill-command-picker";
+
+type ChatSidebarPanelProps = {
+  accessToken: string;
+  sessions: ChatSessionSummary[];
+  activeSessionId: string | null;
+  messages: Message[];
+  sessionsLoading: boolean;
+  messagesLoading: boolean;
+  streaming: boolean;
+  connected: boolean;
+  inputRef: React.RefObject<ChatInputHandle | null>;
+  attachments: ImageAttachmentState[];
+  isUploading: boolean;
+  mentionItems: MessageMentionPickerItem[];
+  skillItems: SkillCommandItem[];
+  atQuery: string | null;
+  slashQuery: string | null;
+  onToggle: () => void;
+  onSelectSession: (sessionId: string) => void;
+  onNewChat: () => void;
+  onDeleteSession: (sessionId: string) => void;
+  onSend: (
+    text: string,
+    attachments?: ReadyAttachment[],
+    preference?: ImageGenerationPreference,
+    mentions?: MessageMention[],
+  ) => Promise<void>;
+  onAddFiles: (files: File[]) => ImageAttachmentState[] | undefined;
+  onRemoveAttachment: (id: string) => void;
+  onRetryAttachment: (id: string) => void;
+  onAtQuery: (query: string | null) => void;
+  onSlashQuery: (query: string | null) => void;
+  onMentionSelect: (item: MessageMentionPickerItem) => void;
+  onSkillSelect: (item: SkillCommandItem) => void;
+};
+
+export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
+  const {
+    accessToken,
+    sessions,
+    activeSessionId,
+    messages,
+    sessionsLoading,
+    messagesLoading,
+    streaming,
+    connected,
+    inputRef,
+    attachments,
+    isUploading,
+    mentionItems,
+    skillItems,
+    atQuery,
+    slashQuery,
+    onToggle,
+    onSelectSession,
+    onNewChat,
+    onDeleteSession,
+    onSend,
+    onAddFiles,
+    onRemoveAttachment,
+    onRetryAttachment,
+    onAtQuery,
+    onSlashQuery,
+    onMentionSelect,
+    onSkillSelect,
+  } = props;
+  const messagesEndRef = React.useRef<HTMLDivElement>(null);
+  const latestMessage = messages[messages.length - 1];
+  // Scroll when a new message is appended; the callback intentionally only
+  // reads the stable ref while the count is the trigger.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: message count is the intended trigger.
+  React.useEffect(
+    () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }),
+    [messages.length],
+  );
+
+  return (
+    <>
+      <div className="flex min-h-[48px] items-center justify-between pl-4 pr-2">
+        <div className="flex min-w-0 items-center gap-1">
+          <h2 className="shrink-0 text-sm font-semibold text-foreground">
+            Loomic Agent
+          </h2>
+          {!sessionsLoading && (
+            <SessionSelector
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              onSelect={onSelectSession}
+              onNewChat={onNewChat}
+              onDelete={onDeleteSession}
+            />
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onToggle}
+          className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          title="Collapse panel"
+          aria-label="Collapse panel"
+        >
+          ×
+        </button>
+      </div>
+      {!connected && (
+        <div className="flex items-center gap-2 border-b border-border bg-muted px-4 py-2">
+          <div className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+          <span className="text-[11px] text-muted-foreground">
+            连接已断开，正在重连...
+          </span>
+        </div>
+      )}
+      <ErrorBoundary
+        onError={(error) =>
+          console.error("[chat-sidebar] message area render crashed:", error)
+        }
+      >
+        <div
+          className="flex flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden px-4 py-4"
+          aria-live="polite"
+          aria-relevant="additions"
+        >
+          {sessionsLoading || messagesLoading ? (
+            <div className="flex h-full items-center justify-center">
+              <div className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-foreground" />
+            </div>
+          ) : messages.length === 0 ? (
+            <ChatSkills onSend={(text) => void onSend(text)} />
+          ) : (
+            messages.map((message) => (
+              <ChatMessage
+                key={message.id}
+                role={message.role}
+                contentBlocks={message.contentBlocks as ContentBlock[]}
+                accessToken={accessToken}
+                {...(message.startTime ? { startTime: message.startTime } : {})}
+                isStreaming={
+                  streaming &&
+                  message.role === "assistant" &&
+                  message === latestMessage
+                }
+              />
+            ))
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+      </ErrorBoundary>
+      <div className="relative">
+        {atQuery !== null && (
+          <MessageMentionPicker
+            items={mentionItems}
+            query={atQuery}
+            onSelect={onMentionSelect}
+            onClose={() => onAtQuery(null)}
+          />
+        )}
+        {slashQuery !== null && (
+          <SkillCommandPicker
+            items={skillItems}
+            query={slashQuery}
+            onSelect={onSkillSelect}
+            onClose={() => onSlashQuery(null)}
+          />
+        )}
+        <ChatInput
+          ref={inputRef}
+          onSend={(text) => void onSend(text)}
+          disabled={streaming || sessionsLoading}
+          attachments={attachments}
+          onAddFiles={onAddFiles}
+          onRemoveAttachment={onRemoveAttachment}
+          onRetryAttachment={onRetryAttachment}
+          isUploading={isUploading}
+          onAtQuery={onAtQuery}
+          onSlashQuery={onSlashQuery}
+        />
+      </div>
+    </>
+  );
+}

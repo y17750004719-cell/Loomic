@@ -1,21 +1,16 @@
 "use client";
 
-import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
-import { type VideoResolution, getVideoCreditCost } from "@loomic/shared";
-import { Lock, Plus, Zap } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Lock, Zap } from "lucide-react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 
-import { useGenerationErrorHandler } from "../../hooks/use-generation-error-handler";
-import {
-  type VideoGeneratorData,
-  resizeVideoGeneratorElement,
-  updateVideoGeneratorElement,
-} from "../../lib/canvas-video-generator";
+import { useVideoGeneratorPanel } from "../../hooks/use-video-generator-panel";
+import type { VideoGeneratorData } from "../../lib/canvas-video-generator";
 import type { ExcalidrawApi } from "../../lib/excalidraw-types";
-import type { VideoModelInfo } from "../../lib/server-api";
-import { fetchVideoModels, generateVideoDirect } from "../../lib/server-api";
-// No longer needs poster frame extraction -- videos use embeddable elements
+import {
+  type VideoFrame,
+  VideoGeneratorFrames,
+} from "./video-generator-frames";
 
 type VideoGeneratorPanelProps = {
   elementId: string;
@@ -28,17 +23,6 @@ type VideoGeneratorPanelProps = {
 };
 
 const ASPECT_RATIOS = ["16:9", "9:16"] as const;
-const DURATIONS = [4, 5, 6, 8] as const;
-const VIDEO_RESOLUTIONS = ["720p", "1080p", "4k"] as const;
-
-function supportedResolutions(
-  model?: VideoModelInfo,
-): readonly VideoResolution[] {
-  const max = model?.limits?.maxResolution;
-  if (max === "2160p") return VIDEO_RESOLUTIONS;
-  if (max === "1080p") return VIDEO_RESOLUTIONS.slice(0, 2);
-  return VIDEO_RESOLUTIONS.slice(0, 1);
-}
 
 export function VideoGeneratorPanel({
   elementId,
@@ -49,312 +33,46 @@ export function VideoGeneratorPanel({
   canvasScrollZoom,
   onClose,
 }: VideoGeneratorPanelProps) {
-  const [prompt, setPrompt] = useState(data.prompt);
-  const [model, setModel] = useState(data.model);
-  const [aspectRatio, setAspectRatio] = useState(data.aspectRatio);
-  const [duration, setDuration] = useState(data.duration);
-  const [resolution, setResolution] = useState(data.resolution);
-  const [loading, setLoading] = useState(data.status === "generating");
-  const [error, setError] = useState<string | null>(data.errorMessage ?? null);
-  const [models, setModels] = useState<VideoModelInfo[]>([]);
-  const [showModelDropdown, setShowModelDropdown] = useState(false);
-  const [showParamsPopover, setShowParamsPopover] = useState(false);
-  const [firstFrame, setFirstFrame] = useState<{
-    dataUrl: string;
-    file: File;
-  } | null>(null);
-  const [lastFrame, setLastFrame] = useState<{
-    dataUrl: string;
-    file: File;
-  } | null>(null);
+  const [firstFrame, setFirstFrame] = useState<VideoFrame | null>(null);
+  const [lastFrame, setLastFrame] = useState<VideoFrame | null>(null);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const firstFrameInputRef = useRef<HTMLInputElement>(null);
-  const lastFrameInputRef = useRef<HTMLInputElement>(null);
-  const accessTokenRef = useRef(accessToken);
-  accessTokenRef.current = accessToken;
-  const { handleGenerationError } = useGenerationErrorHandler();
-  // AbortController for in-flight generation requests so we can cancel on unmount
-  const abortRef = useRef<AbortController | null>(null);
-
-  // Fetch available models with error logging
-  useEffect(() => {
-    let cancelled = false;
-    fetchVideoModels()
-      .then((r) => {
-        if (cancelled) return;
-        setModels(r.models);
-        setModel((current) => {
-          if (r.models.length === 0 || r.models.some((m) => m.id === current)) {
-            return current;
-          }
-          const fallback = r.models[0];
-          if (!fallback) return current;
-          const fallbackId = fallback.id;
-          updateVideoGeneratorElement(excalidrawApi, elementId, {
-            model: fallbackId,
-          });
-          return fallbackId;
-        });
-      })
-      .catch((err) => {
-        console.warn("[video-gen] Failed to fetch models:", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [excalidrawApi, elementId]);
-
-  // Close dropdowns when clicking outside the panel
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        setShowModelDropdown(false);
-        setShowParamsPopover(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  // Cancel in-flight generation on unmount to prevent memory leaks
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
-
-  // Auto-resize textarea
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    ta.style.height = prompt ? `${Math.min(ta.scrollHeight, 140)}px` : "44px";
-  }, [prompt]);
-
-  // Calculate panel screen position from canvas coordinates
-  const { scrollX, scrollY, zoom } = canvasScrollZoom;
-  // Calculate element center X coordinate for centering the panel
-  const elementCenterX = (elementBounds.x + elementBounds.width / 2 + scrollX) * zoom;
-  const screenX = elementCenterX;
-  const screenY = (elementBounds.y + elementBounds.height + scrollY) * zoom + 8;
-
-  const currentModel = models.find((m) => m.id === model);
-  const durationOptions = currentModel?.limits?.allowedDurations ?? DURATIONS;
-  const resolutionOptions = supportedResolutions(currentModel);
-  const currentPriceRate = currentModel?.pricing?.rates.find(
-    (rate) => rate.resolution === resolution,
-  );
-  const currentCreditCost = useMemo(() => {
-    try {
-      return getVideoCreditCost(model, duration, resolution as VideoResolution);
-    } catch {
-      return undefined;
-    }
-  }, [duration, model, resolution]);
-
-  const handleAspectRatioChange = useCallback(
-    (ratio: string) => {
-      setAspectRatio(ratio);
-      resizeVideoGeneratorElement(excalidrawApi, elementId, ratio);
-      updateVideoGeneratorElement(excalidrawApi, elementId, {
-        aspectRatio: ratio,
-      });
-    },
-    [excalidrawApi, elementId],
-  );
-
-  const handleDurationChange = useCallback(
-    (d: number) => {
-      setDuration(d);
-      updateVideoGeneratorElement(excalidrawApi, elementId, { duration: d });
-    },
-    [excalidrawApi, elementId],
-  );
-
-  const handleResolutionChange = useCallback(
-    (value: VideoResolution) => {
-      setResolution(value);
-      updateVideoGeneratorElement(excalidrawApi, elementId, {
-        resolution: value,
-      });
-    },
-    [excalidrawApi, elementId],
-  );
-
-  const handleModelChange = useCallback(
-    (m: string) => {
-      const selected = models.find((candidate) => candidate.id === m);
-      const nextDurations: readonly number[] =
-        selected?.limits?.allowedDurations ?? DURATIONS;
-      const nextDuration = nextDurations.includes(duration)
-        ? duration
-        : (nextDurations[0] ?? duration);
-      const nextResolutions = supportedResolutions(selected);
-      const nextResolution = nextResolutions.includes(
-        resolution as VideoResolution,
-      )
-        ? (resolution as VideoResolution)
-        : (nextResolutions[0] ?? "720p");
-      setModel(m);
-      setDuration(nextDuration);
-      setResolution(nextResolution);
-      setShowModelDropdown(false);
-      updateVideoGeneratorElement(excalidrawApi, elementId, {
-        model: m,
-        duration: nextDuration,
-        resolution: nextResolution,
-      });
-    },
-    [duration, excalidrawApi, elementId, models, resolution],
-  );
-
-  const handleFrameUpload = useCallback(
-    (
-      _type: "first" | "last",
-      setter: React.Dispatch<
-        React.SetStateAction<{ dataUrl: string; file: File } | null>
-      >,
-    ) => {
-      return (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          setter({ dataUrl: reader.result as string, file });
-        };
-        reader.readAsDataURL(file);
-        e.target.value = "";
-      };
-    },
-    [],
-  );
-
-  const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || loading) return;
-
-    // Cancel any previous in-flight request
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
-    setError(null);
-    updateVideoGeneratorElement(excalidrawApi, elementId, {
-      status: "generating",
-      prompt: prompt.trim(),
-      model,
-      aspectRatio,
-      duration,
-      resolution,
-    });
-
-    try {
-      const inputImages: string[] = [];
-      if (firstFrame) inputImages.push(firstFrame.dataUrl);
-      if (lastFrame) inputImages.push(lastFrame.dataUrl);
-
-      const result = await generateVideoDirect(
-        accessTokenRef.current,
-        prompt.trim(),
-        {
-          model,
-          duration,
-          resolution,
-          aspectRatio,
-          ...(inputImages.length ? { inputImages } : {}),
-        },
-      );
-
-      // Check if this generation was cancelled while awaiting
-      if (controller.signal.aborted) return;
-
-      // Create embeddable element for inline video playback on canvas.
-      // Dynamic import -- excalidraw is client-only.
-      const { convertToExcalidrawElements } = await import(
-        "@excalidraw/excalidraw"
-      );
-      if (controller.signal.aborted) return;
-
-      const newElements = convertToExcalidrawElements([
-        {
-          type: "embeddable",
-          id: crypto.randomUUID(),
-          link: result.url,
-          x: elementBounds.x,
-          y: elementBounds.y,
-          width: elementBounds.width,
-          height: elementBounds.height,
-          angle: 0,
-          strokeColor: "transparent",
-          backgroundColor: "transparent",
-          fillStyle: "solid",
-          strokeWidth: 1,
-          strokeStyle: "solid",
-          roughness: 0,
-          opacity: 100,
-          groupIds: [],
-          roundness: null,
-          boundElements: null,
-          frameId: null,
-          index: null,
-          seed: Math.floor(Math.random() * 2_000_000_000),
-          version: 1,
-          versionNonce: Math.floor(Math.random() * 2_000_000_000),
-          isDeleted: false,
-          updated: Date.now(),
-          locked: false,
-          customData: {
-            isVideo: true,
-            mimeType: result.mimeType,
-            durationSeconds: result.durationSeconds,
-            title: prompt.trim().slice(0, 60),
-            prompt: prompt.trim(),
-          },
-        } satisfies ExcalidrawElementSkeleton,
-      ]);
-
-      // Replace generator placeholder with video embeddable element
-      const elements = excalidrawApi
-        .getSceneElements()
-        .map((el) => (el.id === elementId ? { ...el, isDeleted: true } : el));
-      excalidrawApi.updateScene({
-        elements: [...elements, ...newElements],
-        captureUpdate: "IMMEDIATELY",
-      });
-
-      onClose();
-    } catch (err) {
-      // Ignore aborted requests (user cancelled or component unmounted)
-      if (controller.signal.aborted) return;
-
-      console.error("[video-gen] Generation error:", err);
-      const handled = handleGenerationError(err);
-      if (!handled) {
-        setError("视频生成失败，请重试或更换模型。");
-      }
-      setLoading(false);
-      updateVideoGeneratorElement(excalidrawApi, elementId, {
-        status: "error",
-        errorMessage: "生成失败",
-      });
-    }
-  }, [
+  const {
     prompt,
-    loading,
+    setPrompt,
     model,
     aspectRatio,
     duration,
     resolution,
-    firstFrame,
-    lastFrame,
-    excalidrawApi,
+    loading,
+    error,
+    models,
+    currentModel,
+    durationOptions,
+    resolutionOptions,
+    currentPriceRate,
+    currentCreditCost,
+    showModelDropdown,
+    setShowModelDropdown,
+    showParamsPopover,
+    setShowParamsPopover,
+    panelRef,
+    textareaRef,
+    screenX,
+    screenY,
+    handleAspectRatioChange,
+    handleDurationChange,
+    handleResolutionChange,
+    handleModelChange,
+    handleGenerate,
+  } = useVideoGeneratorPanel({
     elementId,
     elementBounds,
+    data,
+    excalidrawApi,
+    accessToken,
+    canvasScrollZoom,
     onClose,
-    handleGenerationError,
-  ]);
+  });
 
   const resolutionLabel = currentPriceRate?.displayResolution ?? resolution;
   const paramsLabel = `${aspectRatio} \u00B7 ${duration}s \u00B7 ${resolutionLabel}`;
@@ -367,64 +85,13 @@ export function VideoGeneratorPanel({
       onKeyDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
-      {/* Frame upload area */}
-      <div className="flex gap-2 p-2 pb-0">
-        {/* First frame */}
-        <input
-          ref={firstFrameInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={handleFrameUpload("first", setFirstFrame)}
-        />
-        <button
-          type="button"
-          onClick={() => firstFrameInputRef.current?.click()}
-          className="flex h-[68px] w-[56px] flex-col items-center justify-center gap-1 rounded-2xl bg-muted/60 transition-colors hover:bg-muted"
-        >
-          {firstFrame ? (
-            <img
-              src={firstFrame.dataUrl}
-              alt="首帧"
-              className="h-full w-full rounded-2xl object-cover"
-            />
-          ) : (
-            <>
-              <Plus className="h-4 w-4 text-muted-foreground" />
-              <span className="text-[10px] text-muted-foreground">首帧</span>
-            </>
-          )}
-        </button>
+      <VideoGeneratorFrames
+        firstFrame={firstFrame}
+        lastFrame={lastFrame}
+        onFirstFrame={setFirstFrame}
+        onLastFrame={setLastFrame}
+      />
 
-        {/* Last frame */}
-        <input
-          ref={lastFrameInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={handleFrameUpload("last", setLastFrame)}
-        />
-        <button
-          type="button"
-          onClick={() => lastFrameInputRef.current?.click()}
-          className="flex h-[68px] w-[56px] flex-col items-center justify-center gap-1 rounded-2xl bg-muted/60 transition-colors hover:bg-muted"
-        >
-          {lastFrame ? (
-            <img
-              src={lastFrame.dataUrl}
-              alt="尾帧"
-              className="h-full w-full rounded-2xl object-cover"
-            />
-          ) : (
-            <>
-              <Plus className="h-4 w-4 text-muted-foreground" />
-              <span className="text-[10px] text-muted-foreground">尾帧</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Prompt textarea */}
       <div className="px-4 py-3">
         <textarea
           ref={textareaRef}
@@ -433,7 +100,7 @@ export function VideoGeneratorPanel({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              void handleGenerate();
+              void handleGenerate(firstFrame, lastFrame);
             }
           }}
           placeholder="今天我们要创作什么"
@@ -459,9 +126,7 @@ export function VideoGeneratorPanel({
         </div>
       )}
 
-      {/* Bottom toolbar */}
       <div className="flex items-center justify-between px-2 pb-2">
-        {/* Left: params button */}
         <div className="relative">
           <button
             type="button"
@@ -480,7 +145,6 @@ export function VideoGeneratorPanel({
           </button>
           {showParamsPopover && (
             <div className="absolute bottom-full left-0 z-50 mb-1 w-[220px] rounded-xl border-[0.5px] border-border bg-card p-3 shadow-card">
-              {/* Aspect ratio row */}
               <div className="mb-3">
                 <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   Aspect Ratio
@@ -502,7 +166,6 @@ export function VideoGeneratorPanel({
                   ))}
                 </div>
               </div>
-              {/* Duration row */}
               <div>
                 <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   Duration
@@ -524,7 +187,6 @@ export function VideoGeneratorPanel({
                   ))}
                 </div>
               </div>
-              {/* Resolution row */}
               <div className="mt-3">
                 <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   Resolution
@@ -555,9 +217,7 @@ export function VideoGeneratorPanel({
           )}
         </div>
 
-        {/* Right: model selector + generate */}
         <div className="flex items-center gap-1">
-          {/* Model selector */}
           <div className="relative">
             <button
               type="button"
@@ -631,10 +291,9 @@ export function VideoGeneratorPanel({
             )}
           </div>
 
-          {/* Generate button */}
           <button
             type="button"
-            onClick={() => void handleGenerate()}
+            onClick={() => void handleGenerate(firstFrame, lastFrame)}
             disabled={!prompt.trim() || loading}
             className="flex h-8 items-center justify-center gap-1 rounded-full bg-primary px-3 text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
           >

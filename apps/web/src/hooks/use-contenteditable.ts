@@ -1,6 +1,6 @@
 // use-contenteditable.ts - Contenteditable DOM management and cursor operations
 
-import { useRef, useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { readPlainText } from "../components/rich-text-dom";
 
 export interface UseContenteditableReturn {
@@ -22,7 +22,8 @@ export function useContenteditable(): UseContenteditableReturn {
     const selection = window.getSelection();
     if (root && selection?.rangeCount) {
       const range = selection.getRangeAt(0);
-      if (root.contains(range.commonAncestorContainer)) return range.cloneRange();
+      if (root.contains(range.commonAncestorContainer))
+        return range.cloneRange();
     }
     return savedRangeRef.current?.cloneRange() ?? null;
   }, []);
@@ -42,35 +43,51 @@ export function useContenteditable(): UseContenteditableReturn {
     savedRangeRef.current = range.cloneRange();
   }, []);
 
-  const focus = useCallback((range?: Range | null) => {
-    const root = editorRef.current;
-    if (!root) return;
-    root.focus({ preventScroll: true });
-    const next = range ?? savedRangeRef.current;
-    if (next && root.contains(next.commonAncestorContainer)) {
-      setSelectionRange(next);
-      return;
-    }
-    const end = document.createRange();
-    end.selectNodeContents(root);
-    end.collapse(false);
-    setSelectionRange(end);
-  }, [setSelectionRange]);
+  const focus = useCallback(
+    (range?: Range | null) => {
+      const root = editorRef.current;
+      if (!root) return;
+      root.focus({ preventScroll: true });
+      const next = range ?? savedRangeRef.current;
+      if (next && root.contains(next.commonAncestorContainer)) {
+        setSelectionRange(next);
+        return;
+      }
+      const end = document.createRange();
+      end.selectNodeContents(root);
+      end.collapse(false);
+      setSelectionRange(end);
+    },
+    [setSelectionRange],
+  );
 
-  const getValue = useCallback(() => (editorRef.current ? readPlainText(editorRef.current) : ""), []);
+  const getValue = useCallback(
+    () => (editorRef.current ? readPlainText(editorRef.current) : ""),
+    [],
+  );
 
   const clear = useCallback(() => {
     editorRef.current?.replaceChildren();
     savedRangeRef.current = null;
   }, []);
 
-  return useMemo(() => ({
-    editorRef,
-    focus,
-    getValue,
-    clear,
-    rememberSelection,
-    getSelectionRange,
-    setSelectionRange,
-  }), [clear, focus, getSelectionRange, getValue, rememberSelection, setSelectionRange]);
+  return useMemo(
+    () => ({
+      editorRef,
+      focus,
+      getValue,
+      clear,
+      rememberSelection,
+      getSelectionRange,
+      setSelectionRange,
+    }),
+    [
+      clear,
+      focus,
+      getSelectionRange,
+      getValue,
+      rememberSelection,
+      setSelectionRange,
+    ],
+  );
 }

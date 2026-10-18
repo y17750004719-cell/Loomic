@@ -1,0 +1,237 @@
+"use client";
+
+import {
+  Download,
+  Image as ImageIcon,
+  LoaderCircle,
+  Video,
+} from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+
+import type { ImageArtifact } from "@loomic/shared";
+import { getAssetUrl } from "../../lib/server-api";
+import { formatModelDisplayName } from "./utils";
+
+export const MediaShimmer = memo(function MediaShimmer({
+  isVideoTool,
+  aspectRatio,
+  modelName,
+}: { isVideoTool: boolean; aspectRatio: string; modelName?: string }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-border">
+      <div
+        className="relative flex max-h-[280px] w-full items-center justify-center overflow-hidden bg-muted text-muted-foreground/50"
+        style={{ aspectRatio: aspectRatio.replace(":", " / ") }}
+      >
+        {isVideoTool ? (
+          <Video className="h-10 w-10" />
+        ) : (
+          <ImageIcon className="h-10 w-10" />
+        )}
+        <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+      </div>
+      <div className="px-3 py-2">
+        <div className="text-[12px] font-medium text-muted-foreground/70">
+          {isVideoTool ? "视频生成中..." : "图片生成中..."}
+        </div>
+        {modelName && (
+          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            {formatModelDisplayName(modelName)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+export const MediaErrorCard = memo(function MediaErrorCard({
+  isVideoTool,
+  error,
+}: { isVideoTool: boolean; error: string }) {
+  return (
+    <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+      <div className="flex items-start gap-2.5">
+        <div className="mt-0.5 shrink-0 rounded-lg bg-destructive/10 p-1.5 text-destructive">
+          {isVideoTool ? (
+            <Video className="h-4 w-4" />
+          ) : (
+            <ImageIcon className="h-4 w-4" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-foreground">
+            {isVideoTool ? "视频生成失败" : "图片生成失败"}
+          </div>
+          <div className="mt-0.5 line-clamp-2 text-[12px] text-muted-foreground">
+            {error}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+export const ImageArtifactCard = memo(function ImageArtifactCard({
+  artifact,
+  cardTitle,
+  modelName,
+  aspectRatio,
+  hasDetails,
+  onOpenPanel,
+  accessToken,
+}: {
+  artifact: ImageArtifact;
+  cardTitle: string;
+  modelName?: string;
+  aspectRatio: string;
+  hasDetails: boolean;
+  onOpenPanel: () => void;
+  accessToken?: string;
+}) {
+  const [src, setSrc] = useState(artifact.url);
+  const [refreshAttempted, setRefreshAttempted] = useState(false);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const [actualRatio, setActualRatio] = useState(aspectRatio);
+
+  useEffect(() => {
+    setSrc(artifact.url);
+    setRefreshAttempted(false);
+    setActualRatio(ratioFor(artifact.width, artifact.height) ?? aspectRatio);
+  }, [artifact.url, artifact.width, artifact.height, aspectRatio]);
+
+  const refresh = useCallback(async () => {
+    if (!artifact.assetId || !accessToken) return;
+    try {
+      const result = await getAssetUrl(accessToken, artifact.assetId);
+      setSrc(result.url);
+    } catch {
+      // The existing URL remains visible when refresh fails.
+    }
+  }, [accessToken, artifact.assetId]);
+
+  const onImageLoad = useCallback(
+    (image: HTMLImageElement) => {
+      setActualRatio(
+        ratioFor(image.naturalWidth, image.naturalHeight) ?? aspectRatio,
+      );
+    },
+    [aspectRatio],
+  );
+  useEffect(() => {
+    if (imageRef.current?.complete) onImageLoad(imageRef.current);
+  }, [onImageLoad]);
+
+  const [width = 1, height = 1] = actualRatio.split(":").map(Number);
+  const maxWidth =
+    width > 0 && height > 0
+      ? Math.max(1, Math.round((280 * width) / height))
+      : 280;
+  return (
+    <div className="group">
+      <div
+        className="relative max-w-full overflow-hidden rounded-xl border border-border"
+        style={{ width: `min(100%, ${maxWidth}px)` }}
+      >
+        <button
+          type="button"
+          aria-label={`View ${artifact.title ?? "generated image"}`}
+          onClick={onOpenPanel}
+          className="block max-h-[280px] w-full overflow-hidden bg-muted p-0 text-left"
+          style={{ aspectRatio: actualRatio.replace(":", " / ") }}
+        >
+          <img
+            ref={imageRef}
+            src={src}
+            alt={artifact.title ?? "Generated image"}
+            className="h-full w-full object-contain"
+            loading="lazy"
+            onLoad={(event) => onImageLoad(event.currentTarget)}
+            onError={() => {
+              if (!refreshAttempted && artifact.assetId && accessToken) {
+                setRefreshAttempted(true);
+                void refresh();
+              }
+            }}
+          />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void fetch(src)
+              .then((response) => response.blob())
+              .then((blob) => {
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.download = artifact.title ?? "generated-image.png";
+                anchor.click();
+                URL.revokeObjectURL(url);
+              })
+              .catch(() => window.open(src, "_blank"));
+          }}
+          className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100"
+          title="下载图片"
+          aria-label="Download image"
+        >
+          <Download className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div className="mt-2">
+        <div className="line-clamp-1 text-sm font-semibold text-foreground">
+          {artifact.title ?? cardTitle}
+        </div>
+        {(modelName || hasDetails) && (
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            {modelName && (
+              <span className="truncate">
+                {formatModelDisplayName(modelName)}
+              </span>
+            )}
+            {hasDetails && (
+              <>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={onOpenPanel}
+                  className="hover:text-foreground"
+                >
+                  查看详情
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+function ratioFor(width: number, height: number): string | undefined {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  )
+    return undefined;
+  const ratio = width / height;
+  for (const value of [1, 16 / 9, 9 / 16, 4 / 3, 3 / 4, 3 / 2, 2 / 3]) {
+    if (Math.abs(ratio - value) < 0.01)
+      return value === 1
+        ? "1:1"
+        : value === 16 / 9
+          ? "16:9"
+          : value === 9 / 16
+            ? "9:16"
+            : value === 4 / 3
+              ? "4:3"
+              : value === 3 / 4
+                ? "3:4"
+                : value === 3 / 2
+                  ? "3:2"
+                  : "2:3";
+  }
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  const divisor = gcd(width, height);
+  return `${width / divisor}:${height / divisor}`;
+}
