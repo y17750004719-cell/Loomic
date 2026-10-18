@@ -1,0 +1,290 @@
+import { AIMessageChunk } from "@langchain/core/messages";
+import type { RunCreateRequest } from "@loomic/shared";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { loadServerEnv } from "../config/env.js";
+import type { LoomicAgent } from "./deep-agent.js";
+import {
+  buildAttachmentDataMap,
+  buildUserMessage,
+  createAgentRunService,
+} from "./runtime.js";
+
+vi.mock("./backends/index.js", () => ({
+  createAgentBackend: vi.fn(() => ({ factory: vi.fn() })),
+}));
+
+vi.mock("../ws/logger.js", () => ({
+  createPipelineLogger: () => ({ lap: vi.fn() }),
+}));
+
+const fixedNow = () => "2026-10-18T00:00:00.000Z";
+const baseInput: RunCreateRequest = {
+  conversationId: "conversation-1",
+  prompt: "Create a poster",
+  sessionId: "session-1",
+};
+type TestStreamEvents = (
+  input: unknown,
+  options: unknown,
+) => AsyncIterable<unknown>;
+
+async function collect(stream: AsyncIterable<unknown>) {
+  const events: unknown[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+function createService(streamEvents: TestStreamEvents, extra = {}) {
+  const agent = {
+    stream: vi.fn(),
+    streamEvents: streamEvents as unknown as LoomicAgent["streamEvents"],
+  } as unknown as LoomicAgent;
+
+  return {
+    agent,
+    service: createAgentRunService({
+      agentFactory: () => agent,
+      env: loadServerEnv({}, {}),
+      now: fixedNow,
+      runIdFactory: () => "run-1",
+      ...extra,
+    }),
+  };
+}
+
+describe("agent runtime", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("builds escaped prompt metadata and attachment data URIs", () => {
+    expect(
+      buildUserMessage(
+        "Make it",
+        [
+          {
+            assetId: 'asset"<&',
+            mimeType: "image/png",
+            name: "reference<&.png",
+            url: "https://example.com/reference.png",
+          },
+        ],
+        { mode: "manual", models: ["model<&"] },
+      ).text,
+    ).toContain(
+      '<image index="1" asset_id="asset&quot;&lt;&amp;" mime_type="image/png" name="reference&lt;&amp;.png" />',
+    );
+
+    expect(
+      buildAttachmentDataMap([
+        { assetId: "asset-1", base64: "aGVsbG8=", mimeType: "image/png" },
+      ]),
+    ).toEqual({ "asset-1": "data:image/png;base64,aGVsbG8=" });
+
+    const enriched = buildUserMessage(
+      "Use the references",
+      [],
+      { mode: "manual", models: ["image-model"] },
+      [
+        { mentionType: "image-model", id: "image-model", label: "Image" },
+        {
+          assetType: "color",
+          id: "brand-asset",
+          label: "Primary",
+          mentionType: "brand-kit-asset",
+          textContent: "#fff",
+        },
+        {
+          id: "skill-1",
+          label: "Design",
+          mentionType: "skill",
+          slug: "design",
+        },
+      ],
+      { mode: "manual", models: ["video-model"] },
+    ).text;
+    expect(enriched).toContain("human_image_model_mentions");
+    expect(enriched).toContain("human_brand_kit_mentions");
+    expect(enriched).toContain("human_skill_mentions");
+    expect(enriched).toContain("human_video_generation_preference");
+  });
+
+  it("creates a run and streams a single completed response with its auth context", async () => {
+    const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+      (async function* () {
+        yield {
+          data: {
+            chunk: new AIMessageChunk({ content: "Done", id: "message-1" }),
+          },
+          event: "on_chat_model_stream",
+        };
+      })(),
+    );
+    const { service } = createService(streamEvents);
+    const response = service.createRun(baseInput, {
+      accessToken: "secret-token",
+      model: "provider:model",
+      userId: "user-1",
+    });
+
+    expect(response).toEqual({
+      conversationId: baseInput.conversationId,
+      runId: "run-1",
+      sessionId: baseInput.sessionId,
+      status: "accepted",
+    });
+    expect(service.hasRun(response.runId)).toBe(true);
+
+    const events = await collect(service.streamRun(response.runId));
+    expect(events.map((event) => (event as { type: string }).type)).toEqual([
+      "run.started",
+      "message.delta",
+      "run.completed",
+    ]);
+    expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({
+      configurable: {
+        access_token: "secret-token",
+        user_id: "user-1",
+      },
+      signal: expect.any(AbortSignal),
+      version: "v2",
+    });
+    expect(await collect(service.streamRun(response.runId))).toEqual([]);
+  });
+
+  it("turns stream exceptions into a client-safe failure event", async () => {
+    const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+      (async function* () {
+        yield await Promise.reject(new Error("private upstream credential"));
+      })(),
+    );
+    const { service } = createService(streamEvents);
+    const { runId } = service.createRun(baseInput);
+
+    const events = await collect(service.streamRun(runId));
+    const failure = events.at(-1) as {
+      error: { message: string };
+      type: string;
+    };
+    expect(failure.type).toBe("run.failed");
+    expect(failure.error.message).not.toContain("private upstream credential");
+  });
+
+  it("cancels an active stream and returns null for unknown runs", async () => {
+    const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+      (async function* () {
+        yield {
+          data: {
+            chunk: new AIMessageChunk({ content: "Working", id: "message-1" }),
+          },
+          event: "on_chat_model_stream",
+        };
+      })(),
+    );
+    const { service } = createService(streamEvents, { eventDelayMs: 1000 });
+    const { runId } = service.createRun(baseInput);
+    const stream = service.streamRun(runId);
+
+    expect((await stream.next()).value).toMatchObject({ type: "run.started" });
+    expect(service.cancelRun("missing")).toBeNull();
+    expect(service.cancelRun(runId)).toEqual({ runId, status: "canceled" });
+    expect((await stream.next()).value).toMatchObject({ type: "run.canceled" });
+  });
+
+  it("loads attachments as multimodal input and reports a billing failure", async () => {
+    const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+      (async function* () {
+        yield {
+          data: { chunk: new AIMessageChunk({ content: "Done", id: "m-1" }) },
+          event: "on_chat_model_stream",
+        };
+      })(),
+    );
+    const query = {
+      eq: vi.fn(() => query),
+      limit: vi.fn(() => query),
+      maybeSingle: vi.fn(async () => ({ data: null, error: null })),
+      select: vi.fn(() => query),
+      single: vi.fn(async () => ({ data: null, error: null })),
+    };
+    const createUserClient = vi.fn(
+      () => ({ from: vi.fn(() => query) }) as never,
+    );
+    const { service, agent } = createService(streamEvents, {
+      createUserClient,
+      creditService: {
+        getBalance: vi.fn(async () => ({ balance: 0 })),
+        getSubscription: vi.fn(async () => ({ plan: "free" })),
+      },
+      tierGuard: {
+        calculateCreditCost: vi.fn(() => 3),
+        checkConcurrency: vi.fn(async () => undefined),
+        checkModelAccess: vi.fn(() => undefined),
+      },
+      viewerService: {
+        ensureViewer: vi.fn(async () => ({
+          workspace: { id: "workspace-1" },
+        })),
+      },
+    });
+    const { runId } = service.createRun(
+      {
+        ...baseInput,
+        accessToken: "token",
+        attachments: [
+          {
+            assetId: "asset-1",
+            mimeType: "image/png",
+            name: "reference",
+            url: "data:image/png;base64,aGVsbG8=",
+          },
+        ],
+        canvasId: "canvas-1",
+      },
+      { accessToken: "token", userId: "user-1" },
+    );
+
+    const events = await collect(service.streamRun(runId));
+    expect(events.at(-1)).toMatchObject({ type: "run.completed" });
+    expect(agent.streamEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: expect.any(Array) }),
+      expect.objectContaining({
+        configurable: expect.objectContaining({
+          user_attachment_map: { "asset-1": "data:image/png;base64,aGVsbG8=" },
+        }),
+      }),
+    );
+  });
+
+  it("persists failure when a requested thread has no persistence backend", async () => {
+    const updateRun = vi.fn(async () => {});
+    const { service } = createService(
+      vi.fn((_input: unknown, _options: unknown) => (async function* () {})()),
+      {
+        agentPersistenceService: {
+          getPersistence: async () => null,
+        },
+        agentRunMetadataService: {
+          createAcceptedRun: vi.fn(async () => {}),
+          updateRun,
+        },
+      },
+    );
+    const { runId } = service.createRun(baseInput, { threadId: "thread-1" });
+
+    expect(await collect(service.streamRun(runId))).toEqual([
+      expect.objectContaining({ type: "run.failed" }),
+    ]);
+    expect(updateRun).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ runId, status: "running" }),
+    );
+    expect(updateRun).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        runId,
+        status: "failed",
+        errorCode: "run_failed",
+      }),
+    );
+  });
+});

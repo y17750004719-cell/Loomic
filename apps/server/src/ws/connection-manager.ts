@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { type StreamEvent, normalizeStreamEvent } from "@loomic/shared";
 import type { WebSocket } from "ws";
 
+import { structuredLogger } from "../utils/structured-logger.js";
+
 type PendingRPC = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -142,7 +144,7 @@ export class ConnectionManager {
     if (!ids) return;
     const normalizedEvent = normalizeStreamEvent(event);
     if (!normalizedEvent) {
-      console.error("[ws] refusing malformed stream event", {
+      structuredLogger.error("ws_malformed_event", {
         eventType: event?.type ?? "unknown",
       });
       return;
@@ -162,7 +164,7 @@ export class ConnectionManager {
     if (!ids) return;
     const normalizedEvent = normalizeStreamEvent(event);
     if (!normalizedEvent) {
-      console.error("[ws] refusing malformed stream event", {
+      structuredLogger.error("ws_malformed_event", {
         eventType: event?.type ?? "unknown",
       });
       return;

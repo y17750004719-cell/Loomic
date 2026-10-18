@@ -1,12 +1,21 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRef } from "react";
-import { RichTextInput, type RichTextInputHandle } from "../src/components/rich-text-input";
 import type { MessageMention } from "@loomic/shared";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  RichTextInput,
+  type RichTextInputHandle,
+} from "../src/components/rich-text-input";
 
 afterEach(cleanup);
 
@@ -17,7 +26,7 @@ describe("RichTextInput", () => {
         value=""
         onChange={vi.fn()}
         placeholder="Type something..."
-      />
+      />,
     );
 
     const editor = screen.getByRole("textbox");
@@ -47,7 +56,7 @@ describe("RichTextInput", () => {
     const user = userEvent.setup();
 
     render(
-      <RichTextInput value="" onChange={onChange} onAtQuery={onAtQuery} />
+      <RichTextInput value="" onChange={onChange} onAtQuery={onAtQuery} />,
     );
 
     const editor = screen.getByRole("textbox");
@@ -63,7 +72,11 @@ describe("RichTextInput", () => {
     const user = userEvent.setup();
 
     render(
-      <RichTextInput value="" onChange={onChange} onSlashQuery={onSlashQuery} />
+      <RichTextInput
+        value=""
+        onChange={onChange}
+        onSlashQuery={onSlashQuery}
+      />,
     );
 
     const editor = screen.getByRole("textbox");
@@ -76,9 +89,7 @@ describe("RichTextInput", () => {
   it("renders mentions as pills", () => {
     // We can't test initialMentions as it's not exposed
     // This would require using the ref API to insert mentions
-    const { container } = render(
-      <RichTextInput value="" onChange={vi.fn()} />
-    );
+    const { container } = render(<RichTextInput value="" onChange={vi.fn()} />);
 
     expect(container).toBeInTheDocument();
   });

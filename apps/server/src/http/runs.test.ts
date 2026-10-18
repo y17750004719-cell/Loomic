@@ -1,0 +1,105 @@
+import Fastify from "fastify";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { AgentRunService } from "../agent/runtime.js";
+import { registerRunRoutes } from "./runs.js";
+
+const apps: Array<ReturnType<typeof Fastify>> = [];
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.close();
+});
+
+async function setup(options: Parameters<typeof registerRunRoutes>[2] = {}) {
+  const app = Fastify();
+  apps.push(app);
+  const agentRuns = {
+    cancelRun: vi.fn((runId: string) => ({
+      runId,
+      status: "canceled" as const,
+    })),
+    createRun: vi.fn(
+      (input: { conversationId: string; sessionId: string }) => ({
+        conversationId: input.conversationId,
+        runId: "run-1",
+        sessionId: input.sessionId,
+        status: "accepted" as const,
+      }),
+    ),
+    hasRun: vi.fn(() => true),
+    streamRun: vi.fn(async function* () {}),
+  } as unknown as AgentRunService;
+  await registerRunRoutes(app, agentRuns, options);
+  return { app, agentRuns };
+}
+
+describe("Agent run HTTP routes", () => {
+  it("validates and accepts a run request", async () => {
+    const { app, agentRuns } = await setup();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs",
+      payload: {
+        conversationId: "conversation-1",
+        prompt: "Say hello",
+        sessionId: "session-1",
+      },
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toMatchObject({
+      runId: "run-1",
+      status: "accepted",
+    });
+    expect(agentRuns.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "Say hello" }),
+      {},
+    );
+  });
+
+  it("rejects malformed and unauthorized run requests", async () => {
+    const { app, agentRuns } = await setup({
+      auth: { authenticate: vi.fn(async () => null) },
+    });
+    const malformed = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs",
+      payload: { prompt: "missing identifiers" },
+    });
+    const unauthorized = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs",
+      headers: { authorization: "Bearer invalid" },
+      payload: {
+        conversationId: "conversation-1",
+        prompt: "Say hello",
+        sessionId: "session-1",
+      },
+    });
+
+    expect(malformed.statusCode).toBe(400);
+    expect(unauthorized.statusCode).toBe(401);
+    expect(agentRuns.createRun).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 for an unknown run and accepts a cancellation", async () => {
+    const { app, agentRuns } = await setup();
+    agentRuns.cancelRun = vi
+      .fn()
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({ runId: "run-1", status: "canceled" });
+
+    const missing = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs/missing/cancel",
+    });
+    const canceled = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs/run-1/cancel",
+    });
+
+    expect(missing.statusCode).toBe(404);
+    expect(canceled.statusCode).toBe(202);
+    expect(canceled.json()).toEqual({ runId: "run-1", status: "canceled" });
+  });
+});

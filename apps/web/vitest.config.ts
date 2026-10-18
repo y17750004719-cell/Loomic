@@ -12,5 +12,12 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    coverage: {
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.d.ts"],
+      thresholds: {
+        statements: 60,
+      },
+    },
   },
 });

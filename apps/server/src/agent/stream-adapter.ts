@@ -13,6 +13,7 @@ import { imageArtifactSchema, videoArtifactSchema } from "@loomic/shared";
 import type { StreamEvent, ToolArtifact } from "@loomic/shared";
 
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 
 /**
  * Shape of a LangChain v2 stream event from `streamEvents()`.
@@ -264,10 +265,10 @@ export async function* adaptDeepAgentStream(
     }
 
     const message = sanitizeErrorForClient(error);
-    console.error(
-      `[stream-adapter] Stream error for run ${options.runId}:`,
-      message,
-    );
+    structuredLogger.error("agent_stream_failed", {
+      runId: options.runId,
+      error: message,
+    });
 
     yield {
       error: {

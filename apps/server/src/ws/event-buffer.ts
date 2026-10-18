@@ -1,5 +1,7 @@
 import { type StreamEvent, normalizeStreamEvent } from "@loomic/shared";
 
+import { structuredLogger } from "../utils/structured-logger.js";
+
 type BufferedEvent = {
   event: StreamEvent;
   timestamp: number;
@@ -25,7 +27,7 @@ export class CanvasEventBuffer {
   push(canvasId: string, event: StreamEvent): void {
     const normalizedEvent = normalizeStreamEvent(event);
     if (!normalizedEvent) {
-      console.error("[ws] refusing malformed buffered stream event", {
+      structuredLogger.error("ws_buffer_malformed_event", {
         eventType: event?.type ?? "unknown",
       });
       return;
