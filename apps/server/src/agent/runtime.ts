@@ -42,6 +42,7 @@ import type {
   UserSupabaseClient,
 } from "../supabase/user.js";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 import type { ConnectionManager } from "../ws/connection-manager.js";
 import { createPipelineLogger } from "../ws/logger.js";
 import { createAgentBackend } from "./backends/index.js";
@@ -311,9 +312,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
   ): void {
     const canvasTarget = canvasId ?? run.conversationId;
     if (!opts.connectionManager || !canvasTarget) {
-      console.warn(
-        `[billing] pushBillingErrorAndAbort: no connectionManager or canvasTarget, billing.error (${code}) not sent to client`,
-      );
+      structuredLogger.warn("billing_error_delivery_skipped", { code });
     } else {
       opts.connectionManager.pushToCanvas(canvasTarget, {
         type: "billing.error",
@@ -472,10 +471,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         submitImageJob = async (input) => {
           const jobT0 = Date.now();
           const jobLap = (label: string, extra?: Record<string, unknown>) => {
-            console.log(
-              `[submitImageJob] ${label} +${Date.now() - jobT0}ms`,
-              extra ? JSON.stringify(extra) : "",
-            );
+            structuredLogger.info("agent_image_job_step", {
+              label,
+              elapsed_ms: Date.now() - jobT0,
+              ...extra,
+            });
           };
 
           // Look up personal workspace directly — the viewer is already
@@ -646,7 +646,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     insertErr instanceof Error
                       ? insertErr.message
                       : String(insertErr);
-                  console.error("[submitImageJob] canvas insert failed:", {
+                  structuredLogger.error("image_job_canvas_insert_failed", {
                     canvasId,
                     jobId: job.id,
                     error: canvasInsertionError,
@@ -705,10 +705,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         submitVideoJob = async (input) => {
           const jobT0 = Date.now();
           const jobLap = (label: string, extra?: Record<string, unknown>) => {
-            console.log(
-              `[submitVideoJob] ${label} +${Date.now() - jobT0}ms`,
-              extra ? JSON.stringify(extra) : "",
-            );
+            structuredLogger.info("agent_video_job_step", {
+              label,
+              elapsed_ms: Date.now() - jobT0,
+              ...extra,
+            });
           };
 
           const client = createClient(accessToken) as UserSupabaseClient;
@@ -892,10 +893,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   jobLap("canvas_element_inserted", { elementId });
                 } catch (insertErr) {
                   // Graceful degradation: log error but still return result
-                  console.error(
-                    "[submitVideoJob] canvas insert failed:",
-                    insertErr,
-                  );
+                  structuredLogger.error("video_job_canvas_insert_failed", {
+                    canvasId,
+                    error: insertErr,
+                  });
                 }
               }
 
@@ -961,7 +962,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           });
         } catch (err) {
           // Non-fatal: agent runs without workspace skills
-          console.warn("[runtime] Failed to load workspace skills:", err);
+          structuredLogger.warn("runtime_workspace_skills_load_failed", {
+            error: err,
+          });
         }
       }
 
@@ -1084,7 +1087,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   brandKitId = p?.brand_kit_id ?? null;
                 }
               } catch (err2) {
-                console.warn("Failed to resolve brand kit ID:", err2);
+                structuredLogger.warn("runtime_brand_kit_resolve_failed", {
+                  error: err2,
+                });
               }
             }
           }
@@ -1350,10 +1355,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           // Catch DB / checkpoint errors that bubble up from the LangGraph stream
           // (e.g. Supabase circuit-breaker, connection pool exhaustion).
           // Instead of crashing the process, yield a clean failure event.
-          console.error(
-            "[agent-runtime] Stream iteration failed:",
-            streamError,
-          );
+          structuredLogger.error("agent_runtime_stream_failed", {
+            error: streamError,
+          });
           const failedEvent = toFailedEvent(runId, now, streamError);
           run.status = "failed";
           await updatePersistedRunFailure(
@@ -1362,10 +1366,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             now,
             streamError,
           ).catch((persistErr) =>
-            console.error(
-              "[agent-runtime] Failed to persist run failure:",
-              persistErr,
-            ),
+            structuredLogger.error("agent_runtime_failure_persist_failed", {
+              error: persistErr,
+            }),
           );
           yield failedEvent;
           return;
@@ -1373,7 +1376,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       } finally {
         if (backendResult.sandboxDir) {
           rm(backendResult.sandboxDir, { recursive: true, force: true }).catch(
-            (err) => console.warn("[sandbox] cleanup failed:", err.message),
+            (err) =>
+              structuredLogger.warn("agent_sandbox_cleanup_failed", {
+                error: err,
+              }),
           );
         }
       }
@@ -1408,7 +1414,7 @@ function toFailedEvent(
   error: unknown,
 ): StreamEvent {
   const message = sanitizeErrorForClient(error);
-  console.error(`[runtime] Agent run failed for run ${runId}:`, message);
+  structuredLogger.error("agent_run_failed", { runId, error: message });
 
   return {
     error: {

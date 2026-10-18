@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   isCanvasFile,
   validateCanvasContent,
@@ -11,7 +11,7 @@ describe("isCanvasFile", () => {
         id: "file1",
         dataURL: "data:image/png;base64,iVBORw0KG",
         mimeType: "image/png",
-      })
+      }),
     ).toBe(true);
   });
 
@@ -21,7 +21,7 @@ describe("isCanvasFile", () => {
         id: "file1",
         storageUrl: "https://storage.supabase.co/file.png",
         mimeType: "image/png",
-      })
+      }),
     ).toBe(true);
   });
 
@@ -32,7 +32,7 @@ describe("isCanvasFile", () => {
         dataURL: "data:image/png;base64,iVBORw0KG",
         storageUrl: "https://storage.supabase.co/file.png",
         mimeType: "image/png",
-      })
+      }),
     ).toBe(true);
   });
 
@@ -44,7 +44,7 @@ describe("isCanvasFile", () => {
         mimeType: "image/png",
         created: Date.now(),
         customProp: "value",
-      })
+      }),
     ).toBe(true);
   });
 
@@ -53,7 +53,7 @@ describe("isCanvasFile", () => {
       isCanvasFile({
         id: "file1",
         mimeType: "image/png",
-      })
+      }),
     ).toBe(false);
   });
 
@@ -63,7 +63,7 @@ describe("isCanvasFile", () => {
         id: "file1",
         dataURL: "",
         mimeType: "image/png",
-      })
+      }),
     ).toBe(false);
   });
 
@@ -73,7 +73,7 @@ describe("isCanvasFile", () => {
         id: "file1",
         dataURL: "data:image/png;base64,iVBORw0KG",
         mimeType: 123, // Should be string
-      })
+      }),
     ).toBe(false);
   });
 
@@ -93,7 +93,7 @@ describe("validateCanvasContent", () => {
         elements: [],
         appState: {},
         files: {},
-      })
+      }),
     ).not.toThrow();
   });
 
@@ -105,7 +105,7 @@ describe("validateCanvasContent", () => {
         ],
         appState: { viewBackgroundColor: "#fff" },
         files: {},
-      })
+      }),
     ).not.toThrow();
   });
 
@@ -121,7 +121,7 @@ describe("validateCanvasContent", () => {
             mimeType: "image/png",
           },
         },
-      })
+      }),
     ).not.toThrow();
   });
 
@@ -130,13 +130,13 @@ describe("validateCanvasContent", () => {
       validateCanvasContent({
         appState: {},
         files: {},
-      })
+      }),
     ).toThrow(TypeError);
     expect(() =>
       validateCanvasContent({
         appState: {},
         files: {},
-      })
+      }),
     ).toThrow("elements must be an array");
   });
 
@@ -146,7 +146,7 @@ describe("validateCanvasContent", () => {
         elements: "not an array",
         appState: {},
         files: {},
-      })
+      }),
     ).toThrow(TypeError);
   });
 
@@ -155,13 +155,13 @@ describe("validateCanvasContent", () => {
       validateCanvasContent({
         elements: [],
         files: {},
-      })
+      }),
     ).toThrow(TypeError);
     expect(() =>
       validateCanvasContent({
         elements: [],
         files: {},
-      })
+      }),
     ).toThrow("appState must be an object");
   });
 
@@ -171,7 +171,7 @@ describe("validateCanvasContent", () => {
         elements: [],
         appState: "not an object",
         files: {},
-      })
+      }),
     ).toThrow(TypeError);
   });
 
@@ -180,13 +180,13 @@ describe("validateCanvasContent", () => {
       validateCanvasContent({
         elements: [],
         appState: {},
-      })
+      }),
     ).toThrow(TypeError);
     expect(() =>
       validateCanvasContent({
         elements: [],
         appState: {},
-      })
+      }),
     ).toThrow("files must be an object");
   });
 
@@ -196,7 +196,7 @@ describe("validateCanvasContent", () => {
         elements: [],
         appState: {},
         files: [],
-      })
+      }),
     ).toThrow(TypeError);
   });
 
@@ -211,7 +211,7 @@ describe("validateCanvasContent", () => {
             mimeType: "image/png",
           },
         },
-      })
+      }),
     ).toThrow(TypeError);
     expect(() =>
       validateCanvasContent({
@@ -222,7 +222,7 @@ describe("validateCanvasContent", () => {
             mimeType: "image/png",
           },
         },
-      })
+      }),
     ).toThrow("Invalid file data");
   });
 

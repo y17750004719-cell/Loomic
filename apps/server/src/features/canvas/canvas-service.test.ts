@@ -91,12 +91,10 @@ function setup() {
 describe("canvas storage", () => {
   it("rejects stale versions before uploading files", async () => {
     const { service, canvas, upload, project } = setup();
-    canvas.single
-      .mockReset()
-      .mockResolvedValue({
-        data: { project_id: "project-1", version: 3 },
-        error: null,
-      });
+    canvas.single.mockReset().mockResolvedValue({
+      data: { project_id: "project-1", version: 3 },
+      error: null,
+    });
 
     await expect(
       service.saveCanvasContent(user, canvasId, content, 2),
@@ -127,7 +125,7 @@ describe("canvas storage", () => {
         ...content,
         files: {
           image1: {
-            ...content.files!.image1,
+            ...content.files?.image1,
             dataURL: `oss://project-assets/${workspaceId}/canvas-files/${canvasId}/image1.png`,
           },
         },
@@ -137,7 +135,7 @@ describe("canvas storage", () => {
     });
     expect(canvas.select).toHaveBeenLastCalledWith("version");
     expect(canvas.single).toHaveBeenCalledTimes(2);
-    expect(content.files!.image1!.dataURL).toBe(
+    expect(content.files?.image1?.dataURL).toBe(
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     );
   });
@@ -197,38 +195,39 @@ describe("canvas storage", () => {
       "canvas_update",
       "canvas_save_failed",
     ],
-  ])("rejects an unsuccessful canvas update (%s)", async (error, stage, code) => {
-    const { service, canvas, logger } = setup();
-    canvas.single
-      .mockReset()
-      .mockResolvedValueOnce({
-        data: { project_id: "project-1", version: 1 },
-        error: null,
-      })
-      .mockResolvedValue({ data: null, error });
-    await expect(
-      service.saveCanvasContent(user, canvasId, {
-        elements: [],
-        appState: {},
-        files: {},
-      }),
-    ).rejects.toMatchObject({ code });
-    if (code === "canvas_save_failed") {
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ canvasId, stage }),
-        "canvas.save failed",
-      );
-    }
-  });
+  ])(
+    "rejects an unsuccessful canvas update (%s)",
+    async (error, stage, code) => {
+      const { service, canvas, logger } = setup();
+      canvas.single
+        .mockReset()
+        .mockResolvedValueOnce({
+          data: { project_id: "project-1", version: 1 },
+          error: null,
+        })
+        .mockResolvedValue({ data: null, error });
+      await expect(
+        service.saveCanvasContent(user, canvasId, {
+          elements: [],
+          appState: {},
+          files: {},
+        }),
+      ).rejects.toMatchObject({ code });
+      if (code === "canvas_save_failed") {
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ canvasId, stage }),
+          "canvas.save failed",
+        );
+      }
+    },
+  );
 
   it("does not upload anything if the canvas is invisible to the caller", async () => {
     const { service, canvas, upload, project } = setup();
-    canvas.single
-      .mockReset()
-      .mockResolvedValue({
-        data: null,
-        error: { code: "PGRST116", message: "No rows" },
-      });
+    canvas.single.mockReset().mockResolvedValue({
+      data: null,
+      error: { code: "PGRST116", message: "No rows" },
+    });
     await expect(
       service.saveCanvasContent(user, canvasId, content),
     ).rejects.toMatchObject({ code: "canvas_not_found" });
@@ -253,17 +252,15 @@ describe("canvas storage", () => {
         ]),
       ),
     };
-    canvas.single
-      .mockReset()
-      .mockResolvedValue({
-        data: {
-          id: canvasId,
-          name: "Canvas",
-          project_id: "project-1",
-          content: stored,
-        },
-        error: null,
-      });
+    canvas.single.mockReset().mockResolvedValue({
+      data: {
+        id: canvasId,
+        name: "Canvas",
+        project_id: "project-1",
+        content: stored,
+      },
+      error: null,
+    });
     const result = await service.getCanvas(user, canvasId);
     for (const [index, path] of paths.entries()) {
       expect(createSignedUrl).toHaveBeenCalledWith(path, 3600);
@@ -276,11 +273,9 @@ describe("canvas storage", () => {
   });
 
   it("recovers files missing from the files map by their image file IDs", async () => {
-    const { service, canvas, list, createSignedUrl } = setup();
+    const { service, canvas, list, createSignedUrl, backgroundJobs } = setup();
     const stored: CanvasContent = {
-      elements: [
-        { id: "element-1", type: "image", fileId: "image-1" },
-      ],
+      elements: [{ id: "element-1", type: "image", fileId: "image-1" }],
       appState: {},
       files: {},
     };
@@ -309,8 +304,7 @@ describe("canvas storage", () => {
       3600,
     );
     expect(result.content.files?.["image-1"]).toMatchObject({
-      storageUrl:
-        `https://storage.example.test/${workspaceId}/canvas-files/${canvasId}/image-1.webp`,
+      storageUrl: `https://storage.example.test/${workspaceId}/canvas-files/${canvasId}/image-1.webp`,
       mimeType: "image/webp",
     });
   });
@@ -355,6 +349,8 @@ describe("canvas storage", () => {
     });
 
     const result = await service.getCanvas(user, canvasId);
+    const recoveryQueries = backgroundJobs.limit.mock.calls.length;
+    await service.getCanvas(user, canvasId);
 
     expect(createSignedUrl).toHaveBeenCalledWith(
       `${workspaceId}/generated/poster.png`,
@@ -362,9 +358,9 @@ describe("canvas storage", () => {
     );
     expect(result.content.files?.["image-1"]).toMatchObject({
       dataURL: `oss://project-assets/${workspaceId}/generated/poster.png`,
-      storageUrl:
-        `https://storage.example.test/${workspaceId}/generated/poster.png`,
+      storageUrl: `https://storage.example.test/${workspaceId}/generated/poster.png`,
       mimeType: "image/png",
     });
+    expect(backgroundJobs.limit).toHaveBeenCalledTimes(recoveryQueries);
   });
 });

@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import { buildApp } from "./app.js";
+
+const apps: Array<ReturnType<typeof buildApp>> = [];
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.close();
+});
+
+function createApp() {
+  const app = buildApp({
+    env: {
+      webOrigin: "http://localhost:3000",
+      version: "test",
+      agentBackendMode: "state",
+      agentModel: "test/model",
+      providerConnections: [],
+    },
+  });
+  apps.push(app);
+  return app;
+}
+
+describe("buildApp", () => {
+  it("registers the health route and accepts requests without an origin", async () => {
+    const app = createApp();
+    const response = await app.inject({ method: "GET", url: "/api/health" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      ok: true,
+      service: "loomic-server",
+    });
+  });
+
+  it("handles an allowed browser preflight", async () => {
+    const app = createApp();
+    const response = await app.inject({
+      method: "OPTIONS",
+      url: "/api/models",
+      headers: {
+        origin: "http://localhost:3000",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization, content-type",
+      },
+    });
+
+    expect(response.statusCode).toBe(204);
+    expect(response.headers["access-control-allow-origin"]).toBe(
+      "http://localhost:3000",
+    );
+    expect(response.headers["access-control-allow-headers"]).toBe(
+      "authorization, content-type",
+    );
+  });
+
+  it("rejects an unexpected browser origin", async () => {
+    const app = createApp();
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/health",
+      headers: { origin: "https://attacker.example" },
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({ message: "Origin not allowed" });
+  });
+
+  it("allows a null origin from loopback hosts", async () => {
+    const app = createApp();
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/health",
+      headers: { host: "127.0.0.1:3001", origin: "null" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBe("null");
+  });
+});

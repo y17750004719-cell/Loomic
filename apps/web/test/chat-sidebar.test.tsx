@@ -12,12 +12,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ChatSidebar } from "../src/components/chat-sidebar";
 import type { CanvasSelectedElement } from "../src/components/canvas-editor";
 import type { CanvasImageItem } from "../src/components/canvas-image-picker";
-import { INITIAL_ATTACHMENTS_KEY } from "../src/hooks/use-create-project";
+import { ChatSidebar } from "../src/components/chat-sidebar";
 import { TierLimitToastProvider } from "../src/components/credits/tier-limit-toast";
 import { ToastProvider } from "../src/components/toast";
+import { INITIAL_ATTACHMENTS_KEY } from "../src/hooks/use-create-project";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
 
 const {
@@ -83,12 +83,36 @@ function createMockWs(): WebSocketHandle {
 }
 
 const canvasImages: CanvasImageItem[] = [
-  { kind: "canvas-image", id: "canvas-logo", assetId: "canvas-logo", name: "Canvas logo", url: "https://example.test/logo.webp", thumbnailUrl: "https://example.test/logo.webp", mimeType: "image/webp" },
-  { kind: "canvas-image", id: "canvas-hero", assetId: "canvas-hero", name: "Canvas hero", url: "https://example.test/hero.jpg", thumbnailUrl: "https://example.test/hero.jpg", mimeType: "image/jpeg" },
+  {
+    kind: "canvas-image",
+    id: "canvas-logo",
+    assetId: "canvas-logo",
+    name: "Canvas logo",
+    url: "https://example.test/logo.webp",
+    thumbnailUrl: "https://example.test/logo.webp",
+    mimeType: "image/webp",
+  },
+  {
+    kind: "canvas-image",
+    id: "canvas-hero",
+    assetId: "canvas-hero",
+    name: "Canvas hero",
+    url: "https://example.test/hero.jpg",
+    thumbnailUrl: "https://example.test/hero.jpg",
+    mimeType: "image/jpeg",
+  },
 ];
 
 function canvasSelection(...ids: string[]): CanvasSelectedElement[] {
-  return ids.map((id) => ({ id, type: "image", fileId: `file-${id}`, x: 0, y: 0, width: 100, height: 100 }));
+  return ids.map((id) => ({
+    id,
+    type: "image",
+    fileId: `file-${id}`,
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+  }));
 }
 
 async function typeAtEnd(input: HTMLElement, text: string) {
@@ -154,12 +178,10 @@ describe("ChatSidebar", () => {
     fetchBrandKitMock.mockResolvedValue({ brandKit: null });
     fetchWorkspaceSkillsMock.mockReset();
     fetchWorkspaceSkillsMock.mockResolvedValue({ skills: [] });
-    uploadFileMock
-      .mockReset()
-      .mockResolvedValue({
-        asset: { id: "upload1" },
-        url: "https://example.test/upload.png",
-      });
+    uploadFileMock.mockReset().mockResolvedValue({
+      asset: { id: "upload1" },
+      url: "https://example.test/upload.png",
+    });
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
       value: vi.fn(() => "blob:test-upload"),
@@ -177,20 +199,39 @@ describe("ChatSidebar", () => {
     sessionStorage.clear();
   });
 
-  function renderSelection(selected: CanvasSelectedElement[] = [], items = canvasImages) {
+  function renderSelection(
+    selected: CanvasSelectedElement[] = [],
+    items = canvasImages,
+  ) {
     let currentSelection = selected;
     let currentItems = items;
     const requestImages = () => currentItems;
     const view = () => (
-      <ToastProvider><TierLimitToastProvider>
-        <button>Canvas focus</button>
-        <ChatSidebar accessToken="token" canvasId="canvas-1" open onToggle={() => {}} ws={mockWs} onRequestCanvasImages={requestImages} selectedCanvasElements={currentSelection} />
-      </TierLimitToastProvider></ToastProvider>
+      <ToastProvider>
+        <TierLimitToastProvider>
+          <button type="button">Canvas focus</button>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+            onRequestCanvasImages={requestImages}
+            selectedCanvasElements={currentSelection}
+          />
+        </TierLimitToastProvider>
+      </ToastProvider>
     );
     const result = render(view());
     return {
-      select(next: CanvasSelectedElement[]) { currentSelection = next; result.rerender(view()); },
-      updateImages(next: CanvasImageItem[]) { currentItems = next; result.rerender(view()); },
+      select(next: CanvasSelectedElement[]) {
+        currentSelection = next;
+        result.rerender(view());
+      },
+      updateImages(next: CanvasImageItem[]) {
+        currentItems = next;
+        result.rerender(view());
+      },
     };
   }
 
@@ -199,100 +240,203 @@ describe("ChatSidebar", () => {
     const input = await screen.findByRole("textbox");
     await userEvent.click(screen.getByRole("button", { name: "Canvas focus" }));
     view.select(canvasSelection("canvas-hero", "canvas-logo"));
-    const images = Array.from(input.querySelectorAll<HTMLElement>('[data-inline-node="image"]'));
-    expect(images.map((node) => node.dataset.assetId)).toEqual(["canvas-logo", "canvas-hero"]);
-    expect(images.map((node) => node.dataset.mimeType)).toEqual(["image/webp", "image/jpeg"]);
+    const images = Array.from(
+      input.querySelectorAll<HTMLElement>('[data-inline-node="image"]'),
+    );
+    expect(images.map((node) => node.dataset.assetId)).toEqual([
+      "canvas-logo",
+      "canvas-hero",
+    ]);
+    expect(images.map((node) => node.dataset.mimeType)).toEqual([
+      "image/webp",
+      "image/jpeg",
+    ]);
     expect(screen.queryByText(/selected on canvas/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Canvas focus" })).toHaveFocus();
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
-    expect(Array.from(input.querySelectorAll('[data-inline-node="image"]'))).toEqual(images);
+    expect(
+      Array.from(input.querySelectorAll('[data-inline-node="image"]')),
+    ).toEqual(images);
     view.select(canvasSelection("canvas-hero"));
-    expect(input.querySelector('[data-asset-id="canvas-logo"]')).not.toBeInTheDocument();
-    expect(input.querySelector('[data-asset-id="canvas-hero"]')).toBe(images[1]);
-    view.select([{ id: "shape", type: "rectangle", x: 0, y: 0, width: 100, height: 100 }]);
-    expect(input.querySelector('[data-inline-node="image"]')).not.toBeInTheDocument();
+    expect(
+      input.querySelector('[data-asset-id="canvas-logo"]'),
+    ).not.toBeInTheDocument();
+    expect(input.querySelector('[data-asset-id="canvas-hero"]')).toBe(
+      images[1],
+    );
+    view.select([
+      { id: "shape", type: "rectangle", x: 0, y: 0, width: 100, height: 100 },
+    ]);
+    expect(
+      input.querySelector('[data-inline-node="image"]'),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps text, Skills and uploaded images when automatic canvas images are deselected", async () => {
-    fetchWorkspaceSkillsMock.mockResolvedValue({ skills: [{ id: "s1", name: "Polish", slug: "polish", description: "", enabled: true }] });
+    fetchWorkspaceSkillsMock.mockResolvedValue({
+      skills: [
+        {
+          id: "s1",
+          name: "Polish",
+          slug: "polish",
+          description: "",
+          enabled: true,
+        },
+      ],
+    });
     const view = renderSelection(canvasSelection("canvas-logo"));
     const input = await screen.findByRole("textbox");
     await typeAtEnd(input, "keep /pol");
-    await userEvent.click(await screen.findByRole("button", { name: /Polish/ }));
-    await userEvent.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["image"], "upload.png", { type: "image/png" }));
-    await waitFor(() => expect(input.querySelector('[data-asset-id="upload1"]')).toBeInTheDocument());
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Polish/ }),
+    );
+    const uploadInput =
+      document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(uploadInput).not.toBeNull();
+    if (!uploadInput) return;
+    await userEvent.upload(
+      uploadInput,
+      new File(["image"], "upload.png", { type: "image/png" }),
+    );
+    await waitFor(() =>
+      expect(
+        input.querySelector('[data-asset-id="upload1"]'),
+      ).toBeInTheDocument(),
+    );
     view.select([]);
     expect(input).toHaveTextContent("keep");
     expect(input.querySelector('[data-mention-id="s1"]')).toBeInTheDocument();
-    expect(input.querySelector('[data-asset-id="upload1"]')).toBeInTheDocument();
-    expect(input.querySelector('[data-asset-id="canvas-logo"]')).not.toBeInTheDocument();
+    expect(
+      input.querySelector('[data-asset-id="upload1"]'),
+    ).toBeInTheDocument();
+    expect(
+      input.querySelector('[data-asset-id="canvas-logo"]'),
+    ).not.toBeInTheDocument();
   });
 
-  it.each(["before", "after"])("deduplicates manual references added %s selection and retains them after deselection", async (when) => {
-    const view = renderSelection(when === "after" ? canvasSelection("canvas-logo") : []);
-    const input = await screen.findByRole("textbox");
-    const automaticPill = input.querySelector('[data-asset-id="canvas-logo"]');
-    await typeAtEnd(input, "before @logo");
-    await userEvent.click(await screen.findByRole("button", { name: /^Canvas logo/ }));
-    expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(1);
-    if (automaticPill) {
-      expect(input.querySelector('[data-asset-id="canvas-logo"]')).toBe(automaticPill);
-      expect(input.firstChild?.textContent).not.toContain("Canvas logo");
-    }
-    expect(input).toHaveFocus();
-    await userEvent.keyboard("continued");
-    expect(input).toHaveTextContent(/before Canvas logo× continued/);
-    expect(input).not.toHaveTextContent("@logo");
-    view.select(canvasSelection("canvas-logo"));
-    view.select([]);
-    expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(1);
-    expect(input).toHaveTextContent("continued");
-  });
+  it.each(["before", "after"])(
+    "deduplicates manual references added %s selection and retains them after deselection",
+    async (when) => {
+      const view = renderSelection(
+        when === "after" ? canvasSelection("canvas-logo") : [],
+      );
+      const input = await screen.findByRole("textbox");
+      const automaticPill = input.querySelector(
+        '[data-asset-id="canvas-logo"]',
+      );
+      await typeAtEnd(input, "before @logo");
+      await userEvent.click(
+        await screen.findByRole("button", { name: /^Canvas logo/ }),
+      );
+      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
+        1,
+      );
+      if (automaticPill) {
+        expect(input.querySelector('[data-asset-id="canvas-logo"]')).toBe(
+          automaticPill,
+        );
+        expect(input.firstChild?.textContent).not.toContain("Canvas logo");
+      }
+      expect(input).toHaveFocus();
+      await userEvent.keyboard("continued");
+      expect(input).toHaveTextContent(/before Canvas logo× continued/);
+      expect(input).not.toHaveTextContent("@logo");
+      view.select(canvasSelection("canvas-logo"));
+      view.select([]);
+      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
+        1,
+      );
+      expect(input).toHaveTextContent("continued");
+    },
+  );
 
-  it.each(["button", "Backspace", "selection"])("suppresses a pill removed with %s until deselection and never sends the hidden image", async (method) => {
-    const view = renderSelection(canvasSelection("canvas-logo"));
-    const input = await screen.findByRole("textbox");
-    if (method === "button") await userEvent.click(screen.getByRole("button", { name: "Remove Canvas logo" }));
-    else if (method === "Backspace") {
-      const range = document.createRange();
-      range.setStartAfter(input.querySelector('[data-asset-id="canvas-logo"]')!);
-      range.collapse(true);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      fireEvent.keyDown(input, { key: "Backspace" });
-    } else {
-      input.replaceChildren();
-      fireEvent.input(input, { inputType: "deleteContentBackward" });
-    }
-    view.updateImages(canvasImages.map((item) => ({ ...item, url: `${item.url}?refreshed` })));
-    view.select(canvasSelection("canvas-logo"));
-    expect(input.querySelector('[data-inline-node="image"]')).not.toBeInTheDocument();
-    await typeAtEnd(input, "text only{Enter}");
-    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
-    expect(mockWs.startRun).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }), expect.any(Function));
-    expect(saveMessageMock.mock.calls[0]?.[2].contentBlocks.some((block: { type: string }) => block.type === "image")).toBe(false);
-    view.select([]);
-    view.select(canvasSelection("canvas-logo"));
-    expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(1);
-  });
+  it.each(["button", "Backspace", "selection"])(
+    "suppresses a pill removed with %s until deselection and never sends the hidden image",
+    async (method) => {
+      const view = renderSelection(canvasSelection("canvas-logo"));
+      const input = await screen.findByRole("textbox");
+      if (method === "button")
+        await userEvent.click(
+          screen.getByRole("button", { name: "Remove Canvas logo" }),
+        );
+      else if (method === "Backspace") {
+        const range = document.createRange();
+        const pill = input.querySelector('[data-asset-id="canvas-logo"]');
+        expect(pill).not.toBeNull();
+        if (!pill) return;
+        range.setStartAfter(pill);
+        range.collapse(true);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        fireEvent.keyDown(input, { key: "Backspace" });
+      } else {
+        input.replaceChildren();
+        fireEvent.input(input, { inputType: "deleteContentBackward" });
+      }
+      view.updateImages(
+        canvasImages.map((item) => ({ ...item, url: `${item.url}?refreshed` })),
+      );
+      view.select(canvasSelection("canvas-logo"));
+      expect(
+        input.querySelector('[data-inline-node="image"]'),
+      ).not.toBeInTheDocument();
+      await typeAtEnd(input, "text only{Enter}");
+      await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
+      expect(mockWs.startRun).toHaveBeenCalledWith(
+        expect.not.objectContaining({ attachments: expect.anything() }),
+        expect.any(Function),
+      );
+      expect(
+        saveMessageMock.mock.calls[0]?.[2].contentBlocks.some(
+          (block: { type: string }) => block.type === "image",
+        ),
+      ).toBe(false);
+      view.select([]);
+      view.select(canvasSelection("canvas-logo"));
+      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
+        1,
+      );
+    },
+  );
 
   it("adds a still-selected image when its URL recovers and updates the same node without moving the caret", async () => {
     const view = renderSelection(canvasSelection("canvas-logo"), []);
     const input = await screen.findByRole("textbox");
     await typeAtEnd(input, "keep caret");
     await userEvent.click(screen.getByRole("button", { name: "Canvas focus" }));
-    const before = window.getSelection()!.getRangeAt(0).cloneRange();
+    const selection = window.getSelection();
+    expect(selection).not.toBeNull();
+    if (!selection) return;
+    const before = selection.getRangeAt(0).cloneRange();
     view.updateImages(canvasImages);
-    const pill = input.querySelector<HTMLElement>('[data-asset-id="canvas-logo"]')!;
+    const pill = input.querySelector<HTMLElement>(
+      '[data-asset-id="canvas-logo"]',
+    );
+    expect(pill).not.toBeNull();
+    if (!pill) return;
     expect(pill).toBeInTheDocument();
-    view.updateImages([{ ...canvasImages[0]!, url: "https://example.test/new.jpg", name: "Renamed canvas image", mimeType: "image/jpeg" }]);
+    const firstImage = canvasImages[0];
+    expect(firstImage).not.toBeUndefined();
+    if (!firstImage) return;
+    view.updateImages([
+      {
+        ...firstImage,
+        url: "https://example.test/new.jpg",
+        name: "Renamed canvas image",
+        mimeType: "image/jpeg",
+      },
+    ]);
     expect(input.querySelector('[data-asset-id="canvas-logo"]')).toBe(pill);
     expect(pill).toHaveAttribute("data-url", "https://example.test/new.jpg");
     expect(pill).toHaveAttribute("data-mime-type", "image/jpeg");
     expect(pill).toHaveTextContent("Renamed canvas image");
     expect(screen.getByRole("button", { name: "Canvas focus" })).toHaveFocus();
-    expect(window.getSelection()!.getRangeAt(0).startContainer).toBe(before.startContainer);
-    expect(window.getSelection()!.getRangeAt(0).startOffset).toBe(before.startOffset);
+    expect(window.getSelection()?.getRangeAt(0).startContainer).toBe(
+      before.startContainer,
+    );
+    expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(
+      before.startOffset,
+    );
   });
 
   it("sends inline images in their displayed order and does not refill the cleared composer", async () => {
@@ -304,39 +448,106 @@ describe("ChatSidebar", () => {
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
     await typeAtEnd(input, "after{Enter}");
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
-    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ attachments: canvasImages.map(({ assetId, url, mimeType, name }) => ({ assetId, url, mimeType, name, source: "canvas-ref" })) }), expect.any(Function));
+    expect(mockWs.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: canvasImages.map(({ assetId, url, mimeType, name }) => ({
+          assetId,
+          url,
+          mimeType,
+          name,
+          source: "canvas-ref",
+        })),
+      }),
+      expect.any(Function),
+    );
     const blocks = saveMessageMock.mock.calls[0]?.[2].contentBlocks;
-    expect(blocks.filter((block: { type: string; text?: string }) => block.type !== "text" || block.text?.trim()).map((block: { type: string; text?: string; name?: string }) => block.type === "text" ? block.text?.trim() : block.name)).toEqual(["before", "Canvas logo", "between", "Canvas hero", "after"]);
-    await waitFor(() => expect(input.querySelector('[data-inline-node]')).not.toBeInTheDocument());
-    view.updateImages(canvasImages.map((item) => ({ ...item, url: `${item.url}?after-send` })));
+    expect(
+      blocks
+        .filter(
+          (block: { type: string; text?: string }) =>
+            block.type !== "text" || block.text?.trim(),
+        )
+        .map((block: { type: string; text?: string; name?: string }) =>
+          block.type === "text" ? block.text?.trim() : block.name,
+        ),
+    ).toEqual(["before", "Canvas logo", "between", "Canvas hero", "after"]);
+    await waitFor(() =>
+      expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument(),
+    );
+    view.updateImages(
+      canvasImages.map((item) => ({ ...item, url: `${item.url}?after-send` })),
+    );
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
-    expect(input.querySelector('[data-inline-node]')).not.toBeInTheDocument();
+    expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
   });
 
   it("keeps the explicit initial-prompt attachment override separate from canvas selection", async () => {
-    const attachment = { assetId: "initial-upload", url: "https://example.test/initial.png", mimeType: "image/png", source: "upload", name: "initial.png" };
-    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
-    render(<ToastProvider><TierLimitToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="initial prompt" open onToggle={() => {}} ws={mockWs} selectedCanvasElements={canvasSelection("canvas-logo")} onRequestCanvasImages={() => canvasImages} /></TierLimitToastProvider></ToastProvider>);
+    const attachment = {
+      assetId: "initial-upload",
+      url: "https://example.test/initial.png",
+      mimeType: "image/png",
+      source: "upload",
+      name: "initial.png",
+    };
+    sessionStorage.setItem(
+      INITIAL_ATTACHMENTS_KEY,
+      JSON.stringify([attachment]),
+    );
+    render(
+      <ToastProvider>
+        <TierLimitToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            initialPrompt="initial prompt"
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+            selectedCanvasElements={canvasSelection("canvas-logo")}
+            onRequestCanvasImages={() => canvasImages}
+          />
+        </TierLimitToastProvider>
+      </ToastProvider>,
+    );
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
-    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "initial prompt", attachments: [attachment] }), expect.any(Function));
-    expect(saveMessageMock.mock.calls[0]?.[2].contentBlocks).toEqual([{ type: "text", text: "initial prompt" }, { type: "image", ...attachment }]);
+    expect(mockWs.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "initial prompt",
+        attachments: [attachment],
+      }),
+      expect.any(Function),
+    );
+    expect(saveMessageMock.mock.calls[0]?.[2].contentBlocks).toEqual([
+      { type: "text", text: "initial prompt" },
+      { type: "image", ...attachment },
+    ]);
   });
 
   it("clears images before a delayed ack and keeps a newly typed draft when the ack arrives", async () => {
     let acknowledge: Parameters<WebSocketHandle["startRun"]>[1];
-    vi.mocked(mockWs.startRun).mockImplementation((_payload, onAck) => { acknowledge = onAck; });
+    vi.mocked(mockWs.startRun).mockImplementation((_payload, onAck) => {
+      acknowledge = onAck;
+    });
     const view = renderSelection(canvasSelection("canvas-logo"));
     const input = await screen.findByRole("textbox");
     await typeAtEnd(input, "send{Enter}");
     expect(mockWs.startRun).toHaveBeenCalled();
-    expect(input.querySelector('[data-inline-node]')).not.toBeInTheDocument();
-    view.updateImages(canvasImages.map((item) => ({ ...item, url: `${item.url}?pending-ack` })));
+    expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
+    view.updateImages(
+      canvasImages.map((item) => ({ ...item, url: `${item.url}?pending-ack` })),
+    );
     view.select(canvasSelection("canvas-logo"));
-    expect(input.querySelector('[data-inline-node]')).not.toBeInTheDocument();
+    expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
     await typeAtEnd(input, "new draft");
-    await act(async () => { acknowledge?.({ type: "command.ack", action: "agent.run", payload: { runId: "run_123" } }); });
+    await act(async () => {
+      acknowledge?.({
+        type: "command.ack",
+        action: "agent.run",
+        payload: { runId: "run_123" },
+      });
+    });
     expect(input).toHaveTextContent("new draft");
-    expect(input.querySelector('[data-inline-node]')).not.toBeInTheDocument();
+    expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
   });
 
   it("starts runs via WebSocket with the active real session id", async () => {
@@ -389,6 +600,58 @@ describe("ChatSidebar", () => {
     );
   });
 
+  it("resumes an active run after reconnect and forwards its completion", async () => {
+    const listeners = new Set<
+      (event: import("@loomic/shared").StreamEvent) => void
+    >();
+    const onStreamEvent = vi.fn();
+    vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    vi.mocked(mockWs.resumeCanvas).mockImplementation((_canvasId, onAck) => {
+      onAck?.({
+        type: "command.ack",
+        action: "canvas.resume",
+        payload: { activeRunId: "run-resumed" },
+      });
+    });
+
+    render(
+      <ToastProvider>
+        <TierLimitToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            open
+            onToggle={() => {}}
+            onStreamEvent={onStreamEvent}
+            ws={mockWs}
+          />
+        </TierLimitToastProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() =>
+      expect(mockWs.resumeCanvas).toHaveBeenCalledWith(
+        "canvas-1",
+        expect.any(Function),
+      ),
+    );
+    await act(async () => {
+      for (const listener of listeners) {
+        listener({
+          type: "run.completed",
+          runId: "run-resumed",
+          timestamp: new Date().toISOString(),
+        });
+      }
+    });
+    expect(onStreamEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "run.completed", runId: "run-resumed" }),
+    );
+  });
+
   it("opens an empty asset picker for @", async () => {
     render(
       <ToastProvider>
@@ -410,7 +673,19 @@ describe("ChatSidebar", () => {
 
   it("opens an empty Skill picker at the start of existing text", async () => {
     const user = userEvent.setup();
-    render(<ToastProvider><TierLimitToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" open onToggle={() => {}} ws={mockWs} /></TierLimitToastProvider></ToastProvider>);
+    render(
+      <ToastProvider>
+        <TierLimitToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+          />
+        </TierLimitToastProvider>
+      </ToastProvider>,
+    );
     const input = await screen.findByRole("textbox");
     await user.type(input, "帮我设计海报");
     const range = document.createRange();
@@ -429,9 +704,52 @@ describe("ChatSidebar", () => {
     "inserts a %s before existing text and immediately continues at the new caret",
     async (kind) => {
       const user = userEvent.setup();
-      fetchWorkspaceSkillsMock.mockResolvedValue({ skills: [{ id: "s1", name: "Polish", slug: "polish", description: "Polish design", enabled: true }] });
-      fetchBrandKitMock.mockResolvedValue({ assets: [{ id: "brand1", display_name: "Brand logo", asset_type: "logo", file_url: "https://example.test/brand.png" }] });
-      render(<ToastProvider><TierLimitToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" currentBrandKitId="kit" onRequestCanvasImages={() => [{ kind: "canvas-image", id: "canvas1", assetId: "canvas1", name: "Canvas logo", url: "https://example.test/canvas.png", thumbnailUrl: "https://example.test/canvas.png", mimeType: "image/png" }]} open onToggle={() => {}} ws={mockWs} /></TierLimitToastProvider></ToastProvider>);
+      fetchWorkspaceSkillsMock.mockResolvedValue({
+        skills: [
+          {
+            id: "s1",
+            name: "Polish",
+            slug: "polish",
+            description: "Polish design",
+            enabled: true,
+          },
+        ],
+      });
+      fetchBrandKitMock.mockResolvedValue({
+        assets: [
+          {
+            id: "brand1",
+            display_name: "Brand logo",
+            asset_type: "logo",
+            file_url: "https://example.test/brand.png",
+          },
+        ],
+      });
+      render(
+        <ToastProvider>
+          <TierLimitToastProvider>
+            <ChatSidebar
+              accessToken="token"
+              canvasId="canvas-1"
+              currentBrandKitId="kit"
+              onRequestCanvasImages={() => [
+                {
+                  kind: "canvas-image",
+                  id: "canvas1",
+                  assetId: "canvas1",
+                  name: "Canvas logo",
+                  url: "https://example.test/canvas.png",
+                  thumbnailUrl: "https://example.test/canvas.png",
+                  mimeType: "image/png",
+                },
+              ]}
+              open
+              onToggle={() => {}}
+              ws={mockWs}
+            />
+          </TierLimitToastProvider>
+        </ToastProvider>,
+      );
       const input = await screen.findByRole("textbox");
       await user.type(input, "帮我设计海报");
       const range = document.createRange();
@@ -440,14 +758,34 @@ describe("ChatSidebar", () => {
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(range);
       fireEvent(document, new Event("selectionchange"));
-      const label = kind === "skill" ? "Polish" : kind === "brand" ? "Brand logo" : kind === "canvas" ? "Canvas logo" : "upload.png";
+      const label =
+        kind === "skill"
+          ? "Polish"
+          : kind === "brand"
+            ? "Brand logo"
+            : kind === "canvas"
+              ? "Canvas logo"
+              : "upload.png";
       if (kind === "upload") {
         await user.click(screen.getByTitle("Attach images"));
-        await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["image"], "upload.png", { type: "image/png" }));
-        await waitFor(() => expect(input.querySelector('[data-asset-id="upload1"]')).toBeInTheDocument());
+        const uploadInput =
+          document.querySelector<HTMLInputElement>('input[type="file"]');
+        expect(uploadInput).not.toBeNull();
+        if (!uploadInput) return;
+        await user.upload(
+          uploadInput,
+          new File(["image"], "upload.png", { type: "image/png" }),
+        );
+        await waitFor(() =>
+          expect(
+            input.querySelector('[data-asset-id="upload1"]'),
+          ).toBeInTheDocument(),
+        );
       } else {
         await user.keyboard(kind === "skill" ? "/" : "@");
-        const option = await screen.findByRole("button", { name: new RegExp(label) });
+        const option = await screen.findByRole("button", {
+          name: new RegExp(label),
+        });
         if (kind === "skill") {
           option.focus();
           await user.keyboard("{Enter}");
@@ -455,171 +793,197 @@ describe("ChatSidebar", () => {
       }
       expect(input).toHaveFocus();
       await user.keyboard("继续");
-      expect(input.textContent?.replace("×", "")).toBe(`${label} 继续帮我设计海报`);
+      expect(input.textContent?.replace("×", "")).toBe(
+        `${label} 继续帮我设计海报`,
+      );
       if (kind === "skill") {
         await user.keyboard(" /zzzz");
-        expect(await screen.findByText("未找到匹配的 Skill")).toBeInTheDocument();
+        expect(
+          await screen.findByText("未找到匹配的 Skill"),
+        ).toBeInTheDocument();
       }
       expect(mockWs.startRun).not.toHaveBeenCalled();
     },
   );
 
-  it.each([false, true])("preserves inline order and runtime fields after asset selection (delete prefix: %s)", async (deletePrefix) => {
-    const user = userEvent.setup();
-    fetchWorkspaceSkillsMock.mockResolvedValue({
-      skills: [
-        {
-          id: "s1",
-          name: "Polish",
-          slug: "polish",
-          description: "",
-          enabled: true,
-        },
-      ],
-    });
-    fetchBrandKitMock.mockResolvedValue({
-      assets: [
-        {
-          id: "brand1",
-          display_name: "Brand logo",
-          asset_type: "logo",
-          text_content: null,
-          file_url: "https://example.test/brand.png",
-        },
-      ],
-    });
-    const canvasImage = {
-      kind: "canvas-image" as const,
-      id: "canvas-image",
-      assetId: "canvas-image",
-      name: "Canvas logo",
-      url: "https://example.test/canvas.png",
-      thumbnailUrl: "https://example.test/canvas.png",
-      mimeType: "image/png",
-    };
-    render(
-      <ToastProvider>
-        <TierLimitToastProvider>
-          <ChatSidebar
-            accessToken="token"
-            canvasId="canvas-1"
-            currentBrandKitId="brand-kit"
-            onRequestCanvasImages={() => [canvasImage]}
-            open
-            onToggle={() => {}}
-            ws={mockWs}
-          />
-        </TierLimitToastProvider>
-      </ToastProvider>,
-    );
-    const input = await screen.findByRole("textbox");
-    const typeAtEnd = async (text: string) => {
-      input.focus();
-      const range = document.createRange();
-      range.selectNodeContents(input);
-      range.collapse(false);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      fireEvent.keyUp(input, { key: "ArrowRight" });
-      await user.type(input, text, { skipClick: true });
-    };
-    await typeAtEnd("start /pol");
-    await user.click(await screen.findByRole("button", { name: /Polish/i }));
-    await typeAtEnd("middle @brand");
-    expect(
-      screen.queryByRole("button", { name: /Canvas logo/ }),
-    ).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: /Brand logo/ }));
-    await typeAtEnd("then @canvas");
-    await user.click(
-      await screen.findByRole("button", { name: /Canvas logo/ }),
-    );
-    expect(input).not.toHaveTextContent(/@brand|@canvas|\/pol/);
-    expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
-      1,
-    );
-    await typeAtEnd("upload ");
-    await user.upload(
-      document.querySelector<HTMLInputElement>('input[type="file"]')!,
-      new File(["image"], "upload.png", { type: "image/png" }),
-    );
-    await waitFor(() =>
-      expect(
-        input.querySelector('[data-asset-id="upload1"]'),
-      ).toBeInTheDocument(),
-    );
-    await typeAtEnd("end");
-    if (deletePrefix) {
-      const prefix = input.firstChild!;
-      const range = document.createRange();
-      range.selectNode(prefix);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      fireEvent(input, new InputEvent("beforeinput", { bubbles: true, inputType: "deleteByCut" }));
-      prefix.parentNode!.replaceChild(document.createElement("br"), prefix);
-      range.selectNodeContents(input);
-      range.collapse(true);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      fireEvent.input(input, { inputType: "deleteByCut" });
-      expect(input.querySelector("br")).toBeNull();
-    }
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
-    expect(mockWs.startRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mentions: [
-          expect.objectContaining({ mentionType: "skill", id: "s1" }),
-          expect.objectContaining({
-            mentionType: "brand-kit-asset",
+  it.each([false, true])(
+    "preserves inline order and runtime fields after asset selection (delete prefix: %s)",
+    async (deletePrefix) => {
+      const user = userEvent.setup();
+      fetchWorkspaceSkillsMock.mockResolvedValue({
+        skills: [
+          {
+            id: "s1",
+            name: "Polish",
+            slug: "polish",
+            description: "",
+            enabled: true,
+          },
+        ],
+      });
+      fetchBrandKitMock.mockResolvedValue({
+        assets: [
+          {
             id: "brand1",
-          }),
+            display_name: "Brand logo",
+            asset_type: "logo",
+            text_content: null,
+            file_url: "https://example.test/brand.png",
+          },
         ],
-        attachments: [
-          expect.objectContaining({
-            assetId: "canvas-image",
-            url: canvasImage.url,
-            source: "canvas-ref",
+      });
+      const canvasImage = {
+        kind: "canvas-image" as const,
+        id: "canvas-image",
+        assetId: "canvas-image",
+        name: "Canvas logo",
+        url: "https://example.test/canvas.png",
+        thumbnailUrl: "https://example.test/canvas.png",
+        mimeType: "image/png",
+      };
+      render(
+        <ToastProvider>
+          <TierLimitToastProvider>
+            <ChatSidebar
+              accessToken="token"
+              canvasId="canvas-1"
+              currentBrandKitId="brand-kit"
+              onRequestCanvasImages={() => [canvasImage]}
+              open
+              onToggle={() => {}}
+              ws={mockWs}
+            />
+          </TierLimitToastProvider>
+        </ToastProvider>,
+      );
+      const input = await screen.findByRole("textbox");
+      const typeAtEnd = async (text: string) => {
+        input.focus();
+        const range = document.createRange();
+        range.selectNodeContents(input);
+        range.collapse(false);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        fireEvent.keyUp(input, { key: "ArrowRight" });
+        await user.type(input, text, { skipClick: true });
+      };
+      await typeAtEnd("start /pol");
+      await user.click(await screen.findByRole("button", { name: /Polish/i }));
+      await typeAtEnd("middle @brand");
+      expect(
+        screen.queryByRole("button", { name: /Canvas logo/ }),
+      ).not.toBeInTheDocument();
+      await user.click(
+        await screen.findByRole("button", { name: /Brand logo/ }),
+      );
+      await typeAtEnd("then @canvas");
+      await user.click(
+        await screen.findByRole("button", { name: /Canvas logo/ }),
+      );
+      expect(input).not.toHaveTextContent(/@brand|@canvas|\/pol/);
+      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
+        1,
+      );
+      await typeAtEnd("upload ");
+      const uploadInput =
+        document.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(uploadInput).not.toBeNull();
+      if (!uploadInput) return;
+      await user.upload(
+        uploadInput,
+        new File(["image"], "upload.png", { type: "image/png" }),
+      );
+      await waitFor(() =>
+        expect(
+          input.querySelector('[data-asset-id="upload1"]'),
+        ).toBeInTheDocument(),
+      );
+      await typeAtEnd("end");
+      if (deletePrefix) {
+        const prefix = input.firstChild;
+        expect(prefix).not.toBeNull();
+        if (!prefix) return;
+        const range = document.createRange();
+        range.selectNode(prefix);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        fireEvent(
+          input,
+          new InputEvent("beforeinput", {
+            bubbles: true,
+            inputType: "deleteByCut",
           }),
-          expect.objectContaining({ assetId: "upload1", source: "upload" }),
-        ],
-      }),
-      expect.any(Function),
-    );
-    const blocks = saveMessageMock.mock.calls[0]?.[2].contentBlocks;
-    expect(blocks.filter((block: { type: string }) => block.type === "text").map((block: { text: string }) => block.text).join("")).not.toContain("\n");
-    expect(
-      blocks
-        .filter(
-          (block: { type: string; text?: string }) =>
-            block.type !== "text" || block.text?.trim(),
-        )
-        .map(
-          (block: {
-            type: string;
-            text?: string;
-            label?: string;
-            name?: string;
-          }) =>
-            block.type === "text"
-              ? block.text?.trim()
-              : (block.label ?? block.name),
-        ),
-    ).toEqual([
-      ...(deletePrefix ? [] : ["start"]),
-      "Polish",
-      "middle",
-      "Brand logo",
-      "then",
-      "Canvas logo",
-      "upload",
-      "upload.png",
-      "end",
-    ]);
-    expect(
-      blocks.filter((block: { type: string }) => block.type === "image"),
-    ).toHaveLength(2);
-    expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test-upload");
-  });
+        );
+        prefix.parentNode?.replaceChild(document.createElement("br"), prefix);
+        range.selectNodeContents(input);
+        range.collapse(true);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        fireEvent.input(input, { inputType: "deleteByCut" });
+        expect(input.querySelector("br")).toBeNull();
+      }
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
+      expect(mockWs.startRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mentions: [
+            expect.objectContaining({ mentionType: "skill", id: "s1" }),
+            expect.objectContaining({
+              mentionType: "brand-kit-asset",
+              id: "brand1",
+            }),
+          ],
+          attachments: [
+            expect.objectContaining({
+              assetId: "canvas-image",
+              url: canvasImage.url,
+              source: "canvas-ref",
+            }),
+            expect.objectContaining({ assetId: "upload1", source: "upload" }),
+          ],
+        }),
+        expect.any(Function),
+      );
+      const blocks = saveMessageMock.mock.calls[0]?.[2].contentBlocks;
+      expect(
+        blocks
+          .filter((block: { type: string }) => block.type === "text")
+          .map((block: { text: string }) => block.text)
+          .join(""),
+      ).not.toContain("\n");
+      expect(
+        blocks
+          .filter(
+            (block: { type: string; text?: string }) =>
+              block.type !== "text" || block.text?.trim(),
+          )
+          .map(
+            (block: {
+              type: string;
+              text?: string;
+              label?: string;
+              name?: string;
+            }) =>
+              block.type === "text"
+                ? block.text?.trim()
+                : (block.label ?? block.name),
+          ),
+      ).toEqual([
+        ...(deletePrefix ? [] : ["start"]),
+        "Polish",
+        "middle",
+        "Brand logo",
+        "then",
+        "Canvas logo",
+        "upload",
+        "upload.png",
+        "end",
+      ]);
+      expect(
+        blocks.filter((block: { type: string }) => block.type === "image"),
+      ).toHaveLength(2);
+      expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test-upload");
+    },
+  );
 });

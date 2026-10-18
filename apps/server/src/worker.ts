@@ -1,4 +1,6 @@
 // @credits-system — Worker process: handles job failure refunds (credit refund on generation error)
+import { pathToFileURL } from "node:url";
+
 import { bootstrap } from "global-agent";
 
 // Enable HTTP proxy for all outbound requests if GLOBAL_AGENT_HTTP_PROXY is set
@@ -12,6 +14,7 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
+import { cleanupOrphanedCanvasFiles } from "./features/canvas/canvas-file-cleanup.js";
 import {
   type CreditService,
   createCreditService,
@@ -24,6 +27,7 @@ import { createJobService } from "./features/jobs/job-service.js";
 import { type PgmqMessage, createPgmqClient } from "./queue/pgmq-client.js";
 import { createAdminSupabaseClient } from "./supabase/admin.js";
 import { createUserSupabaseClientFactory } from "./supabase/user.js";
+import { structuredLogger } from "./utils/structured-logger.js";
 
 // Import executors to trigger registration via side effects
 import "./features/jobs/executors/image-generation.js";
@@ -51,7 +55,7 @@ async function main() {
   const env = loadServerEnv();
 
   if (!env.supabaseDbUrl) {
-    console.error("SUPABASE_DB_URL is required for worker process.");
+    structuredLogger.error("worker_missing_database_url");
     process.exit(1);
   }
 
@@ -70,8 +74,13 @@ async function main() {
   const jobService = createJobService({
     createUserClient,
     getAdminClient,
-    pgmq,
   });
+  const workerId = env.workerId ?? randomUUID().slice(0, 8);
+  const tag = `[worker:${workerId}]`;
+  const runCanvasCleanup = () =>
+    cleanupOrphanedCanvasFiles(getAdminClient()).catch((error) =>
+      structuredLogger.error("worker_canvas_cleanup_failed", { tag, error }),
+    );
   const creditService = createCreditService({ getAdminClient });
 
   // Base context — per-message fields (queue, msgId, renewVt) are added in processMessage
@@ -98,39 +107,43 @@ async function main() {
     1,
     Math.floor((env.workerPollIntervalMs ?? 5000) / 1000),
   );
-  const workerId = env.workerId ?? randomUUID().slice(0, 8);
-  const tag = `[worker:${workerId}]`;
-
   let running = true;
 
   // Graceful shutdown — wait for in-flight jobs then exit
   const shutdown = async () => {
     if (!running) return;
     running = false;
+    clearInterval(canvasCleanupTimer);
     const totalInFlight = [...inFlightByQueue.values()].reduce(
       (n, s) => n + s.size,
       0,
     );
-    console.log(
-      `${tag} Shutting down, waiting for ${totalInFlight} in-flight jobs...`,
-    );
+    structuredLogger.info("worker_shutdown_started", {
+      tag,
+      inFlight: totalInFlight,
+    });
     const allTasks = [...inFlightByQueue.values()].flatMap((s) => [...s]);
     if (allTasks.length > 0) {
       await Promise.allSettled(allTasks);
     }
     await pgmq.shutdown();
-    console.log(`${tag} Shutdown complete.`);
+    structuredLogger.info("worker_shutdown_complete", { tag });
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
+  const canvasCleanupTimer = setInterval(runCanvasCleanup, 24 * 60 * 60 * 1000);
+  void runCanvasCleanup();
+
   const concurrencyDesc = QUEUES.map(
     (q) => `${q}=${CONCURRENCY_BY_QUEUE[q] ?? 1}`,
   ).join(", ");
-  console.log(
-    `${tag} Started. concurrency={${concurrencyDesc}}, longPollTimeout=${pollTimeoutSeconds}s`,
-  );
+  structuredLogger.info("worker_started", {
+    tag,
+    concurrency: concurrencyDesc,
+    longPollTimeoutSeconds: pollTimeoutSeconds,
+  });
 
   while (running) {
     for (const queue of QUEUES) {
@@ -159,7 +172,14 @@ async function main() {
               try {
                 await pgmq.setVt(queue, msg.msg_id, vtSeconds);
               } catch (e) {
-                console.warn(`[renewVt] failed for msg ${msg.msg_id}:`, e);
+                structuredLogger.warn(
+                  "worker_visibility_timeout_renew_failed",
+                  {
+                    tag,
+                    msgId: msg.msg_id,
+                    error: e,
+                  },
+                );
               }
             },
           };
@@ -173,13 +193,17 @@ async function main() {
           inFlight.add(task);
         }
       } catch (err) {
-        console.error(`${tag} Error polling ${queue}:`, err);
+        structuredLogger.error("worker_queue_poll_failed", {
+          tag,
+          queue,
+          error: err,
+        });
       }
     }
   }
 }
 
-async function processMessage(
+export async function processMessage(
   queue: string,
   msg: PgmqMessage,
   ctx: ExecutorContext,
@@ -191,7 +215,11 @@ async function processMessage(
     (msg.message.job_type as BackgroundJobType) ?? QUEUE_TO_TYPE[queue];
 
   if (!jobId || !jobType) {
-    console.error(`${tag} Invalid message in ${queue}:`, msg.message);
+    structuredLogger.error("worker_invalid_message", {
+      tag,
+      queue,
+      message: msg.message,
+    });
     await ctx.pgmq.archive(queue, msg.msg_id);
     return;
   }
@@ -202,13 +230,16 @@ async function processMessage(
       ? msg.message.session_id.slice(0, 8)
       : undefined;
   const startTime = Date.now();
-  console.log(
-    `${tag} Processing job ${jobId} (${jobType})${sessionShort ? ` session:${sessionShort}` : ""}`,
-  );
+  structuredLogger.info("worker_job_processing", {
+    tag,
+    jobId,
+    jobType,
+    sessionId: sessionShort,
+  });
 
   const executor = getExecutor(jobType);
   if (!executor) {
-    console.error(`${tag} No executor for job type: ${jobType}`);
+    structuredLogger.error("worker_executor_missing", { tag, jobId, jobType });
     await ctx.jobService.markFailed(
       jobId,
       "no_executor",
@@ -233,7 +264,11 @@ async function processMessage(
     );
     await ctx.jobService.markSucceeded(jobId, result);
     await ctx.pgmq.deleteMsg(queue, msg.msg_id);
-    console.log(`${tag} Job ${jobId} succeeded +${Date.now() - startTime}ms`);
+    structuredLogger.info("worker_job_succeeded", {
+      tag,
+      jobId,
+      elapsedMs: Date.now() - startTime,
+    });
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     const errorCode = (err as { code?: string })?.code ?? "executor_error";
@@ -256,15 +291,24 @@ async function processMessage(
       // Auto-refund credits for dead-lettered jobs
       await refundDeadLetteredJob(jobId, ctx, creditService, tag);
 
-      console.error(
-        `${tag} Job ${jobId} dead-lettered after ${attempt_count} attempts +${Date.now() - startTime}ms: ${errorMessage}`,
-      );
+      structuredLogger.error("worker_job_dead_lettered", {
+        tag,
+        jobId,
+        attempts: attempt_count,
+        durationMs: Date.now() - startTime,
+        error: errorMessage,
+      });
     } else {
       await ctx.jobService.markFailed(jobId, errorCode, errorMessage);
       // Message will re-appear after VT expires for retry
-      console.warn(
-        `${tag} Job ${jobId} failed (attempt ${attempt_count}/${max_attempts}) +${Date.now() - startTime}ms: ${errorMessage}`,
-      );
+      structuredLogger.warn("worker_job_retryable_failure", {
+        tag,
+        jobId,
+        attempt: attempt_count,
+        maxAttempts: max_attempts,
+        durationMs: Date.now() - startTime,
+        error: errorMessage,
+      });
     }
   }
 }
@@ -273,7 +317,7 @@ async function processMessage(
  * Refund credits for a dead-lettered job if credits were deducted.
  * Only dead-lettered (permanently failed) jobs get refunds — not cancelled jobs.
  */
-async function refundDeadLetteredJob(
+export async function refundDeadLetteredJob(
   jobId: string,
   ctx: ExecutorContext,
   creditService: CreditService,
@@ -302,15 +346,19 @@ async function refundDeadLetteredJob(
       jobId,
       "Auto-refund: job failed",
     );
-    console.log(
-      `${tag} Refunded ${creditsCost} credits for job ${jobId} (tx: ${txId})`,
-    );
+    structuredLogger.info("worker_job_refunded", {
+      tag,
+      jobId,
+      credits: creditsCost,
+      transactionId: txId,
+    });
   } catch (refundErr) {
     // Log but don't crash the worker — the job is already dead-lettered
-    console.error(
-      `${tag} Failed to refund credits for job ${jobId}:`,
-      refundErr,
-    );
+    structuredLogger.error("worker_job_refund_failed", {
+      tag,
+      jobId,
+      error: refundErr,
+    });
   }
 }
 
@@ -318,7 +366,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-main().catch((err) => {
-  console.error("[worker] Fatal error:", err);
-  process.exit(1);
-});
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main().catch((err) => {
+    structuredLogger.error("worker_fatal_error", { error: err });
+    process.exit(1);
+  });
+}

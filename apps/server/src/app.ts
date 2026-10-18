@@ -87,7 +87,6 @@ import { registerSkillRoutes } from "./http/skills.js";
 import { registerUploadRoutes } from "./http/uploads.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
 import { registerViewerRoutes } from "./http/viewer.js";
-import { createPgmqClient } from "./queue/pgmq-client.js";
 import { createAdminSupabaseClient } from "./supabase/admin.js";
 import {
   type RequestAuthenticator,
@@ -186,14 +185,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     });
   const uploadService =
     options.uploadService ?? createUploadService({ createUserClient });
-  const pgmq = env.supabaseDbUrl
-    ? createPgmqClient(env.supabaseDbUrl)
-    : undefined;
   const jobService =
     options.jobService ??
-    (pgmq
-      ? createJobService({ createUserClient, getAdminClient, pgmq })
-      : undefined);
+    createJobService({ createUserClient, getAdminClient });
   const creditService =
     options.creditService ?? createCreditService({ getAdminClient });
   const tierGuard = options.tierGuard ?? createTierGuard({ getAdminClient });

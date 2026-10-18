@@ -1,0 +1,181 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getServerBaseUrl: vi.fn(() => "http://localhost:3001"),
+}));
+
+vi.mock("../src/lib/env", () => ({
+  getServerBaseUrl: mocks.getServerBaseUrl,
+}));
+
+import { useWebSocket } from "../src/hooks/use-websocket";
+
+type FakeMessage = { data: string };
+
+class FakeWebSocket {
+  static readonly OPEN = 1;
+  static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+  readonly readyState = FakeWebSocket.OPEN;
+  readonly sent: string[] = [];
+  onclose: ((event: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onmessage: ((event: FakeMessage) => void) | null = null;
+  onopen: (() => void) | null = null;
+  url: string;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+
+  send(payload: string) {
+    this.sent.push(payload);
+  }
+
+  close() {
+    this.onclose?.({ code: 1000 });
+  }
+
+  receive(message: Record<string, unknown>) {
+    this.onmessage?.({ data: JSON.stringify(message) });
+  }
+}
+
+describe("useWebSocket", () => {
+  afterEach(() => {
+    cleanup();
+    FakeWebSocket.instances = [];
+    vi.useRealTimers();
+  });
+
+  it("connects, sends commands, dispatches events and resolves RPC requests", async () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const eventListener = vi.fn();
+    const ackListener = vi.fn();
+    const getToken = vi.fn(() => "token");
+    const api = renderHook(() => useWebSocket(getToken));
+    const socket = FakeWebSocket.instances.at(-1);
+    if (!socket) throw new Error("WebSocket was not created");
+
+    await act(async () => {
+      socket.onopen?.();
+      await Promise.resolve();
+    });
+    expect(api.result.current.connected).toBe(true);
+    expect(socket.url).toContain("token=token");
+
+    const unsubscribeEvent = api.result.current.onEvent(eventListener);
+    act(() => {
+      api.result.current.startRun({ prompt: "hello" } as never, ackListener);
+      api.result.current.cancelRun("run-1");
+      api.result.current.resumeCanvas("canvas-1");
+      socket.receive({
+        event: {
+          conversationId: "00000000-0000-0000-0000-000000000002",
+          runId: "run-1",
+          sessionId: "00000000-0000-0000-0000-000000000003",
+          timestamp: "2026-10-18T00:00:00.000Z",
+          type: "run.started",
+        },
+        type: "event",
+      });
+      socket.receive({
+        action: "agent.run",
+        ok: true,
+        type: "command.ack",
+      });
+    });
+    expect(eventListener).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: "run-1", type: "run.started" }),
+    );
+    expect(ackListener).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "agent.run", ok: true }),
+    );
+    expect(socket.sent.map((payload) => JSON.parse(payload).action)).toEqual([
+      "agent.run",
+      "agent.cancel",
+      "canvas.resume",
+    ]);
+
+    const unregisterRpc = api.result.current.registerRPC(
+      "echo",
+      async (params) => ({ echoed: params.value }),
+    );
+    act(() => {
+      socket.receive({
+        id: "rpc-1",
+        method: "echo",
+        params: { value: 42 },
+        type: "rpc.request",
+      });
+    });
+    await waitFor(() =>
+      expect(socket.sent.map((payload) => JSON.parse(payload))).toContainEqual({
+        id: "rpc-1",
+        result: { echoed: 42 },
+        type: "rpc.response",
+      }),
+    );
+
+    unregisterRpc();
+    unsubscribeEvent();
+    api.unmount();
+    expect(socket.onclose).not.toBeNull();
+  });
+
+  it("handles malformed messages, missing RPC handlers and reconnect cleanup", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const getToken = vi.fn(() => "token");
+    const api = renderHook(() => useWebSocket(getToken));
+    const socket = FakeWebSocket.instances.at(-1);
+    if (!socket) throw new Error("WebSocket was not created");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    act(() => {
+      socket.onmessage?.({ data: "not-json" });
+      socket.receive({ event: { type: "invalid" }, type: "event" });
+      socket.receive({
+        id: "rpc-missing",
+        method: "missing",
+        params: {},
+        type: "rpc.request",
+      });
+      socket.receive({ action: "missing", type: "command.ack" });
+      socket.onclose?.({ code: 4001 });
+    });
+    expect(warn).toHaveBeenCalled();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      FakeWebSocket.instances
+        .flatMap((instance) => instance.sent)
+        .map((payload) => JSON.parse(payload)),
+    ).toContainEqual({
+      error: "No handler for method: missing",
+      id: "rpc-missing",
+      type: "rpc.response",
+    });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    api.unmount();
+  });
+
+  it("waits for a token and drops commands while disconnected", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const getToken = vi.fn(() => null);
+    const api = renderHook(() => useWebSocket(getToken));
+    expect(api.result.current.connected).toBe(false);
+    expect(
+      api.result.current.startRun({ prompt: "ignored" } as never),
+    ).toBeUndefined();
+    act(() => vi.advanceTimersByTime(500));
+    expect(getToken).toHaveBeenCalledTimes(2);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    api.unmount();
+  });
+});

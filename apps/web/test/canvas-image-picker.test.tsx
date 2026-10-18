@@ -3,8 +3,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  getCanvasImageItems,
   MessageMentionPicker,
+  getCanvasImageItems,
 } from "../src/components/canvas-image-picker";
 import type { ExcalidrawElement } from "../src/lib/excalidraw-types";
 

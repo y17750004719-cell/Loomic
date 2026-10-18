@@ -7,15 +7,24 @@ import { registerCanvasRoutes } from "../../http/canvases.js";
 import { createUserSupabaseClientFactory } from "../../supabase/user.js";
 import { createCanvasService } from "./canvas-service.js";
 
+const TEST_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing ${name}`);
+  return value;
+}
+
 it.skipIf(process.env.LOOMIC_TEST_CANVAS_RLS !== "1")(
   "saves through HTTP, uploads to private Storage, and reloads new and legacy files",
   async () => {
-    const url = process.env.SUPABASE_URL!;
+    const url = requiredEnv("SUPABASE_URL");
     expect(new URL(url).hostname).toBe("127.0.0.1");
-    const admin = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    const admin = createClient(url, requiredEnv("SUPABASE_SERVICE_ROLE_KEY"), {
       auth: { persistSession: false },
     });
-    const publicClient = createClient(url, process.env.SUPABASE_ANON_KEY!, {
+    const publicClient = createClient(url, requiredEnv("SUPABASE_ANON_KEY"), {
       auth: { persistSession: false },
     });
     const email = `canvas-save-${randomUUID()}@example.test`;
@@ -30,6 +39,7 @@ it.skipIf(process.env.LOOMIC_TEST_CANVAS_RLS !== "1")(
     const userId = created.data.user.id;
     const paths: string[] = [];
     const app = Fastify();
+    let cleanupError: unknown;
     try {
       const login = await publicClient.auth.signInWithPassword({
         email,
@@ -63,7 +73,7 @@ it.skipIf(process.env.LOOMIC_TEST_CANVAS_RLS !== "1")(
       const canvasId = canvas.data.id;
       const createUserClient = createUserSupabaseClientFactory({
         supabaseUrl: url,
-        supabaseAnonKey: process.env.SUPABASE_ANON_KEY!,
+        supabaseAnonKey: requiredEnv("SUPABASE_ANON_KEY"),
       });
       await registerCanvasRoutes(app, {
         auth: {
@@ -92,7 +102,7 @@ it.skipIf(process.env.LOOMIC_TEST_CANVAS_RLS !== "1")(
               test: {
                 id: "test",
                 mimeType: "image/png",
-                dataURL: "data:image/png;base64,aGVsbG8=",
+                dataURL: `data:image/png;base64,${TEST_PNG_BASE64}`,
               },
             },
           },
@@ -117,7 +127,9 @@ it.skipIf(process.env.LOOMIC_TEST_CANVAS_RLS !== "1")(
         loaded.json().canvas.content.files.test.storageUrl,
       );
       expect(image.status).toBe(200);
-      expect(await image.text()).toBe("hello");
+      expect(Buffer.from(await image.arrayBuffer()).toString("base64")).toBe(
+        TEST_PNG_BASE64,
+      );
 
       const legacyPath = `canvas-files/${canvasId}/legacy.png`;
       paths.push(legacyPath);
@@ -157,11 +169,12 @@ it.skipIf(process.env.LOOMIC_TEST_CANVAS_RLS !== "1")(
         const removed = await admin.storage
           .from("project-assets")
           .remove(paths);
-        if (removed.error) throw removed.error;
+        if (removed.error) cleanupError = removed.error;
       }
       const deleted = await admin.auth.admin.deleteUser(userId);
-      if (deleted.error) throw deleted.error;
+      if (deleted.error && !cleanupError) cleanupError = deleted.error;
     }
+    if (cleanupError) throw cleanupError;
   },
   15000,
 );

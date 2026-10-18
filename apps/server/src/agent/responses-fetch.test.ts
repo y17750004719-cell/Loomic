@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadServerEnv } from "../config/env.js";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 import {
   createLoomicDeepAgent,
   createStreamingChatModel,
@@ -136,6 +137,8 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(structuredLogger, "warn").mockImplementation(() => {});
+  vi.spyOn(structuredLogger, "info").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -396,8 +399,8 @@ describe("Responses compatibility fetch", () => {
     await createResponsesFetch({ ...options, fetchImpl })(`${url}?key=secret`, {
       headers: { Authorization: "Bearer sk-0123456789abcdef" },
     });
-    expect(console.warn).toHaveBeenCalledWith(
-      "[responses] upstream request failed",
+    expect(structuredLogger.warn).toHaveBeenCalledWith(
+      "responses_upstream_request_failed",
       {
         model: options.model,
         protocol: "responses",
@@ -407,7 +410,7 @@ describe("Responses compatibility fetch", () => {
         attempt: 0,
       },
     );
-    const logged = JSON.stringify(vi.mocked(console.warn).mock.calls);
+    const logged = JSON.stringify(vi.mocked(structuredLogger.warn).mock.calls);
     expect(logged).not.toContain("sk-0123456789abcdef");
     expect(logged).not.toContain("provider.test");
   });

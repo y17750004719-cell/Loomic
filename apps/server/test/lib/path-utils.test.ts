@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  PathValidationError,
+  buildSafeStoragePath,
   sanitizeFileId,
   validateFileExtension,
-  buildSafeStoragePath,
-  PathValidationError,
 } from "../../src/lib/path-utils.js";
 
 describe("sanitizeFileId", () => {
@@ -29,12 +29,18 @@ describe("sanitizeFileId", () => {
 
   it("should reject empty strings", () => {
     expect(() => sanitizeFileId("")).toThrow(PathValidationError);
-    expect(() => sanitizeFileId("")).toThrow("File ID must be a non-empty string");
+    expect(() => sanitizeFileId("")).toThrow(
+      "File ID must be a non-empty string",
+    );
   });
 
   it("should reject non-string values", () => {
-    expect(() => sanitizeFileId(null as any)).toThrow(PathValidationError);
-    expect(() => sanitizeFileId(123 as any)).toThrow(PathValidationError);
+    expect(() => sanitizeFileId(null as unknown as string)).toThrow(
+      PathValidationError,
+    );
+    expect(() => sanitizeFileId(123 as unknown as string)).toThrow(
+      PathValidationError,
+    );
   });
 
   it("should reject overly long file IDs", () => {
@@ -87,7 +93,7 @@ describe("buildSafeStoragePath", () => {
       "ws/../etc",
       "canvas@123",
       "file#456",
-      "png"
+      "png",
     );
     expect(path).toBe("ws____etc/canvas-files/canvas_123/file_456.png");
   });
@@ -98,14 +104,14 @@ describe("buildSafeStoragePath", () => {
   });
 
   it("should reject invalid extensions", () => {
-    expect(() =>
-      buildSafeStoragePath("ws", "canvas", "file", "exe")
-    ).toThrow(PathValidationError);
+    expect(() => buildSafeStoragePath("ws", "canvas", "file", "exe")).toThrow(
+      PathValidationError,
+    );
   });
 
   it("should reject invalid file IDs", () => {
-    expect(() =>
-      buildSafeStoragePath("ws", "canvas", "", "png")
-    ).toThrow(PathValidationError);
+    expect(() => buildSafeStoragePath("ws", "canvas", "", "png")).toThrow(
+      PathValidationError,
+    );
   });
 });

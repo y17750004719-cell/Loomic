@@ -1,0 +1,238 @@
+import { AIMessageChunk } from "@langchain/core/messages";
+import { describe, expect, it } from "vitest";
+
+import { adaptDeepAgentStream } from "./stream-adapter.js";
+
+async function collect(stream: AsyncIterable<unknown>) {
+  const events: unknown[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+const options = {
+  conversationId: "conversation-1",
+  runId: "run-1",
+  sessionId: "session-1",
+  now: () => "2026-10-18T00:00:00.000Z",
+};
+
+describe("adaptDeepAgentStream", () => {
+  it("emits message deltas and a terminal completion for an SSE-style stream", async () => {
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          yield {
+            event: "on_chat_model_stream",
+            data: {
+              chunk: new AIMessageChunk({ content: "hello", id: "m-1" }),
+            },
+          };
+        })(),
+      }),
+    );
+
+    expect(events).toEqual([
+      expect.objectContaining({ type: "run.started" }),
+      expect.objectContaining({
+        type: "message.delta",
+        delta: "hello",
+        messageId: "m-1",
+      }),
+      expect.objectContaining({ type: "run.completed" }),
+    ]);
+  });
+
+  it("converts stream failures into a client-safe run.failed event", async () => {
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          yield await Promise.reject(
+            new Error("provider secret should not leak"),
+          );
+        })(),
+      }),
+    );
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run.failed",
+      error: { code: "run_failed" },
+    });
+    expect(
+      events.some(
+        (event) => (event as { type?: string }).type === "run.completed",
+      ),
+    ).toBe(false);
+  });
+
+  it("stops with run.canceled when the signal is aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        signal: controller.signal,
+        stream: (async function* () {})(),
+      }),
+    );
+
+    expect(events.at(-1)).toMatchObject({
+      type: "run.canceled",
+      runId: "run-1",
+    });
+  });
+
+  it("handles thinking blocks, tool lifecycle events, artifacts, and duplicates", async () => {
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          yield {
+            event: "on_chat_model_stream",
+            data: {
+              chunk: new AIMessageChunk({
+                content: [
+                  { type: "thinking", thinking: "plan" },
+                  { type: "text", text: "answer" },
+                ],
+                id: "m-array",
+              }),
+            },
+          };
+          yield {
+            event: "on_tool_start",
+            name: "generate_image",
+            run_id: "tool-1",
+            data: { input: { prompt: "sunrise" } },
+          };
+          yield {
+            event: "on_tool_start",
+            name: "generate_image",
+            run_id: "tool-1",
+            data: { input: { prompt: "duplicate" } },
+          };
+          yield {
+            event: "on_tool_end",
+            name: "generate_image",
+            run_id: "tool-1",
+            data: {
+              output: JSON.stringify({
+                assetId: "asset-1",
+                height: 720,
+                mimeType: "image/png",
+                title: "Sunrise",
+                url: "https://example.test/sunrise.png",
+                width: 1280,
+              }),
+            },
+          };
+          yield {
+            event: "on_tool_end",
+            name: "generate_image",
+            run_id: "tool-1",
+            data: { output: "{}" },
+          };
+          yield {
+            event: "on_chat_model_end",
+            data: {
+              output: new AIMessageChunk({ content: "fallback", id: "m-end" }),
+            },
+          };
+        })(),
+      }),
+    );
+
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "thinking.delta", delta: "plan" }),
+        expect.objectContaining({
+          type: "message.delta",
+          delta: "answer",
+          messageId: "m-array",
+        }),
+        expect.objectContaining({ type: "tool.started", toolCallId: "tool-1" }),
+        expect.objectContaining({
+          type: "tool.completed",
+          toolCallId: "tool-1",
+          artifacts: [
+            expect.objectContaining({
+              type: "image",
+              assetId: "asset-1",
+              title: "Sunrise",
+            }),
+          ],
+          output: { assetId: "asset-1", title: "Sunrise" },
+        }),
+        expect.objectContaining({
+          type: "message.delta",
+          delta: "fallback",
+          messageId: "m-end",
+        }),
+      ]),
+    );
+    expect(
+      events.filter(
+        (event) => (event as { type?: string }).type === "tool.started",
+      ),
+    ).toHaveLength(1);
+    expect(
+      events.filter(
+        (event) => (event as { type?: string }).type === "tool.completed",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("suppresses nested sub-agent artifacts and unwraps Command output", async () => {
+    const command = JSON.stringify({
+      assetId: "asset-2",
+      title: "Nested image",
+      url: "https://example.test/nested.png",
+    });
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          yield {
+            event: "on_tool_start",
+            name: "video_generate",
+            run_id: "parent-1",
+          };
+          yield {
+            event: "on_tool_end",
+            name: "generate_video",
+            run_id: "inner-1",
+            data: {
+              output: JSON.stringify({
+                videoUrl: "https://example.test/inner.mp4",
+              }),
+            },
+          };
+          yield {
+            event: "on_tool_end",
+            name: "video_generate",
+            run_id: "parent-1",
+            data: {
+              output: {
+                lg_name: "Command",
+                update: {
+                  messages: [{ kwargs: { content: command } }],
+                },
+              },
+            },
+          };
+        })(),
+      }),
+    );
+
+    const completed = events.filter(
+      (event) => (event as { type?: string }).type === "tool.completed",
+    ) as Array<{ artifacts?: unknown[]; toolCallId: string }>;
+    expect(
+      completed.find((event) => event.toolCallId === "inner-1")?.artifacts,
+    ).toBeUndefined();
+    expect(
+      completed.find((event) => event.toolCallId === "parent-1")?.artifacts,
+    ).toEqual([expect.objectContaining({ type: "image", assetId: "asset-2" })]);
+  });
+});

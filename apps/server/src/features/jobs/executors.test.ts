@@ -1,0 +1,169 @@
+import { describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  applyWatermark: vi.fn(async (buffer: Buffer) => buffer),
+  downloadImageBuffer: vi.fn(async () => Buffer.from("image")),
+  generateImage: vi.fn(async () => ({
+    height: 20,
+    mimeType: "image/png",
+    url: "https://provider/image.png",
+    width: 10,
+  })),
+  generateVideo: vi.fn(async () => ({
+    durationSeconds: 3,
+    height: 200,
+    mimeType: "video/mp4",
+    url: "data:video/mp4;base64,dmlkZW8=",
+    width: 100,
+  })),
+}));
+const { applyWatermark, downloadImageBuffer, generateImage, generateVideo } =
+  mocks;
+
+vi.mock("../../generation/image-generation.js", () => ({
+  generateImage: mocks.generateImage,
+}));
+vi.mock("../../generation/utils.js", () => ({
+  downloadImageBuffer: mocks.downloadImageBuffer,
+}));
+vi.mock("../../credits/watermark.js", () => ({
+  applyWatermark: mocks.applyWatermark,
+}));
+vi.mock("../../generation/video-generation.js", () => ({
+  generateVideo: mocks.generateVideo,
+}));
+vi.mock("../../generation/providers/registry.js", () => ({
+  getDefaultImageModelId: () => "image-model",
+  resolveImageProviderName: () => "image-provider",
+  resolveVideoProviderName: () => "video-provider",
+}));
+
+import { getExecutor } from "./job-executor.js";
+import "./executors/image-generation.js";
+import "./executors/video-generation.js";
+
+const jobId = "00000000-0000-0000-0000-000000000020";
+const userId = "00000000-0000-0000-0000-000000000021";
+const workspaceId = "00000000-0000-0000-0000-000000000022";
+
+function adminClient(
+  jobPayload: Record<string, unknown> = { prompt: "make it" },
+) {
+  const tableQuery = (table: string) => {
+    // biome-ignore lint/suspicious/noExplicitAny: dynamic Supabase query test double
+    const query: Record<string, any> = {};
+    for (const method of ["select", "eq", "insert"])
+      query[method] = vi.fn(() => query);
+    query.single = vi.fn(async () => {
+      if (table === "background_jobs") {
+        return {
+          data: {
+            canvas_id: null,
+            created_by: userId,
+            payload: jobPayload,
+            session_id: null,
+            workspace_id: workspaceId,
+          },
+          error: null,
+        };
+      }
+      return { data: { id: "asset-1" }, error: null };
+    });
+    query.maybeSingle = vi.fn(async () => ({
+      data: { plan: "pro" },
+      error: null,
+    }));
+    return query;
+  };
+  const storage = {
+    from: vi.fn(() => ({
+      createSignedUrl: vi.fn(async () => ({
+        data: { signedUrl: "https://signed" },
+        error: null,
+      })),
+      upload: vi.fn(async () => ({ error: null })),
+    })),
+  };
+  return {
+    from: vi.fn((table: string) => tableQuery(table)),
+    storage,
+  } as never;
+}
+
+function context(admin: unknown) {
+  return {
+    env: {},
+    getAdminClient: () => admin,
+    jobService: {},
+    msgId: 1,
+    pgmq: {},
+    queue: "generation",
+    renewVt: vi.fn(async () => undefined),
+  } as never;
+}
+
+describe("generation job executors", () => {
+  it("persists generated images and applies free-plan watermark rules", async () => {
+    const executor = getExecutor("image_generation");
+    expect(executor).toBeDefined();
+    if (!executor) throw new Error("image executor was not registered");
+    const result = await executor(jobId, {}, context(adminClient()));
+    expect(result).toMatchObject({
+      asset_id: "asset-1",
+      signed_url: "https://signed",
+      width: 10,
+    });
+    expect(generateImage).toHaveBeenCalledWith(
+      "image-provider",
+      expect.objectContaining({ model: "image-model", prompt: "make it" }),
+    );
+    expect(applyWatermark).not.toHaveBeenCalled();
+  });
+
+  it("fails clearly when an image job row has no prompt or row", async () => {
+    const executor = getExecutor("image_generation");
+    if (!executor) throw new Error("image executor was not registered");
+    await expect(
+      executor(
+        jobId,
+        {},
+        context({
+          from: vi.fn(() => ({
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                single: vi.fn(async () => ({ data: null })),
+              })),
+            })),
+          })),
+        }),
+      ),
+    ).rejects.toThrow("not found in database");
+    await expect(executor(jobId, {}, context(adminClient({})))).rejects.toThrow(
+      "has no prompt",
+    );
+  });
+
+  it("persists data URI videos and wraps provider failures", async () => {
+    const executor = getExecutor("video_generation");
+    expect(executor).toBeDefined();
+    if (!executor) throw new Error("video executor was not registered");
+    const result = await executor(
+      jobId,
+      {},
+      context(adminClient({ prompt: "animate" })),
+    );
+    expect(result).toMatchObject({
+      asset_id: "asset-1",
+      duration_seconds: 3,
+      mime_type: "video/mp4",
+    });
+    expect(generateVideo).toHaveBeenCalledWith(
+      "video-provider",
+      expect.objectContaining({ prompt: "animate" }),
+    );
+    generateVideo.mockRejectedValueOnce(new Error("provider down"));
+    await expect(executor(jobId, {}, context(adminClient()))).rejects.toThrow(
+      "Video generation failed for model",
+    );
+  });
+});
