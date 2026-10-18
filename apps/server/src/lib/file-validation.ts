@@ -1,6 +1,8 @@
 // TODO: Install file-type package: pnpm install file-type@19.0.0
 // Fallback implementation until file-type is installed
 
+import { structuredLogger } from "../utils/structured-logger.js";
+
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -73,12 +75,12 @@ function validateMagicBytes(buffer: Buffer, declaredMimeType: string): boolean {
  */
 export async function validateFileType(
   buffer: Buffer,
-  declaredMimeType: string
+  declaredMimeType: string,
 ): Promise<void> {
   // 检查声明的 MIME type 是否在允许列表中
   if (!ALLOWED_MIME_TYPES.has(declaredMimeType)) {
     throw new FileValidationError(
-      `MIME type ${declaredMimeType} is not allowed`
+      `MIME type ${declaredMimeType} is not allowed`,
     );
   }
 
@@ -102,7 +104,7 @@ export async function validateFileType(
 
     if (detectedType.mime !== declaredMimeType) {
       throw new FileValidationError(
-        `File type mismatch: declared ${declaredMimeType}, detected ${detectedType.mime}`
+        `File type mismatch: declared ${declaredMimeType}, detected ${detectedType.mime}`,
       );
     }
   } catch (error: unknown) {
@@ -113,14 +115,12 @@ export async function validateFileType(
       "code" in error &&
       error.code === "ERR_MODULE_NOT_FOUND"
     ) {
-      console.warn(
-        "file-type package not installed, using basic magic bytes validation"
-      );
+      structuredLogger.warn("file_type_package_missing");
 
       // 使用基础验证
       if (!validateMagicBytes(buffer, declaredMimeType)) {
         throw new FileValidationError(
-          `File type validation failed for ${declaredMimeType}`
+          `File type validation failed for ${declaredMimeType}`,
         );
       }
     } else {
@@ -138,7 +138,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 export function validateFileSize(size: number): void {
   if (size > MAX_FILE_SIZE) {
     throw new FileValidationError(
-      `File size ${size} exceeds maximum of ${MAX_FILE_SIZE} bytes`
+      `File size ${size} exceeds maximum of ${MAX_FILE_SIZE} bytes`,
     );
   }
 }

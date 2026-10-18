@@ -1,17 +1,18 @@
 import type { CanvasDetail, Json } from "@loomic/shared";
 import type { FastifyBaseLogger } from "fastify";
 
+import {
+  validateFileSize,
+  validateFileType,
+} from "../../lib/file-validation.js";
+import { buildSafeStoragePath } from "../../lib/path-utils.js";
 import type {
   AuthenticatedUser,
   UserSupabaseClient,
 } from "../../supabase/user.js";
-import type { CanvasContent, CanvasFileRecord, CanvasFile } from "./types.js";
-import { validateCanvasContent } from "./type-guards.js";
-import { buildSafeStoragePath } from "../../lib/path-utils.js";
-import {
-  validateFileType,
-  validateFileSize,
-} from "../../lib/file-validation.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
+import { parseCanvasContent, validateCanvasContent } from "./type-guards.js";
+import type { CanvasContent, CanvasFile, CanvasFileRecord } from "./types.js";
 
 export class CanvasServiceError extends Error {
   readonly statusCode: number;
@@ -41,7 +42,7 @@ export type CanvasService = {
   saveCanvasContent(
     user: AuthenticatedUser,
     canvasId: string,
-    content: CanvasContent,
+    content: unknown,
     expectedVersion?: number,
   ): Promise<{ version: number }>;
 };
@@ -57,10 +58,13 @@ const CANVAS_FILES_BUCKET = "project-assets";
  * In-memory cache for canvas file recovery to reduce repeated database queries.
  * Key: `${canvasId}:${version}`, Value: recovered files + timestamp
  */
-const recoveryCache = new Map<string, {
-  files: CanvasFileRecord;
-  timestamp: number;
-}>();
+const recoveryCache = new Map<
+  string,
+  {
+    files: CanvasFileRecord;
+    timestamp: number;
+  }
+>();
 const RECOVERY_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function createCanvasService(options: {
@@ -72,7 +76,9 @@ export function createCanvasService(options: {
       const client = options.createUserClient(user.accessToken);
       const { data, error } = await client
         .from("canvases")
-        .select("id, name, project_id, content, version")
+        .select(
+          "id, name, project_id, content, version, files_recovered, recovered_files",
+        )
         .eq("id", canvasId)
         .single();
 
@@ -84,10 +90,16 @@ export function createCanvasService(options: {
         );
       }
 
-      const content = (data.content as unknown as CanvasContent) ?? {
-        elements: [],
-        appState: {},
-        files: {},
+      const parsedContent = parseCanvasContent(data.content ?? {});
+      const recoveredFiles: Record<string, Record<string, unknown>> = {};
+      if (isRecord(data.recovered_files)) {
+        for (const [fileId, file] of Object.entries(data.recovered_files)) {
+          if (validateRecoveredFile(file)) recoveredFiles[fileId] = file;
+        }
+      }
+      const content: CanvasContent = {
+        ...parsedContent,
+        files: { ...parsedContent.files, ...recoveredFiles },
       };
 
       const { data: project, error: projectError } = await client
@@ -102,7 +114,13 @@ export function createCanvasService(options: {
         content,
         projectError || !project
           ? undefined
-          : { workspaceId: project.workspace_id, canvasId },
+          : {
+              workspaceId: project.workspace_id,
+              canvasId,
+              version: data.version ?? 1,
+              filesRecovered: data.files_recovered ?? false,
+              recoveredFiles,
+            },
       );
 
       return {
@@ -116,12 +134,14 @@ export function createCanvasService(options: {
 
     async saveCanvasContent(user, canvasId, content, expectedVersion) {
       // Validate content structure
+      let validatedContent: CanvasContent;
       try {
         validateCanvasContent(content);
+        validatedContent = parseCanvasContent(content);
       } catch (error) {
         throw new CanvasServiceError(
           "invalid_content",
-          `Invalid canvas content: ${(error as Error).message}`,
+          `Invalid canvas content: ${error instanceof Error ? error.message : "Invalid content"}`,
           400,
         );
       }
@@ -176,7 +196,7 @@ export function createCanvasService(options: {
           client,
           project.workspace_id,
           canvasId,
-          content,
+          validatedContent,
           uploadedFiles,
           options.logger,
         );
@@ -186,7 +206,7 @@ export function createCanvasService(options: {
         const { data, error } = await client
           .from("canvases")
           .update({
-            content: leanContent as unknown as Json,
+            content: JSON.parse(JSON.stringify(leanContent)) as Json,
             version: newVersion,
             updated_at: new Date().toISOString(),
           })
@@ -203,7 +223,12 @@ export function createCanvasService(options: {
               409,
             );
           }
-          return failCanvasSave(canvasId, "canvas_update", error, options.logger);
+          return failCanvasSave(
+            canvasId,
+            "canvas_update",
+            error,
+            options.logger,
+          );
         }
 
         // If no data returned, version conflict occurred
@@ -258,10 +283,8 @@ async function extractFilesToStorage(
   if (
     !files &&
     !content.elements?.some((element) => {
-      const candidate = element as Record<string, unknown>;
-      return (
-        candidate.type === "image" && typeof candidate.fileId === "string"
-      );
+      const candidate = element;
+      return candidate.type === "image" && typeof candidate.fileId === "string";
     })
   ) {
     return content;
@@ -271,7 +294,8 @@ async function extractFilesToStorage(
 
   await Promise.all(
     Object.entries(files).map(async ([fileId, fileData]) => {
-      const dataURL = fileData.dataURL as string | undefined;
+      const dataURL =
+        typeof fileData.dataURL === "string" ? fileData.dataURL : undefined;
 
       // Already extracted to storage — keep marker
       if (dataURL?.startsWith(OSS_MARKER_PREFIX)) {
@@ -300,7 +324,11 @@ async function extractFilesToStorage(
         validateFileSize(buffer.length);
       } catch (error) {
         logger?.error(
-          { fileId, size: buffer.length, error: (error as Error).message },
+          {
+            fileId,
+            size: buffer.length,
+            error: error instanceof Error ? error.message : "Invalid file",
+          },
           "File size validation failed",
         );
         updatedFiles[fileId] = fileData;
@@ -312,7 +340,11 @@ async function extractFilesToStorage(
         await validateFileType(buffer, mimeType);
       } catch (error) {
         logger?.error(
-          { fileId, mimeType, error: (error as Error).message },
+          {
+            fileId,
+            mimeType,
+            error: error instanceof Error ? error.message : "Invalid file",
+          },
           "File type validation failed",
         );
         updatedFiles[fileId] = fileData;
@@ -351,7 +383,7 @@ async function extractFilesToStorage(
   return {
     ...content,
     files: updatedFiles,
-  } as CanvasContent;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -361,13 +393,22 @@ async function extractFilesToStorage(
 async function resolveFilesFromStorage(
   client: UserSupabaseClient,
   content: CanvasContent,
-  canvas?: { workspaceId: string; canvasId: string },
+  canvas?: {
+    workspaceId: string;
+    canvasId: string;
+    version: number;
+    filesRecovered: boolean;
+    recoveredFiles: Record<string, CanvasFile>;
+  },
 ): Promise<CanvasContent> {
-  const files = (content as { files?: CanvasFileRecord }).files;
-  if (!files && !content.elements?.some((element) => {
-    const candidate = element as Record<string, unknown>;
-    return candidate.type === "image" && typeof candidate.fileId === "string";
-  })) {
+  const files = content.files;
+  if (
+    !files &&
+    !content.elements?.some((element) => {
+      const candidate = element;
+      return candidate.type === "image" && typeof candidate.fileId === "string";
+    })
+  ) {
     return content;
   }
 
@@ -381,7 +422,8 @@ async function resolveFilesFromStorage(
   }> = [];
 
   for (const [fileId, fileData] of Object.entries(files ?? {})) {
-    const dataURL = fileData.dataURL as string | undefined;
+    const dataURL =
+      typeof fileData.dataURL === "string" ? fileData.dataURL : undefined;
     if (!dataURL?.startsWith(OSS_MARKER_PREFIX)) {
       updatedFiles[fileId] = fileData;
       continue;
@@ -389,7 +431,22 @@ async function resolveFilesFromStorage(
 
     const ref = dataURL.slice(OSS_MARKER_PREFIX.length);
     const slashIdx = ref.indexOf("/");
-    if (slashIdx === -1) continue;
+    if (slashIdx === -1) {
+      const { data: asset } = await client
+        .from("asset_objects")
+        .select("bucket, object_path")
+        .eq("id", ref)
+        .maybeSingle();
+      if (asset?.bucket && asset.object_path) {
+        ossEntries.push({
+          fileId,
+          fileData,
+          bucket: asset.bucket,
+          objectPath: asset.object_path,
+        });
+      }
+      continue;
+    }
     ossEntries.push({
       fileId,
       fileData,
@@ -422,10 +479,8 @@ async function resolveFilesFromStorage(
   // using the element's fileId, so the scene remains renderable after reload.
   if (canvas) {
     const missingFileIds = new Set(
-      ((content.elements as unknown[]) ?? [])
-        .filter((element): element is Record<string, unknown> =>
-          typeof element === "object" && element !== null,
-        )
+      content.elements
+        .filter(isRecord)
         .filter((element) => element.type === "image")
         .map((element) => element.fileId)
         .filter(
@@ -444,8 +499,8 @@ async function resolveFilesFromStorage(
           .from(CANVAS_FILES_BUCKET)
           .list(folder, { limit: 1000 });
         for (const object of objects ?? []) {
-          const fileId = [...missingFileIds].find(
-            (id) => object.name.startsWith(`${id}.`),
+          const fileId = [...missingFileIds].find((id) =>
+            object.name.startsWith(`${id}.`),
           );
           if (!fileId) continue;
           const objectPath = `${folder}/${object.name}`;
@@ -468,7 +523,7 @@ async function resolveFilesFromStorage(
     // Generated images are also persisted in project-assets and linked to the
     // canvas through their successful background job. Recover them by title
     // when an older save dropped the files map before the canvas-file copy.
-    const missingGeneratedElements = ((content.elements as unknown[]) ?? [])
+    const missingGeneratedElements = content.elements
       .filter(isRecord)
       .filter(
         (element) =>
@@ -478,7 +533,7 @@ async function resolveFilesFromStorage(
           isRecord(element.customData) &&
           typeof element.customData.title === "string",
       );
-    const missingSourceElements = ((content.elements as unknown[]) ?? [])
+    const missingSourceElements = content.elements
       .filter(isRecord)
       .filter(
         (element) =>
@@ -489,19 +544,22 @@ async function resolveFilesFromStorage(
             typeof element.customData.title !== "string"),
       );
 
-    if (missingGeneratedElements.length > 0 || missingSourceElements.length === 1) {
+    if (
+      !canvas.filesRecovered &&
+      (missingGeneratedElements.length > 0 ||
+        missingSourceElements.length === 1)
+    ) {
       // Check cache first to avoid repeated queries
-      // Use canvasId as key since we don't have version here
-      const cacheKey = canvas.canvasId;
+      const cacheKey = `${canvas.canvasId}:${canvas.version}`;
       const cached = recoveryCache.get(cacheKey);
       const now = Date.now();
 
-      if (cached && (now - cached.timestamp) < RECOVERY_CACHE_TTL) {
-        console.log(`[Canvas Recovery] Cache hit for ${canvas.canvasId}`);
+      if (cached && now - cached.timestamp < RECOVERY_CACHE_TTL) {
+        structuredLogger.info("canvas_recovery_cache_hit", {
+          canvasId: canvas.canvasId,
+        });
         Object.assign(updatedFiles, cached.files);
       } else {
-        // shortcut: O(n) query + signed URL calls on every getCanvas with missing files,
-        // when to upgrade: add Redis cache or 'files_recovered' flag on canvases table
         const startTime = Date.now();
         const recoveryMetrics = {
           canvasId: canvas.canvasId,
@@ -526,7 +584,8 @@ async function resolveFilesFromStorage(
           const usedJobs = new Set<string>();
           for (const element of missingGeneratedElements) {
             const fileId = element.fileId;
-            const title = (element.customData as Record<string, unknown>).title;
+            if (!isRecord(element.customData)) continue;
+            const title = element.customData.title;
             if (typeof fileId !== "string") continue;
             const job = (jobs ?? []).find((candidate) => {
               if (usedJobs.has(candidate.id)) return false;
@@ -557,6 +616,15 @@ async function resolveFilesFromStorage(
                   : "image/png",
               created: Date.parse(job.created_at) || Date.now(),
             };
+            canvas.recoveredFiles[fileId] = {
+              id: fileId,
+              dataURL: `${OSS_MARKER_PREFIX}project-assets/${objectPath}`,
+              mimeType:
+                typeof result?.mime_type === "string"
+                  ? result.mime_type
+                  : "image/png",
+              created: Date.parse(job.created_at) || Date.now(),
+            };
           }
 
           if (missingSourceElements.length === 1) {
@@ -581,16 +649,45 @@ async function resolveFilesFromStorage(
                   sourceDataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png",
                 created: Date.now(),
               };
+              canvas.recoveredFiles[sourceFileId] = {
+                id: sourceFileId,
+                dataURL: sourceDataURL,
+                mimeType:
+                  sourceDataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png",
+                created: Date.now(),
+              };
             }
+          }
+
+          const allRecovered =
+            missingGeneratedElements.every(
+              (element) =>
+                typeof element.fileId === "string" &&
+                !!updatedFiles[element.fileId],
+            ) &&
+            (missingSourceElements.length !== 1 ||
+              (typeof missingSourceElements[0]?.fileId === "string" &&
+                !!updatedFiles[missingSourceElements[0].fileId]));
+          if (!jobsError && Object.keys(canvas.recoveredFiles).length > 0) {
+            await client
+              .from("canvases")
+              .update({
+                recovered_files: canvas.recoveredFiles as unknown as Json,
+                files_recovered: allRecovered,
+              })
+              .eq("id", canvas.canvasId)
+              .eq("version", canvas.version);
           }
         }
 
         // Calculate recovery metrics and log if slow
-        recoveryMetrics.filesRecovered = Object.keys(updatedFiles).length - Object.keys(content.files ?? {}).length;
+        recoveryMetrics.filesRecovered =
+          Object.keys(updatedFiles).length -
+          Object.keys(content.files ?? {}).length;
         recoveryMetrics.durationMs = Date.now() - startTime;
 
         if (recoveryMetrics.durationMs > 1000) {
-          console.warn("[Canvas Recovery] Slow recovery:", recoveryMetrics);
+          structuredLogger.warn("canvas_recovery_slow", recoveryMetrics);
         }
 
         // Cache recovered files for future requests
@@ -621,7 +718,7 @@ async function resolveFilesFromStorage(
   return {
     ...content,
     files: updatedFiles,
-  } as CanvasContent;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -630,6 +727,13 @@ async function resolveFilesFromStorage(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function validateRecoveredFile(value: unknown): value is CanvasFile {
+  return (
+    isRecord(value) &&
+    (typeof value.dataURL === "string" || typeof value.storageUrl === "string")
+  );
 }
 
 function failCanvasSave(
@@ -697,7 +801,6 @@ function mimeFromFilename(filename: string): string {
       return "image/gif";
     case "svg":
       return "image/svg+xml";
-    case "png":
     default:
       return "image/png";
   }
