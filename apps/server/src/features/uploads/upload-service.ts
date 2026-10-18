@@ -1,5 +1,9 @@
 import type { AssetBucket, AssetObject } from "@loomic/shared";
 
+import {
+  validateFileSize,
+  validateFileType,
+} from "../../lib/file-validation.js";
 import type {
   AuthenticatedUser,
   UserSupabaseClient,
@@ -27,6 +31,7 @@ export type UploadFileInput = {
   mimeType: string;
   workspaceId: string;
   projectId?: string | undefined;
+  canvasId?: string | undefined;
 };
 
 export type UploadService = {
@@ -49,9 +54,43 @@ export function createUploadService(options: {
     async uploadFile(user, input) {
       const client = options.createUserClient(user.accessToken);
 
+      if (input.canvasId) {
+        if (!input.projectId) {
+          throw new UploadServiceError(
+            "upload_failed",
+            "A project is required for canvas uploads.",
+            400,
+          );
+        }
+        const { data: canvas, error } = await client
+          .from("canvases")
+          .select("project_id")
+          .eq("id", input.canvasId)
+          .maybeSingle();
+        if (error || canvas?.project_id !== input.projectId) {
+          throw new UploadServiceError(
+            "upload_failed",
+            "Canvas does not belong to the selected project.",
+            400,
+          );
+        }
+      }
+
+      try {
+        validateFileSize(input.fileBuffer.length);
+        await validateFileType(input.fileBuffer, input.mimeType);
+      } catch (error) {
+        throw new UploadServiceError(
+          "upload_failed",
+          error instanceof Error ? error.message : "Invalid upload file.",
+          400,
+        );
+      }
+
       const objectPath = buildObjectPath(
         input.workspaceId,
         input.projectId,
+        input.canvasId,
         input.fileName,
       );
 
@@ -96,7 +135,14 @@ export function createUploadService(options: {
         );
       }
 
-      const url = await getAssetUrl(client, input.bucket, objectPath);
+      let url: string;
+      try {
+        url = await getAssetUrl(client, input.bucket, objectPath);
+      } catch (error) {
+        await client.storage.from(input.bucket).remove([objectPath]);
+        await client.from("asset_objects").delete().eq("id", assetRow.id);
+        throw error;
+      }
 
       return {
         asset: {
@@ -150,7 +196,16 @@ export function createUploadService(options: {
         );
       }
 
-      await client.storage.from(assetRow.bucket).remove([assetRow.object_path]);
+      const { error: storageError } = await client.storage
+        .from(assetRow.bucket)
+        .remove([assetRow.object_path]);
+      if (storageError) {
+        throw new UploadServiceError(
+          "upload_failed",
+          "Failed to delete asset file.",
+          500,
+        );
+      }
 
       const { error: deleteError } = await client
         .from("asset_objects")
@@ -171,10 +226,14 @@ export function createUploadService(options: {
 function buildObjectPath(
   workspaceId: string,
   projectId: string | undefined,
+  canvasId: string | undefined,
   fileName: string,
 ): string {
   const timestamp = Date.now();
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+  if (canvasId) {
+    return `${workspaceId}/canvas-files/${canvasId}/${timestamp}-${safeName}`;
+  }
   if (projectId) {
     return `${workspaceId}/${projectId}/${timestamp}-${safeName}`;
   }

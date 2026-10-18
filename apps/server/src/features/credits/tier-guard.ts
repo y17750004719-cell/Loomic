@@ -16,6 +16,7 @@ import {
 } from "@loomic/shared";
 
 import type { AdminSupabaseClient } from "../../supabase/admin.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 // ── Error ────────────────────────────────────────────────────
 
@@ -109,10 +110,9 @@ export function createTierGuard(options: {
 
       if (error) {
         // Log but don't block — fail open on query errors
-        console.error(
-          "[tier-guard] Failed to check concurrency:",
-          error.message,
-        );
+        structuredLogger.error("tier_concurrency_check_failed", {
+          error: error.message,
+        });
         return;
       }
 

@@ -4,6 +4,7 @@ import { PLAN_CONFIGS } from "@loomic/shared";
 
 import type { AdminSupabaseClient } from "../../supabase/admin.js";
 import { dynamicFrom } from "../../supabase/dynamic.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import type { LemonSqueezyClient } from "./lemon-squeezy-client.js";
 
 // ── Error ────────────────────────────────────────────────────
@@ -63,7 +64,11 @@ export type PaymentService = {
     billingPeriod: BillingPeriod,
   ): Promise<{ checkoutUrl: string }>;
 
-  handleWebhookEvent(eventName: string, payload: WebhookPayload): Promise<void>;
+  handleWebhookEvent(
+    eventName: string,
+    payload: WebhookPayload,
+    idempotencyKey: string,
+  ): Promise<void>;
 
   getSubscriptionStatus(workspaceId: string): Promise<SubscriptionStatus>;
 
@@ -159,7 +164,7 @@ export function createPaymentService(options: {
       return { checkoutUrl: result.checkoutUrl };
     },
 
-    async handleWebhookEvent(eventName, payload) {
+    async handleWebhookEvent(eventName, payload, idempotencyKey) {
       const workspaceId = payload.meta.custom_data?.workspace_id;
       const attrs = payload.data.attributes;
       const subscriptionId = payload.data.id;
@@ -167,9 +172,9 @@ export function createPaymentService(options: {
       switch (eventName) {
         case "subscription_created": {
           if (!workspaceId) {
-            console.warn(
-              "[PaymentService] subscription_created missing workspace_id in custom_data",
-            );
+            structuredLogger.warn("payment_subscription_missing_workspace", {
+              eventName,
+            });
             return;
           }
 
@@ -204,9 +209,10 @@ export function createPaymentService(options: {
             workspaceId ??
             (await findWorkspaceByLsSubscription(admin, subscriptionId));
           if (!wsId) {
-            console.warn(
-              "[PaymentService] subscription_updated: cannot resolve workspace",
-            );
+            structuredLogger.warn("payment_subscription_workspace_unresolved", {
+              eventName,
+              subscriptionId,
+            });
             return;
           }
 
@@ -235,7 +241,12 @@ export function createPaymentService(options: {
 
           // If plan changed (upgrade/downgrade), grant credits difference
           if (resolved) {
-            await grantMonthlyCredits(getAdminClient(), wsId, resolved.plan);
+            await grantMonthlyCredits(
+              getAdminClient(),
+              wsId,
+              resolved.plan,
+              idempotencyKey,
+            );
           }
           break;
         }
@@ -246,9 +257,10 @@ export function createPaymentService(options: {
             workspaceId ??
             (await findWorkspaceByLsSubscription(admin, subscriptionId));
           if (!wsId) {
-            console.warn(
-              "[PaymentService] subscription_cancelled: cannot resolve workspace",
-            );
+            structuredLogger.warn("payment_subscription_workspace_unresolved", {
+              eventName,
+              subscriptionId,
+            });
             return;
           }
 
@@ -269,9 +281,10 @@ export function createPaymentService(options: {
             workspaceId ??
             (await findWorkspaceByLsSubscription(admin, subscriptionId));
           if (!wsId) {
-            console.warn(
-              "[PaymentService] subscription_payment_success: cannot resolve workspace",
-            );
+            structuredLogger.warn("payment_subscription_workspace_unresolved", {
+              eventName,
+              subscriptionId,
+            });
             return;
           }
 
@@ -295,7 +308,12 @@ export function createPaymentService(options: {
 
             // Grant monthly credits for renewal
             const plan = sub.plan as SubscriptionPlan;
-            await grantMonthlyCredits(getAdminClient(), wsId, plan);
+            await grantMonthlyCredits(
+              getAdminClient(),
+              wsId,
+              plan,
+              idempotencyKey,
+            );
           }
           break;
         }
@@ -305,9 +323,10 @@ export function createPaymentService(options: {
           const wsId =
             workspaceId ??
             (await findWorkspaceByLsSubscription(admin, subscriptionId));
-          console.warn(
-            `[PaymentService] Payment failed for workspace=${wsId ?? "unknown"} subscription=${subscriptionId}`,
-          );
+          structuredLogger.warn("payment_subscription_failed", {
+            subscriptionId,
+            workspaceId: wsId,
+          });
           break;
         }
 
@@ -317,9 +336,10 @@ export function createPaymentService(options: {
             workspaceId ??
             (await findWorkspaceByLsSubscription(admin, subscriptionId));
           if (!wsId) {
-            console.warn(
-              "[PaymentService] subscription_expired: cannot resolve workspace",
-            );
+            structuredLogger.warn("payment_subscription_workspace_unresolved", {
+              eventName,
+              subscriptionId,
+            });
             return;
           }
 
@@ -341,7 +361,7 @@ export function createPaymentService(options: {
         }
 
         default:
-          console.log(`[PaymentService] Unhandled webhook event: ${eventName}`);
+          structuredLogger.info("payment_webhook_event_ignored", { eventName });
       }
     },
 
@@ -469,49 +489,22 @@ async function grantMonthlyCredits(
   admin: AdminSupabaseClient,
   workspaceId: string,
   plan: SubscriptionPlan,
+  idempotencyKey: string,
 ): Promise<void> {
   const config = PLAN_CONFIGS[plan];
   if (config.monthlyCredits <= 0) return;
-
-  const { data: balanceRow } = await admin
-    .from("credit_balances")
-    .select("balance, version")
-    .eq("workspace_id", workspaceId)
-    .maybeSingle();
-
-  if (balanceRow) {
-    const newBalance = (balanceRow.balance ?? 0) + config.monthlyCredits;
-    await admin
-      .from("credit_balances")
-      .update({
-        balance: newBalance,
-        version: (balanceRow.version ?? 0) + 1,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("workspace_id", workspaceId);
-
-    await admin.from("credit_transactions").insert({
-      workspace_id: workspaceId,
-      transaction_type: "subscription_grant",
-      amount: config.monthlyCredits,
-      balance_after: newBalance,
-      description: `${plan} plan — monthly credits granted`,
-    });
-  } else {
-    // Create balance row if it doesn't exist
-    await admin.from("credit_balances").insert({
-      workspace_id: workspaceId,
-      balance: config.monthlyCredits,
-      version: 1,
-    });
-
-    await admin.from("credit_transactions").insert({
-      workspace_id: workspaceId,
-      transaction_type: "subscription_grant",
-      amount: config.monthlyCredits,
-      balance_after: config.monthlyCredits,
-      description: `${plan} plan — initial monthly credits granted`,
-    });
+  const { error } = await admin.rpc("grant_subscription_credits", {
+    p_workspace_id: workspaceId,
+    p_plan: plan,
+    p_credits: config.monthlyCredits,
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) {
+    throw new PaymentServiceError(
+      "webhook_processing_failed",
+      `Failed to grant subscription credits: ${error.message}`,
+      500,
+    );
   }
 }
 

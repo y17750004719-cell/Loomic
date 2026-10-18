@@ -5,12 +5,12 @@ import type {
   Json,
 } from "@loomic/shared";
 
-import type { PgmqClient } from "../../queue/pgmq-client.js";
 import type { AdminSupabaseClient } from "../../supabase/admin.js";
 import type {
   AuthenticatedUser,
   UserSupabaseClient,
 } from "../../supabase/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 // Queue name mapping
 const QUEUE_MAP: Record<BackgroundJobType, string> = {
@@ -87,7 +87,6 @@ export type JobService = {
 export function createJobService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
   getAdminClient: () => AdminSupabaseClient;
-  pgmq: PgmqClient;
 }): JobService {
   function mapJobRow(row: Record<string, unknown>): BackgroundJob {
     return {
@@ -124,45 +123,23 @@ export function createJobService(options: {
       const client = options.createUserClient(user.accessToken);
       const queueName = QUEUE_MAP[input.jobType];
 
-      const { data: job, error } = await client
-        .from("background_jobs")
-        .insert({
-          workspace_id: input.workspaceId,
-          project_id: input.projectId ?? null,
-          canvas_id: input.canvasId ?? null,
-          session_id: input.sessionId ?? null,
-          thread_id: input.threadId ?? null,
-          queue_name: queueName,
-          job_type: input.jobType,
-          payload: input.payload as Json,
-          created_by: user.id,
-        })
-        .select(SELECT_COLS)
-        .single();
+      const { data, error } = await client.rpc("create_job_and_enqueue", {
+        p_workspace_id: input.workspaceId,
+        p_project_id: input.projectId ?? null,
+        p_canvas_id: input.canvasId ?? null,
+        p_session_id: input.sessionId ?? null,
+        p_thread_id: input.threadId ?? null,
+        p_queue_name: queueName,
+        p_job_type: input.jobType,
+        p_payload: input.payload as Json,
+        p_created_by: user.id,
+      });
 
+      const job = Array.isArray(data) ? data[0] : data;
       if (error || !job) {
         throw new JobServiceError(
           "job_create_failed",
           "Failed to create job record.",
-          500,
-        );
-      }
-
-      // Enqueue to pgmq — rollback on failure
-      try {
-        await options.pgmq.send(queueName, {
-          job_id: job.id,
-          job_type: input.jobType,
-          workspace_id: input.workspaceId,
-          ...(input.canvasId ? { canvas_id: input.canvasId } : {}),
-          ...(input.sessionId ? { session_id: input.sessionId } : {}),
-        });
-      } catch (enqueueErr) {
-        console.error("[job-service] pgmq.send failed:", enqueueErr);
-        await client.from("background_jobs").delete().eq("id", job.id);
-        throw new JobServiceError(
-          "job_create_failed",
-          "Failed to enqueue job.",
           500,
         );
       }
@@ -334,10 +311,9 @@ export function createJobService(options: {
       );
 
       if (error) {
-        console.error(
-          "[job-service] increment_job_attempt RPC failed:",
-          error.message,
-        );
+        structuredLogger.error("job_attempt_increment_failed", {
+          error: error.message,
+        });
         return { attempt_count: 1, max_attempts: 3 };
       }
 

@@ -1,8 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  validateFileType,
-  validateFileSize,
   FileValidationError,
+  validateFileSize,
+  validateFileType,
 } from "../../src/lib/file-validation.js";
 
 describe("validateFileSize", () => {
@@ -27,72 +27,93 @@ describe("validateFileType", () => {
   it("should accept valid PNG file", async () => {
     // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
     const pngBuffer = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
       ...Array(100).fill(0),
     ]);
     await expect(
-      validateFileType(pngBuffer, "image/png")
+      validateFileType(pngBuffer, "image/png"),
     ).resolves.not.toThrow();
   });
 
   it("should accept valid JPEG file", async () => {
     // JPEG magic bytes: FF D8 FF
     const jpegBuffer = Buffer.from([
-      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+      0xff,
+      0xd8,
+      0xff,
+      0xe0,
+      0x00,
+      0x10,
+      0x4a,
+      0x46,
       ...Array(100).fill(0),
     ]);
     await expect(
-      validateFileType(jpegBuffer, "image/jpeg")
+      validateFileType(jpegBuffer, "image/jpeg"),
     ).resolves.not.toThrow();
   });
 
   it("should accept valid SVG file", async () => {
     const svgBuffer = Buffer.from(
-      '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'
+      '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>',
     );
     await expect(
-      validateFileType(svgBuffer, "image/svg+xml")
+      validateFileType(svgBuffer, "image/svg+xml"),
     ).resolves.not.toThrow();
   });
 
   it("should reject SVG without svg tag", async () => {
     const invalidSvgBuffer = Buffer.from("<html><body>Not SVG</body></html>");
     await expect(
-      validateFileType(invalidSvgBuffer, "image/svg+xml")
+      validateFileType(invalidSvgBuffer, "image/svg+xml"),
     ).rejects.toThrow(FileValidationError);
   });
 
   it("should reject type mismatch", async () => {
     // PNG buffer but declared as JPEG
     const pngBuffer = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
       ...Array(100).fill(0),
     ]);
-    await expect(
-      validateFileType(pngBuffer, "image/jpeg")
-    ).rejects.toThrow(FileValidationError);
-    await expect(
-      validateFileType(pngBuffer, "image/jpeg")
-    ).rejects.toThrow("File type mismatch");
+    await expect(validateFileType(pngBuffer, "image/jpeg")).rejects.toThrow(
+      FileValidationError,
+    );
+    await expect(validateFileType(pngBuffer, "image/jpeg")).rejects.toThrow(
+      "File type mismatch",
+    );
   });
 
   it("should reject disallowed MIME types", async () => {
     const buffer = Buffer.from("test data");
     await expect(
-      validateFileType(buffer, "application/x-executable")
+      validateFileType(buffer, "application/x-executable"),
     ).rejects.toThrow(FileValidationError);
     await expect(
-      validateFileType(buffer, "application/x-executable")
+      validateFileType(buffer, "application/x-executable"),
     ).rejects.toThrow("is not allowed");
   });
 
   it("should reject files with no detectable type", async () => {
     const randomBuffer = Buffer.from([0x00, 0x01, 0x02, 0x03]);
-    await expect(
-      validateFileType(randomBuffer, "image/png")
-    ).rejects.toThrow(FileValidationError);
-    await expect(
-      validateFileType(randomBuffer, "image/png")
-    ).rejects.toThrow("Could not detect file type");
+    await expect(validateFileType(randomBuffer, "image/png")).rejects.toThrow(
+      FileValidationError,
+    );
+    await expect(validateFileType(randomBuffer, "image/png")).rejects.toThrow(
+      "Could not detect file type",
+    );
   });
 });
