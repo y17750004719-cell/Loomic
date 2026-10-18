@@ -14,6 +14,7 @@ import {
   PaymentServiceError,
 } from "../features/payments/payment-service.js";
 import type { RequestAuthenticator } from "../supabase/user.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 
 export async function registerPaymentRoutes(
   app: FastifyInstance,
@@ -178,7 +179,7 @@ function sendPaymentError(
       }),
     );
   }
-  console.error("[PaymentRoutes] Unexpected error:", error);
+  structuredLogger.error("payment_route_unexpected_error", { error });
   return reply.code(500).send(
     applicationErrorResponseSchema.parse({
       error: {

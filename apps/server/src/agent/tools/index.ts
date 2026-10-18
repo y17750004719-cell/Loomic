@@ -3,12 +3,12 @@ import type { BackendFactory, BackendProtocol } from "deepagents";
 
 import type { UserSupabaseClient } from "../../supabase/user.js";
 import { createBrandKitTool } from "./brand-kit.js";
+import { createImageEditTool } from "./image-edit.js";
 import {
   type PersistImageFn,
   type SubmitImageJobFn,
   createImageGenerateTool,
 } from "./image-generate.js";
-import { createImageEditTool } from "./image-edit.js";
 import { createPersistSandboxFileTool } from "./persist-sandbox-file.js";
 import { createProjectSearchTool } from "./project-search.js";
 import {

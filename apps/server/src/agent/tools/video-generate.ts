@@ -7,6 +7,7 @@ import {
   resolveVideoProviderName,
 } from "../../generation/providers/registry.js";
 import { generateVideo } from "../../generation/video-generation.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 const DEFAULT_MODEL = "wan-video/wan-2.6";
 
@@ -144,10 +145,11 @@ export async function runVideoGenerate(
   let input = rawInput;
   const t0 = Date.now();
   const lap = (label: string, extra?: Record<string, unknown>) => {
-    console.log(
-      `[generate_video] ${label} +${Date.now() - t0}ms`,
-      extra ? JSON.stringify(extra) : "",
-    );
+    structuredLogger.info("video_generate_step", {
+      label,
+      elapsed_ms: Date.now() - t0,
+      ...extra,
+    });
   };
 
   // Filter invalid image references

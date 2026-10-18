@@ -15,8 +15,8 @@ import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import { AgentModelSelector } from "./agent-model-selector";
 import { ImageModelPreferencePopover } from "./image-model-preference";
 import {
-  RichTextInput,
   type RichTextImage,
+  RichTextInput,
   type RichTextInputHandle,
 } from "./rich-text-input";
 
@@ -24,7 +24,7 @@ type ChatInputProps = {
   onSend: (message: string) => void;
   disabled?: boolean;
   attachments?: ImageAttachmentState[];
-  onAddFiles?: (files: File[]) => ImageAttachmentState[] | void;
+  onAddFiles?: (files: File[]) => ImageAttachmentState[] | undefined;
   onRemoveAttachment?: (id: string) => void;
   onRetryAttachment?: (id: string) => void;
   isUploading?: boolean;
@@ -35,7 +35,10 @@ type ChatInputProps = {
 export type ChatInputHandle = {
   /** Insert a mention at cursor position */
   insertMention: (mention: MessageMention) => void;
-  replaceTriggerWithMention: (mention: MessageMention, trigger: "@" | "/") => void;
+  replaceTriggerWithMention: (
+    mention: MessageMention,
+    trigger: "@" | "/",
+  ) => void;
   insertImage: (image: RichTextImage) => void;
   replaceTriggerWithImage: (image: RichTextImage, trigger: "@" | "/") => void;
   removeImage: (imageId: string) => void;
@@ -101,9 +104,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     const handleSubmit = useCallback(() => {
       const trimmed = value.trim();
-      const hasInlineContent = (richTextInputRef.current?.getInlineBlocks().length ?? 0) > 0;
-      const hasReadyAttachment = attachments?.some(
-        (attachment) => Boolean(attachment.assetId && attachment.url && !attachment.error),
+      const hasInlineContent =
+        (richTextInputRef.current?.getInlineBlocks().length ?? 0) > 0;
+      const hasReadyAttachment = attachments?.some((attachment) =>
+        Boolean(attachment.assetId && attachment.url && !attachment.error),
       );
       if (
         (!trimmed && !hasInlineContent && !hasReadyAttachment) ||
@@ -132,21 +136,24 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       setValue(newValue);
     }, []);
 
-    const insertAttachments = useCallback((next: ImageAttachmentState[] | void) => {
-      for (const attachment of next ?? []) {
-        richTextInputRef.current?.insertImage({
-          id: attachment.id,
-          ...(attachment.assetId ? { assetId: attachment.assetId } : {}),
-          url: attachment.url ?? attachment.preview,
-          mimeType: attachment.mimeType,
-          source: attachment.source,
-          ...(attachment.name ? { name: attachment.name } : {}),
-          uploading: attachment.uploading,
-          ...(attachment.error ? { error: attachment.error } : {}),
-          managed: true,
-        });
-      }
-    }, []);
+    const insertAttachments = useCallback(
+      (next: ImageAttachmentState[] | undefined) => {
+        for (const attachment of next ?? []) {
+          richTextInputRef.current?.insertImage({
+            id: attachment.id,
+            ...(attachment.assetId ? { assetId: attachment.assetId } : {}),
+            url: attachment.url ?? attachment.preview,
+            mimeType: attachment.mimeType,
+            source: attachment.source,
+            ...(attachment.name ? { name: attachment.name } : {}),
+            uploading: attachment.uploading,
+            ...(attachment.error ? { error: attachment.error } : {}),
+            managed: true,
+          });
+        }
+      },
+      [],
+    );
 
     const handleFileChange = useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -179,22 +186,30 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       e.preventDefault();
     }, []);
 
-    const handlePaste = useCallback((e: React.ClipboardEvent) => {
-      if (!onAddFiles) return;
-      const files = Array.from(e.clipboardData.items)
-        .filter((item) => item.type.startsWith("image/"))
-        .map((item) => item.getAsFile())
-        .filter((file): file is File => file !== null);
-      if (files.length > 0) {
-        e.preventDefault();
-        insertAttachments(onAddFiles(files));
-      }
-    }, [insertAttachments, onAddFiles]);
+    const handlePaste = useCallback(
+      (e: React.ClipboardEvent) => {
+        if (!onAddFiles) return;
+        const files = Array.from(e.clipboardData.items)
+          .filter((item) => item.type.startsWith("image/"))
+          .map((item) => item.getAsFile())
+          .filter((file): file is File => file !== null);
+        if (files.length > 0) {
+          e.preventDefault();
+          insertAttachments(onAddFiles(files));
+        }
+      },
+      [insertAttachments, onAddFiles],
+    );
 
     const hasContent =
       value.trim().length > 0 ||
       inlineBlockCount > 0 ||
-      Boolean(attachments?.some((attachment) => attachment.assetId && attachment.url && !attachment.error));
+      Boolean(
+        attachments?.some(
+          (attachment) =>
+            attachment.assetId && attachment.url && !attachment.error,
+        ),
+      );
 
     return (
       <div className="px-2 pb-2">
@@ -208,7 +223,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onChange={handleChange}
             onAtQuery={onAtQuery}
             onSlashQuery={onSlashQuery}
-            onInlineBlocksChange={(blocks) => setInlineBlockCount(blocks.length)}
+            onInlineBlocksChange={(blocks) =>
+              setInlineBlockCount(blocks.length)
+            }
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             {...(attachments ? { attachments } : {})}

@@ -9,6 +9,7 @@ import {
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
 import type { UserSupabaseClient } from "../../supabase/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import { createAsset } from "./asset-service.js";
 import { resolveAssetImages } from "./resolve-asset-images.js";
@@ -152,10 +153,11 @@ export async function runImageGenerate(
     supabaseClient = configurable.createUserClient(configurable.access_token);
   }
   const lap = (label: string, extra?: Record<string, unknown>) => {
-    console.log(
-      `[generate_image] ${label} +${Date.now() - t0}ms`,
-      extra ? JSON.stringify(extra) : "",
-    );
+    structuredLogger.info("image_generate_step", {
+      label,
+      elapsed_ms: Date.now() - t0,
+      ...extra,
+    });
   };
 
   // Resolve assetId references in inputImages to data URIs
@@ -170,7 +172,10 @@ export async function runImageGenerate(
     );
 
     if (errors.length > 0) {
-      console.warn(`[generate_image] Failed to resolve some assets:`, errors);
+      structuredLogger.warn("image_generate_asset_resolution_failed", {
+        errorCount: errors.length,
+        errors,
+      });
     }
 
     if (resolved.length === 0 && input.inputImages.length > 0) {
@@ -181,7 +186,10 @@ export async function runImageGenerate(
     }
 
     input = { ...input, inputImages: resolved };
-    lap("asset_images_resolved", { resolved: resolved.length, errors: errors.length });
+    lap("asset_images_resolved", {
+      resolved: resolved.length,
+      errors: errors.length,
+    });
   }
 
   // Job mode: submit to PGMQ and wait for worker to complete
@@ -296,7 +304,7 @@ export async function runImageGenerate(
         lap("asset_created", { assetId });
       } catch (error) {
         // Image generation remains successful when asset indexing is unavailable.
-        console.error("[generate_image] Failed to create asset record:", error);
+        structuredLogger.error("image_generate_asset_record_failed", { error });
       }
     }
 

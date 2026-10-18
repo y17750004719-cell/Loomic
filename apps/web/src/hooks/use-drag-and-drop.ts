@@ -1,6 +1,6 @@
 // use-drag-and-drop.ts - Handle Pills and Images drag-to-reorder
 
-import { useState, useCallback } from "react";
+import { useCallback, useState } from "react";
 
 export interface UseDragAndDropOptions<T> {
   items: T[];
@@ -17,7 +17,7 @@ export interface UseDragAndDropReturn {
 }
 
 export function useDragAndDrop<T>(
-  options: UseDragAndDropOptions<T>
+  options: UseDragAndDropOptions<T>,
 ): UseDragAndDropReturn {
   const [draggedId, setDraggedId] = useState<string | null>(null);
 
@@ -25,23 +25,20 @@ export function useDragAndDrop<T>(
     setDraggedId(id);
   }, []);
 
-  const handleDragOver = useCallback(
-    (e: React.DragEvent, targetId: string) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-    },
-    []
-  );
+  const handleDragOver = useCallback((e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+  }, []);
 
   const handleDrop = useCallback(
     (targetId: string) => {
       if (!draggedId || draggedId === targetId) return;
 
       const draggedIndex = options.items.findIndex(
-        (item) => options.getId(item) === draggedId
+        (item) => options.getId(item) === draggedId,
       );
       const targetIndex = options.items.findIndex(
-        (item) => options.getId(item) === targetId
+        (item) => options.getId(item) === targetId,
       );
 
       if (draggedIndex === -1 || targetIndex === -1) return;
@@ -53,7 +50,7 @@ export function useDragAndDrop<T>(
 
       options.onReorder(newItems);
     },
-    [draggedId, options]
+    [draggedId, options],
   );
 
   const handleDragEnd = useCallback(() => {

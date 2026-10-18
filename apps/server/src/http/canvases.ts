@@ -57,11 +57,12 @@ export async function registerCanvasRoutes(
           { canvasId: request.params.canvasId, bodyBytes: bodySize },
           "canvas.save OK",
         );
-        return reply
-          .code(200)
-          .send(
-            canvasSaveResponseSchema.parse({ ok: true, version: result.version }),
-          );
+        return reply.code(200).send(
+          canvasSaveResponseSchema.parse({
+            ok: true,
+            version: result.version,
+          }),
+        );
       } catch (error) {
         request.log.error(
           { canvasId: request.params.canvasId, err: error },

@@ -1,19 +1,24 @@
 import OpenAI, { toFile } from "openai";
 
+import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
-  ModelInfo,
   ImageQuality,
+  ModelInfo,
 } from "../types.js";
-import { GenerationError, aspectRatioToDimensions, downloadImageBuffer } from "../utils.js";
+import {
+  GenerationError,
+  aspectRatioToDimensions,
+  downloadImageBuffer,
+} from "../utils.js";
 
 // Quality to base resolution mapping (GPT-Image 2.5 max: 3840×2160)
 const QUALITY_TO_BASE_SIZE: Record<ImageQuality, number> = {
   standard: 1024, // 1K
-  hd: 2048,       // 2K (default)
-  ultra: 3840,    // 4K (max supported by GPT-Image 2.5)
+  hd: 2048, // 2K (default)
+  ultra: 3840, // 4K (max supported by GPT-Image 2.5)
 };
 
 export class OpenAIImageProvider implements ImageProvider {
@@ -57,7 +62,9 @@ export class OpenAIImageProvider implements ImageProvider {
     try {
       // Internal routing: use images.edit() when inputImages provided
       if (params.inputImages?.length) {
-        console.log(`[${this.name}] Using images.edit() for image editing`);
+        structuredLogger.info("openai_image_edit_mode", {
+          provider: this.name,
+        });
 
         // Download first input image and convert to Uploadable
         const imageUrl = params.inputImages[0];
@@ -65,14 +72,16 @@ export class OpenAIImageProvider implements ImageProvider {
           throw new GenerationError(
             this.name,
             "invalid_input",
-            "inputImages array is empty"
+            "inputImages array is empty",
           );
         }
         const buffer = await downloadImageBuffer(
           imageUrl,
-          `${this.name}: failed to download input image for editing`
+          `${this.name}: failed to download input image for editing`,
         );
-        const imageFile = await toFile(buffer, "input.png", { type: "image/png" });
+        const imageFile = await toFile(buffer, "input.png", {
+          type: "image/png",
+        });
 
         const response = await this.client.images.edit({
           image: imageFile,
@@ -98,7 +107,7 @@ export class OpenAIImageProvider implements ImageProvider {
         throw new GenerationError(
           this.name,
           "no_output",
-          "OpenAI edit API returned no image data"
+          "OpenAI edit API returned no image data",
         );
       }
 

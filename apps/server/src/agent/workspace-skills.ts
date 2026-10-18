@@ -1,5 +1,6 @@
 import { dynamicFrom } from "../supabase/dynamic.js";
 import type { UserSupabaseClient } from "../supabase/user.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 
 /**
  * A file bundled with a skill (scripts/, references/, assets/).
@@ -106,9 +107,9 @@ export async function loadWorkspaceSkills(
       const skill = row.skill;
       if (!skill?.skill_content) {
         if (skill?.slug) {
-          console.warn(
-            `[workspace-skills] Skill "${skill.slug}" is enabled but has empty content — skipping`,
-          );
+          structuredLogger.warn("workspace_skill_empty_content", {
+            slug: skill.slug,
+          });
         }
         return null;
       }

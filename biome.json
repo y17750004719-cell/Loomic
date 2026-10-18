@@ -8,6 +8,7 @@
       "**/.next/**",
       "**/dist/**",
       "**/out/**",
+      "**/coverage/**",
       "packages/shared/src/supabase/database.ts"
     ],
     "include": [

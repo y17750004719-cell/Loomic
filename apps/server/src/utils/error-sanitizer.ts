@@ -3,6 +3,8 @@
  * Logs redacted error detail server-side, returns user-friendly message.
  */
 
+import { structuredLogger } from "./structured-logger.js";
+
 const PROVIDER_PATTERN =
   /google|vertex|openai|replicate|langchain|gaxios|undici|fetch failed/i;
 const DB_PATTERN =
@@ -65,7 +67,9 @@ export function sanitizeErrorForClient(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
 
   // Keep diagnostic detail without exposing provider credentials.
-  console.error("[error-sanitizer] Provider error:", redactProviderDetail(raw));
+  structuredLogger.error("provider_error", {
+    error: redactProviderDetail(raw),
+  });
   if (error instanceof Error) {
     // Log nested cause chain (LangChain wraps errors multiple levels deep)
     let cause: unknown = error.cause;
@@ -74,10 +78,9 @@ export function sanitizeErrorForClient(error: unknown): string {
         typeof cause === "object" && cause !== null
           ? (cause as { message?: unknown; cause?: unknown })
           : undefined;
-      console.error(
-        "[error-sanitizer] Caused by:",
-        redactProviderDetail(String(causeRecord?.message ?? cause)),
-      );
+      structuredLogger.error("provider_error_cause", {
+        error: redactProviderDetail(String(causeRecord?.message ?? cause)),
+      });
       cause = causeRecord?.cause;
     }
     // Log response details if present (Google API errors attach response/details)
@@ -86,32 +89,26 @@ export function sanitizeErrorForClient(error: unknown): string {
       details?: unknown;
     };
     if (errorDetails.response) {
-      console.error(
-        "[error-sanitizer] Response status:",
-        errorDetails.response.status,
-      );
-      console.error(
-        "[error-sanitizer] Response data:",
-        redactProviderDetail(
+      structuredLogger.error("provider_error_response", {
+        status: errorDetails.response.status,
+        data: redactProviderDetail(
           JSON.stringify(
             errorDetails.response.data ?? errorDetails.response.body ?? "",
           ).substring(0, 2000),
         ),
-      );
+      });
     }
     if (errorDetails.details) {
-      console.error(
-        "[error-sanitizer] Details:",
-        redactProviderDetail(
+      structuredLogger.error("provider_error_details", {
+        details: redactProviderDetail(
           JSON.stringify(errorDetails.details).substring(0, 2000),
         ),
-      );
+      });
     }
     if (error.stack) {
-      console.error(
-        "[error-sanitizer] Stack:",
-        redactProviderDetail(error.stack),
-      );
+      structuredLogger.error("provider_error_stack", {
+        stack: redactProviderDetail(error.stack),
+      });
     }
   }
 

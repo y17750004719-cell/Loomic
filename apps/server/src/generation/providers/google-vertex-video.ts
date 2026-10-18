@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { GoogleAuth } from "google-auth-library";
 
+import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
   GeneratedVideo,
   VideoGenerateParams,
@@ -265,9 +266,10 @@ export class GoogleVertexVideoProvider implements VideoProvider {
     this.auth = new GoogleAuth({
       scopes: ["https://www.googleapis.com/auth/cloud-platform"],
     });
-    console.log(
-      `[google-vertex-video] Initialized Vertex AI provider (project=${config.project}, location=${config.location})`,
-    );
+    structuredLogger.info("google_vertex_video_initialized", {
+      project: config.project,
+      location: config.location,
+    });
   }
 
   async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
@@ -342,7 +344,9 @@ export class GoogleVertexVideoProvider implements VideoProvider {
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      console.error("[google-vertex-video] generateVideos API error:", detail);
+      structuredLogger.error("google_vertex_video_generate_failed", {
+        error: detail,
+      });
       if (
         detail.includes("PERMISSION_DENIED") ||
         detail.includes("403") ||
@@ -378,7 +382,9 @@ export class GoogleVertexVideoProvider implements VideoProvider {
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        console.error("[google-vertex-video] polling error:", detail);
+        structuredLogger.error("google_vertex_video_poll_failed", {
+          error: detail,
+        });
         throw new GenerationError(
           PROVIDER_NAME,
           "api_error",
@@ -389,10 +395,9 @@ export class GoogleVertexVideoProvider implements VideoProvider {
 
     // Check for operation-level errors.
     if (operation.error) {
-      console.error(
-        "[google-vertex-video] operation error:",
-        JSON.stringify(operation.error),
-      );
+      structuredLogger.error("google_vertex_video_operation_failed", {
+        error: operation.error,
+      });
       throw new GenerationError(
         PROVIDER_NAME,
         "api_error",
@@ -441,9 +446,10 @@ export class GoogleVertexVideoProvider implements VideoProvider {
     // Developer API returns a URI; Vertex AI returns the raw bytes directly.
     if (video?.videoBytes) {
       const sizeKB = Math.round((video.videoBytes.length * 0.75) / 1024);
-      console.log(
-        `[google-vertex-video] Got inline video: ${mimeType}, ~${sizeKB}KB`,
-      );
+      structuredLogger.info("google_vertex_video_inline_result", {
+        mimeType,
+        sizeKb: sizeKB,
+      });
       const dataUri = `data:${mimeType};base64,${video.videoBytes}`;
       return { url: dataUri, mimeType, width, height, durationSeconds };
     }
@@ -461,10 +467,9 @@ export class GoogleVertexVideoProvider implements VideoProvider {
         const separator = video.uri.includes("?") ? "&" : "?";
         authenticatedUrl = `${video.uri}${separator}access_token=${accessToken}`;
       } catch (err) {
-        console.error(
-          "[google-vertex-video] Failed to get access token for video download:",
-          err,
-        );
+        structuredLogger.error("google_vertex_video_token_failed", {
+          error: err,
+        });
         authenticatedUrl = video.uri;
       }
       return {

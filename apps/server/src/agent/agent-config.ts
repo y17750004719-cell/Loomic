@@ -45,7 +45,9 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
     result.user_attachment_map = attachmentMap;
   }
   if (typeof configurable.createUserClient === "function") {
-    result.createUserClient = configurable.createUserClient as (accessToken: string) => UserSupabaseClient;
+    result.createUserClient = configurable.createUserClient as (
+      accessToken: string,
+    ) => UserSupabaseClient;
   }
   return result;
 }

@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 
+import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
   GeneratedVideo,
   VideoGenerateParams,
@@ -300,7 +301,7 @@ export class GoogleVideoProvider implements VideoProvider {
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      console.error("[google-video] generateVideos API error:", detail);
+      structuredLogger.error("google_video_generate_failed", { error: detail });
       if (
         detail.includes("PERMISSION_DENIED") ||
         detail.includes("403") ||
@@ -336,7 +337,7 @@ export class GoogleVideoProvider implements VideoProvider {
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        console.error("[google-video] polling error:", detail);
+        structuredLogger.error("google_video_poll_failed", { error: detail });
         throw new GenerationError(
           PROVIDER_NAME,
           "api_error",
@@ -347,10 +348,9 @@ export class GoogleVideoProvider implements VideoProvider {
 
     // Check for operation-level errors.
     if (operation.error) {
-      console.error(
-        "[google-video] operation error:",
-        JSON.stringify(operation.error),
-      );
+      structuredLogger.error("google_video_operation_failed", {
+        error: operation.error,
+      });
       throw new GenerationError(
         PROVIDER_NAME,
         "api_error",

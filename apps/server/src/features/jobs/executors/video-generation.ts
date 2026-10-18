@@ -1,5 +1,6 @@
 import { resolveVideoProviderName } from "../../../generation/providers/registry.js";
 import { generateVideo } from "../../../generation/video-generation.js";
+import { structuredLogger } from "../../../utils/structured-logger.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 
 registerExecutor(
@@ -21,7 +22,12 @@ registerExecutor(
       (jobRow.session_id as string)?.slice(0, 8) ?? "no-session";
     const tag = `[video-job:${jobId.slice(0, 8)} session:${sessionShort}]`;
     const lap = (label: string) =>
-      console.log(`${tag} ${label} +${Date.now() - t0}ms`);
+      structuredLogger.info("video_job_step", {
+        jobId,
+        sessionId: jobRow.session_id,
+        label,
+        elapsedMs: Date.now() - t0,
+      });
     lap("db_fetch");
 
     const payload = (jobRow.payload ?? {}) as {

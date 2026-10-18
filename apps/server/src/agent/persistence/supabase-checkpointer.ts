@@ -1,6 +1,8 @@
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import pg from "pg";
 
+import { structuredLogger } from "../../utils/structured-logger.js";
+
 export const LANGGRAPH_PERSISTENCE_SCHEMA = "langgraph";
 
 /**
@@ -25,10 +27,7 @@ export async function createSupabaseCheckpointer(options: {
 
   // Prevent pool-level errors from crashing the process
   pool.on("error", (err) => {
-    console.error(
-      "[checkpointer-pool] Unexpected error on idle client:",
-      err.message,
-    );
+    structuredLogger.error("checkpointer_pool_error", { error: err });
   });
 
   const checkpointer = new PostgresSaver(pool, undefined, {

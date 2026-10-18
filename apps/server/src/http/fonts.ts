@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
 import type { ServerEnv } from "../config/env.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 
 type GoogleFontItem = {
   family: string;
@@ -35,7 +36,7 @@ async function loadGoogleFonts(apiKey: string): Promise<GoogleFontItem[]> {
   const dispatcher = getProxyDispatcher();
   const res = await undiciFetch(url, dispatcher ? { dispatcher } : {});
   if (!res.ok) {
-    console.error(`Google Fonts API error: ${res.status}`);
+    structuredLogger.error("google_fonts_api_error", { status: res.status });
     return fontsCache?.fonts ?? [];
   }
 

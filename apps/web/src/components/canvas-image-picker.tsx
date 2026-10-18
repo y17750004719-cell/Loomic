@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { ExcalidrawElement, ExcalidrawFile } from "../lib/excalidraw-types";
+import type {
+  ExcalidrawElement,
+  ExcalidrawFile,
+} from "../lib/excalidraw-types";
 
 export type CanvasImageItem = {
   kind: "canvas-image";
@@ -20,23 +23,31 @@ export function getCanvasImageItems(
 ): CanvasImageItem[] {
   let index = 0;
   return elements.flatMap((element) => {
-    if (element.type !== "image" || element.isDeleted || !element.fileId) return [];
+    if (element.type !== "image" || element.isDeleted || !element.fileId)
+      return [];
     index++;
     const file = files[element.fileId];
     const stored = storedFiles[element.fileId];
-    const url = file?.dataURL ||
+    const url =
+      file?.dataURL ||
       (typeof stored?.storageUrl === "string" ? stored.storageUrl : "");
     if (!url || url.startsWith("oss://")) return [];
     return [
       {
         kind: "canvas-image" as const,
         id: element.id,
-        name: element.customData?.title || element.customData?.label || `Image ${index}`,
+        name:
+          element.customData?.title ||
+          element.customData?.label ||
+          `Image ${index}`,
         thumbnailUrl: url,
         assetId: element.id,
         url,
-        mimeType: file?.mimeType ??
-          (typeof stored?.mimeType === "string" ? stored.mimeType : "image/png"),
+        mimeType:
+          file?.mimeType ??
+          (typeof stored?.mimeType === "string"
+            ? stored.mimeType
+            : "image/png"),
       },
     ];
   });
@@ -161,9 +172,7 @@ export function MessageMentionPicker({
         className="absolute bottom-full left-2 mb-2 w-56 rounded-xl border border-border bg-popover p-3 shadow-lg"
       >
         <p className="text-xs text-muted-foreground">
-          {items.length === 0
-            ? "暂无可用资产"
-            : `No match for "${query}"`}
+          {items.length === 0 ? "暂无可用资产" : `No match for "${query}"`}
         </p>
       </div>
     );

@@ -51,7 +51,12 @@ export const ChatMessage = React.memo(
     const isUser = role === "user";
 
     if (isUser) {
-      return <UserMessage contentBlocks={contentBlocks} {...(accessToken ? { accessToken } : {})} />;
+      return (
+        <UserMessage
+          contentBlocks={contentBlocks}
+          {...(accessToken ? { accessToken } : {})}
+        />
+      );
     }
 
     return (
@@ -95,12 +100,17 @@ const UserMessage = React.memo(function UserMessage({
       className="flex w-full flex-col items-end gap-2 pl-10"
     >
       {contentBlocks.length > 0 && (
-        <div className="inline-block rounded-xl bg-muted px-3 py-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-foreground">
+        <div className="inline-block cursor-text select-text rounded-xl bg-muted px-3 py-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-foreground [word-break:break-word]">
           {contentBlocks.map((block, idx) => {
-            if (block.type === "text") {
-              return <span key={`text-${idx}`} className="cursor-text select-text [word-break:break-word]">{block.text}</span>;
-            }
-            if (block.type === "mention") return <MentionPill key={`mention-${block.id}`} mention={block} {...(accessToken ? { accessToken } : {})} />;
+            if (block.type === "text") return block.text;
+            if (block.type === "mention")
+              return (
+                <MentionPill
+                  key={`mention-${block.id}`}
+                  mention={block}
+                  {...(accessToken ? { accessToken } : {})}
+                />
+              );
             if (block.type === "image") {
               return (
                 <ImagePill
@@ -207,10 +217,7 @@ const AssistantMessage = React.memo(function AssistantMessage({
         return null;
       })}
       {isStreaming && startTime && (
-        <AgentStatusBar
-          startTime={startTime}
-          contentBlocks={contentBlocks}
-        />
+        <AgentStatusBar startTime={startTime} contentBlocks={contentBlocks} />
       )}
     </motion.div>
   );

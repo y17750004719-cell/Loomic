@@ -17,6 +17,7 @@
  * @module marketplace-service
  */
 
+import { structuredLogger } from "../../utils/structured-logger.js";
 import {
   type ImportedSkill,
   SkillImportError,
@@ -162,9 +163,12 @@ export async function searchMarketplace(
     from: String(offset),
   });
 
-  console.log(
-    `[marketplace] Searching: query="${query}" page=${safePage} limit=${safeLimit} offset=${offset}`,
-  );
+  structuredLogger.info("marketplace_search_started", {
+    query,
+    page: safePage,
+    limit: safeLimit,
+    offset,
+  });
 
   const response = await registryFetch(
     `${NPM_REGISTRY_BASE}/-/v1/search?${params}`,
@@ -205,9 +209,10 @@ export async function searchMarketplace(
     return result;
   });
 
-  console.log(
-    `[marketplace] Search returned ${skills.length} results (total: ${data.total})`,
-  );
+  structuredLogger.info("marketplace_search_complete", {
+    count: skills.length,
+    total: data.total,
+  });
   return { skills, total: data.total };
 }
 
@@ -219,7 +224,7 @@ export async function searchMarketplace(
 export async function getMarketplaceDetail(
   packageName: string,
 ): Promise<MarketplaceSkillDetail> {
-  console.log(`[marketplace] Fetching detail for package: ${packageName}`);
+  structuredLogger.info("marketplace_detail_started", { packageName });
 
   const encoded = encodeURIComponent(packageName).replace("%40", "@");
   const response = await registryFetch(`${NPM_REGISTRY_BASE}/${encoded}`);
@@ -262,9 +267,12 @@ export async function getMarketplaceDetail(
     result.repoUrl = repoUrl;
   }
 
-  console.log(
-    `[marketplace] Detail fetched: ${packageName}@${latestVersion} (${result.versions.length} versions, tarball=${tarballUrl})`,
-  );
+  structuredLogger.info("marketplace_detail_complete", {
+    packageName,
+    version: latestVersion,
+    versionCount: result.versions.length,
+    tarballUrl,
+  });
 
   return result;
 }
@@ -285,7 +293,7 @@ export async function getMarketplaceDetail(
 export async function installFromMarketplace(
   packageName: string,
 ): Promise<{ imported: ImportedSkill; packageName: string }> {
-  console.log(`[marketplace] Installing skill from package: ${packageName}`);
+  structuredLogger.info("marketplace_install_started", { packageName });
 
   const detail = await getMarketplaceDetail(packageName);
 
@@ -294,28 +302,25 @@ export async function installFromMarketplace(
     try {
       const imported = await trySkillsShDownload(detail.repoUrl);
       if (imported) {
-        console.log(
-          `[marketplace] Installed via skills.sh download API: ${imported.manifest.name}`,
-        );
+        structuredLogger.info("marketplace_install_skills_sh", {
+          name: imported.manifest.name,
+        });
         return { imported, packageName };
       }
     } catch (err) {
-      console.log(
-        `[marketplace] skills.sh download failed, trying GitHub import: ${err}`,
-      );
+      structuredLogger.warn("marketplace_skills_sh_failed", { error: err });
     }
 
     // Strategy 2: Try direct GitHub import
     try {
       const imported = await importFromGitHub(detail.repoUrl);
-      console.log(
-        `[marketplace] Installed via GitHub import: ${imported.manifest.name} (${imported.files.length} files)`,
-      );
+      structuredLogger.info("marketplace_install_github", {
+        name: imported.manifest.name,
+        fileCount: imported.files.length,
+      });
       return { imported, packageName };
     } catch (err) {
-      console.log(
-        `[marketplace] GitHub import failed, falling back to npm tarball: ${err}`,
-      );
+      structuredLogger.warn("marketplace_github_failed", { error: err });
     }
   }
 
@@ -329,9 +334,10 @@ export async function installFromMarketplace(
 
   try {
     const imported = await importFromTarballUrl(detail.tarballUrl);
-    console.log(
-      `[marketplace] Installed via npm tarball: ${imported.manifest.name} (${imported.files.length} files)`,
-    );
+    structuredLogger.info("marketplace_install_tarball", {
+      name: imported.manifest.name,
+      fileCount: imported.files.length,
+    });
     return { imported, packageName };
   } catch (err) {
     if (err instanceof SkillImportError) {
@@ -368,7 +374,7 @@ async function trySkillsShDownload(
   const slug = repo?.replace(/[^a-z0-9-]/gi, "-").toLowerCase() ?? "";
 
   const downloadUrl = `${SKILLS_SH_BASE}/api/download/${owner}/${repo}/${slug}`;
-  console.log(`[marketplace] Trying skills.sh download: ${downloadUrl}`);
+  structuredLogger.info("marketplace_skills_sh_request", { downloadUrl });
 
   try {
     const response = await fetch(downloadUrl, {
@@ -377,9 +383,10 @@ async function trySkillsShDownload(
     });
 
     if (!response.ok) {
-      console.log(
-        `[marketplace] skills.sh returned ${response.status} for ${downloadUrl}`,
-      );
+      structuredLogger.warn("marketplace_skills_sh_http_error", {
+        status: response.status,
+        downloadUrl,
+      });
       return null;
     }
 
@@ -389,9 +396,7 @@ async function trySkillsShDownload(
     };
 
     if (!data.files?.length) {
-      console.log(
-        `[marketplace] skills.sh returned empty files for ${downloadUrl}`,
-      );
+      structuredLogger.warn("marketplace_skills_sh_empty", { downloadUrl });
       return null;
     }
 
@@ -401,9 +406,9 @@ async function trySkillsShDownload(
     );
 
     if (!skillMdFile) {
-      console.log(
-        `[marketplace] No SKILL.md in skills.sh response for ${downloadUrl}`,
-      );
+      structuredLogger.warn("marketplace_skills_sh_missing_manifest", {
+        downloadUrl,
+      });
       return null;
     }
 
@@ -419,9 +424,10 @@ async function trySkillsShDownload(
         mimeType: "text/plain",
       }));
 
-    console.log(
-      `[marketplace] skills.sh download success: ${manifest.name} (${files.length} files)`,
-    );
+    structuredLogger.info("marketplace_skills_sh_complete", {
+      name: manifest.name,
+      fileCount: files.length,
+    });
 
     return {
       manifest,
@@ -430,7 +436,7 @@ async function trySkillsShDownload(
       sourceUrl: repoUrl,
     };
   } catch (err) {
-    console.log(`[marketplace] skills.sh download error: ${err}`);
+    structuredLogger.warn("marketplace_skills_sh_error", { error: err });
     return null;
   }
 }
