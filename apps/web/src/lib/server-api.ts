@@ -375,11 +375,15 @@ export async function uploadFile(
   accessToken: string,
   file: File,
   projectId?: string,
+  canvasId?: string,
 ): Promise<UploadResponse> {
   const formData = new FormData();
   formData.append("file", file);
   if (projectId) {
     formData.append("projectId", projectId);
+  }
+  if (canvasId) {
+    formData.append("canvasId", canvasId);
   }
 
   const response = await fetch(`${getServerBaseUrl()}/api/uploads`, {
