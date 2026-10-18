@@ -1,5 +1,7 @@
 import pg from "pg";
 
+import { structuredLogger } from "../utils/structured-logger.js";
+
 export type PgmqMessage<T = Record<string, unknown>> = {
   msg_id: number;
   read_ct: number;
@@ -49,7 +51,7 @@ export function createPgmqClient(databaseUrl: string): PgmqClient {
 
   // Prevent unhandled pool errors from crashing the process on transient DB blips
   pool.on("error", (err) => {
-    console.error("[pgmq-client] Pool error (non-fatal):", err.message);
+    structuredLogger.error("pgmq_pool_error", { error: err });
   });
 
   return {

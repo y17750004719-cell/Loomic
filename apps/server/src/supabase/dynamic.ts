@@ -15,7 +15,10 @@ export type DynamicQuery<T = unknown> = PromiseLike<DynamicQueryResult<T>> & {
   select(columns?: string): DynamicQuery<T>;
   single(): DynamicQuery<T>;
   update(values: unknown): DynamicQuery<T>;
-  upsert(values: unknown, options?: { onConflict?: string }): DynamicQuery<T>;
+  upsert(
+    values: unknown,
+    options?: { onConflict?: string; ignoreDuplicates?: boolean },
+  ): DynamicQuery<T>;
 };
 
 export function dynamicFrom<T = unknown>(

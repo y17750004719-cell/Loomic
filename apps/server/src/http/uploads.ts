@@ -73,6 +73,12 @@ export async function registerUploadRoutes(
         "value" in file.fields.projectId
           ? String(file.fields.projectId.value)
           : undefined;
+      const canvasId =
+        typeof file.fields.canvasId === "object" &&
+        file.fields.canvasId !== null &&
+        "value" in file.fields.canvasId
+          ? String(file.fields.canvasId.value)
+          : undefined;
 
       const result = await options.uploadService.uploadFile(user, {
         bucket: "project-assets",
@@ -81,6 +87,7 @@ export async function registerUploadRoutes(
         mimeType,
         workspaceId,
         ...(projectId ? { projectId } : {}),
+        ...(canvasId ? { canvasId } : {}),
       });
 
       return reply.code(201).send(uploadResponseSchema.parse(result));

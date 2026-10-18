@@ -18,7 +18,7 @@ export function sanitizeFileId(fileId: string): string {
 
   if (fileId.length > MAX_FILENAME_LENGTH) {
     throw new PathValidationError(
-      `File ID exceeds maximum length of ${MAX_FILENAME_LENGTH}`
+      `File ID exceeds maximum length of ${MAX_FILENAME_LENGTH}`,
     );
   }
 
@@ -27,7 +27,7 @@ export function sanitizeFileId(fileId: string): string {
 
   // 防止以点开头（隐藏文件）
   if (sanitized.startsWith(".")) {
-    return "_" + sanitized.slice(1);
+    return `_${sanitized.slice(1)}`;
   }
 
   return sanitized;
@@ -63,7 +63,7 @@ export function buildSafeStoragePath(
   workspaceId: string,
   canvasId: string,
   fileId: string,
-  extension: string
+  extension: string,
 ): string {
   // 验证所有组件
   const safeWorkspaceId = sanitizeFileId(workspaceId);

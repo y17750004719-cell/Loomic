@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 
+import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
   GeneratedImage,
   ImageGenerateParams,
@@ -89,9 +90,10 @@ export class GoogleVertexImageProvider implements ImageProvider {
       project: config.project,
       location: config.location,
     });
-    console.log(
-      `[google-vertex-image] Initialized Vertex AI provider (project=${config.project}, location=${config.location})`,
-    );
+    structuredLogger.info("google_vertex_image_initialized", {
+      project: config.project,
+      location: config.location,
+    });
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {

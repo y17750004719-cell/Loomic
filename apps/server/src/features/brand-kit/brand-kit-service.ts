@@ -272,54 +272,37 @@ export function createBrandKitService(options: {
 
     async updateKit(user, kitId, input) {
       const client = options.createUserClient(user.accessToken);
-
-      // If setting as default, clear existing default first
-      if (input.is_default === true) {
-        const { error: clearError } = await client
-          .from("brand_kits")
-          .update({ is_default: false })
-          .eq("user_id", user.id)
-          .eq("is_default", true);
-
-        if (clearError) {
-          throw new BrandKitServiceError(
-            "brand_kit_update_failed",
-            KIT_UPDATE_FAILED_MESSAGE,
-            500,
-          );
-        }
-      }
-
-      const payload: Record<string, unknown> = {};
-      if (input.name !== undefined) payload.name = input.name.trim();
-      if (input.guidance_text !== undefined)
-        payload.guidance_text = input.guidance_text;
-      if (input.is_default !== undefined) payload.is_default = input.is_default;
-
-      if (Object.keys(payload).length === 0) {
+      if (
+        input.name === undefined &&
+        input.guidance_text === undefined &&
+        input.is_default === undefined
+      ) {
         return fetchKitDetail(client, kitId);
       }
 
-      const { error: updateError, count } = await client
-        .from("brand_kits")
-        .update(payload)
-        .eq("id", kitId)
-        .eq("user_id", user.id);
+      const { error } = await client.rpc("update_brand_kit_atomic", {
+        p_user_id: user.id,
+        p_kit_id: kitId,
+        p_name: input.name?.trim() ?? null,
+        p_guidance_text: input.guidance_text ?? null,
+        p_update_guidance_text: input.guidance_text !== undefined,
+        p_is_default: input.is_default ?? null,
+      });
 
-      if (updateError) {
+      if (error?.message.includes("NOT_FOUND:")) {
+        throw new BrandKitServiceError(
+          "brand_kit_not_found",
+          KIT_NOT_FOUND_MESSAGE,
+          404,
+        );
+      }
+      if (error) {
         throw new BrandKitServiceError(
           "brand_kit_update_failed",
           KIT_UPDATE_FAILED_MESSAGE,
           500,
         );
       }
-
-      if (count === 0) {
-        // Supabase returns count=0 when head:true is used; since we don't use
-        // head:true the count may be null. Only treat an explicit 0 as not-found.
-        // In practice, the fetchKitDetail below will catch not-found scenarios.
-      }
-
       return fetchKitDetail(client, kitId);
     },
 

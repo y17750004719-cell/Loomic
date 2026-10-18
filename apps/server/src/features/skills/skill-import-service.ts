@@ -10,6 +10,7 @@
 
 import yaml from "js-yaml";
 import { Parser as TarParser } from "tar";
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -354,7 +355,7 @@ function parseGitHubUrl(url: string): GitHubUrlInfo {
  * @throws SkillImportError on non-2xx responses
  */
 async function githubApiFetch(url: string): Promise<Response> {
-  console.log(`[skill-import] GitHub API request: ${url}`);
+  structuredLogger.info("skill_import_github_request", { url });
 
   const response = await fetch(url, {
     headers: {
@@ -461,12 +462,14 @@ async function collectGitHubFiles(
     if (item.type === "file") {
       // Skip binary files
       if (isBinaryFile(item.name)) {
-        console.log(`[skill-import] Skipping binary file: ${relativePath}`);
+        structuredLogger.info("skill_import_binary_skipped", { relativePath });
         continue;
       }
 
       if (!item.download_url) {
-        console.warn(`[skill-import] No download URL for file: ${item.path}`);
+        structuredLogger.warn("skill_import_missing_download_url", {
+          path: item.path,
+        });
         continue;
       }
 
@@ -506,9 +509,12 @@ export async function importFromGitHub(
   repoUrl: string,
 ): Promise<ImportedSkill> {
   const { owner, repo, path, ref } = parseGitHubUrl(repoUrl);
-  console.log(
-    `[skill-import] Importing from GitHub: ${owner}/${repo} path="${path}" ref="${ref ?? "default"}"`,
-  );
+  structuredLogger.info("skill_import_github_started", {
+    owner,
+    repo,
+    path,
+    ref: ref ?? "default",
+  });
 
   // Step 1: List the target directory contents
   const contents = await listGitHubDirectory(owner, repo, path, ref);
@@ -528,9 +534,10 @@ export async function importFromGitHub(
   const skillContent = await downloadGitHubFile(skillMdItem.download_url);
   const manifest = parseSkillManifest(skillContent);
 
-  console.log(
-    `[skill-import] Parsed manifest: name="${manifest.name}" version="${manifest.version ?? "unversioned"}"`,
-  );
+  structuredLogger.info("skill_import_manifest_parsed", {
+    name: manifest.name,
+    version: manifest.version ?? "unversioned",
+  });
 
   // Step 3: Collect files from allowed subdirectories
   const allowedDirs = ["scripts", "references", "assets"];
@@ -551,9 +558,11 @@ export async function importFromGitHub(
     files.push(...dirFiles);
   }
 
-  console.log(
-    `[skill-import] GitHub import complete: ${files.length} files collected from ${owner}/${repo}`,
-  );
+  structuredLogger.info("skill_import_github_complete", {
+    owner,
+    repo,
+    fileCount: files.length,
+  });
 
   return {
     manifest,
@@ -666,7 +675,7 @@ async function extractTarballEntries(buffer: Buffer): Promise<TarballEntry[]> {
 export async function importFromTarballUrl(
   url: string,
 ): Promise<ImportedSkill> {
-  console.log(`[skill-import] Downloading tarball: ${url}`);
+  structuredLogger.info("skill_import_tarball_download", { url });
 
   const response = await fetch(url, {
     headers: { "User-Agent": "Loomic-Skill-Importer/1.0" },
@@ -682,9 +691,9 @@ export async function importFromTarballUrl(
   const arrayBuffer = await response.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
 
-  console.log(
-    `[skill-import] Tarball downloaded: ${(buffer.length / 1024).toFixed(1)} KB, extracting...`,
-  );
+  structuredLogger.info("skill_import_tarball_downloaded", {
+    sizeKb: Number((buffer.length / 1024).toFixed(1)),
+  });
 
   const entries = await extractTarballEntries(buffer);
 
@@ -741,9 +750,7 @@ export async function importFromTarballUrl(
     skillContent =
       readmeEntry?.content ?? `# ${shortName}\n\n${manifest.description}`;
 
-    console.log(
-      `[skill-import] No SKILL.md found, using package.json + README.md fallback for "${shortName}"`,
-    );
+    structuredLogger.info("skill_import_manifest_fallback", { shortName });
   } else {
     throw new SkillImportError(
       "manifest_not_found",
@@ -751,9 +758,10 @@ export async function importFromTarballUrl(
     );
   }
 
-  console.log(
-    `[skill-import] Parsed tarball manifest: name="${manifest.name}" version="${manifest.version ?? "unversioned"}"`,
-  );
+  structuredLogger.info("skill_import_tarball_manifest_parsed", {
+    name: manifest.name,
+    version: manifest.version ?? "unversioned",
+  });
 
   // Collect files from allowed subdirectories
   const ALLOWED_DIR_PATTERN = /^(scripts|references|assets)\//i;
@@ -772,9 +780,10 @@ export async function importFromTarballUrl(
       mimeType: detectMimeType(entry.path),
     }));
 
-  console.log(
-    `[skill-import] Tarball import complete: ${files.length} files collected from ${url}`,
-  );
+  structuredLogger.info("skill_import_tarball_complete", {
+    url,
+    fileCount: files.length,
+  });
 
   return {
     manifest,
@@ -803,9 +812,7 @@ export async function importFromTarballUrl(
 export async function importSkillFromUrl(url: string): Promise<ImportedSkill> {
   const source = detectImportSource(url);
 
-  console.log(
-    `[skill-import] Import requested: url="${url}" detected="${source}"`,
-  );
+  structuredLogger.info("skill_import_requested", { url, source });
 
   switch (source) {
     case "github":

@@ -2,6 +2,7 @@
 
 import type { CanvasContent, Json } from "@loomic/shared";
 import type { UserSupabaseClient } from "../../supabase/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -275,9 +276,10 @@ export async function insertImageElement(
     throw new Error(`Failed to write canvas: ${writeError.message}`);
   }
 
-  console.log(
-    `[canvas-element-writer] image inserted canvasId=${opts.canvasId} elementId=${element.id}`,
-  );
+  structuredLogger.info("canvas_image_element_inserted", {
+    canvasId: opts.canvasId,
+    elementId: element.id,
+  });
   return { elementId: element.id as string };
 }
 
@@ -332,8 +334,9 @@ export async function insertVideoElement(
     throw new Error(`Failed to write canvas: ${writeError.message}`);
   }
 
-  console.log(
-    `[canvas-element-writer] video inserted canvasId=${opts.canvasId} elementId=${element.id}`,
-  );
+  structuredLogger.info("canvas_video_element_inserted", {
+    canvasId: opts.canvasId,
+    elementId: element.id,
+  });
   return { elementId: element.id as string };
 }

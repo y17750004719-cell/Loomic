@@ -40,6 +40,7 @@ export const ImageInlineBlock = React.memo<ImageInlineBlockProps>(
         )}
 
         <button
+          type="button"
           onClick={() => onRemove(image.id)}
           className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white rounded-full text-xs opacity-0 group-hover:opacity-100 transition-opacity"
           aria-label="Remove image"
@@ -48,7 +49,7 @@ export const ImageInlineBlock = React.memo<ImageInlineBlockProps>(
         </button>
       </div>
     );
-  }
+  },
 );
 
 ImageInlineBlock.displayName = "ImageInlineBlock";

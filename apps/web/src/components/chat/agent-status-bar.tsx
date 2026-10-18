@@ -29,7 +29,10 @@ export function AgentStatusBar({
   const status = (() => {
     // Find last thinking block
     const lastThinking = contentBlocks
-      .filter((b): b is Extract<ContentBlock, { type: "thinking" }> => b.type === "thinking")
+      .filter(
+        (b): b is Extract<ContentBlock, { type: "thinking" }> =>
+          b.type === "thinking",
+      )
       .pop();
     if (lastThinking) {
       return "Thinking...";
@@ -40,8 +43,8 @@ export function AgentStatusBar({
       (b): b is Extract<ContentBlock, { type: "tool" }> =>
         b.type === "tool" && b.status === "running",
     );
-    if (runningTools.length > 0) {
-      const tool = runningTools[0]!; // Safe: length > 0
+    const tool = runningTools[0];
+    if (tool) {
       return `Running ${tool.toolName}...`;
     }
 

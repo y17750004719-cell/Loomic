@@ -141,9 +141,16 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
 
   const addCanvasRef = useCallback((ref: CanvasImageRef) => {
     const existing = attachmentsRef.current.find(
-      (attachment) => attachment.source === "canvas-ref" && attachment.assetId === ref.assetId,
+      (attachment) =>
+        attachment.source === "canvas-ref" &&
+        attachment.assetId === ref.assetId,
     );
-    if (existing && existing.url === ref.url && existing.mimeType === ref.mimeType && existing.name === (ref.name || undefined)) {
+    if (
+      existing &&
+      existing.url === ref.url &&
+      existing.mimeType === ref.mimeType &&
+      existing.name === (ref.name || undefined)
+    ) {
       return existing.id;
     }
     const id = existing?.id ?? crypto.randomUUID();
@@ -157,9 +164,10 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
       source: "canvas-ref",
       ...(ref.name ? { name: ref.name } : {}),
     };
-    const update = (prev: ImageAttachmentState[]) => existing
-      ? prev.map((item) => item.id === id ? attachment : item)
-      : [...prev, attachment];
+    const update = (prev: ImageAttachmentState[]) =>
+      existing
+        ? prev.map((item) => (item.id === id ? attachment : item))
+        : [...prev, attachment];
     // Reserve the ID immediately so repeated additions in one event share it.
     attachmentsRef.current = update(attachmentsRef.current);
     setAttachments(update);
@@ -218,14 +226,18 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
 
   const removeAttachment = useCallback((id: string) => {
     const attachment = attachmentsRef.current.find((item) => item.id === id);
-    if (attachment?.preview && attachment.source === "upload") URL.revokeObjectURL(attachment.preview);
-    attachmentsRef.current = attachmentsRef.current.filter((attachment) => attachment.id !== id);
+    if (attachment?.preview && attachment.source === "upload")
+      URL.revokeObjectURL(attachment.preview);
+    attachmentsRef.current = attachmentsRef.current.filter(
+      (attachment) => attachment.id !== id,
+    );
     setAttachments((prev) => prev.filter((attachment) => attachment.id !== id));
   }, []);
 
   const clearAll = useCallback(() => {
     for (const attachment of attachmentsRef.current) {
-      if (attachment.preview && attachment.source === "upload") URL.revokeObjectURL(attachment.preview);
+      if (attachment.preview && attachment.source === "upload")
+        URL.revokeObjectURL(attachment.preview);
     }
     attachmentsRef.current = [];
     setAttachments([]);

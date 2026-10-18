@@ -14,6 +14,7 @@ import {
   type ServerEnv,
 } from "../config/env.js";
 import type { UserSupabaseClient } from "../supabase/user.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 import {
   type AgentBackendResult,
   createAgentBackend,
@@ -181,9 +182,11 @@ export function createStreamingChatModel(
         if (!vertexProject || !vertexLocation) {
           throw new Error("Vertex AI credentials are incomplete.");
         }
-        console.log(
-          `[model] Using Vertex AI for: ${modelName} (project=${vertexProject}, location=${vertexLocation})`,
-        );
+        structuredLogger.info("agent_model_vertex_selected", {
+          model: modelName,
+          project: vertexProject,
+          location: vertexLocation,
+        });
         return new ChatVertexAI({
           model: modelName,
           location: vertexLocation,

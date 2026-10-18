@@ -1,4 +1,5 @@
 import type { UserSupabaseClient } from "../../supabase/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 /**
  * Resolve asset image references to data URIs.
@@ -30,11 +31,11 @@ export async function resolveAssetImages(
 
   for (const ref of assetIds) {
     // 1. Try attachmentMap first (current request attachments - highest priority)
-    if (attachmentMap && attachmentMap[ref]) {
+    if (attachmentMap?.[ref]) {
       resolved.push(attachmentMap[ref]);
-      console.log(
-        `[resolve-asset-images] Resolved ${ref.slice(0, 8)} from attachmentMap`,
-      );
+      structuredLogger.info("asset_resolution_attachment_hit", {
+        assetId: ref,
+      });
       continue;
     }
 
@@ -45,9 +46,9 @@ export async function resolveAssetImages(
       ref.startsWith("data:")
     ) {
       resolved.push(ref);
-      console.log(
-        `[resolve-asset-images] Using URL directly: ${ref.substring(0, 50)}...`,
-      );
+      structuredLogger.info("asset_resolution_url_passthrough", {
+        assetId: ref,
+      });
       continue;
     }
 
@@ -59,16 +60,16 @@ export async function resolveAssetImages(
           error:
             "Cannot resolve assetId from conversation history: Supabase client not available",
         });
-        console.warn(
-          `[resolve-asset-images] Missing Supabase client for assetId ${ref.slice(0, 8)}`,
-        );
+        structuredLogger.warn("asset_resolution_missing_client", {
+          assetId: ref,
+        });
         continue;
       }
 
       try {
-        console.log(
-          `[resolve-asset-images] Querying database for assetId ${ref.slice(0, 8)}...`,
-        );
+        structuredLogger.info("asset_resolution_database_lookup", {
+          assetId: ref,
+        });
 
         // Query asset_objects table for object_path
         const { data: asset, error: dbError } = await supabaseClient
@@ -82,30 +83,32 @@ export async function resolveAssetImages(
             assetId: ref,
             error: `Asset not found in database: ${dbError?.message ?? "no data returned"}`,
           });
-          console.warn(
-            `[resolve-asset-images] Asset ${ref.slice(0, 8)} not found: ${dbError?.message}`,
-          );
+          structuredLogger.warn("asset_resolution_not_found", {
+            assetId: ref,
+            error: dbError?.message,
+          });
           continue;
         }
 
-        console.log(
-          `[resolve-asset-images] Downloading from storage: ${asset.bucket}/${asset.object_path.substring(0, 50)}...`,
-        );
+        structuredLogger.info("asset_resolution_storage_download", {
+          bucket: asset.bucket,
+          objectPath: asset.object_path,
+        });
 
         // Download from Supabase Storage
-        const { data: blob, error: storageError } =
-          await supabaseClient.storage
-            .from(asset.bucket)
-            .download(asset.object_path);
+        const { data: blob, error: storageError } = await supabaseClient.storage
+          .from(asset.bucket)
+          .download(asset.object_path);
 
         if (storageError || !blob) {
           errors.push({
             assetId: ref,
             error: `Storage download failed: ${storageError?.message ?? "no blob returned"}`,
           });
-          console.warn(
-            `[resolve-asset-images] Download failed for ${ref.slice(0, 8)}: ${storageError?.message}`,
-          );
+          structuredLogger.warn("asset_resolution_download_failed", {
+            assetId: ref,
+            error: storageError?.message,
+          });
           continue;
         }
 
@@ -115,16 +118,17 @@ export async function resolveAssetImages(
         const dataUri = `data:${asset.mime_type ?? "image/png"};base64,${base64}`;
 
         resolved.push(dataUri);
-        console.log(
-          `[resolve-asset-images] Successfully resolved assetId ${ref.slice(0, 8)} from database (${Math.round(base64.length / 1024)}KB)`,
-        );
+        structuredLogger.info("asset_resolution_database_success", {
+          assetId: ref,
+          sizeKb: Math.round(base64.length / 1024),
+        });
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);
         errors.push({ assetId: ref, error: errorMsg });
-        console.error(
-          `[resolve-asset-images] Exception resolving ${ref.slice(0, 8)}:`,
-          err,
-        );
+        structuredLogger.error("asset_resolution_exception", {
+          assetId: ref,
+          error: err,
+        });
       }
     } else {
       // Invalid format - not a URL, data URI, or valid UUID
@@ -133,9 +137,9 @@ export async function resolveAssetImages(
         error:
           "Invalid format: must be a URL, data URI, or valid assetId (UUID)",
       });
-      console.warn(
-        `[resolve-asset-images] Invalid reference format: ${ref.substring(0, 50)}`,
-      );
+      structuredLogger.warn("asset_resolution_invalid_reference", {
+        assetId: ref,
+      });
     }
   }
 

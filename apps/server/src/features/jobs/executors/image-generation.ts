@@ -3,8 +3,12 @@ import {
   getDefaultImageModelId,
   resolveImageProviderName,
 } from "../../../generation/providers/registry.js";
-import type { GeneratedImage, ImageQuality } from "../../../generation/types.js";
+import type {
+  GeneratedImage,
+  ImageQuality,
+} from "../../../generation/types.js";
 import { downloadImageBuffer } from "../../../generation/utils.js";
+import { structuredLogger } from "../../../utils/structured-logger.js";
 import { applyWatermark } from "../../credits/watermark.js";
 // @credits-system — Image generation executor: applies watermark for free-tier users
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
@@ -33,7 +37,12 @@ registerExecutor(
       (jobRow.session_id as string)?.slice(0, 8) ?? "no-session";
     const tag = `[image-job:${jobId.slice(0, 8)} session:${sessionShort}]`;
     const lap = (label: string) =>
-      console.log(`${tag} ${label} +${Date.now() - t0}ms`);
+      structuredLogger.info("image_job_step", {
+        jobId,
+        sessionId: jobRow.session_id,
+        label,
+        elapsedMs: Date.now() - t0,
+      });
     lap("db_fetch");
 
     const payload = (jobRow.payload ?? {}) as {
@@ -70,9 +79,11 @@ registerExecutor(
       const formats = payload.input_images.map((img) =>
         img.startsWith("data:") ? "data-uri" : "url",
       );
-      console.log(
-        `${tag} input_images formats: [${formats.join(", ")}] (${formats.length} total)`,
-      );
+      structuredLogger.info("image_job_input_images", {
+        jobId,
+        formats,
+        count: formats.length,
+      });
     }
 
     try {
@@ -132,7 +143,10 @@ registerExecutor(
           }
         } catch (wmErr) {
           // Non-fatal: log and continue without watermark rather than failing the job
-          console.warn(`${tag} Watermark failed, continuing without:`, wmErr);
+          structuredLogger.warn("image_job_watermark_failed", {
+            jobId,
+            error: wmErr,
+          });
         }
       }
 

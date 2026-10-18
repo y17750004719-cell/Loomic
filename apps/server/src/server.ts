@@ -11,6 +11,7 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 
 import { buildApp } from "./app.js";
 import { loadServerEnv } from "./config/env.js";
+import { structuredLogger } from "./utils/structured-logger.js";
 
 const env = loadServerEnv();
 const app = buildApp({
@@ -25,7 +26,10 @@ try {
     port: env.port,
   });
 
-  console.log(`@loomic/server listening on http://${host}:${env.port}`);
+  structuredLogger.info("server_listening", {
+    host,
+    port: env.port,
+  });
 } catch (error) {
   app.log.error(error);
   process.exitCode = 1;

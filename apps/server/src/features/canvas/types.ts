@@ -31,7 +31,7 @@ export type CanvasFileRecord = Record<string, CanvasFile>;
  */
 export interface CanvasContent {
   /** Excalidraw 元素数组 */
-  elements: ExcalidrawElement[];
+  elements: Array<Record<string, unknown>>;
 
   /** 应用状态 */
   appState: {
@@ -41,7 +41,7 @@ export interface CanvasContent {
   };
 
   /** 文件映射 */
-  files: CanvasFileRecord;
+  files: Record<string, Record<string, unknown>>;
 }
 
 /**

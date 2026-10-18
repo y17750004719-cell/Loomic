@@ -1,20 +1,18 @@
 import { tool } from "langchain";
 import { z } from "zod";
 
-import type { UserSupabaseClient } from "../../supabase/user.js";
+import { generateImage } from "../../generation/image-generation.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
-import { generateImage } from "../../generation/image-generation.js";
+import type { UserSupabaseClient } from "../../supabase/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import { fetchSourceAsset } from "./asset-service.js";
-import type {
-  PersistImageFn,
-  SubmitImageJobFn,
-} from "./image-generate.js";
+import type { PersistImageFn, SubmitImageJobFn } from "./image-generate.js";
 
 const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
 
@@ -29,9 +27,10 @@ function buildImageEditSchema(models: AvailableModel[]) {
     return desc.includes("editing") || desc.includes("edit");
   });
 
-  const modelIds = editModels.length > 0
-    ? editModels.map((m) => m.id)
-    : models.map((m) => m.id); // Fallback to all models if no explicit edit models
+  const modelIds =
+    editModels.length > 0
+      ? editModels.map((m) => m.id)
+      : models.map((m) => m.id); // Fallback to all models if no explicit edit models
 
   const defaultModel = modelIds.includes(DEFAULT_MODEL)
     ? DEFAULT_MODEL
@@ -164,10 +163,11 @@ export async function runImageEdit(
 ): Promise<ImageEditResult> {
   const t0 = Date.now();
   const lap = (label: string, extra?: Record<string, unknown>) => {
-    console.log(
-      `[edit_image] ${label} +${Date.now() - t0}ms`,
-      extra ? JSON.stringify(extra) : "",
-    );
+    structuredLogger.info("image_edit_step", {
+      label,
+      elapsed_ms: Date.now() - t0,
+      ...extra,
+    });
   };
 
   // Fetch source asset metadata
@@ -181,7 +181,10 @@ export async function runImageEdit(
   let sourceAsset: Awaited<ReturnType<FetchSourceAssetFn>>;
   try {
     lap("fetch_source_asset", { sourceAssetId: initialInput.sourceAssetId });
-    sourceAsset = await fetchSourceAsset(userClient, initialInput.sourceAssetId);
+    sourceAsset = await fetchSourceAsset(
+      userClient,
+      initialInput.sourceAssetId,
+    );
     lap("source_asset_fetched", {
       width: sourceAsset.width,
       height: sourceAsset.height,
@@ -198,7 +201,8 @@ export async function runImageEdit(
   // Resolve sourceAssetId to image URL (either from attachmentMap or source asset URL)
   let sourceImageUrl = sourceAsset.url;
   if (attachmentMap?.[initialInput.sourceAssetId]) {
-    sourceImageUrl = attachmentMap[initialInput.sourceAssetId] ?? sourceAsset.url;
+    sourceImageUrl =
+      attachmentMap[initialInput.sourceAssetId] ?? sourceAsset.url;
   }
 
   // Validate source image URL
@@ -239,10 +243,21 @@ export async function runImageEdit(
         aspectRatio,
         inputImages: [sourceImageUrl],
         quality: initialInput.quality ?? "hd",
-        ...(initialInput.placementX !== undefined ? { placementX: initialInput.placementX } : {}),
-        ...(initialInput.placementY !== undefined ? { placementY: initialInput.placementY } : {}),
-        ...(initialInput.placementWidth || sourceAsset.width ? { placementWidth: initialInput.placementWidth || sourceAsset.width } : {}),
-        ...(initialInput.placementHeight || sourceAsset.height ? { placementHeight: initialInput.placementHeight || sourceAsset.height } : {}),
+        ...(initialInput.placementX !== undefined
+          ? { placementX: initialInput.placementX }
+          : {}),
+        ...(initialInput.placementY !== undefined
+          ? { placementY: initialInput.placementY }
+          : {}),
+        ...(initialInput.placementWidth || sourceAsset.width
+          ? { placementWidth: initialInput.placementWidth || sourceAsset.width }
+          : {}),
+        ...(initialInput.placementHeight || sourceAsset.height
+          ? {
+              placementHeight:
+                initialInput.placementHeight || sourceAsset.height,
+            }
+          : {}),
       });
 
       if (jobResult.error) {
@@ -391,7 +406,8 @@ export function createImageEditTool(deps?: {
 
       if (!accessToken || !deps?.createUserClient) {
         return {
-          summary: "Image editing is not available: user authentication not configured.",
+          summary:
+            "Image editing is not available: user authentication not configured.",
           error: "accessToken or createUserClient not available",
         };
       }

@@ -298,6 +298,7 @@ export type Database = {
           id: string
           mime_type: string | null
           object_path: string
+          orphaned_at: string | null
           project_id: string | null
           workspace_id: string
         }
@@ -309,6 +310,7 @@ export type Database = {
           id?: string
           mime_type?: string | null
           object_path: string
+          orphaned_at?: string | null
           project_id?: string | null
           workspace_id: string
         }
@@ -320,6 +322,7 @@ export type Database = {
           id?: string
           mime_type?: string | null
           object_path?: string
+          orphaned_at?: string | null
           project_id?: string | null
           workspace_id?: string
         }
@@ -538,10 +541,12 @@ export type Database = {
           content: Json
           created_at: string
           created_by: string | null
+          files_recovered: boolean
           id: string
           is_primary: boolean
           name: string
           project_id: string
+          recovered_files: Json
           version: number
           updated_at: string
         }
@@ -549,10 +554,12 @@ export type Database = {
           content?: Json
           created_at?: string
           created_by?: string | null
+          files_recovered?: boolean
           id?: string
           is_primary?: boolean
           name: string
           project_id: string
+          recovered_files?: Json
           version?: number
           updated_at?: string
         }
@@ -560,10 +567,12 @@ export type Database = {
           content?: Json
           created_at?: string
           created_by?: string | null
+          files_recovered?: boolean
           id?: string
           is_primary?: boolean
           name?: string
           project_id?: string
+          recovered_files?: Json
           version?: number
           updated_at?: string
         }
@@ -1364,9 +1373,35 @@ export type Database = {
         Args: { p_email: string; p_user_id: string; p_user_meta: Json }
         Returns: string
       }
+      claim_payment_event: {
+        Args: { p_event_hash: string }
+        Returns: string
+      }
       claim_daily_credits: {
         Args: { p_amount: number; p_workspace_id: string }
         Returns: boolean
+      }
+      cleanup_orphaned_canvas_assets: {
+        Args: { p_delete_after?: string; p_grace_period?: string }
+        Returns: {
+          asset_id: string
+          bucket: string
+          object_path: string
+        }[]
+      }
+      create_job_and_enqueue: {
+        Args: {
+          p_canvas_id: string | null
+          p_created_by: string
+          p_job_type: Database["public"]["Enums"]["background_job_type"]
+          p_payload: Json
+          p_project_id: string | null
+          p_queue_name: string
+          p_session_id: string | null
+          p_thread_id: string | null
+          p_workspace_id: string
+        }
+        Returns: Database["public"]["Tables"]["background_jobs"]["Row"][]
       }
       create_project_with_canvas: {
         Args: {
@@ -1396,6 +1431,15 @@ export type Database = {
         }
         Returns: number
       }
+      grant_subscription_credits: {
+        Args: {
+          p_credits: number
+          p_idempotency_key: string
+          p_plan: Database["public"]["Enums"]["subscription_plan"]
+          p_workspace_id: string
+        }
+        Returns: number
+      }
       increment_job_attempt: {
         Args: { p_job_id: string }
         Returns: {
@@ -1412,6 +1456,17 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: string
+      }
+      update_brand_kit_atomic: {
+        Args: {
+          p_guidance_text?: string | null
+          p_is_default?: boolean | null
+          p_kit_id: string
+          p_name?: string | null
+          p_update_guidance_text?: boolean
+          p_user_id: string
+        }
+        Returns: undefined
       }
     }
     Enums: {

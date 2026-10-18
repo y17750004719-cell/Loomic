@@ -1,3 +1,5 @@
+import { structuredLogger } from "../utils/structured-logger.js";
+
 const KNOWN_RATIOS: Record<string, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
   "16:9": { width: 1024, height: 576 },
@@ -29,7 +31,8 @@ export function aspectRatioToDimensions(
   if (!w || !h) return { width: baseSize, height: baseSize };
 
   const ratio = w / h;
-  let width: number, height: number;
+  let width: number;
+  let height: number;
 
   if (ratio >= 1) {
     width = roundTo64(baseSize);
@@ -45,9 +48,12 @@ export function aspectRatioToDimensions(
     const scaleFactor = Math.sqrt(MAX_TOTAL_PIXELS / totalPixels);
     width = Math.floor((width * scaleFactor) / 64) * 64;
     height = Math.floor((height * scaleFactor) / 64) * 64;
-    console.warn(
-      `[aspectRatioToDimensions] Downscaled from ${baseSize}px base (${totalPixels.toLocaleString()} pixels) to ${width}x${height} (${(width * height).toLocaleString()} pixels) to fit 8.3 MP limit`,
-    );
+    structuredLogger.warn("generation_dimensions_downscaled", {
+      baseSize,
+      totalPixels,
+      width,
+      height,
+    });
   }
 
   return { width, height };

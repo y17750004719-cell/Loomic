@@ -68,7 +68,9 @@ export async function createAsset(
     .insert({
       workspace_id: params.workspaceId,
       ...(params.projectId ? { project_id: params.projectId } : {}),
-      ...(params.parentAssetId ? { parent_asset_id: params.parentAssetId } : {}),
+      ...(params.parentAssetId
+        ? { parent_asset_id: params.parentAssetId }
+        : {}),
       version: params.version ?? 1,
       url: params.url,
       ...(params.mimeType ? { mime_type: params.mimeType } : {}),

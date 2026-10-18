@@ -1,75 +1,64 @@
-import type { CanvasFile, CanvasContent } from "./types.js";
+import { z } from "zod";
+
+import type { CanvasContent, CanvasFile } from "./types.js";
+
+const canvasFileSchema = z
+  .object({
+    id: z.string().optional(),
+    dataURL: z.string().optional(),
+    storageUrl: z.string().optional(),
+    mimeType: z.string().optional(),
+    created: z.number().optional(),
+  })
+  .passthrough()
+  .refine((file) => Boolean(file.dataURL || file.storageUrl));
+
+const canvasContentSchema: z.ZodType<CanvasContent> = z.object({
+  elements: z.array(z.record(z.string(), z.unknown())),
+  appState: z.record(z.string(), z.unknown()),
+  files: z.record(z.string(), canvasFileSchema),
+});
+
+export function parseCanvasContent(content: unknown): CanvasContent {
+  const normalized =
+    typeof content === "object" && content !== null && !Array.isArray(content)
+      ? {
+          ...content,
+          elements: "elements" in content ? content.elements : [],
+          appState: "appState" in content ? content.appState : {},
+          files: "files" in content ? content.files : {},
+        }
+      : content;
+  return canvasContentSchema.parse(normalized);
+}
 
 /**
  * 检查值是否为有效的 CanvasFile
  */
 export function isCanvasFile(value: unknown): value is CanvasFile {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const file = value as Record<string, unknown>;
-
-  // 至少需要 dataURL 或 storageUrl 之一
-  const hasDataURL =
-    typeof file.dataURL === "string" && file.dataURL.length > 0;
-  const hasStorageURL =
-    typeof file.storageUrl === "string" && file.storageUrl.length > 0;
-
-  if (!hasDataURL && !hasStorageURL) {
-    return false;
-  }
-
-  // 如果存在 mimeType，必须是字符串
-  if (file.mimeType !== undefined && typeof file.mimeType !== "string") {
-    return false;
-  }
-
-  return true;
+  return canvasFileSchema.safeParse(value).success;
 }
 
 /**
  * 验证 Canvas 内容结构
  */
 export function validateCanvasContent(
-  content: unknown
+  content: unknown,
 ): content is CanvasContent {
-  if (typeof content !== "object" || content === null) {
-    throw new TypeError("Content must be an object");
+  const result = canvasContentSchema.safeParse(content);
+  if (!result.success) {
+    const [section, fileId] = result.error.issues[0]?.path ?? [];
+    throw new TypeError(
+      section === "elements"
+        ? "Content.elements must be an array"
+        : section === "appState"
+          ? "Content.appState must be an object"
+          : section === "files" && typeof fileId === "string"
+            ? `Invalid file data for fileId: ${fileId}`
+            : section === "files"
+              ? "Content.files must be an object"
+              : (result.error.issues[0]?.message ?? "Invalid canvas content"),
+    );
   }
-
-  const c = content as Record<string, unknown>;
-
-  // 验证 elements
-  if (!Array.isArray(c.elements)) {
-    throw new TypeError("Content.elements must be an array");
-  }
-
-  // 验证 appState
-  if (
-    typeof c.appState !== "object" ||
-    c.appState === null ||
-    Array.isArray(c.appState)
-  ) {
-    throw new TypeError("Content.appState must be an object");
-  }
-
-  // 验证 files
-  if (
-    typeof c.files !== "object" ||
-    c.files === null ||
-    Array.isArray(c.files)
-  ) {
-    throw new TypeError("Content.files must be an object");
-  }
-
-  // 验证每个文件
-  const files = c.files as Record<string, unknown>;
-  for (const [fileId, fileData] of Object.entries(files)) {
-    if (!isCanvasFile(fileData)) {
-      throw new TypeError(`Invalid file data for fileId: ${fileId}`);
-    }
-  }
-
   return true;
 }

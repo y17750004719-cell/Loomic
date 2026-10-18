@@ -8,6 +8,7 @@ import type {
   AuthenticatedUser,
   UserSupabaseClient,
 } from "../../supabase/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import {
   BootstrapError,
   type ViewerService,
@@ -531,10 +532,10 @@ async function generateThumbnailUrls(
         .from(THUMBNAIL_BUCKET)
         .createSignedUrl(project.thumbnail_path, THUMBNAIL_URL_EXPIRY_SECONDS);
       if (error || !data?.signedUrl) {
-        console.warn(
-          `[project-service] Failed to generate thumbnail URL for project ${project.id}`,
+        structuredLogger.warn("project_thumbnail_url_failed", {
           error,
-        );
+          projectId: project.id,
+        });
         return;
       }
       urlMap.set(project.id, data.signedUrl);

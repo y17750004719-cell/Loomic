@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { StreamEvent } from "@loomic/shared";
 
+import { clientLogger } from "../lib/client-logger";
 import { fetchJob } from "../lib/server-api";
 
 // --- Constants ---
@@ -66,7 +67,7 @@ export function useJobFallbackPolling({
     return () => {
       for (const [jobId, poll] of activePollsRef.current.entries()) {
         clearInterval(poll.intervalId);
-        console.log(`[job-fallback] Cleanup: stopped polling for job ${jobId}`);
+        clientLogger.debug("job_fallback_polling_stopped", { jobId });
       }
       activePollsRef.current.clear();
     };
@@ -90,16 +91,16 @@ export function useJobFallbackPolling({
     (jobId: string, jobType: string) => {
       // Guard against duplicate polling for the same job
       if (activePollsRef.current.has(jobId)) {
-        console.log(
-          `[job-fallback] Already polling job ${jobId}, skipping duplicate`,
-        );
+        clientLogger.debug("job_fallback_polling_duplicate", { jobId });
         return;
       }
 
       const startedAt = Date.now();
-      console.log(
-        `[job-fallback] Starting fallback polling for ${jobType} job ${jobId}`,
-      );
+      clientLogger.debug("job_fallback_polling_started", {
+        jobId,
+        jobType,
+        intervalMs: POLL_INTERVAL_MS,
+      });
 
       const intervalId = setInterval(async () => {
         // Safety: check max duration
@@ -126,9 +127,10 @@ export function useJobFallbackPolling({
           const { job } = await fetchJob(token, jobId);
 
           if (job.status === "succeeded" && job.result) {
-            console.log(
-              `[job-fallback] Job ${jobId} succeeded after fallback polling (${Math.round(elapsed / 1000)}s)`,
-            );
+            clientLogger.debug("job_fallback_polling_succeeded", {
+              jobId,
+              elapsedMs: elapsed,
+            });
             stopPolling(jobId);
             // Backend has already inserted the element into the canvas.
             // Notify caller to trigger a canvas re-fetch.

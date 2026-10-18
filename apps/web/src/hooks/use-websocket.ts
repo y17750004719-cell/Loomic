@@ -9,6 +9,7 @@ import type {
   WsRpcRequest,
 } from "@loomic/shared";
 import { normalizeStreamEvent } from "@loomic/shared";
+import { clientLogger } from "../lib/client-logger";
 import { getServerBaseUrl } from "../lib/env";
 
 type EventCallback = (event: StreamEvent) => void;
@@ -85,7 +86,9 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
     wsRef.current = ws;
 
     ws.onopen = () => {
-      console.log("[ws] connected, connectionId:", connectionIdRef.current);
+      clientLogger.debug("websocket_connected", {
+        connectionId: connectionIdRef.current,
+      });
       setConnected(true);
       reconnectAttempt.current = 0;
     };
@@ -153,9 +156,11 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
       if (!disposed.current) {
         const delay = Math.min(30_000, 1000 * 2 ** reconnectAttempt.current);
         const attempt = reconnectAttempt.current + 1;
-        console.log(
-          `[ws] scheduling reconnect attempt ${attempt} in ${delay}ms (code: ${event.code})`,
-        );
+        clientLogger.debug("websocket_reconnect_scheduled", {
+          attempt,
+          delayMs: delay,
+          code: event.code,
+        });
         reconnectAttempt.current = attempt;
         reconnectTimer.current = setTimeout(connect, delay);
       }

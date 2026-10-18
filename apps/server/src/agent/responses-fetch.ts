@@ -1,4 +1,5 @@
 import { redactProviderDetail } from "../utils/error-sanitizer.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 
 type ResponsesFetchOptions = {
   connectionId: string;
@@ -42,7 +43,10 @@ export function createResponsesFetch(
           ...(requestId ? { requestId: redactProviderDetail(requestId) } : {}),
         };
         if (!response.ok) {
-          console.warn("[responses] upstream request failed", diagnostic);
+          structuredLogger.warn(
+            "responses_upstream_request_failed",
+            diagnostic,
+          );
           if (
             attempt === 0 &&
             canReplay &&
@@ -54,7 +58,7 @@ export function createResponsesFetch(
           }
           return response;
         }
-        console.info("[responses] upstream response", diagnostic);
+        structuredLogger.info("responses_upstream_response", diagnostic);
         return await normalizeResponse(response);
       } catch (error) {
         const canRetry =
@@ -62,7 +66,7 @@ export function createResponsesFetch(
           canReplay &&
           !signal?.aborted &&
           isNetworkError(error);
-        console.warn("[responses] request interrupted", {
+        structuredLogger.warn("responses_request_interrupted", {
           ...context,
           attempt,
           status: response?.status ?? null,
