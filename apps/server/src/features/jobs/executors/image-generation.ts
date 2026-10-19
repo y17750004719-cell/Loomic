@@ -9,11 +9,11 @@ import type {
 } from "../../../generation/types.js";
 import { downloadImageBuffer } from "../../../generation/utils.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
-import { applyWatermark } from "../../credits/watermark.js";
-// @credits-system — Image generation executor: applies watermark for free-tier users
+import {
+  localAssetUrl,
+  writeLocalAsset,
+} from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
-
-import type { SubscriptionPlan } from "@loomic/shared";
 
 registerExecutor(
   "image_generation",
@@ -117,52 +117,36 @@ registerExecutor(
       lap(`${providerName}_call_done`);
 
       // Download the generated image from the provider CDN
-      let buffer = await downloadImageBuffer(
+      const buffer = await downloadImageBuffer(
         generated.url,
         `Failed to download generated image from ${model}`,
       );
       lap("image_download_done");
 
-      // Apply watermark for free-plan users
-      if (workspaceId) {
-        try {
-          const { data: sub } = await admin
-            .from("subscriptions")
-            .select("plan")
-            .eq("workspace_id", workspaceId)
-            .maybeSingle();
+      const localMode = ctx.env.authMode === "local";
 
-          const plan: SubscriptionPlan =
-            (sub?.plan as SubscriptionPlan) ?? "free";
-          if (plan === "free") {
-            buffer = await applyWatermark(
-              buffer,
-              generated.mimeType ?? "image/png",
-            );
-            lap("watermark_applied");
-          }
-        } catch (wmErr) {
-          // Non-fatal: log and continue without watermark rather than failing the job
-          structuredLogger.warn("image_job_watermark_failed", {
-            jobId,
-            error: wmErr,
-          });
-        }
-      }
-
-      // Upload to Supabase Storage under the project-assets bucket
+      // Persist to the configured local store or Supabase Storage.
       const timestamp = Date.now();
       const objectPath = `${workspaceId}/generated/${timestamp}-${jobId}.png`;
 
-      const { error: uploadError } = await admin.storage
-        .from("project-assets")
-        .upload(objectPath, buffer, {
-          contentType: generated.mimeType ?? "image/png",
-          upsert: false,
-        });
+      if (localMode) {
+        await writeLocalAsset(
+          ctx.env.localStorageRoot,
+          "project-assets",
+          objectPath,
+          buffer,
+        );
+      } else {
+        const { error: uploadError } = await admin.storage
+          .from("project-assets")
+          .upload(objectPath, buffer, {
+            contentType: generated.mimeType ?? "image/png",
+            upsert: false,
+          });
 
-      if (uploadError) {
-        throw new Error(`Storage upload failed: ${uploadError.message}`);
+        if (uploadError) {
+          throw new Error(`Storage upload failed: ${uploadError.message}`);
+        }
       }
       lap("storage_upload_done");
 
@@ -188,21 +172,21 @@ registerExecutor(
 
       lap("asset_record_done");
 
-      // Generate a short-lived URL for the result consumer. The bucket is
-      // private, so getPublicUrl would produce an unusable browser URL.
-      const { data: urlData, error: urlError } = await admin.storage
-        .from("project-assets")
-        .createSignedUrl(objectPath, 3600);
-      if (urlError || !urlData?.signedUrl) {
-        throw new Error(
-          `Storage signed URL failed: ${urlError?.message ?? "no URL returned"}`,
-        );
+      const signedUrl = localMode
+        ? localAssetUrl(
+            `http://localhost:${ctx.env.port}`,
+            (assetRow as { id: string }).id,
+          )
+        : await createSignedUrl(admin, objectPath);
+
+      if (!signedUrl) {
+        throw new Error("Storage signed URL failed: no URL returned");
       }
 
       lap("total");
       return {
         asset_id: (assetRow as { id: string }).id,
-        signed_url: urlData.signedUrl,
+        signed_url: signedUrl,
         object_path: objectPath,
         width: generated.width,
         height: generated.height,
@@ -213,3 +197,18 @@ registerExecutor(
     }
   },
 );
+
+async function createSignedUrl(
+  admin: ReturnType<ExecutorContext["getAdminClient"]>,
+  objectPath: string,
+): Promise<string> {
+  const { data, error } = await admin.storage
+    .from("project-assets")
+    .createSignedUrl(objectPath, 3600);
+  if (error || !data?.signedUrl) {
+    throw new Error(
+      `Storage signed URL failed: ${error?.message ?? "no URL returned"}`,
+    );
+  }
+  return data.signedUrl;
+}

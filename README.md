@@ -44,6 +44,8 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 
 开源，可以自己部署，数据全在你手里。
 
+本仓库的本地发行版默认启用单用户模式：启动后自动使用固定用户，项目和 Agent 数据仍写入现有 PostgreSQL，上传文件写入 `~/.loomic/storage`。支付、订阅、Brand Kit、内部积分和营销页面的应用代码已移除，旧数据库的商业功能和多用户表通过本地迁移清理，核心项目、画布、聊天及历史消息格式保留。Skills、Canvas、Agent 和生成接口保留；真实生成、工具调用及供应商余额是否可用，取决于配置的 Provider 权限和接口。
+
 <p align="center">
   <img width="900" src="docs/images/canvas-image.png" alt="Loomic Canvas" />
 </p>
@@ -73,15 +75,10 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 - AI 生成的素材直接落在画布上，不用手动导入
 - 导出、截图、分享
 
-🏷️ **Brand Kit**
-- 设定品牌色、字体、Logo
-- AI 生成时自动遵循品牌规范
-- 集成 Google Fonts
-
-💰 **积分 & 付费**
-- 内置积分系统，按量计费
-- LemonSqueezy 订阅集成
-- 免费用户每天有基础额度
+💰 **供应商余额**
+- 查询 change2pro 平台余额，保留小数精度
+- 无配置或查询失败时显示暂不可用
+- 充值链接直接打开外部平台
 
 🧩 **可扩展技能系统**
 - Markdown 定义 workspace 技能
@@ -108,7 +105,7 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
                                           ┌────────▼────────┐
                                           │    Supabase      │
                                           │  PostgreSQL      │
-                                          │  Auth / Storage  │
+                                          │  Data / PGMQ     │
                                           └─────────────────┘
 ```
 
@@ -117,7 +114,7 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 | **Frontend** | Next.js 15 + React 19 + Tailwind CSS 4 | Canvas UI, chat panel, workspace |
 | **API Server** | Fastify 5 + LangGraph | Agent runtime, WebSocket, REST API |
 | **Worker** | Node.js poll-based consumer | Async image/video generation jobs |
-| **Database** | Supabase (PostgreSQL) | Data, auth, storage, job queue (PGMQ) |
+| **Database** | Supabase (PostgreSQL) | Projects, agent state, job queue (PGMQ) |
 | **Canvas** | Excalidraw 0.18 | Infinite canvas rendering |
 | **AI** | LangChain + LangGraph | Agent orchestration, tool calling |
 | **Queue** | PGMQ | Reliable async job processing |
@@ -137,10 +134,10 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 | Image Generation | Imagen, DALL-E, Replicate (13+ models) |
 | Video Generation | Google Veo 3.x, Replicate (Kling, Sora, Seedance, etc.), Metaso MiniMax H3 |
 | Database | PostgreSQL (Supabase) |
-| Auth | Supabase Auth (Magic Link + OAuth) |
-| Storage | Supabase Storage (S3-compatible) |
+| Identity | Fixed local user and workspace; no login |
+| Storage | Local filesystem |
 | Queue | PGMQ (PostgreSQL native) |
-| Payments | LemonSqueezy |
+| Payments | Removed; backup precedes database cleanup |
 | Linting | Biome |
 | Testing | Vitest |
 
@@ -166,14 +163,19 @@ pnpm install
 
 ### 2. Set Up Supabase
 
-Create a Supabase project at [supabase.com](https://supabase.com), then apply migrations:
+Start the local PostgreSQL, API and queue services, then apply migrations:
 
 ```bash
-supabase link --project-ref YOUR_PROJECT_REF
-supabase db push
+supabase start
+supabase migration up --local
 ```
 
-This creates all required tables, RLS policies, storage buckets, and the PGMQ job queue.
+For an existing database, back it up and migrate Storage before applying
+`20261018000003_cleanup_local_mode.sql`. This migration merges projects into one
+workspace, keeps the previous local workspace's model and skill settings when
+settings conflict, and removes billing, membership, Brand Kit and home seed tables.
+It also closes direct database access for browser roles. Do not apply it to a shared
+or hosted multi-user deployment.
 
 ### 3. Configure Environment
 
@@ -183,15 +185,31 @@ cp .env.example .env.local
 
 Edit `.env.local` with your credentials:
 
+The local distribution uses the single-user mode below. It keeps the existing
+PostgreSQL/Supabase database for projects and agent state, while removing login,
+billing, workspace membership, and Brand Kit from the running application.
+
+```bash
+LOOMIC_STORAGE_ROOT=~/.loomic/storage
+# Optional: use the valid balance endpoint supplied by your provider
+LOOMIC_CHANGE2PRO_BALANCE_URL=
+```
+
+固定用户 UUID 为 `00000000-0000-0000-0000-000000000001`，工作区 UUID 为 `00000000-0000-0000-0000-000000000002`。无需浏览器端 Supabase 配置、token 或用户 JSON 文件。API 默认仅监听 `127.0.0.1`；此发行版用于受信任的本机环境。
+
+从旧 Storage 迁移文件时，保持 `SUPABASE_URL` 和服务端密钥指向源数据库对应的存储，然后执行：
+
+```bash
+pnpm --filter @loomic/server migrate:storage
+```
+
+命令把所有 bucket 的对象复制到 `LOOMIC_STORAGE_ROOT`，保持 bucket 和路径不变。重复执行会逐字节校验已有文件；发生冲突、下载失败或大小不符时停止，不覆盖本地文件，也不删除源对象或改写数据库记录。迁移完成后，本地运行时不需要访问 Supabase Storage。迁移另一套数据库前，应先备份该数据库及本地文件目录。
+
 ```bash
 # ── Required: Supabase ──────────────────────────────────────
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_ANON_KEY=your-anon-key
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 SUPABASE_DB_URL=postgresql://postgres:pw@db.your-project.supabase.co:5432/postgres
-SUPABASE_PROJECT_ID=your-project-ref
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
 # ── Required: At least one AI provider ──────────────────────
 LOOMIC_AGENT_MODEL=change2pro/responses:gpt-6-sol
@@ -237,35 +255,11 @@ GOOGLE_API_KEY=your-google-api-key
 
 > **Note**: See [Environment Variables Reference](#environment-variables-reference) for the full list.
 
-### 4. Seed Test Accounts (optional)
+### 4. Local Assets
 
-本地 Supabase 首次启动或重建后，需要同步首页的封面、头像、示例图片和输入素材。配置好 `.env.local` 中的 `SUPABASE_URL` 和 `SUPABASE_SERVICE_ROLE_KEY` 后，在项目根目录按以下顺序执行：
+首页封面、头像和示例素材已打包在 `apps/web/public/home-seeds/`，无需种子账号或示例数据库。API 启动时会确保固定用户和工作区存在。
 
-```bash
-supabase start
-pnpm sync:home-assets
-pnpm seed
-pnpm dev
-```
-
-同步脚本兼容 Node.js 20，从远程公开资源下载图片，写入配置的 Supabase `project-assets/home-seeds/` 路径，保留桶的现有访问权限。重复执行会更新同名文件，不会创建重复资源。仅接受完整的 HTTP 200 响应，拒绝部分响应；检查 MIME 类型、声明与实际大小及 50 MiB 上限，并对 PNG/JPEG/WebP/GIF/SVG 的文件头、结束标记或格式长度进行轻量校验。未压缩响应的 `Content-Length` 必须与实际大小一致。轻量校验不解码像素，不保证图片内部数据完全有效。所有下载通过检查后才开始上传；任一下载或校验失败时不会覆盖已有文件，上传中断时可重新运行。请确认 `SUPABASE_URL` 指向目标本地实例，环境变量会优先于 `.env.local`。
-
-自部署后，跑一下种子脚本就能直接体验各套餐功能，不需要接支付：
-
-```bash
-pnpm seed
-```
-
-脚本会在**你自己的 Supabase** 中创建 4 个测试账号：
-
-| Email | Password | Plan | Credits |
-|-------|----------|------|---------|
-| `free@test.loomic.com` | `opensourceloomic` | Free | 50 |
-| `starter@test.loomic.com` | `opensourceloomic` | Starter | 1,200 |
-| `pro@test.loomic.com` | `opensourceloomic` | Pro | 5,000 |
-| `ultra@test.loomic.com` | `opensourceloomic` | Ultra | 15,000 |
-
-> These accounts are created in YOUR Supabase instance.
+从旧版本升级时，先运行 `pnpm --filter @loomic/server migrate:storage`，再应用数据库清理迁移。脚本会校验已有文件且保留源对象。
 
 ### 5. Start Development
 
@@ -398,8 +392,8 @@ Loomic/
 ├── apps/
 │   ├── web/                    # Next.js 15 frontend
 │   │   ├── src/
-│   │   │   ├── app/            #   App Router pages (workspace, canvas, auth, pricing)
-│   │   │   ├── components/     #   React components (canvas, chat, credits, auth)
+│   │   │   ├── app/            #   App Router pages (workspace, canvas)
+│   │   │   ├── components/     #   React components (canvas, chat, provider balance)
 │   │   │   ├── hooks/          #   Custom React hooks
 │   │   │   └── lib/            #   Client utilities & API helpers
 │   │   └── public/             #   Static assets
@@ -410,12 +404,10 @@ Loomic/
 │       │   ├── generation/     #   Image & video generation providers
 │       │   │   └── providers/  #     Google, OpenAI, Replicate, Vertex AI, Volces
 │       │   ├── features/       #   Domain services
-│       │   │   ├── credits/    #     Credit system & tier guard
-│       │   │   ├── payments/   #     LemonSqueezy integration
 │       │   │   ├── jobs/       #     PGMQ job queue & executors
 │       │   │   ├── canvas/     #     Canvas CRUD
 │       │   │   ├── chat/       #     Chat threads & messages
-│       │   │   └── brand-kit/  #     Brand kit management
+│       │   │   └── uploads/    #     Local files and Storage migration
 │       │   ├── http/           #   REST route handlers
 │       │   ├── ws/             #   WebSocket handlers
 │       │   ├── config/         #   Environment config loader
@@ -423,7 +415,7 @@ Loomic/
 │       └── Dockerfile          #   Multi-stage Docker build
 │
 ├── packages/
-│   ├── shared/                 # Shared types, contracts, credit config
+│   ├── shared/                 # Shared types and contracts
 │   ├── config/                 # Shared configuration
 │   └── ui/                     # Shared UI components
 │
@@ -449,12 +441,10 @@ Loomic/
 | Variable | Description |
 |----------|-------------|
 | `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_ANON_KEY` | Supabase anonymous key |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key (server-only) |
 | `SUPABASE_DB_URL` | PostgreSQL connection string (for PGMQ) |
-| `SUPABASE_PROJECT_ID` | Supabase project reference ID |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase URL (exposed to frontend) |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon key (exposed to frontend) |
+| `LOOMIC_STORAGE_ROOT` | Local asset directory (default `~/.loomic/storage`) |
+| `LOOMIC_CHANGE2PRO_BALANCE_URL` | Optional change2pro balance endpoint |
 
 ### AI Providers (at least one required)
 
@@ -476,16 +466,6 @@ Loomic/
 | `GOOGLE_VERTEX_LOCATION` | Region for image/LLM (`global`) |
 | `GOOGLE_VERTEX_VIDEO_LOCATION` | Region for video (`us-central1`) |
 
-### Payments (optional)
-
-| Variable | Description |
-|----------|-------------|
-| `LEMONSQUEEZY_API_KEY` | LemonSqueezy API key |
-| `LEMONSQUEEZY_STORE_ID` | LemonSqueezy store ID |
-| `LEMONSQUEEZY_WEBHOOK_SECRET` | Webhook HMAC secret |
-| `LEMONSQUEEZY_VARIANT_*_MONTHLY` | Plan variant IDs (monthly) |
-| `LEMONSQUEEZY_VARIANT_*_YEARLY` | Plan variant IDs (yearly) |
-
 ### Server & Worker
 
 | Variable | Default | Description |
@@ -497,7 +477,7 @@ Loomic/
 | `WORKER_CONCURRENCY` | `3` | Jobs per worker |
 | `WORKER_IMAGE_CONCURRENCY` | `3` | Image generation slots |
 | `WORKER_VIDEO_CONCURRENCY` | `2` | Video generation slots |
-| `GOOGLE_FONTS_API_KEY` | — | Google Fonts API (brand kit) |
+| `GOOGLE_FONTS_API_KEY` | — | Google Fonts API |
 
 ---
 
@@ -521,7 +501,7 @@ Loomic/
 | Replicate | Kling V3, Seedance 1.5, Wan 2.6, Sora 2, Hailuo 2.3, and more |
 | Metaso | MiniMax H3（文生视频、首帧/首尾帧，4–15 秒，768P/2K） |
 
-Metaso H3 的项目积分按生成秒数统一计算：768P 为 `10.2` 积分/秒，2K 为 `17` 积分/秒；最终扣分向上取整。人民币价格仅作为前端参考区间展示，不参与积分余额扣减。
+本地版不进行 Loomic 积分扣减；模型价格元数据仅供参考，实际费用与余额以供应商账单为准。
 
 ### LLM (Agent)
 

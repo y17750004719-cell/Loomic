@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { CanvasContent } from "@loomic/shared";
 import { describe, expect, it, vi } from "vitest";
 
@@ -25,7 +29,7 @@ const content: CanvasContent = {
   },
 };
 
-function setup() {
+function setup(localStorageRoot?: string) {
   const canvas = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
@@ -72,7 +76,13 @@ function setup() {
   };
   const logger = { error: vi.fn() };
   const createUserClient = vi.fn(() => client as never);
-  const service = createCanvasService({ createUserClient, logger });
+  const service = createCanvasService({
+    createUserClient,
+    logger,
+    ...(localStorageRoot
+      ? { localStorageRoot, localBaseUrl: "http://localhost:3001" }
+      : {}),
+  });
   return {
     service,
     client,
@@ -138,6 +148,38 @@ describe("canvas storage", () => {
     expect(content.files?.image1?.dataURL).toBe(
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     );
+  });
+
+  it("writes canvas files locally without using Supabase Storage", async () => {
+    const root = await mkdtemp(join(tmpdir(), "loomic-canvas-files-"));
+    try {
+      const { service, canvas, upload } = setup(root);
+      await service.saveCanvasContent(user, canvasId, content);
+
+      const path = `${workspaceId}/canvas-files/${canvasId}/image1.png`;
+      await expect(
+        readFile(join(root, "project-assets", path)),
+      ).resolves.toEqual(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      );
+      expect(upload).not.toHaveBeenCalled();
+      expect(canvas.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.objectContaining({
+            files: {
+              image1: expect.objectContaining({
+                dataURL: `oss://project-assets/${path}`,
+              }),
+            },
+          }),
+        }),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("reports upload diagnostics and never updates the canvas after upload failure", async () => {

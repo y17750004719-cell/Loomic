@@ -1,85 +1,21 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const { mockOnAuthStateChange, mockGetSession, mockSignOut } = vi.hoisted(
-  () => ({
-    mockOnAuthStateChange: vi.fn(),
-    mockGetSession: vi.fn(),
-    mockSignOut: vi.fn(),
-  }),
-);
-
-vi.mock("../src/lib/supabase-browser", () => ({
-  getSupabaseBrowserClient: vi.fn(() => ({
-    auth: {
-      onAuthStateChange: mockOnAuthStateChange,
-      getSession: mockGetSession,
-      signOut: mockSignOut,
-    },
-  })),
-}));
-
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { LOCAL_USER_ID } from "@loomic/shared";
 import { AuthProvider, useAuth } from "../src/lib/auth-context";
 
-function TestConsumer() {
-  const { user, loading } = useAuth();
-  return (
-    <div>
-      <span data-testid="loading">{String(loading)}</span>
-      <span data-testid="user">{user?.email ?? "none"}</span>
-    </div>
-  );
-}
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
-describe("AuthProvider", () => {
-  afterEach(() => {
-    cleanup();
-  });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockGetSession.mockResolvedValue({
-      data: { session: null },
-      error: null,
-    });
-    mockOnAuthStateChange.mockReturnValue({
-      data: { subscription: { unsubscribe: vi.fn() } },
-    });
-  });
-
-  it("starts in loading state then resolves to no user", async () => {
-    render(
-      <AuthProvider>
-        <TestConsumer />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("loading").textContent).toBe("false");
-    });
-    expect(screen.getByTestId("user").textContent).toBe("none");
-  });
-
-  it("exposes user when session exists", async () => {
-    const mockSession = {
-      access_token: "token_123",
-      user: { id: "user_1", email: "test@test.com" },
-    };
-    mockGetSession.mockResolvedValue({
-      data: { session: mockSession },
-      error: null,
-    });
-
-    render(
-      <AuthProvider>
-        <TestConsumer />
-      </AuthProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("user").textContent).toBe("test@test.com");
-    });
-  });
+it("provides the fixed viewer immediately without browser Auth configuration", () => {
+  vi.stubEnv("NEXT_PUBLIC_LOOMIC_AUTH_MODE", "supabase");
+  function Consumer() {
+    const { user, loading, session } = useAuth();
+    expect(user.id).toBe(LOCAL_USER_ID);
+    expect(session.access_token).toBe("local");
+    expect(loading).toBe(false);
+    return <span>{user.email}</span>;
+  }
+  render(<AuthProvider><Consumer /></AuthProvider>);
+  expect(screen.getByText("local@loomic.app")).toBeInTheDocument();
 });

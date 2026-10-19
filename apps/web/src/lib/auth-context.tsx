@@ -1,68 +1,28 @@
 "use client";
 
-import type { Session, User } from "@supabase/supabase-js";
 import {
-  type ReactNode,
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
+  LOCAL_USER_EMAIL,
+  LOCAL_USER_ID,
+  LOCAL_USER_NAME,
+} from "@loomic/shared";
+import type { ReactNode } from "react";
 
-import { getSupabaseBrowserClient } from "./supabase-browser";
+const user = {
+  id: LOCAL_USER_ID,
+  email: LOCAL_USER_EMAIL,
+  user_metadata: { display_name: LOCAL_USER_NAME, avatar_url: null },
+};
+const localViewer = {
+  user,
+  session: { access_token: "local", user },
+  loading: false,
+};
 
-interface AuthContextValue {
-  user: User | null;
-  session: Session | null;
-  loading: boolean;
-  signOut: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
-
+// Keep the existing consumer API while all requests use the same local viewer.
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const supabase = getSupabaseBrowserClient();
-
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setUser(data.session?.user ?? null);
-      setLoading(false);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-      setUser(newSession?.user ?? null);
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  async function signOut() {
-    const supabase = getSupabaseBrowserClient();
-    await supabase.auth.signOut();
-    setSession(null);
-    setUser(null);
-  }
-
-  return (
-    <AuthContext.Provider value={{ user, session, loading, signOut }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return children;
 }
 
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used within AuthProvider");
-  }
-  return ctx;
+export function useAuth() {
+  return localViewer;
 }

@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasSelectedElement } from "../src/components/canvas-editor";
 import type { CanvasImageItem } from "../src/components/canvas-image-picker";
 import { ChatSidebar } from "../src/components/chat-sidebar";
-import { TierLimitToastProvider } from "../src/components/credits/tier-limit-toast";
+
 import { ToastProvider } from "../src/components/toast";
 import { INITIAL_ATTACHMENTS_KEY } from "../src/hooks/use-create-project";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
@@ -58,10 +58,6 @@ vi.mock("../src/lib/server-api", () => ({
   saveMessage: saveMessageMock,
   updateSessionTitle: updateSessionTitleMock,
   uploadFile: uploadFileMock,
-}));
-
-vi.mock("../src/lib/brand-kit-api", () => ({
-  fetchBrandKit: fetchBrandKitMock,
 }));
 
 function createMockWs(): WebSocketHandle {
@@ -208,18 +204,16 @@ describe("ChatSidebar", () => {
     const requestImages = () => currentItems;
     const view = () => (
       <ToastProvider>
-        <TierLimitToastProvider>
-          <button type="button">Canvas focus</button>
-          <ChatSidebar
-            accessToken="token"
-            canvasId="canvas-1"
-            open
-            onToggle={() => {}}
-            ws={mockWs}
-            onRequestCanvasImages={requestImages}
-            selectedCanvasElements={currentSelection}
-          />
-        </TierLimitToastProvider>
+        <button type="button">Canvas focus</button>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+          onRequestCanvasImages={requestImages}
+          selectedCanvasElements={currentSelection}
+        />
       </ToastProvider>
     );
     const result = render(view());
@@ -495,18 +489,16 @@ describe("ChatSidebar", () => {
     );
     render(
       <ToastProvider>
-        <TierLimitToastProvider>
-          <ChatSidebar
-            accessToken="token"
-            canvasId="canvas-1"
-            initialPrompt="initial prompt"
-            open
-            onToggle={() => {}}
-            ws={mockWs}
-            selectedCanvasElements={canvasSelection("canvas-logo")}
-            onRequestCanvasImages={() => canvasImages}
-          />
-        </TierLimitToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          initialPrompt="initial prompt"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+          selectedCanvasElements={canvasSelection("canvas-logo")}
+          onRequestCanvasImages={() => canvasImages}
+        />
       </ToastProvider>,
     );
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
@@ -566,15 +558,13 @@ describe("ChatSidebar", () => {
     });
     render(
       <ToastProvider>
-        <TierLimitToastProvider>
-          <ChatSidebar
-            accessToken="token_abc"
-            canvasId="canvas-1"
-            open
-            onToggle={() => {}}
-            ws={mockWs}
-          />
-        </TierLimitToastProvider>
+        <ChatSidebar
+          accessToken="token_abc"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
       </ToastProvider>,
     );
 
@@ -619,16 +609,14 @@ describe("ChatSidebar", () => {
 
     render(
       <ToastProvider>
-        <TierLimitToastProvider>
-          <ChatSidebar
-            accessToken="token"
-            canvasId="canvas-1"
-            open
-            onToggle={() => {}}
-            onStreamEvent={onStreamEvent}
-            ws={mockWs}
-          />
-        </TierLimitToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          onStreamEvent={onStreamEvent}
+          ws={mockWs}
+        />
       </ToastProvider>,
     );
 
@@ -655,15 +643,13 @@ describe("ChatSidebar", () => {
   it("opens an empty asset picker for @", async () => {
     render(
       <ToastProvider>
-        <TierLimitToastProvider>
-          <ChatSidebar
-            accessToken="token"
-            canvasId="canvas-1"
-            open
-            onToggle={() => {}}
-            ws={mockWs}
-          />
-        </TierLimitToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
       </ToastProvider>,
     );
     const input = await screen.findByRole("textbox");
@@ -675,15 +661,13 @@ describe("ChatSidebar", () => {
     const user = userEvent.setup();
     render(
       <ToastProvider>
-        <TierLimitToastProvider>
-          <ChatSidebar
-            accessToken="token"
-            canvasId="canvas-1"
-            open
-            onToggle={() => {}}
-            ws={mockWs}
-          />
-        </TierLimitToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
       </ToastProvider>,
     );
     const input = await screen.findByRole("textbox");
@@ -700,7 +684,7 @@ describe("ChatSidebar", () => {
     expect(screen.queryByText("暂无可用 Skill")).not.toBeInTheDocument();
   });
 
-  it.each(["skill", "brand", "canvas", "upload"])(
+  it.each(["skill", "canvas", "upload"])(
     "inserts a %s before existing text and immediately continues at the new caret",
     async (kind) => {
       const user = userEvent.setup();
@@ -715,39 +699,27 @@ describe("ChatSidebar", () => {
           },
         ],
       });
-      fetchBrandKitMock.mockResolvedValue({
-        assets: [
-          {
-            id: "brand1",
-            display_name: "Brand logo",
-            asset_type: "logo",
-            file_url: "https://example.test/brand.png",
-          },
-        ],
-      });
+
       render(
         <ToastProvider>
-          <TierLimitToastProvider>
-            <ChatSidebar
-              accessToken="token"
-              canvasId="canvas-1"
-              currentBrandKitId="kit"
-              onRequestCanvasImages={() => [
-                {
-                  kind: "canvas-image",
-                  id: "canvas1",
-                  assetId: "canvas1",
-                  name: "Canvas logo",
-                  url: "https://example.test/canvas.png",
-                  thumbnailUrl: "https://example.test/canvas.png",
-                  mimeType: "image/png",
-                },
-              ]}
-              open
-              onToggle={() => {}}
-              ws={mockWs}
-            />
-          </TierLimitToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            onRequestCanvasImages={() => [
+              {
+                kind: "canvas-image",
+                id: "canvas1",
+                assetId: "canvas1",
+                name: "Canvas logo",
+                url: "https://example.test/canvas.png",
+                thumbnailUrl: "https://example.test/canvas.png",
+                mimeType: "image/png",
+              },
+            ]}
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+          />
         </ToastProvider>,
       );
       const input = await screen.findByRole("textbox");
@@ -761,11 +733,9 @@ describe("ChatSidebar", () => {
       const label =
         kind === "skill"
           ? "Polish"
-          : kind === "brand"
-            ? "Brand logo"
-            : kind === "canvas"
-              ? "Canvas logo"
-              : "upload.png";
+          : kind === "canvas"
+            ? "Canvas logo"
+            : "upload.png";
       if (kind === "upload") {
         await user.click(screen.getByTitle("Attach images"));
         const uploadInput =
@@ -821,17 +791,7 @@ describe("ChatSidebar", () => {
           },
         ],
       });
-      fetchBrandKitMock.mockResolvedValue({
-        assets: [
-          {
-            id: "brand1",
-            display_name: "Brand logo",
-            asset_type: "logo",
-            text_content: null,
-            file_url: "https://example.test/brand.png",
-          },
-        ],
-      });
+
       const canvasImage = {
         kind: "canvas-image" as const,
         id: "canvas-image",
@@ -843,17 +803,14 @@ describe("ChatSidebar", () => {
       };
       render(
         <ToastProvider>
-          <TierLimitToastProvider>
-            <ChatSidebar
-              accessToken="token"
-              canvasId="canvas-1"
-              currentBrandKitId="brand-kit"
-              onRequestCanvasImages={() => [canvasImage]}
-              open
-              onToggle={() => {}}
-              ws={mockWs}
-            />
-          </TierLimitToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            onRequestCanvasImages={() => [canvasImage]}
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+          />
         </ToastProvider>,
       );
       const input = await screen.findByRole("textbox");
@@ -869,14 +826,7 @@ describe("ChatSidebar", () => {
       };
       await typeAtEnd("start /pol");
       await user.click(await screen.findByRole("button", { name: /Polish/i }));
-      await typeAtEnd("middle @brand");
-      expect(
-        screen.queryByRole("button", { name: /Canvas logo/ }),
-      ).not.toBeInTheDocument();
-      await user.click(
-        await screen.findByRole("button", { name: /Brand logo/ }),
-      );
-      await typeAtEnd("then @canvas");
+      await typeAtEnd("middle @canvas");
       await user.click(
         await screen.findByRole("button", { name: /Canvas logo/ }),
       );
@@ -928,10 +878,6 @@ describe("ChatSidebar", () => {
         expect.objectContaining({
           mentions: [
             expect.objectContaining({ mentionType: "skill", id: "s1" }),
-            expect.objectContaining({
-              mentionType: "brand-kit-asset",
-              id: "brand1",
-            }),
           ],
           attachments: [
             expect.objectContaining({
@@ -972,8 +918,6 @@ describe("ChatSidebar", () => {
         ...(deletePrefix ? [] : ["start"]),
         "Polish",
         "middle",
-        "Brand logo",
-        "then",
         "Canvas logo",
         "upload",
         "upload.png",

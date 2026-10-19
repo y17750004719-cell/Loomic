@@ -78,4 +78,26 @@ describe("buildApp", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["access-control-allow-origin"]).toBe("null");
   });
+
+  it(
+    "removes commercial routes and serves local requests without a token",
+    async () => {
+      const app = createApp();
+      const [payments, brandKits, credits, balance] = await Promise.all([
+        app.inject({ method: "GET", url: "/api/payments/subscription" }),
+        app.inject({ method: "GET", url: "/api/brand-kits" }),
+        app.inject({ method: "GET", url: "/api/credits" }),
+        app.inject({ method: "GET", url: "/api/provider/balance" }),
+      ]);
+
+      expect(payments.statusCode).toBe(404);
+      expect(brandKits.statusCode).toBe(404);
+      expect(credits.statusCode).toBe(404);
+      expect(balance.statusCode).toBe(200);
+      expect(balance.json()).toEqual({
+          provider: "change2pro",
+          balance: null,
+        });
+    },
+  );
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   createExcalidrawImageElement,
@@ -57,8 +57,16 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   const [showRatioDropdown, setShowRatioDropdown] = useState(false);
   const [showQualityDropdown, setShowQualityDropdown] = useState(false);
   const { handleGenerationError } = useGenerationErrorHandler();
-  const { panelRef, textareaRef, accessTokenRef, abortRef, screenX, screenY } =
+  const mountedRef = useRef(true);
+  const { panelRef, textareaRef, accessTokenRef, screenX, screenY } =
     useGeneratorPanel({ accessToken, prompt, elementBounds, canvasScrollZoom });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,9 +134,6 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   );
   const handleGenerate = useCallback(async () => {
     if (!prompt.trim() || loading) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
     setLoading(true);
     setError(null);
     updateImageGeneratorElement(excalidrawApi, elementId, {
@@ -153,8 +158,6 @@ export function useImageGeneratorPanel(options: PanelOptions) {
           quality,
         },
       );
-      if (controller.signal.aborted) return;
-
       let dataURL: string;
       try {
         dataURL = await fetchAsDataURL(result.url);
@@ -166,7 +169,14 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         );
         dataURL = await fetchAsDataURL(refreshed.url);
       }
-      if (controller.signal.aborted) return;
+      // Closing the panel must not discard an image already paid for upstream.
+      if (
+        !excalidrawApi
+          .getSceneElements()
+          .some((element) => element.id === elementId && !element.isDeleted)
+      ) {
+        return;
+      }
 
       const fileId = createGeneratorId();
       excalidrawApi.addFiles([
@@ -187,16 +197,17 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         elements: [...elements, imageElement],
         captureUpdate: "IMMEDIATELY",
       });
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
-      if (controller.signal.aborted) return;
       console.error("[image-gen] Generation error:", err);
       const message = sanitizeErrorMessage(
         err,
         "图片生成失败，请重试或更换模型。",
       );
-      if (!handleGenerationError(err)) setError(message);
-      setLoading(false);
+      if (mountedRef.current) {
+        if (!handleGenerationError(err)) setError(message);
+        setLoading(false);
+      }
       updateImageGeneratorElement(excalidrawApi, elementId, {
         status: "error",
         errorMessage: message,
@@ -214,7 +225,6 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     elementBounds,
     onClose,
     handleGenerationError,
-    abortRef,
     accessTokenRef,
   ]);
 

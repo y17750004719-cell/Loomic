@@ -9,6 +9,7 @@ import {
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import type { ImageArtifact } from "@loomic/shared";
+import { localMediaUrl } from "../../lib/local-media-url";
 import { getAssetUrl } from "../../lib/server-api";
 import { formatModelDisplayName } from "./utils";
 
@@ -88,16 +89,17 @@ export const ImageArtifactCard = memo(function ImageArtifactCard({
   onOpenPanel: () => void;
   accessToken?: string;
 }) {
-  const [src, setSrc] = useState(artifact.url);
+  const artifactUrl = localMediaUrl(artifact.url, artifact.assetId);
+  const [src, setSrc] = useState(artifactUrl);
   const [refreshAttempted, setRefreshAttempted] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
   const [actualRatio, setActualRatio] = useState(aspectRatio);
 
   useEffect(() => {
-    setSrc(artifact.url);
+    setSrc(artifactUrl);
     setRefreshAttempted(false);
     setActualRatio(ratioFor(artifact.width, artifact.height) ?? aspectRatio);
-  }, [artifact.url, artifact.width, artifact.height, aspectRatio]);
+  }, [artifactUrl, artifact.width, artifact.height, aspectRatio]);
 
   const refresh = useCallback(async () => {
     if (!artifact.assetId || !accessToken) return;

@@ -149,7 +149,7 @@ export async function fetchProject(
   accessToken: string,
   projectId: string,
 ): Promise<{
-  project: { id: string; name: string; brand_kit_id: string | null };
+  project: { id: string; name: string };
 }> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/projects/${projectId}`,
@@ -157,7 +157,7 @@ export async function fetchProject(
   );
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as {
-    project: { id: string; name: string; brand_kit_id: string | null };
+    project: { id: string; name: string };
   };
 }
 
@@ -440,9 +440,6 @@ export type ImageModelInfo = {
   protocol?: string;
   capabilities?: string[];
   iconUrl?: string;
-  creditCost?: number;
-  accessible?: boolean;
-  minTier?: string;
 };
 
 export async function fetchImageModels(): Promise<{
@@ -461,9 +458,6 @@ export type VideoModelInfo = {
   description: string;
   provider: string;
   iconUrl?: string;
-  creditCost?: number;
-  accessible?: boolean;
-  minTier?: string;
   capabilities?: {
     textToVideo: boolean;
     imageToVideo: boolean;

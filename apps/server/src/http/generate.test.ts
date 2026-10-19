@@ -13,8 +13,6 @@ vi.mock("../generation/providers/registry.js", () => ({
   resolveImageProviderName,
 }));
 
-import { CreditServiceError } from "../features/credits/credit-service.js";
-import { TierGuardError } from "../features/credits/tier-guard.js";
 import { registerGenerateRoutes } from "./generate.js";
 
 const user = {
@@ -54,23 +52,11 @@ function services(overrides: Record<string, unknown> = {}) {
       asset: { id: "asset-1" },
     })),
   };
-  const creditService = {
-    getSubscription: vi.fn(async () => ({ plan: "free" })),
-    deductCredits: vi.fn(async () => "tx-1"),
-  };
-  const tierGuard = {
-    checkModelAccess: vi.fn(),
-    checkResolution: vi.fn(),
-    checkVideoResolution: vi.fn(),
-    checkConcurrency: vi.fn(async () => undefined),
-    calculateCreditCost: vi.fn(() => 0),
-  };
+
   return {
     auth,
     viewerService,
     uploadService,
-    creditService,
-    tierGuard,
     ...overrides,
   };
 }
@@ -130,53 +116,7 @@ describe("generation routes", () => {
     expect(options.uploadService.uploadFile).toHaveBeenCalled();
   });
 
-  it("maps tier, credit, provider, and upstream image failures", async () => {
-    const tier = services({
-      tierGuard: {
-        ...services().tierGuard,
-        checkModelAccess: vi.fn(() => {
-          throw new TierGuardError("model_not_accessible", "upgrade", 403);
-        }),
-      },
-    });
-    const app = await createApp(tier);
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          url: "/api/agent/generate-image",
-          payload: { prompt: "x" },
-        })
-      ).statusCode,
-    ).toBe(403);
-
-    const credit = services({
-      creditService: {
-        ...services().creditService,
-        deductCredits: vi.fn(async () => {
-          throw new CreditServiceError(
-            "insufficient_credits",
-            "no credits",
-            402,
-          );
-        }),
-      },
-      tierGuard: {
-        ...services().tierGuard,
-        calculateCreditCost: vi.fn(() => 1),
-      },
-    });
-    const creditApp = await createApp(credit);
-    expect(
-      (
-        await creditApp.inject({
-          method: "POST",
-          url: "/api/agent/generate-image",
-          payload: { prompt: "x" },
-        })
-      ).statusCode,
-    ).toBe(402);
-
+  it("maps provider and upstream image failures", async () => {
     generateImage.mockRejectedValueOnce(new Error("No provider registered"));
     const providerApp = await createApp();
     expect(

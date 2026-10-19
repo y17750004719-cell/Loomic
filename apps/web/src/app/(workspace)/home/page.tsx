@@ -33,7 +33,7 @@ import {
   type HomeExampleSelection,
   homeExampleSeedCategories,
 } from "@/lib/home-example-seeds";
-import { ApiAuthError, fetchProjects } from "@/lib/server-api";
+import { fetchProjects } from "@/lib/server-api";
 import { formatDate } from "@/lib/utils";
 import { Trash2 } from "lucide-react";
 
@@ -75,7 +75,7 @@ const cardItem = {
 // Home Page
 // ---------------------------------------------------------------------------
 export default function HomePage() {
-  const { session, signOut } = useAuth();
+  const { session } = useAuth();
   const router = useRouter();
 
   const { create: createNewProject, creating } = useCreateProject();
@@ -128,8 +128,6 @@ export default function HomePage() {
     isUploading,
     readyAttachments,
   } = useImageAttachments(session?.access_token ?? "");
-  const signOutRef = useRef(signOut);
-  signOutRef.current = signOut;
   const routerRef = useRef(router);
   routerRef.current = router;
   const hasInitialized = useRef(false);
@@ -147,11 +145,6 @@ export default function HomePage() {
       const data = await fetchProjects(token);
       setProjects(data.projects.slice(0, RECENT_PROJECTS_LIMIT));
     } catch (err) {
-      if (err instanceof ApiAuthError) {
-        await signOutRef.current();
-        routerRef.current.replace("/login");
-        return;
-      }
       // Silently fail — the section just stays empty.
       console.warn("[home] failed to load recent projects", err);
     } finally {

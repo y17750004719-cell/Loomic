@@ -14,7 +14,6 @@ describe("ChatSidebarLayout", () => {
   const baseProps = {
     open: true,
     panelContent: <div>Chat content</div>,
-    creditDialog: <div>Credit dialog</div>,
     sidebarWidth: 420,
     sidebarMin: 300,
     sidebarMax: 600,
@@ -35,7 +34,6 @@ describe("ChatSidebarLayout", () => {
     );
 
     expect(screen.getByText("Chat content")).toBeInTheDocument();
-    expect(screen.getByText("Credit dialog")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close chat panel" }));
     expect(onToggle).toHaveBeenCalledOnce();
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();

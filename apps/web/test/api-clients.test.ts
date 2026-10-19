@@ -1,31 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  createBrandKit,
-  createBrandKitAsset,
-  deleteBrandKit,
-  deleteBrandKitAsset,
-  duplicateBrandKit,
-  fetchBrandKit,
-  fetchBrandKits,
-  updateBrandKit,
-  updateBrandKitAsset,
-  uploadBrandKitAsset,
-} from "../src/lib/brand-kit-api";
-import {
-  adminSetPlan,
-  claimDailyCredits,
-  fetchCreditTransactions,
-  fetchCredits,
-} from "../src/lib/credits-api";
+import { fetchProviderBalance } from "../src/lib/credits-api";
 import { fetchGoogleFonts } from "../src/lib/font-api";
-import {
-  cancelSubscription,
-  changePlan,
-  createCheckout,
-  getSubscription,
-} from "../src/lib/payments-api";
 
 const mockFetch = vi.fn();
 globalThis.fetch = mockFetch;
@@ -41,55 +18,11 @@ describe("authenticated API clients", () => {
     });
   });
 
-  it("covers Brand Kit CRUD and upload contracts", async () => {
-    await fetchBrandKits("token");
-    await fetchBrandKit("token", "kit-1");
-    await createBrandKit("token", { name: "Studio" });
-    await updateBrandKit("token", "kit-1", { name: "Updated" });
-    await duplicateBrandKit("token", "kit-1");
-    await deleteBrandKit("token", "kit-1");
-    await createBrandKitAsset("token", "kit-1", {
-      asset_type: "color",
-      display_name: "Ink",
-    } as never);
-    await updateBrandKitAsset("token", "kit-1", "asset-1", {
-      display_name: "Paper",
-    });
-    await deleteBrandKitAsset("token", "kit-1", "asset-1");
-    await uploadBrandKitAsset(
-      "token",
-      "kit-1",
-      "logo",
-      new File(["logo"], "logo.png", { type: "image/png" }),
-    );
-
+  it("authenticates Provider balance requests", async () => {
+    await fetchProviderBalance("token");
     expect(mockFetch).toHaveBeenCalledWith(
-      "http://localhost:3001/api/brand-kits/kit-1/assets/upload",
-      expect.objectContaining({
-        method: "POST",
-        headers: { Authorization: "Bearer token" },
-        body: expect.any(FormData),
-      }),
-    );
-  });
-
-  it("covers credit and payment requests", async () => {
-    await fetchCredits("token");
-    await fetchCreditTransactions("token", 50);
-    await claimDailyCredits("token");
-    await adminSetPlan("token", "pro");
-    await createCheckout("token", "pro", "monthly");
-    await getSubscription("token");
-    await cancelSubscription("token");
-    await changePlan("token", "starter", "yearly");
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      "http://localhost:3001/api/credits/transactions?limit=50",
+      "http://localhost:3001/api/provider/balance",
       expect.objectContaining({ headers: { Authorization: "Bearer token" } }),
-    );
-    expect(mockFetch).toHaveBeenCalledWith(
-      "http://localhost:3001/api/payments/change-plan",
-      expect.objectContaining({ method: "POST" }),
     );
   });
 
@@ -110,7 +43,7 @@ describe("authenticated API clients", () => {
       status: 401,
       json: async () => ({}),
     });
-    await expect(fetchCredits("expired")).rejects.toMatchObject({
+    await expect(fetchProviderBalance("expired")).rejects.toMatchObject({
       name: "ApiAuthError",
     });
 
@@ -118,13 +51,13 @@ describe("authenticated API clients", () => {
       ok: false,
       status: 422,
       json: async () => ({
-        error: { code: "invalid_plan", message: "Plan unavailable" },
+        error: { code: "provider_error", message: "Provider unavailable" },
       }),
     });
-    await expect(adminSetPlan("token", "pro")).rejects.toMatchObject({
+    await expect(fetchProviderBalance("token")).rejects.toMatchObject({
       name: "ApiApplicationError",
-      code: "invalid_plan",
-      message: "Plan unavailable",
+      code: "provider_error",
+      message: "Provider unavailable",
     });
   });
 });

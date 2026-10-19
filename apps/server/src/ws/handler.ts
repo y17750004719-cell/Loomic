@@ -49,7 +49,7 @@ export async function registerWsRoute(
       const url = new URL(request.url, `http://${request.headers.host}`);
       const token = url.searchParams.get("token");
 
-      if (!token || !options.auth) {
+      if (!options.auth) {
         socket.close(4001, "Unauthorized");
         return;
       }
@@ -65,7 +65,7 @@ export async function registerWsRoute(
 
       void authenticateAndBind(
         socket,
-        token,
+        token ?? "local",
         request,
         options,
         agentRuns,

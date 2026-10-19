@@ -20,7 +20,6 @@
     "fastify": "^5.2.1",
     "file-type": "^19.0.0",
     "google-auth-library": "^10.6.2",
-    "jose": "^6.2.2",
     "js-yaml": "^4.1.1",
     "langchain": "^1.2.36",
     "openai": "^6.32.0",
@@ -52,6 +51,7 @@
     "dev:workers:3": "WORKER_ID=w1 node --watch --env-file=../../.env.local --import tsx ./src/worker.ts & WORKER_ID=w2 node --watch --env-file=../../.env.local --import tsx ./src/worker.ts & WORKER_ID=w3 node --watch --env-file=../../.env.local --import tsx ./src/worker.ts & wait",
     "worker": "node --env-file=../../.env.local --import tsx ./src/worker.ts",
     "benchmark:canvas": "tsx scripts/canvas-recovery-benchmark.ts",
+    "migrate:storage": "node --env-file=../../.env.local --import tsx scripts/migrate-local-storage.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   }

@@ -1,3 +1,6 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -26,9 +29,7 @@ vi.mock("../../generation/image-generation.js", () => ({
 vi.mock("../../generation/utils.js", () => ({
   downloadImageBuffer: mocks.downloadImageBuffer,
 }));
-vi.mock("../../credits/watermark.js", () => ({
-  applyWatermark: mocks.applyWatermark,
-}));
+
 vi.mock("../../generation/video-generation.js", () => ({
   generateVideo: mocks.generateVideo,
 }));
@@ -90,9 +91,9 @@ function adminClient(
   } as never;
 }
 
-function context(admin: unknown) {
+function context(admin: unknown, env: Record<string, unknown> = {}) {
   return {
-    env: {},
+    env,
     getAdminClient: () => admin,
     jobService: {},
     msgId: 1,
@@ -165,5 +166,41 @@ describe("generation job executors", () => {
     await expect(executor(jobId, {}, context(adminClient()))).rejects.toThrow(
       "Video generation failed for model",
     );
+  });
+
+  it("persists generated media in local storage", async () => {
+    const root = await mkdtemp(join(tmpdir(), "loomic-executor-"));
+    try {
+      const env = {
+        authMode: "local",
+        localStorageRoot: root,
+        port: 3001,
+      };
+
+      const imageExecutor = getExecutor("image_generation");
+      const videoExecutor = getExecutor("video_generation");
+      if (!imageExecutor || !videoExecutor) {
+        throw new Error("generation executors were not registered");
+      }
+
+      const image = await imageExecutor(jobId, {}, context(adminClient(), env));
+      const video = await videoExecutor(
+        jobId,
+        {},
+        context(adminClient({ prompt: "animate" }), env),
+      );
+
+      expect(image).toMatchObject({
+        signed_url: "http://localhost:3001/api/uploads/asset-1/file",
+      });
+      expect(video).toMatchObject({
+        signed_url: "http://localhost:3001/api/uploads/asset-1/file",
+      });
+      const files = await readdir(root, { recursive: true });
+      expect(files.some((file) => file.endsWith(".png"))).toBe(true);
+      expect(files.some((file) => file.endsWith(".mp4"))).toBe(true);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
   });
 });

@@ -1,6 +1,5 @@
 "use client";
 
-import { Lock, Zap } from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -50,7 +49,6 @@ export function VideoGeneratorPanel({
     durationOptions,
     resolutionOptions,
     currentPriceRate,
-    currentCreditCost,
     showModelDropdown,
     setShowModelDropdown,
     showParamsPopover,
@@ -110,6 +108,11 @@ export function VideoGeneratorPanel({
         />
       </div>
 
+      {models.length === 0 && (
+        <p className="mx-4 mb-2 text-xs text-muted-foreground">
+          尚未配置可用的视频模型，请先配置视频 Provider。
+        </p>
+      )}
       {error && (
         <div className="mx-4 mb-2 rounded-lg bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
           {error}
@@ -250,7 +253,7 @@ export function VideoGeneratorPanel({
                     key={m.id}
                     type="button"
                     onClick={() => handleModelChange(m.id)}
-                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted ${m.id === model ? "bg-muted" : ""} ${m.accessible === false ? "opacity-60" : ""}`}
+                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted ${m.id === model ? "bg-muted" : ""}`}
                   >
                     {m.iconUrl && (
                       <img
@@ -261,16 +264,8 @@ export function VideoGeneratorPanel({
                     )}
                     <span className="flex-1 text-foreground">
                       {m.displayName}
-                      {m.accessible === false && (
-                        <Lock className="ml-1 inline h-2.5 w-2.5 text-muted-foreground" />
-                      )}
                     </span>
-                    {typeof m.creditCost === "number" && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] tabular-nums text-muted-foreground">
-                        <Zap className="h-2.5 w-2.5" />
-                        {m.creditCost}
-                      </span>
-                    )}
+
                     {m.id === model && (
                       <svg
                         aria-hidden="true"
@@ -294,7 +289,7 @@ export function VideoGeneratorPanel({
           <button
             type="button"
             onClick={() => void handleGenerate(firstFrame, lastFrame)}
-            disabled={!prompt.trim() || loading}
+            disabled={!prompt.trim() || loading || !currentModel}
             className="flex h-8 items-center justify-center gap-1 rounded-full bg-primary px-3 text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
           >
             {loading ? (
@@ -309,11 +304,6 @@ export function VideoGeneratorPanel({
                 >
                   <path d="M6.9 4.36H5.385V.76c0-.84-.447-1.01-.991-.38L4 .835.677 4.685c-.457.525-.265.955.422.955h1.517v3.6c0 .84.446 1.01.991.38L4 9.165l3.323-3.85c.456-.525.265-.955-.422-.955" />
                 </svg>
-                {typeof currentCreditCost === "number" && (
-                  <span className="text-xs tabular-nums">
-                    {currentCreditCost}
-                  </span>
-                )}
               </>
             )}
           </button>

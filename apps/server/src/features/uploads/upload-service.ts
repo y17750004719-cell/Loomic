@@ -1,3 +1,5 @@
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { AssetBucket, AssetObject } from "@loomic/shared";
 
 import {
@@ -43,13 +45,21 @@ export type UploadService = {
   getAssetUrl(user: AuthenticatedUser, assetId: string): Promise<string>;
 
   deleteAsset(user: AuthenticatedUser, assetId: string): Promise<void>;
+  getAssetFile?: (
+    user: AuthenticatedUser,
+    assetId: string,
+  ) => Promise<{ buffer: Buffer; mimeType: string }>;
 };
 
 const SIGNED_URL_EXPIRY_SECONDS = 3600;
 
 export function createUploadService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
+  localStorageRoot?: string;
+  localBaseUrl?: string;
 }): UploadService {
+  const localStorageRoot = options.localStorageRoot;
+  const localBaseUrl = options.localBaseUrl ?? "http://localhost:3001";
   return {
     async uploadFile(user, input) {
       const client = options.createUserClient(user.accessToken);
@@ -94,12 +104,29 @@ export function createUploadService(options: {
         input.fileName,
       );
 
-      const { error: storageError } = await client.storage
-        .from(input.bucket)
-        .upload(objectPath, input.fileBuffer, {
-          contentType: input.mimeType,
-          upsert: false,
-        });
+      let storageError: { message: string } | null = null;
+      if (localStorageRoot) {
+        try {
+          await writeLocalAsset(
+            localStorageRoot,
+            input.bucket,
+            objectPath,
+            input.fileBuffer,
+          );
+        } catch (error) {
+          storageError = {
+            message: error instanceof Error ? error.message : "write failed",
+          };
+        }
+      } else {
+        const result = await client.storage
+          .from(input.bucket)
+          .upload(objectPath, input.fileBuffer, {
+            contentType: input.mimeType,
+            upsert: false,
+          });
+        storageError = result.error;
+      }
 
       if (storageError) {
         throw new UploadServiceError(
@@ -127,7 +154,12 @@ export function createUploadService(options: {
 
       if (insertError || !assetRow) {
         // Clean up the uploaded file on DB insert failure
-        await client.storage.from(input.bucket).remove([objectPath]);
+        await removeStoredAsset(
+          client,
+          localStorageRoot,
+          input.bucket,
+          objectPath,
+        );
         throw new UploadServiceError(
           "upload_failed",
           "Failed to record asset metadata.",
@@ -137,9 +169,16 @@ export function createUploadService(options: {
 
       let url: string;
       try {
-        url = await getAssetUrl(client, input.bucket, objectPath);
+        url = localStorageRoot
+          ? localAssetUrl(localBaseUrl, assetRow.id)
+          : await getAssetUrl(client, input.bucket, objectPath);
       } catch (error) {
-        await client.storage.from(input.bucket).remove([objectPath]);
+        await removeStoredAsset(
+          client,
+          localStorageRoot,
+          input.bucket,
+          objectPath,
+        );
         await client.from("asset_objects").delete().eq("id", assetRow.id);
         throw error;
       }
@@ -176,7 +215,9 @@ export function createUploadService(options: {
         );
       }
 
-      return getAssetUrl(client, assetRow.bucket, assetRow.object_path);
+      return localStorageRoot
+        ? localAssetUrl(localBaseUrl, assetId)
+        : getAssetUrl(client, assetRow.bucket, assetRow.object_path);
     },
 
     async deleteAsset(user, assetId) {
@@ -196,9 +237,26 @@ export function createUploadService(options: {
         );
       }
 
-      const { error: storageError } = await client.storage
-        .from(assetRow.bucket)
-        .remove([assetRow.object_path]);
+      let storageError: { message: string } | null = null;
+      if (localStorageRoot) {
+        try {
+          await unlinkLocalAsset(
+            localStorageRoot,
+            assetRow.bucket,
+            assetRow.object_path,
+          );
+        } catch (error) {
+          storageError = {
+            message: error instanceof Error ? error.message : "delete failed",
+          };
+        }
+      } else {
+        storageError = (
+          await client.storage
+            .from(assetRow.bucket)
+            .remove([assetRow.object_path])
+        ).error;
+      }
       if (storageError) {
         throw new UploadServiceError(
           "upload_failed",
@@ -220,7 +278,135 @@ export function createUploadService(options: {
         );
       }
     },
+
+    async getAssetFile(user, assetId) {
+      if (!localStorageRoot) {
+        throw new UploadServiceError(
+          "asset_not_found",
+          "Local asset storage is disabled.",
+          404,
+        );
+      }
+      const client = options.createUserClient(user.accessToken);
+      const { data: assetRow, error } = await client
+        .from("asset_objects")
+        .select("bucket, object_path, mime_type")
+        .eq("id", assetId)
+        .single();
+      if (error || !assetRow) {
+        throw new UploadServiceError(
+          "asset_not_found",
+          "Asset not found.",
+          404,
+        );
+      }
+      try {
+        return {
+          buffer: await readFile(
+            localAssetPath(
+              localStorageRoot,
+              assetRow.bucket,
+              assetRow.object_path,
+            ),
+          ),
+          mimeType: assetRow.mime_type ?? "application/octet-stream",
+        };
+      } catch {
+        throw new UploadServiceError(
+          "asset_not_found",
+          "Asset not found.",
+          404,
+        );
+      }
+    },
   };
+}
+
+export async function writeLocalAsset(
+  root: string,
+  bucket: string,
+  objectPath: string,
+  buffer: Buffer,
+  upsert = false,
+) {
+  const target = localAssetPath(root, bucket, objectPath);
+  await mkdir(resolve(target, ".."), { recursive: true });
+  await writeFile(target, buffer, upsert ? {} : { flag: "wx" });
+}
+
+export async function readLocalAsset(
+  root: string,
+  bucket: string,
+  objectPath: string,
+) {
+  return readFile(localAssetPath(root, bucket, objectPath));
+}
+
+export async function removeLocalAsset(
+  root: string,
+  bucket: string,
+  objectPath: string,
+) {
+  await unlinkLocalAsset(root, bucket, objectPath);
+}
+
+export async function listLocalAssetNames(
+  root: string,
+  bucket: string,
+  folder: string,
+): Promise<string[]> {
+  try {
+    return await readdir(localAssetPath(root, bucket, folder));
+  } catch {
+    return [];
+  }
+}
+
+async function unlinkLocalAsset(
+  root: string,
+  bucket: string,
+  objectPath: string,
+) {
+  await unlink(localAssetPath(root, bucket, objectPath)).catch((error) => {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  });
+}
+
+async function removeStoredAsset(
+  client: UserSupabaseClient,
+  root: string | undefined,
+  bucket: string,
+  objectPath: string,
+) {
+  if (root) {
+    await unlinkLocalAsset(root, bucket, objectPath);
+  } else {
+    await client.storage.from(bucket).remove([objectPath]);
+  }
+}
+
+function localAssetPath(root: string, bucket: string, objectPath: string) {
+  const rootPath = resolve(root);
+  const target = resolve(rootPath, bucket, objectPath);
+  if (target !== rootPath && !target.startsWith(`${rootPath}/`)) {
+    throw new UploadServiceError("upload_failed", "Invalid asset path.", 400);
+  }
+  return target;
+}
+
+export function localAssetUrl(baseUrl: string, assetId: string): string {
+  return `${baseUrl}/api/uploads/${assetId}/file`;
+}
+
+export function localStorageObjectUrl(
+  baseUrl: string,
+  bucket: string,
+  objectPath: string,
+): string {
+  const path = [bucket, ...objectPath.split("/")]
+    .map(encodeURIComponent)
+    .join("/");
+  return `${baseUrl}/api/local-files/${path}`;
 }
 
 function buildObjectPath(

@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { Separator } from "./ui/separator";
 
-type SettingsSection = "profile" | "agent" | "billing";
+type SettingsSection = "profile" | "agent";
 
 interface SettingsLayoutProps {
   children: (activeSection: SettingsSection) => React.ReactNode;
@@ -19,7 +19,6 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   const sections: Array<{ id: SettingsSection; label: string }> = [
     { id: "profile", label: "Profile" },
     { id: "agent", label: "Agent" },
-    { id: "billing", label: "Billing" },
   ];
 
   return (

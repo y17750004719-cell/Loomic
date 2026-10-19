@@ -10,6 +10,7 @@ export {
 export { GenerationError, aspectRatioToDimensions } from "./utils.js";
 export type {
   ImageProvider,
+  LLMProvider,
   VideoProvider,
   ImageGenerateParams,
   VideoGenerateParams,

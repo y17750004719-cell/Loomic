@@ -62,11 +62,6 @@ export type JobService = {
   getJobAdmin(jobId: string): Promise<BackgroundJob>;
 
   // Admin-only methods (use admin client, no user auth)
-  setCreditsInfo(
-    jobId: string,
-    creditsCost: number,
-    transactionId: string,
-  ): Promise<void>;
   markRunning(jobId: string): Promise<void>;
   markSucceeded(jobId: string, result: Record<string, unknown>): Promise<void>;
   markFailed(
@@ -242,17 +237,6 @@ export function createJobService(options: {
     },
 
     // --- Admin-only methods (admin client, bypasses RLS) ---
-
-    async setCreditsInfo(jobId, creditsCost, transactionId) {
-      const admin = options.getAdminClient();
-      await admin
-        .from("background_jobs")
-        .update({
-          credits_cost: creditsCost,
-          credits_transaction_id: transactionId,
-        })
-        .eq("id", jobId);
-    },
 
     async markRunning(jobId) {
       const admin = options.getAdminClient();

@@ -126,16 +126,8 @@ describe("basic public and model routes", () => {
   it("annotates image and video models for unauthenticated viewers", async () => {
     const app = Fastify();
     apps.push(app);
-    await registerImageModelRoutes(app, {
-      auth: auth(),
-      creditService: {} as never,
-      viewerService: viewerService(),
-    });
-    await registerVideoModelRoutes(app, {
-      auth: auth(),
-      creditService: {} as never,
-      viewerService: viewerService(),
-    });
+    await registerImageModelRoutes(app);
+    await registerVideoModelRoutes(app);
 
     const [images, videos] = await Promise.all([
       app.inject({ method: "GET", url: "/api/image-models" }),
@@ -166,11 +158,7 @@ describe("basic public and model routes", () => {
         throw new Error("auth unavailable");
       }),
     } as never;
-    await registerImageModelRoutes(app, {
-      auth: failingAuth,
-      creditService: {} as never,
-      viewerService: viewerService(),
-    });
+    await registerImageModelRoutes(app);
 
     const response = await app.inject({
       method: "GET",

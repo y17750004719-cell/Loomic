@@ -2,7 +2,6 @@ import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
 
 import type { UserSupabaseClient } from "../../supabase/user.js";
-import { createBrandKitTool } from "./brand-kit.js";
 import { createImageEditTool } from "./image-edit.js";
 import {
   type PersistImageFn,
@@ -52,7 +51,8 @@ export function createMainAgentTools(
   backend: BackendProtocol | BackendFactory,
   deps: {
     createUserClient: (accessToken: string) => UserSupabaseClient;
-    brandKitId?: string | null;
+    localStorageRoot?: string;
+    localBaseUrl?: string;
     persistImage?: PersistImageFn;
     sandboxDir?: string;
     submitImageJob?: SubmitImageJobFn;
@@ -64,6 +64,9 @@ export function createMainAgentTools(
     createImageGenerateTool({
       ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
       ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
+      ...(deps.localStorageRoot
+        ? { localStorageRoot: deps.localStorageRoot }
+        : {}),
     }),
     createImageEditTool({
       createUserClient: deps.createUserClient,
@@ -75,15 +78,16 @@ export function createMainAgentTools(
     }),
     createPersistSandboxFileTool({
       createUserClient: deps.createUserClient,
+      ...(deps.localStorageRoot
+        ? { localStorageRoot: deps.localStorageRoot }
+        : {}),
+      ...(deps.localBaseUrl ? { localBaseUrl: deps.localBaseUrl } : {}),
       ...(deps.sandboxDir ? { sandboxDir: deps.sandboxDir } : {}),
     }),
     // execute 工具由 deepagents FilesystemMiddleware 自动注入，
     // 因为 CompositeBackend 的 default backend 是 LocalShellBackend。
     // 不需要在这里手动注册。
   ];
-  if (deps.brandKitId) {
-    tools.push(createBrandKitTool(deps, deps.brandKitId));
-  }
   return tools;
 }
 

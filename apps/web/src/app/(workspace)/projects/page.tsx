@@ -1,7 +1,6 @@
 "use client";
 
 import type { ProjectSummary, WorkspaceSummary } from "@loomic/shared";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { LoadingScreen } from "@/components/loading-screen";
@@ -10,11 +9,10 @@ import { ProjectsSkeleton } from "@/components/skeletons/projects-skeleton";
 import { Button } from "@/components/ui/button";
 import { useCreateProject } from "@/hooks/use-create-project";
 import { useAuth } from "@/lib/auth-context";
-import { ApiAuthError, fetchProjects, fetchViewer } from "@/lib/server-api";
+import { fetchProjects, fetchViewer } from "@/lib/server-api";
 
 export default function ProjectsPage() {
-  const { session, signOut } = useAuth();
-  const router = useRouter();
+  const { session } = useAuth();
   const { create: createNewProject, creating } = useCreateProject();
 
   const [workspace, setWorkspace] = useState<WorkspaceSummary | null>(null);
@@ -26,10 +24,6 @@ export default function ProjectsPage() {
   // Ref pattern: prevent token refresh from cascading through dependency arrays
   const accessTokenRef = useRef(session?.access_token);
   accessTokenRef.current = session?.access_token;
-  const signOutRef = useRef(signOut);
-  signOutRef.current = signOut;
-  const routerRef = useRef(router);
-  routerRef.current = router;
   const hasInitialized = useRef(false);
 
   const getToken = useCallback(() => accessTokenRef.current, []);
@@ -48,11 +42,6 @@ export default function ProjectsPage() {
       setWorkspace(viewer.workspace);
       setProjects(data.projects);
     } catch (err) {
-      if (err instanceof ApiAuthError) {
-        await signOutRef.current();
-        routerRef.current.replace("/login");
-        return;
-      }
       setLoadError("Failed to load data. Please try again.");
     } finally {
       setPageLoading(false);

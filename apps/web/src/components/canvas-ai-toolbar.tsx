@@ -19,11 +19,8 @@ export function CanvasAIToolbar({
 
   const handleCreateVideoGenerator = useCallback(() => {
     if (!excalidrawApi) return;
-    const videoId = createVideoGeneratorElement(excalidrawApi, {
+    createVideoGeneratorElement(excalidrawApi, {
       aspectRatio: "16:9",
-    });
-    excalidrawApi.updateScene({
-      appState: { selectedElementIds: { [videoId]: true } },
     });
     setActivePanel(null);
   }, [excalidrawApi]);

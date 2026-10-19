@@ -1,4 +1,3 @@
-// @credits-system — Worker process: handles job failure refunds (credit refund on generation error)
 import { pathToFileURL } from "node:url";
 
 import { bootstrap } from "global-agent";
@@ -15,10 +14,6 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
 import { cleanupOrphanedCanvasFiles } from "./features/canvas/canvas-file-cleanup.js";
-import {
-  type CreditService,
-  createCreditService,
-} from "./features/credits/credit-service.js";
 import {
   type ExecutorContext,
   getExecutor,
@@ -81,7 +76,6 @@ async function main() {
     cleanupOrphanedCanvasFiles(getAdminClient()).catch((error) =>
       structuredLogger.error("worker_canvas_cleanup_failed", { tag, error }),
     );
-  const creditService = createCreditService({ getAdminClient });
 
   // Base context — per-message fields (queue, msgId, renewVt) are added in processMessage
   const baseCtx = {
@@ -113,7 +107,7 @@ async function main() {
   const shutdown = async () => {
     if (!running) return;
     running = false;
-    clearInterval(canvasCleanupTimer);
+    if (canvasCleanupTimer) clearInterval(canvasCleanupTimer);
     const totalInFlight = [...inFlightByQueue.values()].reduce(
       (n, s) => n + s.size,
       0,
@@ -133,8 +127,11 @@ async function main() {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
-  const canvasCleanupTimer = setInterval(runCanvasCleanup, 24 * 60 * 60 * 1000);
-  void runCanvasCleanup();
+  const canvasCleanupTimer =
+    env.authMode === "local"
+      ? undefined
+      : setInterval(runCanvasCleanup, 24 * 60 * 60 * 1000);
+  if (env.authMode !== "local") void runCanvasCleanup();
 
   const concurrencyDesc = QUEUES.map(
     (q) => `${q}=${CONCURRENCY_BY_QUEUE[q] ?? 1}`,
@@ -183,13 +180,9 @@ async function main() {
               }
             },
           };
-          const task = processMessage(
-            queue,
-            msg,
-            ctx,
-            creditService,
-            tag,
-          ).finally(() => inFlight.delete(task));
+          const task = processMessage(queue, msg, ctx, tag).finally(() =>
+            inFlight.delete(task),
+          );
           inFlight.add(task);
         }
       } catch (err) {
@@ -207,7 +200,6 @@ export async function processMessage(
   queue: string,
   msg: PgmqMessage,
   ctx: ExecutorContext,
-  creditService: CreditService,
   tag: string,
 ) {
   const jobId = msg.message.job_id as string;
@@ -288,9 +280,6 @@ export async function processMessage(
       await ctx.jobService.markDeadLetter(jobId, errorCode, errorMessage);
       await ctx.pgmq.archive(queue, msg.msg_id);
 
-      // Auto-refund credits for dead-lettered jobs
-      await refundDeadLetteredJob(jobId, ctx, creditService, tag);
-
       structuredLogger.error("worker_job_dead_lettered", {
         tag,
         jobId,
@@ -310,55 +299,6 @@ export async function processMessage(
         error: errorMessage,
       });
     }
-  }
-}
-
-/**
- * Refund credits for a dead-lettered job if credits were deducted.
- * Only dead-lettered (permanently failed) jobs get refunds — not cancelled jobs.
- */
-export async function refundDeadLetteredJob(
-  jobId: string,
-  ctx: ExecutorContext,
-  creditService: CreditService,
-  tag: string,
-) {
-  try {
-    const admin = ctx.getAdminClient();
-    const { data: jobRow } = await admin
-      .from("background_jobs")
-      .select("credits_cost, workspace_id, created_by")
-      .eq("id", jobId)
-      .single();
-
-    if (!jobRow) return;
-
-    const creditsCost = jobRow.credits_cost ?? 0;
-    const workspaceId = jobRow.workspace_id;
-    const createdBy = jobRow.created_by;
-
-    if (creditsCost <= 0 || !workspaceId || !createdBy) return;
-
-    const txId = await creditService.refundCredits(
-      workspaceId,
-      createdBy,
-      creditsCost,
-      jobId,
-      "Auto-refund: job failed",
-    );
-    structuredLogger.info("worker_job_refunded", {
-      tag,
-      jobId,
-      credits: creditsCost,
-      transactionId: txId,
-    });
-  } catch (refundErr) {
-    // Log but don't crash the worker — the job is already dead-lettered
-    structuredLogger.error("worker_job_refund_failed", {
-      tag,
-      jobId,
-      error: refundErr,
-    });
   }
 }
 

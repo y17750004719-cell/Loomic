@@ -1,92 +1,49 @@
-// @credits-system — React hook for credit balance, daily claim, and auto-refresh on focus
 "use client";
 
-import { useAuth } from "@/lib/auth-context";
-import { claimDailyCredits, fetchCredits } from "@/lib/credits-api";
-import type { CreditBalanceResponse } from "@loomic/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-interface UseCreditsReturn {
-  balance: number;
-  plan: string;
-  dailyClaimed: boolean;
-  limits: CreditBalanceResponse["limits"] | null;
-  loading: boolean;
-  error: string | null;
-  refresh: () => Promise<void>;
-  claimDaily: () => Promise<boolean>;
-}
+import { useAuth } from "@/lib/auth-context";
+import { fetchProviderBalance } from "@/lib/credits-api";
 
-export function useCredits(): UseCreditsReturn {
+export function useCredits() {
   const { session } = useAuth();
-  const accessTokenRef = useRef(session?.access_token);
-  accessTokenRef.current = session?.access_token;
-
-  const [data, setData] = useState<CreditBalanceResponse | null>(null);
+  const tokenRef = useRef(session?.access_token);
+  tokenRef.current = session?.access_token;
+  const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const token = accessTokenRef.current;
-    if (!token) return;
+    if (!tokenRef.current) return;
     try {
-      const result = await fetchCredits(token);
-      setData(result);
+      const result = await fetchProviderBalance(tokenRef.current);
+      setBalance(result.balance);
       setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch credits");
+    } catch (error) {
+      setBalance(null);
+      setError(error instanceof Error ? error.message : "余额查询失败");
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Fetch on mount
   useEffect(() => {
-    if (!session?.access_token) {
+    if (session?.access_token) {
+      void refresh();
+    } else {
+      setBalance(null);
       setLoading(false);
-      return;
     }
-    refresh();
   }, [session?.access_token, refresh]);
 
-  // Auto-refresh on window focus
   useEffect(() => {
-    const handler = () => {
-      if (document.visibilityState === "visible") {
-        refresh();
-      }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refresh();
     };
-    document.addEventListener("visibilitychange", handler);
-    return () => document.removeEventListener("visibilitychange", handler);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [refresh]);
 
-  const claimDaily = useCallback(async (): Promise<boolean> => {
-    const token = accessTokenRef.current;
-    if (!token) return false;
-    try {
-      const result = await claimDailyCredits(token);
-      if (result.success) {
-        await refresh();
-        return true;
-      }
-      setError(result.message ?? "Claim failed");
-      return false;
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to claim daily credits",
-      );
-      return false;
-    }
-  }, [refresh]);
-
-  return {
-    balance: data?.balance ?? 0,
-    plan: data?.plan ?? "free",
-    dailyClaimed: data?.dailyClaimed ?? false,
-    limits: data?.limits ?? null,
-    loading,
-    error,
-    refresh,
-    claimDaily,
-  };
+  return { balance, loading, error, refresh };
 }

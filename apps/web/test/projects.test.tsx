@@ -196,7 +196,7 @@ describe("Projects page", () => {
     );
   });
 
-  it("calls signOut and redirects on 401 from fetchViewer", async () => {
+  it("shows a retryable error on 401 from fetchViewer without leaving local mode", async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url.includes("/api/viewer")) {
         return Promise.resolve({
@@ -215,10 +215,9 @@ describe("Projects page", () => {
     });
 
     renderProjectsPage();
-    await waitFor(() => {
-      expect(mockSignOut).toHaveBeenCalled();
-      expect(mockReplace).toHaveBeenCalledWith("/login");
-    });
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("shows error banner with retry on 500 from fetchViewer — does NOT redirect", async () => {
@@ -245,7 +244,7 @@ describe("Projects page", () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  it("calls signOut and redirects on 401 from fetchProjects", async () => {
+  it("shows a retryable error on 401 from fetchProjects without leaving local mode", async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url.includes("/api/viewer")) {
         return Promise.resolve({
@@ -271,10 +270,9 @@ describe("Projects page", () => {
     });
 
     renderProjectsPage();
-    await waitFor(() => {
-      expect(mockSignOut).toHaveBeenCalled();
-      expect(mockReplace).toHaveBeenCalledWith("/login");
-    });
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("shows a toast when project creation returns a conflict", async () => {

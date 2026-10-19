@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { localMediaUrl } from "../../lib/local-media-url";
 import { getAssetUrl } from "../../lib/server-api";
 import { ImageLightbox } from "./image-lightbox-viewer";
 
@@ -24,7 +25,8 @@ export const ChatImage = React.memo(function ChatImage({
 }) {
   const [open, setOpen] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [displaySrc, setDisplaySrc] = useState(src);
+  const sourceUrl = localMediaUrl(src, assetId);
+  const [displaySrc, setDisplaySrc] = useState(sourceUrl);
   const refreshAttempted = useRef(false);
 
   const refreshSignedUrl = useCallback(async () => {
@@ -42,9 +44,9 @@ export const ChatImage = React.memo(function ChatImage({
   useEffect(() => {
     refreshAttempted.current = false;
     setLoadError(false);
-    setDisplaySrc(src);
+    setDisplaySrc(sourceUrl);
     if (assetId && accessToken) void refreshSignedUrl();
-  }, [accessToken, assetId, refreshSignedUrl, src]);
+  }, [accessToken, assetId, refreshSignedUrl, sourceUrl]);
 
   if (loadError) {
     return (
@@ -124,15 +126,16 @@ export const ImagePill = React.memo(function ImagePill({
     above: boolean;
   } | null>(null);
   const pillRef = useRef<HTMLButtonElement>(null);
-  const [displaySrc, setDisplaySrc] = useState(src);
+  const sourceUrl = localMediaUrl(src, assetId);
+  const [displaySrc, setDisplaySrc] = useState(sourceUrl);
   const [loadError, setLoadError] = useState(false);
   const refreshAttempted = useRef(false);
 
   useEffect(() => {
-    setDisplaySrc(src);
+    setDisplaySrc(sourceUrl);
     setLoadError(false);
     refreshAttempted.current = false;
-  }, [src]);
+  }, [sourceUrl]);
   useEffect(() => {
     if (!preview) return;
     const close = () => setPreview(null);

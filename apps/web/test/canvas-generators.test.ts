@@ -149,6 +149,33 @@ describe("canvas generator and element helpers", () => {
     expect(getElement().isDeleted).toBe(true);
   });
 
+  it("fetches local asset files directly without sending them through the external proxy", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SERVER_BASE_URL", "http://localhost:3001");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(["image"], { type: "image/png" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      for (const path of [
+        "/api/uploads/asset-1/file",
+        "/api/local-files/project-assets/image.png",
+      ]) {
+        const url = `http://localhost:3001${path}`;
+        await fetchAsDataURL(url);
+        expect(fetchMock).toHaveBeenLastCalledWith(url);
+      }
+      const external = "https://other.test/api/uploads/asset-1/file";
+      await fetchAsDataURL(external);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        `http://localhost:3001/api/proxy-image?url=${encodeURIComponent(external)}`,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("converts proxied images and refreshes expired asset URLs once", async () => {
     const fetchMock = vi
       .fn()

@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { ImageArtifact, VideoArtifact } from "@loomic/shared";
-import { BrandKitSelector } from "../../components/brand-kit-selector";
 import { CanvasBottomBar } from "../../components/canvas-bottom-bar";
 import type { CanvasSelectedElement } from "../../components/canvas-editor";
 import { CanvasEditor } from "../../components/canvas-editor";
@@ -36,7 +35,7 @@ import type {
   ExcalidrawFile,
 } from "../../lib/excalidraw-types";
 import { parseCanvasElements } from "../../lib/excalidraw-types";
-import { ApiAuthError, fetchCanvas, fetchProject } from "../../lib/server-api";
+import { fetchCanvas, fetchProject } from "../../lib/server-api";
 
 // ── Agent button animation variants ──
 const agentButtonVariants = {
@@ -67,7 +66,7 @@ function CanvasPageContent() {
   const [initialPrompt] = useState(
     () => searchParams.get("prompt") ?? undefined,
   );
-  const { user, session, loading: authLoading, signOut } = useAuth();
+  const { user, session, loading: authLoading } = useAuth();
   const router = useRouter();
 
   const [canvasData, setCanvasData] = useState<{
@@ -97,7 +96,6 @@ function CanvasPageContent() {
   }, []);
 
   const [filesOpen, setFilesOpen] = useState(false);
-  const [brandKitId, setBrandKitId] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("Untitled");
   const [selectedCanvasElements, setSelectedCanvasElements] = useState<
     CanvasSelectedElement[]
@@ -108,8 +106,6 @@ function CanvasPageContent() {
     null,
   );
 
-  const signOutRef = useRef(signOut);
-  signOutRef.current = signOut;
   const routerRef = useRef(router);
   routerRef.current = router;
 
@@ -277,17 +273,11 @@ function CanvasPageContent() {
     );
   }, [canvasData]);
 
-  // Only re-fetch when canvasId changes or on initial auth resolution.
-  // Token refreshes (e.g. tab switch back) should NOT trigger a reload —
-  // we depend on user.id (stable string) instead of the user object ref.
+  // Reload when switching canvases.
   const userId = user?.id;
 
   useEffect(() => {
     if (authLoading) return;
-    if (!userId) {
-      routerRef.current.replace("/login");
-      return;
-    }
     const token = accessTokenRef.current;
     if (!canvasId || !token) return;
 
@@ -306,29 +296,17 @@ function CanvasPageContent() {
           },
         });
         setPageLoading(false);
-        // Fetch project to get brand_kit_id and name
         fetchProject(token, c.projectId)
           .then((projectData) => {
-            setBrandKitId(projectData.project.brand_kit_id);
             setProjectName(projectData.project.name ?? "Untitled");
           })
-          .catch((err) =>
-            console.warn("Failed to fetch project for brand kit:", err),
-          );
+          .catch((err) => console.warn("Failed to fetch project:", err));
       })
       .catch((err) => {
         console.error("[canvas] failed to load canvas:", err);
-        if (err instanceof ApiAuthError) {
-          signOutRef.current().then(() => routerRef.current.replace("/login"));
-          return;
-        }
         setError("Failed to load canvas.");
         setPageLoading(false);
       });
-    // Intentionally omitting accessTokenRef (stable ref) and signOutRef/routerRef
-    // (ref wrappers) from deps — only re-run when auth resolves, user changes, or
-    // canvasId changes. Token refresh (e.g. tab switch) must NOT trigger a reload.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, userId, canvasId]);
 
   if (!canvasId) {
@@ -367,12 +345,6 @@ function CanvasPageContent() {
           accessToken={accessToken}
           projectId={canvasData.projectId}
           initialName={projectName}
-        />
-        <BrandKitSelector
-          accessToken={accessToken}
-          projectId={canvasData.projectId}
-          currentBrandKitId={brandKitId}
-          onBrandKitChange={(kitId) => setBrandKitId(kitId)}
         />
       </div>
       {/* Canvas always takes full width; on mobile/tablet, ChatSidebar overlays instead of side-by-side */}
@@ -466,7 +438,6 @@ function CanvasPageContent() {
         initialSessionId={initialSessionId}
         onSessionChange={handleSessionChange}
         onRequestCanvasImages={handleRequestCanvasImages}
-        currentBrandKitId={brandKitId}
         ws={ws}
         selectedCanvasElements={selectedCanvasElements}
         onWidthChange={handleSidebarWidthChange}

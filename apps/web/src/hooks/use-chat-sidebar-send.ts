@@ -1,9 +1,4 @@
-import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-} from "react";
+import { type RefObject, useCallback } from "react";
 
 import type {
   ContentBlock,
@@ -20,14 +15,6 @@ import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 import type { ReadyAttachment } from "./use-image-attachments";
 import type { WebSocketHandle } from "./use-websocket";
-
-export type CreditDialogState = {
-  open: boolean;
-  currentBalance: number;
-  requiredAmount: number;
-  plan: string;
-  dailyClaimed: boolean;
-};
 
 type MessageUpdater = (
   sessionId: string,
@@ -71,9 +58,7 @@ export function useChatSidebarSend({
   onImageGenerated,
   onStreamEvent,
   onVideoGenerated,
-  setCreditDialog,
   setStreaming,
-  showTierLimit,
   showToast,
   streaming,
   updateSessionMessages,
@@ -97,9 +82,7 @@ export function useChatSidebarSend({
   onImageGenerated?: ((artifact: ImageArtifact) => void) | undefined;
   onStreamEvent?: ((event: StreamEvent) => void) | undefined;
   onVideoGenerated?: ((artifact: VideoArtifact) => void) | undefined;
-  setCreditDialog: Dispatch<SetStateAction<CreditDialogState | null>>;
   setStreaming: (streaming: boolean) => void;
-  showTierLimit: (args: { code: string; message: string }) => void;
   showToast: (message: string, variant: "error") => void;
   streaming: boolean;
   updateSessionMessages: MessageUpdater;
@@ -215,19 +198,6 @@ export function useChatSidebarSend({
               elapsedMs: performance.now() - perf.t0Send,
               ackToTokenMs: performance.now() - perf.tAck,
             });
-          }
-          if (event.type === "billing.error") {
-            if (event.code === "insufficient_credits") {
-              setCreditDialog({
-                open: true,
-                currentBalance: event.currentBalance ?? 0,
-                requiredAmount: event.requiredAmount ?? 0,
-                plan: event.plan ?? "free",
-                dailyClaimed: event.dailyClaimed ?? false,
-              });
-            } else {
-              showTierLimit({ code: event.code, message: event.message });
-            }
           }
           applyStreamEvent(event, assistantId, currentSessionId);
           onStreamEvent?.(event);
@@ -345,9 +315,7 @@ export function useChatSidebarSend({
       onImageGenerated,
       onStreamEvent,
       onVideoGenerated,
-      setCreditDialog,
       setStreaming,
-      showTierLimit,
       showToast,
       streaming,
       updateSessionMessages,

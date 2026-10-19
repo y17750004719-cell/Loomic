@@ -1,9 +1,11 @@
 import type { FastifyInstance } from "fastify";
 
+import { readLocalAsset } from "../features/uploads/upload-service.js";
 import type { AdminSupabaseClient } from "../supabase/admin.js";
 
 type HomeAssetRouteOptions = {
   getAdminClient: () => AdminSupabaseClient;
+  localStorageRoot?: string;
 };
 
 /**
@@ -24,6 +26,22 @@ export function registerHomeAssetRoute(
       }
 
       try {
+        if (options.localStorageRoot) {
+          const buffer = await readLocalAsset(
+            options.localStorageRoot,
+            "project-assets",
+            path,
+          ).catch(() => null);
+          if (!buffer) {
+            return reply.code(404).send({ error: "Home asset not found" });
+          }
+
+          return reply
+            .header("content-type", contentTypeForPath(path))
+            .header("cache-control", "public, max-age=3600, immutable")
+            .send(buffer);
+        }
+
         const { data, error } = await options
           .getAdminClient()
           .storage.from("project-assets")

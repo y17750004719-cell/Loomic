@@ -3,37 +3,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MessageMention } from "@loomic/shared";
 import type { CanvasSelectedElement } from "../components/canvas-editor";
 import type {
-  BrandKitMentionItem,
   CanvasImageItem,
   MessageMentionPickerItem,
   SkillMentionItem,
 } from "../components/canvas-image-picker";
 import type { ChatInputHandle } from "../components/chat-input";
 import type { SkillCommandItem } from "../components/skill-command-picker";
-import { fetchBrandKit } from "../lib/brand-kit-api";
 import { fetchWorkspaceSkills } from "../lib/server-api";
 import { useImageAttachments } from "./use-image-attachments";
 
 export function useChatSidebarResources({
   accessToken,
-  accessTokenRef,
-  currentBrandKitId,
   onRequestCanvasImages,
   selectedCanvasElements,
   chatInputRef,
 }: {
   accessToken: string;
-  accessTokenRef: React.RefObject<string>;
-  currentBrandKitId?: string | null | undefined;
   onRequestCanvasImages?: (() => CanvasImageItem[]) | undefined;
   selectedCanvasElements?: CanvasSelectedElement[] | undefined;
   chatInputRef: React.RefObject<ChatInputHandle | null>;
 }) {
   const [atQuery, setAtQuery] = useState<string | null>(null);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
-  const [brandKitMentionItems, setBrandKitMentionItems] = useState<
-    BrandKitMentionItem[]
-  >([]);
   const [skillMentionItems, setSkillMentionItems] = useState<
     SkillMentionItem[]
   >([]);
@@ -148,40 +139,6 @@ export function useChatSidebarResources({
     };
   }, [accessToken]);
 
-  useEffect(() => {
-    if (!currentBrandKitId) {
-      setBrandKitMentionItems([]);
-      return;
-    }
-    let cancelled = false;
-    fetchBrandKit(accessTokenRef.current, currentBrandKitId)
-      .then((kit) => {
-        if (cancelled) return;
-        setBrandKitMentionItems(
-          kit.assets.map((asset) => ({
-            kind: "brand-kit-asset" as const,
-            id: asset.id,
-            label: asset.display_name,
-            assetType: asset.asset_type,
-            ...(asset.text_content !== null
-              ? { textContent: asset.text_content }
-              : {}),
-            ...(asset.file_url !== null ? { fileUrl: asset.file_url } : {}),
-            thumbnailUrl:
-              asset.asset_type === "logo" || asset.asset_type === "image"
-                ? asset.file_url
-                : null,
-          })),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setBrandKitMentionItems([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [accessTokenRef, currentBrandKitId]);
-
   const handleMentionSelect = useCallback(
     (item: MessageMentionPickerItem) => {
       if (item.kind === "canvas-image") {
@@ -205,18 +162,6 @@ export function useChatSidebarResources({
           },
           "@",
         );
-      } else if (item.kind === "brand-kit-asset") {
-        const mention: MessageMention = {
-          mentionType: "brand-kit-asset",
-          id: item.id,
-          label: item.label,
-          assetType: item.assetType,
-          ...(item.textContent !== undefined
-            ? { textContent: item.textContent }
-            : {}),
-          ...(item.fileUrl !== undefined ? { fileUrl: item.fileUrl } : {}),
-        };
-        chatInputRef.current?.replaceTriggerWithMention(mention, "@");
       }
       setAtQuery(null);
     },
@@ -239,10 +184,7 @@ export function useChatSidebarResources({
     [chatInputRef],
   );
 
-  const mentionItems: MessageMentionPickerItem[] = [
-    ...canvasImageItems,
-    ...brandKitMentionItems,
-  ];
+  const mentionItems: MessageMentionPickerItem[] = canvasImageItems;
   const skillItems: SkillCommandItem[] = skillMentionItems.map((item) => ({
     id: item.id,
     label: item.label,

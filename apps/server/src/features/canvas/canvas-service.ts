@@ -11,6 +11,12 @@ import type {
   UserSupabaseClient,
 } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
+import {
+  listLocalAssetNames,
+  localStorageObjectUrl,
+  removeLocalAsset,
+  writeLocalAsset,
+} from "../uploads/upload-service.js";
 import { parseCanvasContent, validateCanvasContent } from "./type-guards.js";
 import type { CanvasContent, CanvasFile, CanvasFileRecord } from "./types.js";
 
@@ -69,6 +75,8 @@ const RECOVERY_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function createCanvasService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
+  localStorageRoot?: string;
+  localBaseUrl?: string;
   logger?: Pick<FastifyBaseLogger, "error">;
 }): CanvasService {
   return {
@@ -121,6 +129,14 @@ export function createCanvasService(options: {
               filesRecovered: data.files_recovered ?? false,
               recoveredFiles,
             },
+        {
+          ...(options.localStorageRoot
+            ? { localStorageRoot: options.localStorageRoot }
+            : {}),
+          ...(options.localBaseUrl
+            ? { localBaseUrl: options.localBaseUrl }
+            : {}),
+        },
       );
 
       return {
@@ -199,6 +215,7 @@ export function createCanvasService(options: {
           validatedContent,
           uploadedFiles,
           options.logger,
+          options.localStorageRoot,
         );
 
         // Update with version increment
@@ -250,10 +267,22 @@ export function createCanvasService(options: {
           );
 
           try {
-            const { error: cleanupError } = await client.storage
-              .from(CANVAS_FILES_BUCKET)
-              .remove(uploadedFiles);
-            if (cleanupError) throw cleanupError;
+            if (options.localStorageRoot) {
+              await Promise.all(
+                uploadedFiles.map((path) =>
+                  removeLocalAsset(
+                    options.localStorageRoot as string,
+                    CANVAS_FILES_BUCKET,
+                    path,
+                  ),
+                ),
+              );
+            } else {
+              const { error: cleanupError } = await client.storage
+                .from(CANVAS_FILES_BUCKET)
+                .remove(uploadedFiles);
+              if (cleanupError) throw cleanupError;
+            }
           } catch (cleanupError) {
             options.logger?.error(
               { canvasId, cleanupError },
@@ -268,7 +297,7 @@ export function createCanvasService(options: {
 }
 
 // ---------------------------------------------------------------------------
-// File extraction (save path): base64 dataURL → Supabase Storage + oss:// marker
+// File extraction (save path): base64 dataURL → asset storage + oss:// marker
 // ---------------------------------------------------------------------------
 
 async function extractFilesToStorage(
@@ -278,6 +307,7 @@ async function extractFilesToStorage(
   content: CanvasContent,
   uploadedFiles: string[],
   logger?: Pick<FastifyBaseLogger, "error">,
+  localStorageRoot?: string,
 ): Promise<CanvasContent> {
   const files = content.files;
   if (
@@ -362,12 +392,22 @@ async function extractFilesToStorage(
       );
 
       // Upsert: the same file ID may be re-saved
-      const { error: uploadError } = await client.storage
-        .from(CANVAS_FILES_BUCKET)
-        .upload(objectPath, buffer, { contentType: mimeType, upsert: true });
+      if (localStorageRoot) {
+        await writeLocalAsset(
+          localStorageRoot,
+          CANVAS_FILES_BUCKET,
+          objectPath,
+          buffer,
+          true,
+        );
+      } else {
+        const { error: uploadError } = await client.storage
+          .from(CANVAS_FILES_BUCKET)
+          .upload(objectPath, buffer, { contentType: mimeType, upsert: true });
 
-      if (uploadError) {
-        failCanvasSave(canvasId, "file_upload", uploadError, logger);
+        if (uploadError) {
+          failCanvasSave(canvasId, "file_upload", uploadError, logger);
+        }
       }
 
       // Track uploaded file for potential rollback
@@ -400,6 +440,7 @@ async function resolveFilesFromStorage(
     filesRecovered: boolean;
     recoveredFiles: Record<string, CanvasFile>;
   },
+  options: { localStorageRoot?: string; localBaseUrl?: string } = {},
 ): Promise<CanvasContent> {
   const files = content.files;
   if (
@@ -460,6 +501,17 @@ async function resolveFilesFromStorage(
   if (ossEntries.length > 0) {
     await Promise.all(
       ossEntries.map(async (entry) => {
+        if (options.localStorageRoot) {
+          updatedFiles[entry.fileId] = {
+            ...entry.fileData,
+            storageUrl: localStorageObjectUrl(
+              options.localBaseUrl ?? "http://localhost:3001",
+              entry.bucket,
+              entry.objectPath,
+            ),
+          };
+          return;
+        }
         const { data, error } = await client.storage
           .from(entry.bucket)
           .createSignedUrl(entry.objectPath, 3600);
@@ -495,23 +547,41 @@ async function resolveFilesFromStorage(
         `canvas-files/${canvas.canvasId}`,
       ];
       for (const folder of folders) {
-        const { data: objects } = await client.storage
-          .from(CANVAS_FILES_BUCKET)
-          .list(folder, { limit: 1000 });
-        for (const object of objects ?? []) {
+        const objects = options.localStorageRoot
+          ? (
+              await listLocalAssetNames(
+                options.localStorageRoot,
+                CANVAS_FILES_BUCKET,
+                folder,
+              )
+            ).map((name) => ({ name }))
+          : ((
+              await client.storage
+                .from(CANVAS_FILES_BUCKET)
+                .list(folder, { limit: 1000 })
+            ).data ?? []);
+        for (const object of objects) {
           const fileId = [...missingFileIds].find((id) =>
             object.name.startsWith(`${id}.`),
           );
           if (!fileId) continue;
           const objectPath = `${folder}/${object.name}`;
-          const { data, error } = await client.storage
-            .from(CANVAS_FILES_BUCKET)
-            .createSignedUrl(objectPath, 3600);
-          if (error || !data?.signedUrl) continue;
+          const storageUrl = options.localStorageRoot
+            ? localStorageObjectUrl(
+                options.localBaseUrl ?? "http://localhost:3001",
+                CANVAS_FILES_BUCKET,
+                objectPath,
+              )
+            : (
+                await client.storage
+                  .from(CANVAS_FILES_BUCKET)
+                  .createSignedUrl(objectPath, 3600)
+              ).data?.signedUrl;
+          if (!storageUrl) continue;
           updatedFiles[fileId] = {
             id: fileId,
             dataURL: `${OSS_MARKER_PREFIX}${CANVAS_FILES_BUCKET}/${objectPath}`,
-            storageUrl: data.signedUrl,
+            storageUrl,
             mimeType: mimeFromFilename(object.name),
           };
           missingFileIds.delete(fileId);
@@ -600,16 +670,24 @@ async function resolveFilesFromStorage(
             const objectPath = result?.object_path;
             if (typeof objectPath !== "string" || !objectPath) continue;
 
-            const { data, error } = await client.storage
-              .from("project-assets")
-              .createSignedUrl(objectPath, 3600);
-            if (error || !data?.signedUrl) continue;
+            const storageUrl = options.localStorageRoot
+              ? localStorageObjectUrl(
+                  options.localBaseUrl ?? "http://localhost:3001",
+                  "project-assets",
+                  objectPath,
+                )
+              : (
+                  await client.storage
+                    .from("project-assets")
+                    .createSignedUrl(objectPath, 3600)
+                ).data?.signedUrl;
+            if (!storageUrl) continue;
 
             usedJobs.add(job.id);
             updatedFiles[fileId] = {
               id: fileId,
               dataURL: `${OSS_MARKER_PREFIX}project-assets/${objectPath}`,
-              storageUrl: data.signedUrl,
+              storageUrl,
               mimeType:
                 typeof result?.mime_type === "string"
                   ? result.mime_type

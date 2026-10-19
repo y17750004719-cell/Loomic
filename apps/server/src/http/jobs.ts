@@ -1,30 +1,16 @@
-// @credits-system — Job creation routes with credit balance checks and tier enforcement
 import type { FastifyInstance, FastifyReply } from "fastify";
 
-import type {
-  BackgroundJobStatus,
-  BackgroundJobType,
-  ImageQualityLevel,
-} from "@loomic/shared";
+import type { BackgroundJobStatus, BackgroundJobType } from "@loomic/shared";
 import {
   applicationErrorResponseSchema,
   createImageJobRequestSchema,
   createVideoJobRequestSchema,
-  getPlanConfig,
   jobListResponseSchema,
   jobResponseSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
-import {
-  type CreditService,
-  CreditServiceError,
-} from "../features/credits/credit-service.js";
-import {
-  type TierGuard,
-  TierGuardError,
-} from "../features/credits/tier-guard.js";
 import {
   type JobService,
   JobServiceError,
@@ -35,9 +21,7 @@ export async function registerJobRoutes(
   app: FastifyInstance,
   options: {
     auth: RequestAuthenticator;
-    creditService?: CreditService;
     jobService: JobService;
-    tierGuard?: TierGuard;
     viewerService: ViewerService;
   },
 ) {
@@ -49,26 +33,6 @@ export async function registerJobRoutes(
 
       const payload = createImageJobRequestSchema.parse(request.body);
       const viewer = await options.viewerService.ensureViewer(user);
-
-      // Credit checks (skip if credit system not configured)
-      const model = payload.model ?? "black-forest-labs/flux-kontext-pro";
-      let creditsCost = 0;
-
-      if (options.creditService && options.tierGuard) {
-        const sub = await options.creditService.getSubscription(
-          viewer.workspace.id,
-        );
-        const planConfig = getPlanConfig(sub.plan);
-        // Use the plan's max resolution as the quality for cost calculation
-        const quality: ImageQualityLevel = planConfig.maxResolution;
-        options.tierGuard.checkModelAccess(sub.plan, model);
-        await options.tierGuard.checkConcurrency(viewer.workspace.id, sub.plan);
-        creditsCost = options.tierGuard.calculateCreditCost(
-          model,
-          "image_generation",
-          { quality },
-        );
-      }
 
       const job = await options.jobService.createJob(user, {
         workspaceId: viewer.workspace.id,
@@ -94,24 +58,6 @@ export async function registerJobRoutes(
         },
       });
 
-      // Deduct credits after job creation (we need the job ID for tracking)
-      if (options.creditService && creditsCost > 0) {
-        try {
-          const txId = await options.creditService.deductCredits(
-            viewer.workspace.id,
-            user.id,
-            creditsCost,
-            job.id,
-            `Image generation: ${model}`,
-          );
-          await options.jobService.setCreditsInfo(job.id, creditsCost, txId);
-        } catch (deductError) {
-          // Deduction failed — cancel the job and re-throw
-          await options.jobService.cancelJob(user, job.id).catch(() => {});
-          throw deductError;
-        }
-      }
-
       return reply.code(201).send(jobResponseSchema.parse({ job }));
     } catch (error) {
       if (isZodError(error)) {
@@ -131,23 +77,6 @@ export async function registerJobRoutes(
 
       const payload = createVideoJobRequestSchema.parse(request.body);
       const viewer = await options.viewerService.ensureViewer(user);
-
-      // Credit checks (skip if credit system not configured)
-      const model = payload.model ?? "wan-video/wan-2.6";
-      let creditsCost = 0;
-
-      if (options.creditService && options.tierGuard) {
-        const sub = await options.creditService.getSubscription(
-          viewer.workspace.id,
-        );
-        options.tierGuard.checkModelAccess(sub.plan, model);
-        await options.tierGuard.checkConcurrency(viewer.workspace.id, sub.plan);
-        creditsCost = options.tierGuard.calculateCreditCost(
-          model,
-          "video_generation",
-          payload.duration != null ? { duration: payload.duration } : {},
-        );
-      }
 
       const job = await options.jobService.createJob(user, {
         workspaceId: viewer.workspace.id,
@@ -187,23 +116,6 @@ export async function registerJobRoutes(
             : {}),
         },
       });
-
-      // Deduct credits after job creation
-      if (options.creditService && creditsCost > 0) {
-        try {
-          const txId = await options.creditService.deductCredits(
-            viewer.workspace.id,
-            user.id,
-            creditsCost,
-            job.id,
-            `Video generation: ${model}`,
-          );
-          await options.jobService.setCreditsInfo(job.id, creditsCost, txId);
-        } catch (deductError) {
-          await options.jobService.cancelJob(user, job.id).catch(() => {});
-          throw deductError;
-        }
-      }
 
       return reply.code(201).send(jobResponseSchema.parse({ job }));
     } catch (error) {
@@ -291,20 +203,6 @@ function sendJobError(
   fallbackCode: JobErrorFallbackCode,
 ) {
   if (error instanceof JobServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: { code: error.code, message: error.message },
-      }),
-    );
-  }
-  if (error instanceof TierGuardError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: { code: error.code, message: error.message },
-      }),
-    );
-  }
-  if (error instanceof CreditServiceError) {
     return reply.code(error.statusCode).send(
       applicationErrorResponseSchema.parse({
         error: { code: error.code, message: error.message },

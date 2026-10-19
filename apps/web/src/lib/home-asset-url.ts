@@ -1,9 +1,7 @@
-import { getServerBaseUrl } from "./env";
-
 const PUBLIC_PROJECT_ASSETS_PREFIX =
   "/storage/v1/object/public/project-assets/";
 
-/** Route legacy home-seed URLs through the server while project-assets is private. */
+/** Serve bundled home seeds without depending on Supabase Storage. */
 export function toHomeAssetUrl(value: string): string {
   try {
     const url = new URL(value);
@@ -15,7 +13,7 @@ export function toHomeAssetUrl(value: string): string {
     );
     if (!path.startsWith("home-seeds/")) return value;
 
-    return `${getServerBaseUrl()}/api/home-assets?path=${encodeURIComponent(path)}`;
+    return `/home-seeds/${path.slice("home-seeds/".length)}`;
   } catch {
     return value;
   }

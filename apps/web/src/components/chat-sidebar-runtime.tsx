@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import type {
   ImageArtifact,
@@ -28,13 +28,10 @@ import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
-import { claimDailyCredits } from "../lib/credits-api";
 import type { CanvasSelectedElement } from "./canvas-editor";
 import type { CanvasImageItem } from "./canvas-image-picker";
 import { ChatSidebarLayout } from "./chat-sidebar-layout";
 import { ChatSidebarPanel } from "./chat-sidebar-panel";
-import { CreditInsufficientDialog } from "./credits/credit-insufficient-dialog";
-import { useTierLimitToast } from "./credits/tier-limit-toast";
 import { useToast } from "./toast";
 
 type ChatSidebarProps = {
@@ -51,7 +48,6 @@ type ChatSidebarProps = {
   initialSessionId?: string | undefined;
   onSessionChange?: (sessionId: string) => void;
   onRequestCanvasImages?: () => CanvasImageItem[];
-  currentBrandKitId?: string | null;
   ws: WebSocketHandle;
   selectedCanvasElements?: CanvasSelectedElement[];
   onWidthChange?: (width: number) => void;
@@ -70,7 +66,6 @@ export function ChatSidebar({
   initialSessionId,
   onSessionChange,
   onRequestCanvasImages,
-  currentBrandKitId,
   ws,
   selectedCanvasElements,
   onWidthChange,
@@ -104,21 +99,12 @@ export function ChatSidebar({
   // ── Stream event handler (extracted hook, shared between send & reconnect) ──
   const { applyStreamEvent } = useChatStream(updateSessionMessages);
 
-  const [creditDialog, setCreditDialog] = useState<{
-    open: boolean;
-    currentBalance: number;
-    requiredAmount: number;
-    plan: string;
-    dailyClaimed: boolean;
-  } | null>(null);
   const chatInputRef = useRef<import("./chat-input").ChatInputHandle>(null);
 
   const initialPromptSent = useRef(false);
 
   const resources = useChatSidebarResources({
     accessToken,
-    accessTokenRef,
-    currentBrandKitId,
     onRequestCanvasImages,
     selectedCanvasElements,
     chatInputRef,
@@ -157,7 +143,6 @@ export function ChatSidebar({
   const agentModelRef = useRef(agentModel);
   agentModelRef.current = agentModel;
 
-  const { showTierLimit } = useTierLimitToast();
   const { toast: showToast } = useToast();
 
   const {
@@ -184,9 +169,7 @@ export function ChatSidebar({
     onImageGenerated,
     onStreamEvent,
     onVideoGenerated,
-    setCreditDialog,
     setStreaming,
-    showTierLimit,
     showToast,
     streaming,
     updateSessionMessages,
@@ -304,26 +287,11 @@ export function ChatSidebar({
     />
   );
 
-  const creditDialogEl = creditDialog && (
-    <CreditInsufficientDialog
-      open={creditDialog.open}
-      onClose={() => setCreditDialog(null)}
-      currentBalance={creditDialog.currentBalance}
-      requiredAmount={creditDialog.requiredAmount}
-      plan={creditDialog.plan}
-      dailyClaimed={creditDialog.dailyClaimed}
-      onClaimDaily={async () => {
-        await claimDailyCredits(accessTokenRef.current);
-      }}
-    />
-  );
-
   return (
     <ChatSidebarLayout
       breakpoint={breakpoint}
       open={open}
       panelContent={panelContent}
-      creditDialog={creditDialogEl}
       sidebarWidth={sidebarWidth}
       sidebarMin={SIDEBAR_MIN}
       sidebarMax={SIDEBAR_MAX}

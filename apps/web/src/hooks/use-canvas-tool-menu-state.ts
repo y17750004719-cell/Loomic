@@ -132,16 +132,16 @@ export function useCanvasToolMenuState(excalidrawApi: ExcalidrawApi) {
           };
           if (isImageGeneratorElement(selected)) {
             if (currentGeneratorId !== selected.id) {
+              closeOtherPanels();
               setActiveGeneratorId(selected.id);
               setGeneratorData(getImageGeneratorData(selected));
-              closeOtherPanels();
             }
             setGeneratorBounds(bounds);
           } else if (isVideoGeneratorElement(selected)) {
             if (currentVideoId !== selected.id) {
+              closeOtherPanels();
               setActiveVideoGenId(selected.id);
               setVideoGenData(getVideoGeneratorData(selected));
-              closeOtherPanels();
             }
             setVideoGenBounds(bounds);
           } else if (
@@ -154,6 +154,7 @@ export function useCanvasToolMenuState(excalidrawApi: ExcalidrawApi) {
             if (activeVideoPlayerIdRef.current !== selected.id) {
               const videoUrl =
                 typeof selected.link === "string" ? selected.link : "";
+              closeOtherPanels();
               setActiveVideoPlayerId(selected.id);
               setVideoPlayerData({
                 videoUrl,
@@ -168,7 +169,6 @@ export function useCanvasToolMenuState(excalidrawApi: ExcalidrawApi) {
                   ? { title: selected.customData.title }
                   : {}),
               });
-              closeOtherPanels();
             }
             setVideoPlayerBounds(bounds);
           } else if (
@@ -215,7 +215,9 @@ export function useCanvasToolMenuState(excalidrawApi: ExcalidrawApi) {
         );
       },
     );
-    return unsubscribe;
+    return () => {
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
   }, [excalidrawApi, closeAllPanels]);
 
   const handleToolChange = useCallback(
@@ -225,44 +227,10 @@ export function useCanvasToolMenuState(excalidrawApi: ExcalidrawApi) {
     [excalidrawApi],
   );
   const handleCreateImageGenerator = useCallback(() => {
-    const id = createImageGeneratorElement(excalidrawApi);
-    excalidrawApi.updateScene({
-      appState: { selectedElementIds: { [id]: true } },
-    });
-    setActiveGeneratorId(id);
-    const element = excalidrawApi
-      .getSceneElements()
-      .find((item) => item.id === id);
-    if (element) {
-      setGeneratorData(getImageGeneratorData(element));
-      setGeneratorBounds({
-        x: element.x,
-        y: element.y,
-        width: element.width,
-        height: element.height,
-      });
-    }
+    createImageGeneratorElement(excalidrawApi);
   }, [excalidrawApi]);
   const handleCreateVideoGenerator = useCallback(() => {
-    const id = createVideoGeneratorElement(excalidrawApi, {
-      aspectRatio: "16:9",
-    });
-    excalidrawApi.updateScene({
-      appState: { selectedElementIds: { [id]: true } },
-    });
-    setActiveVideoGenId(id);
-    const element = excalidrawApi
-      .getSceneElements()
-      .find((item) => item.id === id);
-    if (element) {
-      setVideoGenData(getVideoGeneratorData(element));
-      setVideoGenBounds({
-        x: element.x,
-        y: element.y,
-        width: element.width,
-        height: element.height,
-      });
-    }
+    createVideoGeneratorElement(excalidrawApi, { aspectRatio: "16:9" });
   }, [excalidrawApi]);
   const closeImageGenerator = useCallback(() => {
     setActiveGeneratorId(null);

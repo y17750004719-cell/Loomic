@@ -37,7 +37,6 @@ export type LoomicAgent = Pick<
 
 export type LoomicAgentFactory = (options: {
   backendResult?: AgentBackendResult;
-  brandKitId?: string | null;
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
   createUserClient?: (accessToken: string) => UserSupabaseClient;
@@ -53,7 +52,6 @@ export type LoomicAgentFactory = (options: {
 
 export function createLoomicDeepAgent(options: {
   backendResult?: AgentBackendResult;
-  brandKitId?: string | null;
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
   createUserClient?: (accessToken: string) => UserSupabaseClient;
@@ -81,9 +79,7 @@ export function createLoomicDeepAgent(options: {
       throw new Error("A user client is unavailable for this agent run.");
     });
 
-  let systemPrompt = options.brandKitId
-    ? `${LOOMIC_SYSTEM_PROMPT}\n\n当前项目已绑定品牌套件。在进行设计相关工作时，请先使用 get_brand_kit 工具查询品牌信息，确保设计符合品牌规范。`
-    : LOOMIC_SYSTEM_PROMPT;
+  let systemPrompt = LOOMIC_SYSTEM_PROMPT;
 
   // Inject enabled skills (both system and user-created) into the system prompt.
   // All skills are loaded from the database via loadWorkspaceSkills() in runtime.ts.
@@ -119,7 +115,12 @@ export function createLoomicDeepAgent(options: {
     systemPrompt,
     tools: createMainAgentTools(backendResult.factory, {
       createUserClient,
-      ...(options.brandKitId != null ? { brandKitId: options.brandKitId } : {}),
+      ...(options.env.authMode === "local"
+        ? {
+            localStorageRoot: options.env.localStorageRoot,
+            localBaseUrl: `http://localhost:${options.env.port}`,
+          }
+        : {}),
       ...(options.persistImage ? { persistImage: options.persistImage } : {}),
       ...(backendResult.sandboxDir
         ? { sandboxDir: backendResult.sandboxDir }

@@ -137,13 +137,9 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 
 for key in \
-  NEXT_PUBLIC_SUPABASE_URL \
-  NEXT_PUBLIC_SUPABASE_ANON_KEY \
   SUPABASE_URL \
-  SUPABASE_ANON_KEY \
   SUPABASE_SERVICE_ROLE_KEY \
-  SUPABASE_DB_URL \
-  SUPABASE_PROJECT_ID; do
+  SUPABASE_DB_URL; do
   require_env "$key"
 done
 
@@ -201,11 +197,6 @@ if [[ "${#missing[@]}" -gt 0 ]]; then
   exit 1
 fi
 
-# Next.js runs from apps/web and does not automatically load the repository
-# root .env.local. Export the browser-safe values so the web app receives the
-# same configuration as the API and worker processes.
-export NEXT_PUBLIC_SUPABASE_URL="$(env_value NEXT_PUBLIC_SUPABASE_URL)"
-export NEXT_PUBLIC_SUPABASE_ANON_KEY="$(env_value NEXT_PUBLIC_SUPABASE_ANON_KEY)"
 NEXT_PUBLIC_SERVER_BASE_URL_VALUE="$(env_value NEXT_PUBLIC_SERVER_BASE_URL 2>/dev/null || true)"
 if [[ -n "$NEXT_PUBLIC_SERVER_BASE_URL_VALUE" ]]; then
   export NEXT_PUBLIC_SERVER_BASE_URL="$NEXT_PUBLIC_SERVER_BASE_URL_VALUE"

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StreamEvent } from "@loomic/shared";
 import { ChatSidebar } from "../src/components/chat-sidebar";
-import { TierLimitToastProvider } from "../src/components/credits/tier-limit-toast";
+
 import { ToastProvider } from "../src/components/toast";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
 
@@ -64,15 +64,13 @@ function createMockWs() {
 function renderWorkbench(ws: WebSocketHandle) {
   return render(
     <ToastProvider>
-      <TierLimitToastProvider>
-        <ChatSidebar
-          accessToken="token_abc"
-          canvasId="canvas-1"
-          open
-          onToggle={() => {}}
-          ws={ws}
-        />
-      </TierLimitToastProvider>
+      <ChatSidebar
+        accessToken="token_abc"
+        canvasId="canvas-1"
+        open
+        onToggle={() => {}}
+        ws={ws}
+      />
     </ToastProvider>,
   );
 }

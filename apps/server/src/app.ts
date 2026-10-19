@@ -19,10 +19,6 @@ import {
   createViewerService,
 } from "./features/bootstrap/ensure-user-foundation.js";
 import {
-  type BrandKitService,
-  createBrandKitService,
-} from "./features/brand-kit/brand-kit-service.js";
-import {
   type CanvasService,
   createCanvasService,
 } from "./features/canvas/canvas-service.js";
@@ -35,23 +31,9 @@ import {
   createThreadService,
 } from "./features/chat/thread-service.js";
 import {
-  type CreditService,
-  createCreditService,
-} from "./features/credits/credit-service.js";
-import {
-  type TierGuard,
-  createTierGuard,
-} from "./features/credits/tier-guard.js";
-import {
   type JobService,
   createJobService,
 } from "./features/jobs/job-service.js";
-import { createLemonSqueezyClient } from "./features/payments/lemon-squeezy-client.js";
-import {
-  type PaymentService,
-  buildVariantMap,
-  createPaymentService,
-} from "./features/payments/payment-service.js";
 import {
   type ProjectService,
   createProjectService,
@@ -64,11 +46,10 @@ import {
   type UploadService,
   createUploadService,
 } from "./features/uploads/upload-service.js";
+import { createChange2ProBalanceService } from "./generation/providers/change2pro-balance.js";
 import { registerAllProviders } from "./generation/providers/register-all.js";
-import { registerBrandKitRoutes } from "./http/brand-kits.js";
 import { registerCanvasRoutes } from "./http/canvases.js";
 import { registerChatRoutes } from "./http/chat.js";
-import { registerCreditRoutes } from "./http/credits.js";
 import { registerFontsRoutes } from "./http/fonts.js";
 import { registerGenerateRoutes } from "./http/generate.js";
 import { registerHealthRoutes } from "./http/health.js";
@@ -77,9 +58,8 @@ import { registerImageModelRoutes } from "./http/image-models.js";
 import { registerImageProxyRoute } from "./http/image-proxy.js";
 import { registerJobRoutes } from "./http/jobs.js";
 import { registerModelRoutes } from "./http/models.js";
-import { registerPaymentWebhookRoute } from "./http/payments-webhook.js";
-import { registerPaymentRoutes } from "./http/payments.js";
 import { registerProjectRoutes } from "./http/projects.js";
+import { registerProviderBalanceRoute } from "./http/provider-balance.js";
 import { registerRunRoutes } from "./http/runs.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerMarketplaceRoutes } from "./http/skills-marketplace.js";
@@ -90,7 +70,7 @@ import { registerViewerRoutes } from "./http/viewer.js";
 import { createAdminSupabaseClient } from "./supabase/admin.js";
 import {
   type RequestAuthenticator,
-  createSupabaseRequestAuthenticator,
+  createLocalRequestAuthenticator,
   createUserSupabaseClientFactory,
 } from "./supabase/user.js";
 import { ConnectionManager } from "./ws/connection-manager.js";
@@ -103,15 +83,11 @@ export type BuildAppOptions = {
   agentPersistenceService?: AgentPersistenceService;
   agentRunMetadataService?: AgentRunMetadataService;
   auth?: RequestAuthenticator;
-  brandKitService?: BrandKitService;
   canvasService?: CanvasService;
   chatService?: ChatService;
   connectionManager?: ConnectionManager;
-  creditService?: CreditService;
   env?: Partial<ServerEnv>;
   jobService?: JobService;
-  paymentService?: PaymentService;
-  tierGuard?: TierGuard;
   uploadService?: UploadService;
   mockEventDelayMs?: number;
   projectService?: ProjectService;
@@ -122,6 +98,7 @@ export type BuildAppOptions = {
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const env = loadServerEnv(options.env);
+  const localMode = env.authMode === "local";
 
   // Register generation providers (shared with worker.ts)
   registerAllProviders(env);
@@ -146,7 +123,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       viewerService,
     });
   });
-  const auth = options.auth ?? createSupabaseRequestAuthenticator(env);
+  const auth = options.auth ?? createLocalRequestAuthenticator();
   const createUserClient = createUserSupabaseClientFactory(env);
   let adminClient: ReturnType<typeof createAdminSupabaseClient> | undefined;
   const getAdminClient = () => {
@@ -154,15 +131,34 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     return adminClient;
   };
   const viewerService =
-    options.viewerService ?? createViewerService({ getAdminClient });
+    options.viewerService ??
+    createViewerService({
+      getAdminClient,
+    });
   const projectService =
     options.projectService ??
-    createProjectService({ createUserClient, viewerService });
-  const brandKitService =
-    options.brandKitService ?? createBrandKitService({ createUserClient });
+    createProjectService({
+      createUserClient,
+      viewerService,
+      ...(localMode
+        ? {
+            localStorageRoot: env.localStorageRoot,
+            localBaseUrl: `http://localhost:${env.port}`,
+          }
+        : {}),
+    });
   const canvasService =
     options.canvasService ??
-    createCanvasService({ createUserClient, logger: app.log });
+    createCanvasService({
+      createUserClient,
+      logger: app.log,
+      ...(localMode
+        ? {
+            localStorageRoot: env.localStorageRoot,
+            localBaseUrl: `http://localhost:${env.port}`,
+          }
+        : {}),
+    });
   const threadService =
     options.threadService ?? createThreadService({ createUserClient });
   const chatService =
@@ -184,33 +180,25 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       defaultModel: env.agentModel,
     });
   const uploadService =
-    options.uploadService ?? createUploadService({ createUserClient });
+    options.uploadService ??
+    createUploadService({
+      createUserClient,
+      ...(localMode
+        ? {
+            localStorageRoot: env.localStorageRoot,
+            localBaseUrl: `http://localhost:${env.port}`,
+          }
+        : {}),
+    });
   const jobService =
     options.jobService ??
     createJobService({ createUserClient, getAdminClient });
-  const creditService =
-    options.creditService ?? createCreditService({ getAdminClient });
-  const tierGuard = options.tierGuard ?? createTierGuard({ getAdminClient });
-
-  // Payment service — only created when Lemon Squeezy is configured
-  let paymentService: PaymentService | undefined = options.paymentService;
-  if (!paymentService && env.lemonSqueezyApiKey && env.lemonSqueezyStoreId) {
-    const lsClient = createLemonSqueezyClient({
-      apiKey: env.lemonSqueezyApiKey,
-      storeId: env.lemonSqueezyStoreId,
-    });
-    paymentService = createPaymentService({
-      lemonSqueezy: lsClient,
-      getAdminClient,
-      variantMap: buildVariantMap(env),
-      webOrigin: env.webOrigin,
-    });
-  }
 
   const connectionManager =
     options.connectionManager ?? new ConnectionManager();
   const eventBuffer = new CanvasEventBuffer();
-  setInterval(() => eventBuffer.cleanup(), 5 * 60 * 1000);
+  const cleanupTimer = setInterval(() => eventBuffer.cleanup(), 5 * 60 * 1000);
+  app.addHook("onClose", async () => clearInterval(cleanupTimer));
   const agentRuns = createAgentRunService({
     agentPersistenceService,
     ...(options.agentFactory ? { agentFactory: options.agentFactory } : {}),
@@ -223,8 +211,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       : { eventDelayMs: options.mockEventDelayMs }),
     env,
     ...(jobService ? { jobService } : {}),
-    creditService,
-    tierGuard,
     uploadService,
     viewerService,
   });
@@ -262,9 +248,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
 
   void registerHealthRoutes(app, env);
+  void registerProviderBalanceRoute(app, {
+    auth,
+    balanceService: createChange2ProBalanceService(env),
+  });
   void registerFontsRoutes(app, { env });
   void registerImageProxyRoute(app);
-  void registerHomeAssetRoute(app, { getAdminClient });
+  void registerHomeAssetRoute(app, {
+    getAdminClient,
+    ...(localMode ? { localStorageRoot: env.localStorageRoot } : {}),
+  });
   void registerRunRoutes(app, agentRuns, {
     agentRunMetadataService,
     auth,
@@ -275,12 +268,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   void registerViewerRoutes(app, {
     auth,
     createUserClient,
-    creditService,
     viewerService,
-  });
-  void registerBrandKitRoutes(app, {
-    auth,
-    brandKitService,
   });
   void registerProjectRoutes(app, {
     auth,
@@ -296,8 +284,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     viewerService,
   });
   void registerModelRoutes(app, env);
-  void registerImageModelRoutes(app, { auth, creditService, viewerService });
-  void registerVideoModelRoutes(app, { auth, creditService, viewerService });
+  void registerImageModelRoutes(app);
+  void registerVideoModelRoutes(app);
   void registerChatRoutes(app, {
     auth,
     chatService,
@@ -306,22 +294,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     auth,
     uploadService,
     viewerService,
+    ...(localMode ? { localStorageRoot: env.localStorageRoot } : {}),
   });
   void registerGenerateRoutes(app, {
     auth,
-    creditService,
     uploadService,
     viewerService,
     ...(jobService ? { jobService } : {}),
-    ...(tierGuard ? { tierGuard } : {}),
   });
-  void registerCreditRoutes(app, { auth, creditService, viewerService });
   if (jobService) {
     void registerJobRoutes(app, {
       auth,
-      creditService,
       jobService,
-      tierGuard,
       viewerService,
     });
   }
@@ -331,26 +315,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     createUserClient,
     viewerService,
   });
-
-  // Payment routes — only registered when Lemon Squeezy is configured
-  if (paymentService) {
-    void registerPaymentRoutes(app, { auth, paymentService, viewerService });
-
-    if (env.lemonSqueezyWebhookSecret) {
-      const configuredPaymentService = paymentService;
-      const webhookSecret = env.lemonSqueezyWebhookSecret;
-      // Webhook route is registered in an encapsulated plugin so the custom
-      // content-type parser (needed for raw body access) does not leak to
-      // other routes.
-      void app.register(async (webhookScope) => {
-        await registerPaymentWebhookRoute(webhookScope, {
-          getAdminClient,
-          paymentService: configuredPaymentService,
-          webhookSecret,
-        });
-      });
-    }
-  }
 
   return app;
 }

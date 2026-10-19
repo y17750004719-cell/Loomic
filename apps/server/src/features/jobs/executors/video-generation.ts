@@ -1,6 +1,10 @@
 import { resolveVideoProviderName } from "../../../generation/providers/registry.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
+import {
+  localAssetUrl,
+  writeLocalAsset,
+} from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 
 registerExecutor(
@@ -100,15 +104,25 @@ registerExecutor(
       const timestamp = Date.now();
       const objectPath = `${workspaceId}/generated/${timestamp}-${jobId}.${ext}`;
 
-      const { error: uploadError } = await admin.storage
-        .from("project-assets")
-        .upload(objectPath, buffer, {
-          contentType: generated.mimeType ?? "video/mp4",
-          upsert: false,
-        });
+      const localMode = ctx.env.authMode === "local";
+      if (localMode) {
+        await writeLocalAsset(
+          ctx.env.localStorageRoot,
+          "project-assets",
+          objectPath,
+          buffer,
+        );
+      } else {
+        const { error: uploadError } = await admin.storage
+          .from("project-assets")
+          .upload(objectPath, buffer, {
+            contentType: generated.mimeType ?? "video/mp4",
+            upsert: false,
+          });
 
-      if (uploadError) {
-        throw new Error(`Storage upload failed: ${uploadError.message}`);
+        if (uploadError) {
+          throw new Error(`Storage upload failed: ${uploadError.message}`);
+        }
       }
       lap("storage_upload_done");
 
@@ -132,19 +146,20 @@ registerExecutor(
       }
       lap("asset_record_done");
 
-      const { data: urlData, error: urlError } = await admin.storage
-        .from("project-assets")
-        .createSignedUrl(objectPath, 3600);
-      if (urlError || !urlData?.signedUrl) {
-        throw new Error(
-          `Storage signed URL failed: ${urlError?.message ?? "no URL returned"}`,
-        );
+      const signedUrl = localMode
+        ? localAssetUrl(
+            `http://localhost:${ctx.env.port}`,
+            (assetRow as { id: string }).id,
+          )
+        : await createSignedUrl(admin, objectPath);
+      if (!signedUrl) {
+        throw new Error("Storage signed URL failed: no URL returned");
       }
 
       lap("total");
       return {
         asset_id: (assetRow as { id: string }).id,
-        signed_url: urlData.signedUrl,
+        signed_url: signedUrl,
         object_path: objectPath,
         width: generated.width,
         height: generated.height,
@@ -166,3 +181,18 @@ registerExecutor(
     }
   },
 );
+
+async function createSignedUrl(
+  admin: ReturnType<ExecutorContext["getAdminClient"]>,
+  objectPath: string,
+): Promise<string> {
+  const { data, error } = await admin.storage
+    .from("project-assets")
+    .createSignedUrl(objectPath, 3600);
+  if (error || !data?.signedUrl) {
+    throw new Error(
+      `Storage signed URL failed: ${error?.message ?? "no URL returned"}`,
+    );
+  }
+  return data.signedUrl;
+}
