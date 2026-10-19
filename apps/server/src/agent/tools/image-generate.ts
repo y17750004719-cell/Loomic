@@ -144,6 +144,7 @@ export async function runImageGenerate(
   submitImageJob?: SubmitImageJobFn,
   attachmentMap?: Record<string, string>,
   config?: unknown,
+  localStorageRoot?: string,
 ): Promise<ImageGenerateResult> {
   const t0 = Date.now();
   let input = initialInput;
@@ -169,6 +170,7 @@ export async function runImageGenerate(
       input.inputImages,
       attachmentMap,
       supabaseClient,
+      localStorageRoot,
     );
 
     if (errors.length > 0) {
@@ -328,6 +330,7 @@ export async function runImageGenerate(
 }
 
 export function createImageGenerateTool(deps?: {
+  localStorageRoot?: string;
   persistImage?: PersistImageFn;
   submitImageJob?: SubmitImageJobFn;
   /** Override for testing — defaults to querying the provider registry. */
@@ -348,6 +351,7 @@ export function createImageGenerateTool(deps?: {
         deps?.submitImageJob,
         attachmentMap,
         config,
+        deps?.localStorageRoot,
       );
     },
     {

@@ -75,13 +75,7 @@ describe("worker message processing", () => {
 
   it("archives malformed messages", async () => {
     const { ctx, pgmq } = context();
-    await processMessage(
-      "image_generation_jobs",
-      message({}),
-      ctx,
-      {} as never,
-      "test",
-    );
+    await processMessage("image_generation_jobs", message({}), ctx, "test");
     expect(pgmq.archive).toHaveBeenCalledWith("image_generation_jobs", 7);
   });
 
@@ -92,7 +86,6 @@ describe("worker message processing", () => {
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
       ctx,
-      {} as never,
       "test",
     );
     expect(jobService.markFailed).toHaveBeenCalledWith(
@@ -112,7 +105,6 @@ describe("worker message processing", () => {
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
       ctx,
-      {} as never,
       "test",
     );
     expect(jobService.markRunning).toHaveBeenCalledWith("job-1");
@@ -133,7 +125,6 @@ describe("worker message processing", () => {
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
       ctx,
-      {} as never,
       "test",
     );
     expect(jobService.markFailed).toHaveBeenCalledWith(
@@ -144,7 +135,7 @@ describe("worker message processing", () => {
     expect(pgmq.archive).not.toHaveBeenCalled();
   });
 
-  it("dead-letters non-retryable failures and refunds credits", async () => {
+  it("dead-letters non-retryable failures", async () => {
     getExecutor.mockReturnValueOnce(
       vi.fn(async () => {
         const error = new Error("bad input") as Error & { code: string };
@@ -153,12 +144,10 @@ describe("worker message processing", () => {
       }),
     );
     const { ctx, pgmq, jobService } = context();
-    const creditService = { refundCredits: vi.fn(async () => "tx-1") };
     await processMessage(
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
       ctx,
-      creditService as never,
       "test",
     );
     expect(jobService.markDeadLetter).toHaveBeenCalledWith(
@@ -167,12 +156,5 @@ describe("worker message processing", () => {
       "bad input",
     );
     expect(pgmq.archive).toHaveBeenCalledWith("image_generation_jobs", 7);
-    expect(creditService.refundCredits).toHaveBeenCalledWith(
-      "workspace-1",
-      "user-1",
-      4,
-      "job-1",
-      "Auto-refund: job failed",
-    );
   });
 });

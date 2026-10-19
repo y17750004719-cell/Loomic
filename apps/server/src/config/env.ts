@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 export const DEFAULT_AGENT_BACKEND_MODE = "state";
 export const DEFAULT_AGENT_MODEL = "change2pro/responses:gpt-6-sol";
 export const DEFAULT_GOOGLE_AGENT_MODEL = "gemini-2.5-flash";
 export const DEFAULT_SERVER_PORT = 3001;
 export const DEFAULT_WEB_ORIGIN = "http://localhost:3000";
+export const DEFAULT_LOCAL_STORAGE_ROOT = join(homedir(), ".loomic", "storage");
 
 /**
  * Resolve the default agent model based on available chat provider configuration.
@@ -27,6 +30,7 @@ export function resolveDefaultAgentModel(env: {
 }
 
 export type AgentBackendMode = "filesystem" | "state";
+export type AuthMode = "local";
 
 export type ProviderProtocol = "responses" | "openai-image" | "gemini";
 export type ProviderCapability = "chat" | "image";
@@ -43,6 +47,7 @@ export type ProviderConnection = {
 };
 
 export type ServerEnv = {
+  authMode: AuthMode;
   agentBackendMode: AgentBackendMode;
   agentFilesRoot?: string;
   agentModel: string;
@@ -53,30 +58,18 @@ export type ServerEnv = {
   googleVertexLocation?: string;
   googleVertexProject?: string;
   googleVertexVideoLocation?: string;
+  localStorageRoot: string;
+  change2proBalanceUrl?: string;
   metasoApiBase?: string;
   metasoApiKey?: string;
   port: number;
   replicateApiToken?: string;
-  supabaseAnonKey?: string;
   supabaseDbUrl?: string;
-  supabaseJwtSecret?: string;
-  supabaseProjectId?: string;
   supabaseServiceRoleKey?: string;
   supabaseUrl?: string;
   version: string;
   volcesApiKey?: string;
   volcesBaseUrl?: string;
-  lemonSqueezyApiKey?: string;
-  lemonSqueezyStoreId?: string;
-  lemonSqueezyWebhookSecret?: string;
-  lemonSqueezyVariantStarterMonthly?: string;
-  lemonSqueezyVariantStarterYearly?: string;
-  lemonSqueezyVariantProMonthly?: string;
-  lemonSqueezyVariantProYearly?: string;
-  lemonSqueezyVariantUltraMonthly?: string;
-  lemonSqueezyVariantUltraYearly?: string;
-  lemonSqueezyVariantBusinessMonthly?: string;
-  lemonSqueezyVariantBusinessYearly?: string;
   skillsRoot?: string;
   webOrigin: string;
   workerConcurrency?: number;
@@ -91,6 +84,10 @@ export function loadServerEnv(
   overrides: Partial<ServerEnv> = {},
   source: NodeJS.ProcessEnv = process.env,
 ): ServerEnv {
+  const localStorageRoot =
+    overrides.localStorageRoot ??
+    expandHome(normalizeOptionalString(source.LOOMIC_STORAGE_ROOT)) ??
+    DEFAULT_LOCAL_STORAGE_ROOT;
   const agentFilesRoot =
     overrides.agentFilesRoot ??
     parseAgentFilesRoot(source.LOOMIC_AGENT_FILES_ROOT);
@@ -98,20 +95,11 @@ export function loadServerEnv(
     overrides.providerConnections ?? parseProviderConnections(source);
   const supabaseUrl =
     overrides.supabaseUrl ?? normalizeOptionalString(source.SUPABASE_URL);
-  const supabaseAnonKey =
-    overrides.supabaseAnonKey ??
-    normalizeOptionalString(source.SUPABASE_ANON_KEY);
   const supabaseDbUrl =
     overrides.supabaseDbUrl ?? normalizeOptionalString(source.SUPABASE_DB_URL);
-  const supabaseJwtSecret =
-    overrides.supabaseJwtSecret ??
-    normalizeOptionalString(source.SUPABASE_JWT_SECRET);
   const supabaseServiceRoleKey =
     overrides.supabaseServiceRoleKey ??
     normalizeOptionalString(source.SUPABASE_SERVICE_ROLE_KEY);
-  const supabaseProjectId =
-    overrides.supabaseProjectId ??
-    normalizeOptionalString(source.SUPABASE_PROJECT_ID);
   const googleApiKey =
     overrides.googleApiKey ?? normalizeOptionalString(source.GOOGLE_API_KEY);
   const googleApplicationCredentials =
@@ -140,39 +128,9 @@ export function loadServerEnv(
     overrides.volcesApiKey ?? normalizeOptionalString(source.VOLCES_API_KEY);
   const volcesBaseUrl =
     overrides.volcesBaseUrl ?? normalizeOptionalString(source.VOLCES_BASE_URL);
-  const lemonSqueezyApiKey =
-    overrides.lemonSqueezyApiKey ??
-    normalizeOptionalString(source.LEMONSQUEEZY_API_KEY);
-  const lemonSqueezyStoreId =
-    overrides.lemonSqueezyStoreId ??
-    normalizeOptionalString(source.LEMONSQUEEZY_STORE_ID);
-  const lemonSqueezyWebhookSecret =
-    overrides.lemonSqueezyWebhookSecret ??
-    normalizeOptionalString(source.LEMONSQUEEZY_WEBHOOK_SECRET);
-  const lemonSqueezyVariantStarterMonthly =
-    overrides.lemonSqueezyVariantStarterMonthly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_STARTER_MONTHLY);
-  const lemonSqueezyVariantStarterYearly =
-    overrides.lemonSqueezyVariantStarterYearly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_STARTER_YEARLY);
-  const lemonSqueezyVariantProMonthly =
-    overrides.lemonSqueezyVariantProMonthly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_PRO_MONTHLY);
-  const lemonSqueezyVariantProYearly =
-    overrides.lemonSqueezyVariantProYearly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_PRO_YEARLY);
-  const lemonSqueezyVariantUltraMonthly =
-    overrides.lemonSqueezyVariantUltraMonthly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_ULTRA_MONTHLY);
-  const lemonSqueezyVariantUltraYearly =
-    overrides.lemonSqueezyVariantUltraYearly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_ULTRA_YEARLY);
-  const lemonSqueezyVariantBusinessMonthly =
-    overrides.lemonSqueezyVariantBusinessMonthly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_BUSINESS_MONTHLY);
-  const lemonSqueezyVariantBusinessYearly =
-    overrides.lemonSqueezyVariantBusinessYearly ??
-    normalizeOptionalString(source.LEMONSQUEEZY_VARIANT_BUSINESS_YEARLY);
+  const change2proBalanceUrl =
+    overrides.change2proBalanceUrl ??
+    normalizeOptionalString(source.LOOMIC_CHANGE2PRO_BALANCE_URL);
   const skillsRoot =
     overrides.skillsRoot ?? normalizeOptionalString(source.LOOMIC_SKILLS_ROOT);
   const workerConcurrency =
@@ -216,6 +174,7 @@ export function loadServerEnv(
     });
 
   return {
+    authMode: "local",
     agentBackendMode:
       overrides.agentBackendMode ??
       parseAgentBackendMode(source.LOOMIC_AGENT_BACKEND_MODE),
@@ -229,43 +188,19 @@ export function loadServerEnv(
     ...(googleApiKey ? { googleApiKey } : {}),
     ...(googleApplicationCredentials ? { googleApplicationCredentials } : {}),
     ...(supabaseUrl ? { supabaseUrl } : {}),
-    ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
     ...(supabaseDbUrl ? { supabaseDbUrl } : {}),
-    ...(supabaseJwtSecret ? { supabaseJwtSecret } : {}),
     ...(supabaseServiceRoleKey ? { supabaseServiceRoleKey } : {}),
-    ...(supabaseProjectId ? { supabaseProjectId } : {}),
     ...(googleFontsApiKey ? { googleFontsApiKey } : {}),
     ...(googleVertexProject ? { googleVertexProject } : {}),
     ...(googleVertexLocation ? { googleVertexLocation } : {}),
     ...(googleVertexVideoLocation ? { googleVertexVideoLocation } : {}),
+    localStorageRoot,
+    ...(change2proBalanceUrl ? { change2proBalanceUrl } : {}),
     ...(replicateApiToken ? { replicateApiToken } : {}),
     ...(metasoApiKey ? { metasoApiKey } : {}),
     ...(metasoApiBase ? { metasoApiBase } : {}),
     ...(volcesApiKey ? { volcesApiKey } : {}),
     ...(volcesBaseUrl ? { volcesBaseUrl } : {}),
-    ...(lemonSqueezyApiKey ? { lemonSqueezyApiKey } : {}),
-    ...(lemonSqueezyStoreId ? { lemonSqueezyStoreId } : {}),
-    ...(lemonSqueezyWebhookSecret ? { lemonSqueezyWebhookSecret } : {}),
-    ...(lemonSqueezyVariantStarterMonthly
-      ? { lemonSqueezyVariantStarterMonthly }
-      : {}),
-    ...(lemonSqueezyVariantStarterYearly
-      ? { lemonSqueezyVariantStarterYearly }
-      : {}),
-    ...(lemonSqueezyVariantProMonthly ? { lemonSqueezyVariantProMonthly } : {}),
-    ...(lemonSqueezyVariantProYearly ? { lemonSqueezyVariantProYearly } : {}),
-    ...(lemonSqueezyVariantUltraMonthly
-      ? { lemonSqueezyVariantUltraMonthly }
-      : {}),
-    ...(lemonSqueezyVariantUltraYearly
-      ? { lemonSqueezyVariantUltraYearly }
-      : {}),
-    ...(lemonSqueezyVariantBusinessMonthly
-      ? { lemonSqueezyVariantBusinessMonthly }
-      : {}),
-    ...(lemonSqueezyVariantBusinessYearly
-      ? { lemonSqueezyVariantBusinessYearly }
-      : {}),
     ...(skillsRoot ? { skillsRoot } : {}),
     ...(workerConcurrency ? { workerConcurrency } : {}),
     ...(workerImageConcurrency ? { workerImageConcurrency } : {}),
@@ -395,6 +330,10 @@ function parseAgentModel(rawModel: string | undefined) {
 function normalizeOptionalString(value: string | undefined) {
   const normalizedValue = value?.trim();
   return normalizedValue || undefined;
+}
+
+function expandHome(value: string | undefined) {
+  return value?.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
 }
 
 function parsePort(rawPort: string | undefined) {

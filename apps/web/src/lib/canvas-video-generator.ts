@@ -111,6 +111,7 @@ export function createVideoGeneratorElement(
 
   api.updateScene({
     elements: [...api.getSceneElements(), element],
+    appState: { selectedElementIds: { [id]: true } },
     captureUpdate: "IMMEDIATELY",
   });
 

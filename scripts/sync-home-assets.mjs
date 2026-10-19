@@ -133,28 +133,6 @@ async function collectSourceUrls() {
   return urls;
 }
 
-async function collectDatabaseUrls(admin) {
-  const urls = new Set();
-  const tables = [
-    ["home_example_examples", "image_urls, input_mentions"],
-    ["home_discovery_cases", "cover_image_url, author_avatar_url"],
-  ];
-  for (const [table, fields] of tables) {
-    const pageSize = 1000;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await admin
-        .from(table)
-        .select(fields)
-        .order("id")
-        .range(offset, offset + pageSize - 1);
-      if (error) throw new Error(`Could not read ${table}: ${error.message}`);
-      collectStrings(data ?? [], urls);
-      if ((data?.length ?? 0) < pageSize) break;
-    }
-  }
-  return urls;
-}
-
 function isCompletePng(body) {
   if (
     body.length < 57 ||
@@ -322,7 +300,7 @@ export async function syncHomeAssets(
   }
   if (assetsByPath.size === 0)
     throw new Error(
-      "No home-seeds assets were found in source files or Supabase.",
+      "No home-seeds assets were found in source files.",
     );
 
   const pending = [...assetsByPath.entries()];
@@ -390,7 +368,6 @@ async function syncAssets() {
   });
 
   const urls = await collectSourceUrls();
-  for (const url of await collectDatabaseUrls(admin)) urls.add(url);
   await syncHomeAssets(admin, [...urls]);
 }
 

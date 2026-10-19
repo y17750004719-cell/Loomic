@@ -1,12 +1,11 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { registerBrandKitRoutes } from "./brand-kits.js";
 import { registerChatRoutes } from "./chat.js";
-import { registerCreditRoutes } from "./credits.js";
+
 import { registerGenerateRoutes } from "./generate.js";
 import { registerJobRoutes } from "./jobs.js";
-import { registerPaymentRoutes } from "./payments.js";
+
 import { registerProjectRoutes } from "./projects.js";
 import { registerSettingsRoutes } from "./settings.js";
 import { registerMarketplaceRoutes } from "./skills-marketplace.js";
@@ -86,7 +85,6 @@ function clientFor(
   return { from: vi.fn(() => query), rpc: vi.fn(async () => result) } as never;
 }
 
-const balance = { balance: 42, dailyClaimed: false, plan: "free" };
 const session = { id: "session-1", title: "Canvas chat", updatedAt: iso };
 const message = {
   content: "hello",
@@ -128,25 +126,7 @@ const job = {
   updated_at: iso,
   workspace_id: viewer.workspace.id,
 };
-const kit = {
-  assets: [],
-  cover_url: null,
-  created_at: iso,
-  guidance_text: null,
-  id: "kit-1",
-  is_default: true,
-  name: "Default",
-  updated_at: iso,
-};
-const kitSummary = {
-  asset_counts: { color: 0, font: 0, image: 0, logo: 0 },
-  created_at: iso,
-  cover_url: null,
-  id: "kit-1",
-  is_default: true,
-  name: "Default",
-  updated_at: iso,
-};
+
 const skillRow = {
   author: "Maker",
   category: "custom",
@@ -169,28 +149,9 @@ const skillRow = {
 };
 
 describe("remaining HTTP routes", () => {
-  it("serves credits, settings, payments, and viewer flows", async () => {
+  it("serves settings and viewer flows", async () => {
     const instance = app();
-    const creditService = {
-      claimDailyCredits: vi.fn(async () => ({ balance: 92, success: true })),
-      getBalance: vi.fn(async () => balance),
-      getSubscription: vi.fn(async () => ({
-        billingPeriod: null,
-        canceledAt: null,
-        currentPeriodEnd: null,
-        currentPeriodStart: null,
-        plan: "free",
-        stripeCustomerId: null,
-        stripeSubscriptionId: null,
-      })),
-      getTransactions: vi.fn(async () => []),
-      updatePlan: vi.fn(async () => undefined),
-    };
-    await registerCreditRoutes(instance, {
-      auth: auth(),
-      creditService: creditService as never,
-      viewerService: viewerService(),
-    });
+
     await registerSettingsRoutes(instance, {
       auth: auth(),
       settingsService: {
@@ -201,21 +162,7 @@ describe("remaining HTTP routes", () => {
       } as never,
       viewerService: viewerService(),
     });
-    await registerPaymentRoutes(instance, {
-      auth: auth(),
-      paymentService: {
-        cancelSubscription: vi.fn(async () => undefined),
-        changePlan: vi.fn(async () => undefined),
-        createCheckout: vi.fn(async () => ({
-          checkoutUrl: "https://checkout",
-        })),
-        getSubscriptionStatus: vi.fn(async () => ({
-          plan: "free",
-          status: "active",
-        })),
-      } as never,
-      viewerService: viewerService(),
-    });
+
     const client = clientFor({
       data: {
         avatar_url: null,
@@ -228,39 +175,9 @@ describe("remaining HTTP routes", () => {
     await registerViewerRoutes(instance, {
       auth: auth(),
       createUserClient: () => client,
-      creditService: creditService as never,
       viewerService: viewerService(),
     });
 
-    expect(
-      (await instance.inject({ method: "GET", url: "/api/credits" }))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "GET",
-          url: "/api/credits/transactions?limit=2",
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/credits/claim-daily",
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/credits/admin/set-plan",
-          payload: { plan: "pro" },
-        })
-      ).statusCode,
-    ).toBe(200);
     expect(
       (await instance.inject({ method: "GET", url: "/api/workspace/settings" }))
         .statusCode,
@@ -274,36 +191,7 @@ describe("remaining HTTP routes", () => {
         })
       ).statusCode,
     ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/payments/checkout",
-          payload: { billingPeriod: "monthly", plan: "pro" },
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "GET",
-          url: "/api/payments/subscription",
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (await instance.inject({ method: "POST", url: "/api/payments/cancel" }))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/payments/change-plan",
-          payload: { billingPeriod: "yearly", plan: "ultra" },
-        })
-      ).statusCode,
-    ).toBe(200);
+
     expect(
       (await instance.inject({ method: "GET", url: "/api/viewer" })).statusCode,
     ).toBe(200);
@@ -318,7 +206,7 @@ describe("remaining HTTP routes", () => {
     ).toBe(200);
   });
 
-  it("serves project, chat, job, and brand kit flows", async () => {
+  it("serves project, chat, and job flows", async () => {
     const instance = app();
     const projectService = {
       archiveProject: vi.fn(async () => undefined),
@@ -357,49 +245,11 @@ describe("remaining HTTP routes", () => {
       createJob: vi.fn(async () => job),
       getJob: vi.fn(async () => job),
       listJobs: vi.fn(async () => [job]),
-      setCreditsInfo: vi.fn(async () => undefined),
     };
     await registerJobRoutes(instance, {
       auth: auth(),
       jobService: jobService as never,
       viewerService: viewerService(),
-    });
-    const brandKitService = {
-      createAsset: vi.fn(async () => ({
-        asset_type: "color",
-        created_at: iso,
-        display_name: "Primary",
-        file_url: null,
-        id: "asset-1",
-        metadata: {},
-        role: null,
-        sort_order: 0,
-        text_content: "#fff",
-        updated_at: iso,
-      })),
-      createKit: vi.fn(async () => kit),
-      deleteAsset: vi.fn(async () => undefined),
-      deleteKit: vi.fn(async () => undefined),
-      duplicateKit: vi.fn(async () => kit),
-      getKit: vi.fn(async () => kit),
-      listKits: vi.fn(async () => [kitSummary]),
-      updateAsset: vi.fn(async () => ({
-        asset_type: "color",
-        created_at: iso,
-        display_name: "Primary",
-        file_url: null,
-        id: "asset-1",
-        metadata: {},
-        role: null,
-        sort_order: 1,
-        text_content: "#000",
-        updated_at: iso,
-      })),
-      updateKit: vi.fn(async () => kit),
-    };
-    await registerBrandKitRoutes(instance, {
-      auth: auth(),
-      brandKitService: brandKitService as never,
     });
 
     expect(
@@ -516,78 +366,6 @@ describe("remaining HTTP routes", () => {
       (await instance.inject({ method: "POST", url: "/api/jobs/job-1/cancel" }))
         .statusCode,
     ).toBe(200);
-    expect(
-      (await instance.inject({ method: "GET", url: "/api/brand-kits" }))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/brand-kits",
-          payload: { name: "Default" },
-        })
-      ).statusCode,
-    ).toBe(201);
-    expect(
-      (await instance.inject({ method: "GET", url: "/api/brand-kits/kit-1" }))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "PATCH",
-          url: "/api/brand-kits/kit-1",
-          payload: { name: "Updated" },
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/brand-kits/kit-1/duplicate",
-        })
-      ).statusCode,
-    ).toBe(201);
-    expect(
-      (
-        await instance.inject({
-          method: "DELETE",
-          url: "/api/brand-kits/kit-1",
-        })
-      ).statusCode,
-    ).toBe(204);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/brand-kits/kit-1/assets",
-          payload: {
-            asset_type: "color",
-            display_name: "Primary",
-            text_content: "#fff",
-          },
-        })
-      ).statusCode,
-    ).toBe(201);
-    expect(
-      (
-        await instance.inject({
-          method: "PATCH",
-          url: "/api/brand-kits/kit-1/assets/asset-1",
-          payload: { sort_order: 1 },
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "DELETE",
-          url: "/api/brand-kits/kit-1/assets/asset-1",
-        })
-      ).statusCode,
-    ).toBe(204);
   });
 
   it("covers upload, skill, marketplace, and generation boundary responses", async () => {
@@ -681,16 +459,7 @@ describe("remaining HTTP routes", () => {
   it("returns unauthorized consistently across protected route groups", async () => {
     const instance = app();
     const noAuth = auth(null);
-    await registerCreditRoutes(instance, {
-      auth: noAuth,
-      creditService: {} as never,
-      viewerService: viewerService(),
-    });
-    await registerPaymentRoutes(instance, {
-      auth: noAuth,
-      paymentService: {} as never,
-      viewerService: viewerService(),
-    });
+
     await registerProjectRoutes(instance, {
       auth: noAuth,
       projectService: {} as never,
@@ -706,14 +475,12 @@ describe("remaining HTTP routes", () => {
       viewerService: viewerService(),
     });
     const responses = await Promise.all([
-      instance.inject({ method: "GET", url: "/api/credits" }),
-      instance.inject({ method: "GET", url: "/api/payments/subscription" }),
       instance.inject({ method: "GET", url: "/api/projects" }),
       instance.inject({ method: "GET", url: "/api/uploads/asset-1/url" }),
       instance.inject({ method: "GET", url: "/api/skills" }),
     ]);
     expect(responses.map((response) => response.statusCode)).toEqual([
-      401, 401, 401, 401, 401,
+      401, 401, 401,
     ]);
   });
 });

@@ -1,3 +1,4 @@
+import { localMediaUrl } from "../../lib/local-media-url";
 import { formatParamName, getToolConfig } from "./utils";
 
 type BrandKitData = {
@@ -157,7 +158,7 @@ function BrandKitOutput({ data }: { data: BrandKitData }) {
                 className="overflow-hidden rounded-xl border border-border"
               >
                 <img
-                  src={item.url}
+                  src={localMediaUrl(item.url ?? "")}
                   alt={item.name ?? "Brand asset"}
                   className="h-auto w-full object-cover"
                   loading="lazy"

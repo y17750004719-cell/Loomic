@@ -49,6 +49,15 @@ export interface ImageProvider {
   readonly name: string;
   readonly models: readonly ModelInfo[];
   generate(params: ImageGenerateParams): Promise<GeneratedImage>;
+  getBalance?(): Promise<number>;
+}
+
+/** Minimal contract for future non-image language model providers. */
+export interface LLMProvider {
+  readonly name: string;
+  chat(messages: readonly unknown[]): Promise<unknown>;
+  stream(messages: readonly unknown[]): AsyncIterator<unknown>;
+  getBalance?(): Promise<number>;
 }
 
 export interface VideoGenerateParams {

@@ -119,6 +119,43 @@ describe("useCanvasToolMenuState", () => {
     expect(result.current.activeGeneratorId).toBeNull();
   });
 
+  it.each(["image", "video"] as const)(
+    "opens a new %s panel after the scene commits",
+    (kind) => {
+      const { result } = renderHook(() => useCanvasToolMenuState(api));
+      act(() => {
+        if (kind === "image") result.current.handleCreateImageGenerator();
+        else result.current.handleCreateVideoGenerator();
+      });
+      expect(api.updateScene).toHaveBeenCalledTimes(1);
+      const scene = vi.mocked(api.updateScene).mock.calls[0]?.[0];
+      const element = scene?.elements?.[0];
+      if (!scene || !element)
+        throw new Error("Generator scene was not created");
+      expect(scene.appState?.selectedElementIds).toEqual({
+        [element.id]: true,
+      });
+      act(() => emitChange(scene.elements, { ...appState, ...scene.appState }));
+      expect(
+        kind === "image"
+          ? result.current.generatorData
+          : result.current.videoGenData,
+      ).toMatchObject({ type: `${kind}-generator` });
+      const next = { ...element, id: "next-generator" };
+      act(() =>
+        emitChange([element, next], {
+          ...appState,
+          selectedElementIds: { [next.id]: true },
+        }),
+      );
+      expect(
+        kind === "image"
+          ? result.current.activeGeneratorId
+          : result.current.activeVideoGenId,
+      ).toBe(next.id);
+    },
+  );
+
   it("changes the active Excalidraw tool", () => {
     const { result } = renderHook(() => useCanvasToolMenuState(api));
 

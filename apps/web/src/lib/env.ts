@@ -7,36 +7,11 @@ export function getServerBaseUrl(source: NodeJS.ProcessEnv = process.env) {
   return configuredUrl || defaultServerBaseUrl;
 }
 
-export type WebEnv = {
-  serverBaseUrl: string;
-  supabaseAnonKey: string;
-  supabaseUrl: string;
-};
+export type WebEnv = { serverBaseUrl: string };
 
 export function loadWebEnv(
   overrides: Partial<WebEnv> = {},
   source: NodeJS.ProcessEnv = process.env,
 ): WebEnv {
-  return {
-    serverBaseUrl: overrides.serverBaseUrl ?? getServerBaseUrl(source),
-    supabaseUrl:
-      overrides.supabaseUrl ??
-      requireEnv("NEXT_PUBLIC_SUPABASE_URL", source.NEXT_PUBLIC_SUPABASE_URL),
-    supabaseAnonKey:
-      overrides.supabaseAnonKey ??
-      requireEnv(
-        "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-        source.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-      ),
-  };
-}
-
-function requireEnv(name: string, value: string | undefined) {
-  const normalizedValue = value?.trim();
-
-  if (!normalizedValue) {
-    throw new Error(`Missing required browser env: ${name}`);
-  }
-
-  return normalizedValue;
+  return { serverBaseUrl: overrides.serverBaseUrl ?? getServerBaseUrl(source) };
 }

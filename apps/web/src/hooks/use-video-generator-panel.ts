@@ -1,6 +1,6 @@
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
-import { type VideoResolution, getVideoCreditCost } from "@loomic/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type { VideoResolution } from "@loomic/shared";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   type VideoGeneratorData,
@@ -102,13 +102,6 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
   const currentPriceRate = currentModel?.pricing?.rates.find(
     (rate) => rate.resolution === resolution,
   );
-  const currentCreditCost = useMemo(() => {
-    try {
-      return getVideoCreditCost(model, duration, resolution as VideoResolution);
-    } catch {
-      return undefined;
-    }
-  }, [duration, model, resolution]);
 
   const handleAspectRatioChange = useCallback(
     (ratio: string) => {
@@ -170,6 +163,10 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
       lastFrame: { dataUrl: string; file: File } | null,
     ) => {
       if (!prompt.trim() || loading) return;
+      if (!currentModel) {
+        setError("尚未配置可用的视频模型，请先配置视频 Provider。");
+        return;
+      }
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -273,6 +270,7 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
       elementBounds,
       onClose,
       handleGenerationError,
+      currentModel,
       abortRef,
       accessTokenRef,
     ],
@@ -292,7 +290,6 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
     durationOptions,
     resolutionOptions,
     currentPriceRate,
-    currentCreditCost,
     showModelDropdown,
     setShowModelDropdown,
     showParamsPopover,

@@ -1,3 +1,4 @@
+import { LOCAL_USER_ID } from "@loomic/shared";
 import websocket from "@fastify/websocket";
 import { AIMessageChunk } from "@langchain/core/messages";
 import Fastify from "fastify";
@@ -7,6 +8,8 @@ import { WebSocket } from "ws";
 import type { LoomicAgent } from "../agent/deep-agent.js";
 import { createAgentRunService } from "../agent/runtime.js";
 import { loadServerEnv } from "../config/env.js";
+import type { ChatService } from "../features/chat/chat-service.js";
+import { createLocalRequestAuthenticator } from "../supabase/user.js";
 import { ConnectionManager } from "./connection-manager.js";
 import { registerWsRoute } from "./handler.js";
 
@@ -32,109 +35,145 @@ afterEach(async () => {
 });
 
 describe("Agent WebSocket stream", () => {
-  it("acknowledges a run and broadcasts normalized runtime events in order", async () => {
-    const agent = {
-      stream: vi.fn(),
-      streamEvents: vi.fn(() =>
-        (async function* () {
-          yield {
-            data: {
-              chunk: new AIMessageChunk({ content: "Hello", id: "message-1" }),
-            },
-            event: "on_chat_model_stream",
-          };
-        })(),
-      ),
-    } as unknown as LoomicAgent;
-    const agentRuns = createAgentRunService({
-      agentFactory: () => agent,
-      env: loadServerEnv({}, {}),
-      now: () => "2026-10-18T00:00:00.000Z",
-      runIdFactory: () => "run-1",
-    });
-    const server = Fastify();
-    servers.push(server);
-    await server.register(websocket);
-    await registerWsRoute(server, {
-      agentRuns,
-      auth: {
-        authenticate: vi.fn(async () => ({
-          accessToken: "access-token",
-          email: "user@example.com",
-          id: "user-1",
-          userMetadata: {},
-        })),
-      },
-      connectionManager: new ConnectionManager(),
-    });
-    await server.listen({ host: "127.0.0.1", port: 0 });
-    const address = server.server.address();
-    if (!address || typeof address === "string") {
-      throw new Error("Test server did not bind a TCP port");
-    }
-
-    const socket = new WebSocket(
-      `ws://127.0.0.1:${address.port}/api/ws?token=access-token&connectionId=connection-1`,
-    );
-    sockets.push(socket);
-    const received = await new Promise<Array<Record<string, unknown>>>(
-      (resolve, reject) => {
-        const messages: Array<Record<string, unknown>> = [];
-        const timeout = setTimeout(
-          () => reject(new Error("Timed out waiting for Agent stream events")),
-          5000,
-        );
-        socket.on("error", (error) => {
-          clearTimeout(timeout);
-          reject(error);
-        });
-        socket.on("open", () => {
-          socket.send(
-            JSON.stringify({
-              action: "agent.run",
-              payload: {
-                conversationId: "conversation-1",
-                prompt: "Say hello",
-                sessionId: "session-1",
+  it(
+    "accepts a run without a token, streams events and persists the local reply",
+    async () => {
+      const agent = {
+        stream: vi.fn(),
+        streamEvents: vi.fn(() =>
+          (async function* () {
+            yield {
+              data: {
+                chunk: new AIMessageChunk({
+                  content: "Hello",
+                  id: "message-1",
+                }),
               },
-              type: "command",
-            }),
-          );
+              event: "on_chat_model_stream",
+            };
+          })(),
+        ),
+      } as unknown as LoomicAgent;
+      const env = loadServerEnv({}, {});
+      const createMessage = vi
+        .fn<ChatService["createMessage"]>()
+        .mockResolvedValue({
+          id: "message-1",
+          role: "assistant",
+          content: "Hello",
+          contentBlocks: [{ type: "text", text: "Hello" }],
+          toolActivities: null,
+          createdAt: "2026-10-18T00:00:00.000Z",
         });
-        socket.on("message", (raw) => {
-          const message = JSON.parse(raw.toString()) as Record<string, unknown>;
-          messages.push(message);
-          const streamEvents = messages.filter(
-            (entry) => entry.type === "event",
-          );
-          if (streamEvents.length === 3) {
-            clearTimeout(timeout);
-            resolve(messages);
-          }
-        });
-      },
-    );
-
-    expect(received[0]).toMatchObject({
-      action: "agent.run",
-      payload: { runId: "run-1", status: "accepted" },
-      type: "command.ack",
-    });
-    expect(
-      received
-        .filter((entry) => entry.type === "event")
-        .map((entry) => (entry.event as { type: string }).type),
-    ).toEqual(["run.started", "message.delta", "run.completed"]);
-    expect(agent.streamEvents).toHaveBeenCalledWith(
-      expect.objectContaining({
-        messages: [expect.objectContaining({ content: "Say hello" })],
-      }),
-      expect.objectContaining({
-        configurable: {
-          access_token: "access-token",
-          user_id: "user-1",
+      const agentRuns = createAgentRunService({
+        agentFactory: () => agent,
+        env,
+        now: () => "2026-10-18T00:00:00.000Z",
+        runIdFactory: () => "run-1",
+      });
+      const server = Fastify();
+      servers.push(server);
+      await server.register(websocket);
+      await registerWsRoute(server, {
+        agentRuns,
+        auth: createLocalRequestAuthenticator(),
+        chatService: {
+          createMessage,
+          createSession: vi.fn(),
+          deleteSession: vi.fn(),
+          listMessages: vi.fn(),
+          listSessions: vi.fn(),
+          updateSessionTitle: vi.fn(),
         },
-      }),
-    );
-  });
+        connectionManager: new ConnectionManager(),
+      });
+      await server.listen({ host: "127.0.0.1", port: 0 });
+      const address = server.server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Test server did not bind a TCP port");
+      }
+
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${address.port}/api/ws?connectionId=connection-1`,
+      );
+      sockets.push(socket);
+      const received = await new Promise<Array<Record<string, unknown>>>(
+        (resolve, reject) => {
+          const messages: Array<Record<string, unknown>> = [];
+          const timeout = setTimeout(
+            () =>
+              reject(new Error("Timed out waiting for Agent stream events")),
+            5000,
+          );
+          socket.on("error", (error) => {
+            clearTimeout(timeout);
+            reject(error);
+          });
+          socket.on("open", () => {
+            socket.send(
+              JSON.stringify({
+                action: "agent.run",
+                payload: {
+                  conversationId: "conversation-1",
+                  prompt: "Say hello",
+                  sessionId: "session-1",
+                },
+                type: "command",
+              }),
+            );
+          });
+          socket.on("message", (raw) => {
+            const message = JSON.parse(raw.toString()) as Record<
+              string,
+              unknown
+            >;
+            messages.push(message);
+            const streamEvents = messages.filter(
+              (entry) => entry.type === "event",
+            );
+            if (streamEvents.length === 3) {
+              clearTimeout(timeout);
+              resolve(messages);
+            }
+          });
+        },
+      );
+
+      expect(received[0]).toMatchObject({
+        action: "agent.run",
+        payload: { runId: "run-1", status: "accepted" },
+        type: "command.ack",
+      });
+      expect(
+        received
+          .filter((entry) => entry.type === "event")
+          .map((entry) => (entry.event as { type: string }).type),
+      ).toEqual(["run.started", "message.delta", "run.completed"]);
+      await vi.waitFor(() =>
+        expect(createMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: LOCAL_USER_ID,
+            accessToken: "local",
+          }),
+          "session-1",
+          {
+            role: "assistant",
+            content: "Hello",
+            contentBlocks: [{ type: "text", text: "Hello" }],
+          },
+        ),
+      );
+      expect(agent.streamEvents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messages: [expect.objectContaining({ content: "Say hello" })],
+        }),
+        expect.objectContaining({
+          configurable: {
+            access_token: "local",
+            user_id: LOCAL_USER_ID,
+          },
+        }),
+      );
+    },
+  );
 });

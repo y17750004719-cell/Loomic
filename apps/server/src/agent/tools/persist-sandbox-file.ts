@@ -5,6 +5,10 @@ import { tool } from "@langchain/core/tools";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import {
+  localStorageObjectUrl,
+  writeLocalAsset,
+} from "../../features/uploads/upload-service.js";
 import { getAgentConfigurable } from "../agent-config.js";
 
 const MIME_MAP: Record<string, string> = {
@@ -33,6 +37,8 @@ const persistSandboxFileSchema = z.object({
 
 export type PersistSandboxFileDeps = {
   createUserClient: (accessToken: string) => SupabaseClient;
+  localStorageRoot?: string;
+  localBaseUrl?: string;
   sandboxDir?: string;
 };
 
@@ -102,29 +108,45 @@ export function createPersistSandboxFileTool(deps: PersistSandboxFileDeps) {
         const storagePath = workspaceId
           ? `${workspaceId}/generated/${Date.now()}-${fileName}`
           : `uploads/${Date.now()}-${fileName}`;
-        const { data, error } = await client.storage
-          .from("project-assets")
-          .upload(storagePath, fileBuffer, {
-            contentType: mimeType,
-            upsert: false,
-          });
+        let url: string;
+        if (deps.localStorageRoot) {
+          await writeLocalAsset(
+            deps.localStorageRoot,
+            "project-assets",
+            storagePath,
+            fileBuffer,
+          );
+          url = localStorageObjectUrl(
+            deps.localBaseUrl ?? "http://localhost:3001",
+            "project-assets",
+            storagePath,
+          );
+        } else {
+          const { data, error } = await client.storage
+            .from("project-assets")
+            .upload(storagePath, fileBuffer, {
+              contentType: mimeType,
+              upsert: false,
+            });
 
-        if (error) {
-          return `Error uploading file: ${error.message}`;
-        }
+          if (error) {
+            return `Error uploading file: ${error.message}`;
+          }
 
-        const signedResult = await client.storage
-          .from("project-assets")
-          .createSignedUrl(data.path, 3600);
+          const signedResult = await client.storage
+            .from("project-assets")
+            .createSignedUrl(data.path, 3600);
 
-        if (signedResult.error || !signedResult.data) {
-          return `Error creating signed URL: ${signedResult.error?.message ?? "unknown"}`;
+          if (signedResult.error || !signedResult.data) {
+            return `Error creating signed URL: ${signedResult.error?.message ?? "unknown"}`;
+          }
+          url = signedResult.data.signedUrl;
         }
 
         return JSON.stringify({
           summary: `File uploaded successfully: ${fileName}`,
-          url: signedResult.data.signedUrl,
-          path: data.path,
+          url,
+          path: storagePath,
           mimeType,
           size: fileBuffer.length,
         });

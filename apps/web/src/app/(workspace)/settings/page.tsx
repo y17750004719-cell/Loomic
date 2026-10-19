@@ -1,16 +1,13 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentSection } from "@/components/agent-section";
-import { BillingSection } from "@/components/billing-section";
-import { CreditUsageHistory } from "@/components/credits/credit-usage-history";
 import { ProfileSection } from "@/components/profile-section";
 import { SettingsSkeleton } from "@/components/skeletons/settings-skeleton";
 import { useAuth } from "@/lib/auth-context";
 import {
-  ApiAuthError,
   fetchModels,
   fetchViewer,
   fetchWorkspaceSettings,
@@ -18,16 +15,14 @@ import {
   updateWorkspaceSettings,
 } from "@/lib/server-api";
 
-type SettingsTab = "profile" | "agent" | "billing" | "usage";
+type SettingsTab = "profile" | "agent";
 
 const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "profile", label: "Profile" },
   { id: "agent", label: "Agent" },
-  { id: "billing", label: "Billing" },
-  { id: "usage", label: "Usage" },
 ];
 
-export default function SettingsPage() {
+function SettingsPageContent() {
   const { session } = useAuth();
   const searchParams = useSearchParams();
 
@@ -66,10 +61,7 @@ export default function SettingsPage() {
       });
       setDefaultModel(settings.settings.defaultModel);
     } catch (err) {
-      if (err instanceof ApiAuthError) {
-        // Workspace layout handles auth redirect
-        return;
-      }
+      console.warn("Failed to load local settings", err);
     } finally {
       setPageLoading(false);
     }
@@ -113,7 +105,8 @@ export default function SettingsPage() {
     return <SettingsSkeleton />;
   }
 
-  if (!profile) return null;
+  if (!profile)
+    return <p role="alert">Unable to load settings. Refresh to try again.</p>;
 
   return (
     <div className="px-4 py-6 sm:px-6 md:p-8">
@@ -154,12 +147,16 @@ export default function SettingsPage() {
             onSave={handleAgentSave}
             fetchModels={stableFetchModels}
           />
-        ) : activeTab === "usage" ? (
-          <CreditUsageHistory />
-        ) : (
-          <BillingSection />
-        )}
+        ) : null}
       </div>
     </div>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<SettingsSkeleton />}>
+      <SettingsPageContent />
+    </Suspense>
   );
 }

@@ -11,6 +11,9 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 
 import { buildApp } from "./app.js";
 import { loadServerEnv } from "./config/env.js";
+import { createViewerService } from "./features/bootstrap/ensure-user-foundation.js";
+import { createAdminSupabaseClient } from "./supabase/admin.js";
+import { createLocalRequestAuthenticator } from "./supabase/user.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 const env = loadServerEnv();
@@ -21,6 +24,14 @@ const app = buildApp({
 const host = process.env.HOST ?? "127.0.0.1";
 
 try {
+  const user = await createLocalRequestAuthenticator().authenticate({
+    headers: {},
+  });
+  if (!user) throw new Error("Local user unavailable");
+  await createViewerService({
+    getAdminClient: () => createAdminSupabaseClient(env),
+  }).ensureViewer(user);
+
   await app.listen({
     host,
     port: env.port,
@@ -32,5 +43,6 @@ try {
   });
 } catch (error) {
   app.log.error(error);
+  await app.close();
   process.exitCode = 1;
 }

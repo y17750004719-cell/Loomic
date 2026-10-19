@@ -1,4 +1,3 @@
-// @credits-system — Agent tool runtime with credit checks before image/video generation
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,13 +14,6 @@ import type {
   StreamEvent,
   VideoGenerationPreference,
 } from "@loomic/shared";
-import type { VideoResolution } from "@loomic/shared";
-
-import {
-  type BillingErrorCode,
-  type ImageQualityLevel,
-  getPlanConfig,
-} from "@loomic/shared";
 import type { ServerEnv } from "../config/env.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
@@ -29,13 +21,11 @@ import {
   insertImageElement,
   insertVideoElement,
 } from "../features/canvas/canvas-element-writer.js";
-import type { CreditService } from "../features/credits/credit-service.js";
-import {
-  type TierGuard,
-  TierGuardError,
-} from "../features/credits/tier-guard.js";
 import type { JobService } from "../features/jobs/job-service.js";
-import type { UploadService } from "../features/uploads/upload-service.js";
+import {
+  type UploadService,
+  localStorageObjectUrl,
+} from "../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 import type {
   AuthenticatedUser,
@@ -267,14 +257,12 @@ type CreateAgentRuntimeOptions = {
   agentRunMetadataService?: AgentRunMetadataService;
   connectionManager?: ConnectionManager;
   createUserClient?: (accessToken: string) => UserSupabaseClient;
-  creditService?: CreditService;
   env: ServerEnv;
   eventDelayMs?: number;
   jobService?: JobService;
   model?: BaseLanguageModel | string;
   now?: () => string;
   runIdFactory?: () => string;
-  tierGuard?: TierGuard;
   uploadService?: UploadService;
   viewerService?: ViewerService;
 };
@@ -295,38 +283,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           ? { createUserClient: options.createUserClient }
           : {}),
       }));
-
-  // ── Billing error helper: push WS event + abort run ──────────
-  function pushBillingErrorAndAbort(
-    run: { runId: string; conversationId: string; controller: AbortController },
-    canvasId: string | undefined,
-    opts: { connectionManager?: ConnectionManager },
-    code: BillingErrorCode,
-    message: string,
-    extra?: {
-      currentBalance?: number;
-      requiredAmount?: number;
-      plan?: string;
-      dailyClaimed?: boolean;
-    },
-  ): void {
-    const canvasTarget = canvasId ?? run.conversationId;
-    if (!opts.connectionManager || !canvasTarget) {
-      structuredLogger.warn("billing_error_delivery_skipped", { code });
-    } else {
-      opts.connectionManager.pushToCanvas(canvasTarget, {
-        type: "billing.error",
-        runId: run.runId,
-        timestamp: new Date().toISOString(),
-        code,
-        message,
-        ...extra,
-      });
-    }
-    if (!run.controller.signal.aborted) {
-      run.controller.abort();
-    }
-  }
 
   return {
     cancelRun(runId: string): RunCancelResponse | null {
@@ -486,6 +442,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             .from("workspaces")
             .select("id")
             .eq("type", "personal")
+            .eq("owner_user_id", userId)
             .limit(1)
             .single();
           if (!ws?.id) throw new Error("No personal workspace found");
@@ -497,58 +454,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             userMetadata: {},
           };
 
-          // ── Tier guard + credit checks (same as HTTP route) ──
           const workspaceId = ws.id;
-          let creditsCost = 0;
-          if (options.creditService && options.tierGuard) {
-            const sub =
-              await options.creditService.getSubscription(workspaceId);
-            const quality = (input.quality as ImageQualityLevel) ?? "hd";
-            try {
-              options.tierGuard.checkModelAccess(sub.plan, input.model);
-              options.tierGuard.checkResolution(sub.plan, quality);
-              await options.tierGuard.checkConcurrency(workspaceId, sub.plan);
-            } catch (err) {
-              if (err instanceof TierGuardError) {
-                pushBillingErrorAndAbort(
-                  run,
-                  canvasId,
-                  options,
-                  err.code,
-                  err.message,
-                );
-                throw err;
-              }
-              throw err;
-            }
-            creditsCost = options.tierGuard.calculateCreditCost(
-              input.model,
-              "image_generation",
-              { quality },
-            );
-          }
-
-          // ── Balance pre-check: stop run immediately if insufficient ──
-          if (options.creditService && creditsCost > 0) {
-            const balanceInfo =
-              await options.creditService.getBalance(workspaceId);
-            if (balanceInfo.balance < creditsCost) {
-              pushBillingErrorAndAbort(
-                run,
-                canvasId,
-                options,
-                "insufficient_credits",
-                "Insufficient credits",
-                {
-                  currentBalance: balanceInfo.balance,
-                  requiredAmount: creditsCost,
-                  plan: balanceInfo.plan,
-                  dailyClaimed: balanceInfo.dailyClaimed,
-                },
-              );
-              throw new Error("Insufficient credits");
-            }
-          }
 
           const job = await jobSvc.createJob(user, {
             workspaceId,
@@ -564,26 +470,8 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               quality: input.quality,
             },
           });
-
-          // Deduct credits after job creation
-          if (options.creditService && creditsCost > 0) {
-            try {
-              const txId = await options.creditService.deductCredits(
-                workspaceId,
-                userId,
-                creditsCost,
-                job.id,
-                `Image generation: ${input.model}`,
-              );
-              await jobSvc.setCreditsInfo(job.id, creditsCost, txId);
-            } catch (deductError) {
-              await jobSvc.cancelJob(user, job.id).catch(() => {});
-              throw deductError;
-            }
-          }
           jobLap("job_created", {
             jobId: job.id,
-            creditsCost,
             sessionId,
             runId,
           });
@@ -627,6 +515,15 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   const insertResult = await insertImageElement(writerClient, {
                     canvasId,
                     objectPath: result.object_path,
+                    ...(options.env.authMode === "local"
+                      ? {
+                          sourceUrl: localStorageObjectUrl(
+                            `http://localhost:${options.env.port}`,
+                            "project-assets",
+                            result.object_path,
+                          ),
+                        }
+                      : {}),
                     width: result.width ?? 1024,
                     height: result.height ?? 1024,
                     mimeType: result.mime_type ?? "image/png",
@@ -717,6 +614,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             .from("workspaces")
             .select("id")
             .eq("type", "personal")
+            .eq("owner_user_id", userId)
             .limit(1)
             .single();
           if (!ws?.id) throw new Error("No personal workspace found");
@@ -728,70 +626,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             userMetadata: {},
           };
 
-          // ── Tier guard + credit checks (same as HTTP route) ──
           const workspaceId = ws.id;
-          let creditsCost = 0;
-          const videoResolution = ["720p", "1080p", "4k"].includes(
-            input.resolution ?? "",
-          )
-            ? (input.resolution as VideoResolution)
-            : undefined;
-          if (options.creditService && options.tierGuard) {
-            const sub =
-              await options.creditService.getSubscription(workspaceId);
-            try {
-              options.tierGuard.checkModelAccess(sub.plan, input.model);
-              if (videoResolution) {
-                options.tierGuard.checkVideoResolution(
-                  sub.plan,
-                  videoResolution,
-                );
-              }
-              await options.tierGuard.checkConcurrency(workspaceId, sub.plan);
-            } catch (err) {
-              if (err instanceof TierGuardError) {
-                pushBillingErrorAndAbort(
-                  run,
-                  canvasId,
-                  options,
-                  err.code,
-                  err.message,
-                );
-                throw err;
-              }
-              throw err;
-            }
-            creditsCost = options.tierGuard.calculateCreditCost(
-              input.model,
-              "video_generation",
-              {
-                ...(input.duration != null ? { duration: input.duration } : {}),
-                ...(videoResolution ? { resolution: videoResolution } : {}),
-              },
-            );
-          }
-
-          // ── Balance pre-check: stop run immediately if insufficient ──
-          if (options.creditService && creditsCost > 0) {
-            const balanceInfo =
-              await options.creditService.getBalance(workspaceId);
-            if (balanceInfo.balance < creditsCost) {
-              pushBillingErrorAndAbort(
-                run,
-                canvasId,
-                options,
-                "insufficient_credits",
-                "Insufficient credits",
-                {
-                  currentBalance: balanceInfo.balance,
-                  requiredAmount: creditsCost,
-                  plan: balanceInfo.plan,
-                  dailyClaimed: balanceInfo.dailyClaimed,
-                },
-              );
-              throw new Error("Insufficient credits");
-            }
-          }
 
           const job = await jobSvc.createJob(user, {
             workspaceId,
@@ -811,26 +646,8 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                 : {}),
             },
           });
-
-          // Deduct credits after job creation
-          if (options.creditService && creditsCost > 0) {
-            try {
-              const txId = await options.creditService.deductCredits(
-                workspaceId,
-                userId,
-                creditsCost,
-                job.id,
-                `Video generation: ${input.model}`,
-              );
-              await jobSvc.setCreditsInfo(job.id, creditsCost, txId);
-            } catch (deductError) {
-              await jobSvc.cancelJob(user, job.id).catch(() => {});
-              throw deductError;
-            }
-          }
           jobLap("job_created", {
             jobId: job.id,
-            creditsCost,
             sessionId,
             runId,
           });
@@ -1057,45 +874,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             };
           }
 
-          // Resolve brand kit ID from canvas → project in a single joined query
-          let brandKitId: string | null = null;
-          if (run.canvasId && run.accessToken && options.createUserClient) {
-            try {
-              const client = options.createUserClient(run.accessToken);
-              const { data: canvas } = await client
-                .from("canvases")
-                .select("project_id, projects!inner(brand_kit_id)")
-                .eq("id", run.canvasId)
-                .maybeSingle();
-              brandKitId = canvas?.projects?.brand_kit_id ?? null;
-            } catch (err) {
-              // Fallback: joined query may fail if FK isn't exposed via PostgREST
-              // In that case, try the two-step approach
-              try {
-                const client = options.createUserClient(run.accessToken);
-                const { data: c } = await client
-                  .from("canvases")
-                  .select("project_id")
-                  .eq("id", run.canvasId)
-                  .maybeSingle();
-                if (c?.project_id) {
-                  const { data: p } = await client
-                    .from("projects")
-                    .select("brand_kit_id")
-                    .eq("id", c.project_id)
-                    .maybeSingle();
-                  brandKitId = p?.brand_kit_id ?? null;
-                }
-              } catch (err2) {
-                structuredLogger.warn("runtime_brand_kit_resolve_failed", {
-                  error: err2,
-                });
-              }
-            }
-          }
-
-          rlog.lap("brand_kit_resolved");
-
           // Pre-write workspace skill SKILL.md files AND associated files
           // (scripts/, references/, assets/) into the Store so the agent can
           // read_file them via the /workspace-skills/ route.
@@ -1143,7 +921,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
 
           agent = resolvedAgentFactory({
             backendResult,
-            ...(brandKitId ? { brandKitId } : {}),
             ...(run.canvasId ? { canvasId: run.canvasId } : {}),
             ...(persistence ? { checkpointer: persistence.checkpointer } : {}),
             env: options.env,

@@ -120,12 +120,20 @@ export function createExcalidrawImageElement(opts: {
 
 /**
  * Fetch an image URL and convert it to a data URL string.
- * Routes through the server proxy to bypass browser CORS restrictions.
+ * Local assets are fetched directly; external images use the CORS proxy.
  */
 export async function fetchAsDataURL(url: string): Promise<string> {
-  const proxyUrl = `${getServerBaseUrl()}/api/proxy-image?url=${encodeURIComponent(url)}`;
+  const serverUrl = getServerBaseUrl();
+  const parsed = new URL(url, serverUrl);
+  const isLocalAsset =
+    parsed.origin === new URL(serverUrl).origin &&
+    (/^\/api\/uploads\/[^/]+\/file$/.test(parsed.pathname) ||
+      parsed.pathname.startsWith("/api/local-files/"));
+  const fetchUrl = isLocalAsset
+    ? parsed.toString()
+    : `${serverUrl}/api/proxy-image?url=${encodeURIComponent(url)}`;
 
-  const response = await fetch(proxyUrl);
+  const response = await fetch(fetchUrl);
   if (!response.ok) {
     let detail = "";
     try {

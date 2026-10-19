@@ -1,3 +1,4 @@
+import { readLocalAsset } from "../../features/uploads/upload-service.js";
 import type { UserSupabaseClient } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 
@@ -18,6 +19,7 @@ export async function resolveAssetImages(
   assetIds: string[],
   attachmentMap: Record<string, string> | undefined,
   supabaseClient: UserSupabaseClient | undefined,
+  localStorageRoot?: string,
 ): Promise<{
   resolved: string[];
   errors: Array<{ assetId: string; error: string }>;
@@ -96,25 +98,33 @@ export async function resolveAssetImages(
         });
 
         // Download from Supabase Storage
-        const { data: blob, error: storageError } = await supabaseClient.storage
-          .from(asset.bucket)
-          .download(asset.object_path);
-
-        if (storageError || !blob) {
-          errors.push({
-            assetId: ref,
-            error: `Storage download failed: ${storageError?.message ?? "no blob returned"}`,
-          });
-          structuredLogger.warn("asset_resolution_download_failed", {
-            assetId: ref,
-            error: storageError?.message,
-          });
-          continue;
+        let buffer: Buffer;
+        if (localStorageRoot) {
+          buffer = await readLocalAsset(
+            localStorageRoot,
+            asset.bucket,
+            asset.object_path,
+          );
+        } else {
+          const { data: blob, error: storageError } =
+            await supabaseClient.storage
+              .from(asset.bucket)
+              .download(asset.object_path);
+          if (storageError || !blob) {
+            errors.push({
+              assetId: ref,
+              error: `Storage download failed: ${storageError?.message ?? "no blob returned"}`,
+            });
+            structuredLogger.warn("asset_resolution_download_failed", {
+              assetId: ref,
+              error: storageError?.message,
+            });
+            continue;
+          }
+          buffer = Buffer.from(await blob.arrayBuffer());
         }
 
-        // Convert to base64 data URI
-        const arrayBuffer = await blob.arrayBuffer();
-        const base64 = Buffer.from(arrayBuffer).toString("base64");
+        const base64 = buffer.toString("base64");
         const dataUri = `data:${asset.mime_type ?? "image/png"};base64,${base64}`;
 
         resolved.push(dataUri);

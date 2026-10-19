@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { AuthenticatedUser } from "../../supabase/user.js";
@@ -89,6 +93,58 @@ describe("project thumbnails", () => {
       3600,
     );
   });
+
+  it("writes thumbnails locally without using Supabase Storage", async () => {
+    const root = await mkdtemp(join(tmpdir(), "loomic-project-thumbnail-"));
+    const projectQuery = fluent({
+      data: { workspace_id: "workspace-1" },
+      error: null,
+    });
+    const updateQuery = fluent({ data: null, error: null });
+    const upload = vi.fn();
+    const client = {
+      from: vi
+        .fn()
+        .mockReturnValueOnce(projectQuery)
+        .mockReturnValueOnce(updateQuery),
+      storage: { from: vi.fn(() => ({ upload })) },
+    };
+    const service = createProjectService({
+      createUserClient: () => client as never,
+      localStorageRoot: root,
+      localBaseUrl: "http://localhost:3001",
+      viewerService: { ensureViewer: vi.fn() },
+    });
+
+    try {
+      await expect(
+        service.saveThumbnail(
+          user,
+          "project-1",
+          Buffer.from("thumbnail"),
+          "image/webp",
+        ),
+      ).resolves.toEqual({
+        thumbnailUrl:
+          "http://localhost:3001/api/local-files/project-assets/workspace-1/project-1/thumbnail.webp",
+      });
+      await expect(
+        readFile(
+          join(
+            root,
+            "project-assets",
+            "workspace-1",
+            "project-1",
+            "thumbnail.webp",
+          ),
+        ),
+      ).resolves.toEqual(Buffer.from("thumbnail"));
+      expect(upload).not.toHaveBeenCalled();
+      expect(client.storage.from).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 function fluent(result: unknown) {
@@ -165,7 +221,11 @@ describe("project lifecycle", () => {
     };
     const service = createProjectService({
       createUserClient: () => client as never,
-      viewerService: { ensureViewer: vi.fn().mockResolvedValue(undefined) },
+      viewerService: {
+        ensureViewer: vi.fn().mockResolvedValue({
+          profile: { id: user.id },
+        }),
+      } as never,
     });
 
     await expect(
@@ -178,11 +238,58 @@ describe("project lifecycle", () => {
     await service.archiveProject(user, project.id);
     await expect(service.listProjects(user)).resolves.toHaveLength(1);
     expect(rpc).toHaveBeenCalledWith(
-      "create_project_with_canvas",
+      "create_project_with_canvas_local",
       expect.objectContaining({
         p_name: "New Project",
         p_description: "Description",
         p_canvas_name: "Main Canvas",
+      }),
+    );
+  });
+
+  it("creates local projects as the resolved fixed user", async () => {
+    const workspace = {
+      id: "workspace-1",
+      name: "Workspace",
+      owner_user_id: "resolved-local-user",
+      type: "personal",
+    };
+    const workspaceQuery = fluent({ data: workspace, error: null });
+    const rpc = vi.fn().mockResolvedValue({
+      data: {
+        project: {
+          id: "project-1",
+          name: "Local Project",
+          slug: "local-project",
+          description: null,
+          created_at: "2026-10-18T00:00:00.000Z",
+          updated_at: "2026-10-18T00:00:00.000Z",
+          workspace_id: workspace.id,
+        },
+        canvas: { id: "canvas-1", name: "Main Canvas", is_primary: true },
+      },
+      error: null,
+    });
+    const client = { from: vi.fn(() => workspaceQuery), rpc };
+    const service = createProjectService({
+      createUserClient: () => client as never,
+      localStorageRoot: "/tmp/loomic-test-storage",
+      viewerService: {
+        ensureViewer: vi.fn().mockResolvedValue({
+          profile: { id: "resolved-local-user" },
+        }),
+      } as never,
+    });
+
+    await expect(
+      service.createProject(user, { name: " Local Project " }),
+    ).resolves.toMatchObject({ id: "project-1" });
+    expect(rpc).toHaveBeenCalledWith(
+      "create_project_with_canvas_local",
+      expect.objectContaining({
+        p_user_id: "resolved-local-user",
+        p_workspace_id: workspace.id,
+        p_name: "Local Project",
       }),
     );
   });

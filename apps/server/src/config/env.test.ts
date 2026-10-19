@@ -3,6 +3,21 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_AGENT_MODEL, loadServerEnv } from "./env.js";
 
 describe("loadServerEnv AI routes", () => {
+  it("parses local single-user settings without removing provider routes", () => {
+    const env = loadServerEnv(
+      {},
+      {
+        LOOMIC_AUTH_MODE: "local",
+        LOOMIC_LOCAL_USER_EMAIL: "maker@local.test",
+        LOOMIC_STORAGE_ROOT: "/tmp/loomic-storage",
+      },
+    );
+
+    expect(env.authMode).toBe("local");
+    expect(env).not.toHaveProperty("localUserEmail");
+    expect(env.localStorageRoot).toBe("/tmp/loomic-storage");
+  });
+
   it("ignores the retired generic OpenAI variables", () => {
     const env = loadServerEnv(
       {},

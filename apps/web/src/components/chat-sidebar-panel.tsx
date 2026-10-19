@@ -98,10 +98,9 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
   // Scroll when a new message is appended; the callback intentionally only
   // reads the stable ref while the count is the trigger.
   // biome-ignore lint/correctness/useExhaustiveDependencies: message count is the intended trigger.
-  React.useEffect(
-    () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }),
-    [messages.length],
-  );
+  React.useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
 
   return (
     <>

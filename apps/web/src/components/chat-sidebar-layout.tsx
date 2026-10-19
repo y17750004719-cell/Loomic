@@ -30,7 +30,6 @@ type ChatSidebarLayoutProps = {
   breakpoint: Breakpoint;
   open: boolean;
   panelContent: ReactNode;
-  creditDialog: ReactNode;
   sidebarWidth: number;
   sidebarMin: number;
   sidebarMax: number;
@@ -56,7 +55,6 @@ export function ChatSidebarLayout({
   breakpoint,
   open,
   panelContent,
-  creditDialog,
   sidebarWidth,
   sidebarMin,
   sidebarMax,
@@ -85,7 +83,6 @@ export function ChatSidebarLayout({
         >
           {panelContent}
         </div>
-        {creditDialog}
       </>
     );
   }
@@ -126,7 +123,6 @@ export function ChatSidebarLayout({
               {panelContent}
             </div>
           </motion.div>
-          {creditDialog}
         </motion.div>
       )}
     </AnimatePresence>

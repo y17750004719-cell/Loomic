@@ -11,6 +11,7 @@ import type { ViewerService } from "../features/bootstrap/ensure-user-foundation
 import {
   type UploadService,
   UploadServiceError,
+  readLocalAsset,
 } from "../features/uploads/upload-service.js";
 import type { RequestAuthenticator } from "../supabase/user.js";
 
@@ -26,6 +27,7 @@ export async function registerUploadRoutes(
   app: FastifyInstance,
   options: {
     auth: RequestAuthenticator;
+    localStorageRoot?: string;
     uploadService: UploadService;
     viewerService: ViewerService;
   },
@@ -118,6 +120,48 @@ export async function registerUploadRoutes(
     },
   );
 
+  if (options.localStorageRoot) {
+    app.get<{ Params: { "*": string } }>(
+      "/api/local-files/*",
+      async (request, reply) => {
+        const user = await options.auth.authenticate(request);
+        if (!user) return sendUnauthorized(reply);
+        const [bucket, ...path] = request.params["*"].split("/");
+        if (!bucket || path.length === 0) return reply.code(404).send();
+        try {
+          const buffer = await readLocalAsset(
+            options.localStorageRoot as string,
+            bucket,
+            path.join("/"),
+          );
+          return reply.type(mimeTypeFromPath(path.at(-1) ?? "")).send(buffer);
+        } catch {
+          return reply.code(404).send();
+        }
+      },
+    );
+  }
+
+  // Serve files from the local storage backend without exposing filesystem paths.
+  app.get<{ Params: { assetId: string } }>(
+    "/api/uploads/:assetId/file",
+    async (request, reply) => {
+      try {
+        const user = await options.auth.authenticate(request);
+        if (!user || !options.uploadService.getAssetFile) {
+          return sendUnauthorized(reply);
+        }
+        const asset = await options.uploadService.getAssetFile(
+          user,
+          request.params.assetId,
+        );
+        return reply.type(asset.mimeType).send(asset.buffer);
+      } catch (error) {
+        return sendUploadError(error, reply);
+      }
+    },
+  );
+
   // Delete an asset
   app.delete<{ Params: { assetId: string } }>(
     "/api/uploads/:assetId",
@@ -134,6 +178,30 @@ export async function registerUploadRoutes(
       }
     },
   );
+}
+
+function mimeTypeFromPath(path: string): string {
+  switch (path.split(".").at(-1)?.toLowerCase()) {
+    case "gif":
+      return "image/gif";
+    case "jpeg":
+    case "jpg":
+      return "image/jpeg";
+    case "pdf":
+      return "application/pdf";
+    case "png":
+      return "image/png";
+    case "svg":
+      return "image/svg+xml";
+    case "webm":
+      return "video/webm";
+    case "webp":
+      return "image/webp";
+    case "mp4":
+      return "video/mp4";
+    default:
+      return "application/octet-stream";
+  }
 }
 
 function sendUnauthorized(reply: FastifyReply) {

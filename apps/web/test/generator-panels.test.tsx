@@ -223,6 +223,57 @@ describe("generator hooks", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])(
+    "settles generation after closing the panel without restoring deleted elements (deleted: %s)",
+    async (deleted) => {
+      let resolveGeneration!: (result: {
+        assetId: string;
+        mimeType: string;
+        url: string;
+      }) => void;
+      generateImageDirect.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveGeneration = resolve;
+        }),
+      );
+      const excalidrawApi = api();
+      const onClose = vi.fn();
+      const { result, unmount } = renderHook(() =>
+        useImageGeneratorPanel({
+          accessToken: "token",
+          canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+          data: imageData,
+          elementBounds: { height: 200, width: 200, x: 0, y: 0 },
+          elementId: "generator",
+          excalidrawApi,
+          onClose,
+        }),
+      );
+      await waitFor(() => expect(result.current.models).toHaveLength(1));
+      let generation!: Promise<void>;
+      act(() => {
+        generation = result.current.handleGenerate();
+      });
+      unmount();
+      if (deleted) {
+        vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
+          { id: "generator", type: "rectangle", isDeleted: true } as never,
+        ]);
+      }
+      await act(async () => {
+        resolveGeneration({
+          assetId: "asset-1",
+          mimeType: "image/png",
+          url: "https://cdn.example/image.png",
+        });
+        await generation;
+      });
+      expect(excalidrawApi.addFiles).toHaveBeenCalledTimes(deleted ? 0 : 1);
+      expect(excalidrawApi.updateScene).toHaveBeenCalledTimes(deleted ? 0 : 1);
+      expect(onClose).not.toHaveBeenCalled();
+    },
+  );
+
   it("records image generation failures and exposes video model policies", async () => {
     generateImageDirect.mockRejectedValueOnce(new Error("provider failed"));
     const imageResult = renderHook(() =>
@@ -277,6 +328,16 @@ describe("generator hooks", () => {
       "9:16",
     );
     expect(updateVideoGeneratorElement).toHaveBeenCalled();
+    await act(async () => {
+      videoResult.result.current.setPrompt("a flying bird");
+    });
+    await act(async () => {
+      await videoResult.result.current.handleGenerate(null, null);
+    });
+    expect(videoResult.result.current.error).toContain(
+      "尚未配置可用的视频模型",
+    );
+    expect(generateVideoDirect).not.toHaveBeenCalled();
     expect(createGeneratorId()).toMatch(/^[a-z0-9]{10,20}$/);
   });
 });

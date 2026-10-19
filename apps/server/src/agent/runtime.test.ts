@@ -190,7 +190,7 @@ describe("agent runtime", () => {
     expect((await stream.next()).value).toMatchObject({ type: "run.canceled" });
   });
 
-  it("loads attachments as multimodal input and reports a billing failure", async () => {
+  it("loads attachments as multimodal input", async () => {
     const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
       (async function* () {
         yield {
@@ -211,15 +211,6 @@ describe("agent runtime", () => {
     );
     const { service, agent } = createService(streamEvents, {
       createUserClient,
-      creditService: {
-        getBalance: vi.fn(async () => ({ balance: 0 })),
-        getSubscription: vi.fn(async () => ({ plan: "free" })),
-      },
-      tierGuard: {
-        calculateCreditCost: vi.fn(() => 3),
-        checkConcurrency: vi.fn(async () => undefined),
-        checkModelAccess: vi.fn(() => undefined),
-      },
       viewerService: {
         ensureViewer: vi.fn(async () => ({
           workspace: { id: "workspace-1" },

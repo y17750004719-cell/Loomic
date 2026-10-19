@@ -3,6 +3,7 @@
 import type { MessageMention } from "@loomic/shared";
 import React, { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { localMediaUrl } from "../../lib/local-media-url";
 import { getAssetUrl } from "../../lib/server-api";
 
 type MentionPillProps = { mention: MessageMention; accessToken?: string };
@@ -17,7 +18,9 @@ export const MentionPill = React.memo(function MentionPill({
     above: boolean;
   } | null>(null);
   const fileUrl =
-    mention.mentionType === "brand-kit-asset" ? mention.fileUrl : undefined;
+    mention.mentionType === "brand-kit-asset" && mention.fileUrl
+      ? localMediaUrl(mention.fileUrl)
+      : undefined;
   const [displayUrl, setDisplayUrl] = useState(fileUrl ?? "");
   const [loadError, setLoadError] = useState(false);
   const refreshAttempted = React.useRef(false);

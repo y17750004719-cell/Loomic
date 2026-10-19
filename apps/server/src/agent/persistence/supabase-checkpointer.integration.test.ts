@@ -11,7 +11,11 @@ it.skipIf(process.env.LOOMIC_TEST_CHECKPOINT !== "1")(
     const checkpointer = await createSupabaseCheckpointer({
       connectionString,
     });
-    expect(checkpointer).toBeDefined();
+    try {
+      expect(checkpointer).toBeDefined();
+    } finally {
+      await checkpointer.end();
+    }
   },
   15_000,
 );

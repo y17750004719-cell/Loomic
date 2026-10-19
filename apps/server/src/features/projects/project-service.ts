@@ -13,6 +13,10 @@ import {
   BootstrapError,
   type ViewerService,
 } from "../bootstrap/ensure-user-foundation.js";
+import {
+  localStorageObjectUrl,
+  writeLocalAsset,
+} from "../uploads/upload-service.js";
 
 const THUMBNAIL_BUCKET = "project-assets";
 const THUMBNAIL_URL_EXPIRY_SECONDS = 3600;
@@ -39,7 +43,6 @@ export type ProjectService = {
     slug: string;
     description: string | null;
     workspace_id: string;
-    brand_kit_id: string | null;
     created_at: string;
     updated_at: string;
   }>;
@@ -86,6 +89,8 @@ export class ProjectServiceError extends Error {
 
 export function createProjectService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
+  localStorageRoot?: string;
+  localBaseUrl?: string;
   viewerService: ViewerService;
 }): ProjectService {
   return {
@@ -133,7 +138,7 @@ export function createProjectService(options: {
       const { data, error } = await client
         .from("projects")
         .select(
-          "id, name, slug, description, workspace_id, brand_kit_id, created_at, updated_at",
+          "id, name, slug, description, workspace_id, created_at, updated_at",
         )
         .eq("id", projectId)
         .is("archived_at", null)
@@ -154,7 +159,7 @@ export function createProjectService(options: {
       return data;
     },
     async createProject(user, input) {
-      await ensureFoundation(
+      const viewer = await ensureFoundation(
         options.viewerService,
         user,
         "project_create_failed",
@@ -163,19 +168,23 @@ export function createProjectService(options: {
       const client = options.createUserClient(user.accessToken);
       const workspace = await resolvePersonalWorkspace(
         client,
-        user.id,
+        viewer.profile.id,
         "project_create_failed",
       );
       const normalizedName = input.name.trim();
       const slug = slugify(normalizedName);
 
-      const { data, error } = await client.rpc("create_project_with_canvas", {
+      const rpcInput = {
         p_workspace_id: workspace.id,
         p_name: normalizedName,
         p_slug: slug,
         p_description: (normalizeDescription(input.description) ??
           "") as string,
         p_canvas_name: "Main Canvas",
+      };
+      const { data, error } = await client.rpc("create_project_with_canvas_local", {
+        ...rpcInput,
+        p_user_id: viewer.profile.id,
       });
 
       if (error) {
@@ -268,6 +277,7 @@ export function createProjectService(options: {
       const thumbnailUrls = await generateThumbnailUrls(
         client,
         projects.filter((p) => p.thumbnail_path),
+        options,
       );
 
       return projects.map((project) => {
@@ -310,16 +320,34 @@ export function createProjectService(options: {
       const ext = mimeType === "image/webp" ? "webp" : "png";
       const objectPath = `${proj.workspace_id}/${projectId}/thumbnail.${ext}`;
 
-      const { error: uploadError } = await client.storage
-        .from(THUMBNAIL_BUCKET)
-        .upload(objectPath, buffer, { contentType: mimeType, upsert: true });
+      if (options.localStorageRoot) {
+        try {
+          await writeLocalAsset(
+            options.localStorageRoot,
+            THUMBNAIL_BUCKET,
+            objectPath,
+            buffer,
+            true,
+          );
+        } catch (error) {
+          throw new ProjectServiceError(
+            "project_create_failed",
+            `Thumbnail upload failed: ${error instanceof Error ? error.message : "local write failed"}`,
+            500,
+          );
+        }
+      } else {
+        const { error: uploadError } = await client.storage
+          .from(THUMBNAIL_BUCKET)
+          .upload(objectPath, buffer, { contentType: mimeType, upsert: true });
 
-      if (uploadError) {
-        throw new ProjectServiceError(
-          "project_create_failed",
-          `Thumbnail upload failed: ${uploadError.message}`,
-          500,
-        );
+        if (uploadError) {
+          throw new ProjectServiceError(
+            "project_create_failed",
+            `Thumbnail upload failed: ${uploadError.message}`,
+            500,
+          );
+        }
       }
 
       const { error: updateError } = await client
@@ -335,11 +363,14 @@ export function createProjectService(options: {
         );
       }
 
-      const { data: urlData, error: urlError } = await client.storage
-        .from(THUMBNAIL_BUCKET)
-        .createSignedUrl(objectPath, THUMBNAIL_URL_EXPIRY_SECONDS);
-
-      if (urlError || !urlData?.signedUrl) {
+      const thumbnailUrl = options.localStorageRoot
+        ? localStorageObjectUrl(
+            options.localBaseUrl ?? "http://localhost:3001",
+            THUMBNAIL_BUCKET,
+            objectPath,
+          )
+        : await createThumbnailUrl(client, objectPath);
+      if (!thumbnailUrl) {
         throw new ProjectServiceError(
           "project_create_failed",
           "Thumbnail URL creation failed.",
@@ -347,15 +378,13 @@ export function createProjectService(options: {
         );
       }
 
-      return { thumbnailUrl: urlData.signedUrl };
+      return { thumbnailUrl };
     },
 
     async updateProject(user, projectId, input) {
       const client = options.createUserClient(user.accessToken);
 
       const payload: Record<string, unknown> = {};
-      if (input.brand_kit_id !== undefined)
-        payload.brand_kit_id = input.brand_kit_id;
       if (input.name !== undefined) payload.name = input.name;
 
       if (Object.keys(payload).length === 0) {
@@ -392,7 +421,7 @@ async function ensureFoundation(
   errorCode: "project_create_failed" | "project_query_failed",
 ) {
   try {
-    await viewerService.ensureViewer(user);
+    return await viewerService.ensureViewer(user);
   } catch (error) {
     if (error instanceof BootstrapError) {
       throw new ProjectServiceError(
@@ -518,6 +547,7 @@ function slugify(value: string) {
 async function generateThumbnailUrls(
   client: UserSupabaseClient,
   projects: Array<{ id: string; thumbnail_path: string | null }>,
+  options: { localStorageRoot?: string; localBaseUrl?: string },
 ): Promise<Map<string, string>> {
   const urlMap = new Map<string, string>();
   if (projects.length === 0) {
@@ -527,6 +557,18 @@ async function generateThumbnailUrls(
   await Promise.all(
     projects.map(async (project) => {
       if (!project.thumbnail_path) return;
+
+      if (options.localStorageRoot) {
+        urlMap.set(
+          project.id,
+          localStorageObjectUrl(
+            options.localBaseUrl ?? "http://localhost:3001",
+            THUMBNAIL_BUCKET,
+            project.thumbnail_path,
+          ),
+        );
+        return;
+      }
 
       const { data, error } = await client.storage
         .from(THUMBNAIL_BUCKET)
@@ -542,4 +584,14 @@ async function generateThumbnailUrls(
     }),
   );
   return urlMap;
+}
+
+async function createThumbnailUrl(
+  client: UserSupabaseClient,
+  objectPath: string,
+): Promise<string | null> {
+  const { data, error } = await client.storage
+    .from(THUMBNAIL_BUCKET)
+    .createSignedUrl(objectPath, THUMBNAIL_URL_EXPIRY_SECONDS);
+  return error ? null : (data?.signedUrl ?? null);
 }

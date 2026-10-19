@@ -1,102 +1,37 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCAL_USER_ID } from "@loomic/shared";
 
-const mocks = vi.hoisted(() => ({
-  createClient: vi.fn(),
-  getUser: vi.fn(),
-}));
+const mocks = vi.hoisted(() => ({ createClient: vi.fn() }));
+vi.mock("@supabase/supabase-js", () => ({ createClient: mocks.createClient }));
 
-vi.mock("@supabase/supabase-js", () => ({
-  createClient: mocks.createClient,
-}));
+import { createLocalRequestAuthenticator, createUserSupabaseClientFactory } from "./user.js";
 
-import {
-  createSupabaseRequestAuthenticator,
-  createUserSupabaseClientFactory,
-} from "./user.js";
+describe("local viewer", () => {
+  beforeEach(() => mocks.createClient.mockReset());
 
-describe("Supabase request authentication", () => {
-  beforeEach(() => {
-    mocks.createClient.mockReset();
-    mocks.getUser.mockReset();
-    mocks.createClient.mockReturnValue({ auth: { getUser: mocks.getUser } });
-  });
+  it.each([undefined, "Bearer stale-session", "Basic ignored"])(
+    "returns the fixed user with authorization %s without contacting Auth",
+    async (authorization) => {
+      const auth = createLocalRequestAuthenticator();
+      expect(await auth.authenticate({ headers: { authorization } })).toMatchObject({
+        id: LOCAL_USER_ID, email: "local@loomic.app", accessToken: "local",
+      });
+      expect(mocks.createClient).not.toHaveBeenCalled();
+    },
+  );
 
-  it("rejects malformed bearer headers and missing client configuration", async () => {
-    const authenticator = createSupabaseRequestAuthenticator({
-      supabaseAnonKey: "anon",
-      supabaseUrl: "https://example.supabase.co",
+  it("requires server-only database credentials and reuses the local client", () => {
+    expect(() => createUserSupabaseClientFactory({})("local")).toThrow("SUPABASE_SERVICE_ROLE_KEY");
+    const client = {};
+    mocks.createClient.mockReturnValue(client);
+    const factory = createUserSupabaseClientFactory({
+      supabaseUrl: "http://127.0.0.1:54321", supabaseServiceRoleKey: "server-key",
     });
-    await expect(
-      authenticator.authenticate({ headers: {} } as never),
-    ).resolves.toBeNull();
-    await expect(
-      authenticator.authenticate({
-        headers: { authorization: "Basic token" },
-      } as never),
-    ).resolves.toBeNull();
-    expect(() =>
-      createUserSupabaseClientFactory({ supabaseAnonKey: "anon" })("token"),
-    ).toThrow("SUPABASE_URL and SUPABASE_ANON_KEY");
-    expect(() =>
-      createUserSupabaseClientFactory({
-        supabaseUrl: "https://example.supabase.co",
-      })("token"),
-    ).toThrow("SUPABASE_URL and SUPABASE_ANON_KEY");
-  });
-
-  it("authenticates through Supabase and caches the token result", async () => {
-    mocks.getUser.mockResolvedValue({
-      data: {
-        user: {
-          email: "maker@example.com",
-          id: "user-remote",
-          user_metadata: { plan: "pro" },
-        },
-      },
-      error: null,
-    });
-    const authenticator = createSupabaseRequestAuthenticator({
-      supabaseAnonKey: "anon",
-      supabaseUrl: "https://example.supabase.co",
-    });
-
-    const request = {
-      headers: { authorization: "Bearer remote-token" },
-    } as never;
-    await expect(authenticator.authenticate(request)).resolves.toEqual({
-      accessToken: "remote-token",
-      email: "maker@example.com",
-      id: "user-remote",
-      userMetadata: { plan: "pro" },
-    });
-    await expect(authenticator.authenticate(request)).resolves.toMatchObject({
-      id: "user-remote",
-    });
-    expect(mocks.getUser).toHaveBeenCalledOnce();
-  });
-
-  it("returns null for remote auth failures and invalid local JWTs", async () => {
-    mocks.getUser.mockResolvedValue({
-      data: { user: null },
-      error: new Error("bad token"),
-    });
-    const remote = createSupabaseRequestAuthenticator({
-      supabaseAnonKey: "anon",
-      supabaseUrl: "https://example.supabase.co",
-    });
-    await expect(
-      remote.authenticate({
-        headers: { authorization: "Bearer remote-failure" },
-      } as never),
-    ).resolves.toBeNull();
-
-    const local = createSupabaseRequestAuthenticator({
-      supabaseJwtSecret: "not-a-valid-jwt-secret",
-    });
-    await expect(
-      local.authenticate({
-        headers: { authorization: "Bearer invalid-jwt" },
-      } as never),
-    ).resolves.toBeNull();
+    expect(factory("local")).toBe(client);
+    expect(factory("stale-session")).toBe(client);
+    expect(mocks.createClient).toHaveBeenCalledExactlyOnceWith(
+      "http://127.0.0.1:54321", "server-key",
+      { auth: { autoRefreshToken: false, persistSession: false } },
+    );
   });
 });
