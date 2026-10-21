@@ -13,6 +13,7 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
+import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
 import { cleanupOrphanedCanvasFiles } from "./features/canvas/canvas-file-cleanup.js";
 import {
   type ExecutorContext,
@@ -32,6 +33,7 @@ import type { BackgroundJobType } from "@loomic/shared";
 
 // Register all image/video providers via shared helper (keeps parity with app.ts)
 import { registerAllProviders } from "./generation/providers/register-all.js";
+import { clearProviders } from "./generation/providers/registry.js";
 
 // 代码执行由 LocalShellBackend 的内置 execute 工具直接处理，不走 PGMQ。
 const QUEUES = ["image_generation_jobs", "video_generation_jobs"] as const;
@@ -47,7 +49,12 @@ const VT_BY_QUEUE: Record<string, number> = {
 };
 
 async function main() {
-  const env = loadServerEnv();
+  const initialEnv = loadServerEnv();
+  const providerSettingsStore = createRuntimeProviderConfigStore();
+  await providerSettingsStore.initialize(initialEnv.providerConnections);
+  const env = loadServerEnv({
+    providerConnections: providerSettingsStore.getActiveConnections(),
+  });
 
   if (!env.supabaseDbUrl) {
     structuredLogger.error("worker_missing_database_url");
@@ -159,6 +166,21 @@ async function main() {
           pollTimeoutSeconds,
           500,
         );
+
+        if (messages.length > 0) {
+          try {
+            await providerSettingsStore.reload();
+            env.providerConnections =
+              providerSettingsStore.getActiveConnections();
+            clearProviders();
+            registerAllProviders(env);
+          } catch (error) {
+            structuredLogger.error("worker_provider_settings_reload_failed", {
+              tag,
+              error,
+            });
+          }
+        }
 
         for (const msg of messages) {
           const ctx: ExecutorContext = {

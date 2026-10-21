@@ -1,0 +1,315 @@
+import { classifyModel } from "@loomic/shared";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { z } from "zod";
+
+import type { ProviderConnection } from "../config/env.js";
+import {
+  type ProviderSettingsPatch,
+  type RuntimeProviderConfigStore,
+  isHttpUrl,
+} from "../config/runtime-provider-config.js";
+import type { RequestAuthenticator } from "../supabase/user.js";
+
+const updateSchema = z.object({
+  providers: z.array(
+    z
+      .object({
+        connectionId: z
+          .string()
+          .min(1)
+          .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+        baseUrl: z.string().url().refine(isHttpUrl),
+        providerId: z
+          .string()
+          .min(1)
+          .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
+          .optional(),
+        protocol: z.enum(["responses", "openai-image", "gemini"]).optional(),
+        capabilities: z.array(z.enum(["chat", "image"])).optional(),
+        models: z.array(z.string().trim().min(1)).optional(),
+        enabled: z.boolean().optional(),
+        apiKey: z.string().trim().min(1).max(4096).optional(),
+        clearApiKey: z.boolean().optional(),
+      })
+      .strict()
+      .refine(
+        (provider) => !(provider.clearApiKey && provider.apiKey !== undefined),
+      ),
+  ),
+});
+
+const importModelsSchema = z
+  .object({ models: z.array(z.string().trim().min(1)).min(1) })
+  .strict();
+
+const fetchModelsQuerySchema = z
+  .object({ connectionId: z.string().trim().min(1).optional() })
+  .strict();
+
+async function fetchModelsFromProvider(connection: ProviderConnection) {
+  const baseUrl = connection.baseUrl.replace(/\/+$/, "");
+  const isGemini = connection.protocol === "gemini";
+  const url = isGemini
+    ? `${baseUrl.replace(/\/v1(?:beta)?$/, "")}/v1beta/models`
+    : `${baseUrl}${/\/v\d+(?:beta\d*)?$/.test(baseUrl) ? "" : "/v1"}/models`;
+  const signal = AbortSignal.timeout(10_000);
+  try {
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${connection.apiKey}`,
+        ...(isGemini ? { "x-goog-api-key": connection.apiKey ?? "" } : {}),
+      },
+      signal,
+      redirect: "error",
+    });
+    if (!response.ok) {
+      return { models: [], error: `HTTP ${response.status}` };
+    }
+    const body = z
+      .object({
+        data: z.array(z.unknown()).optional(),
+        models: z.array(z.unknown()).optional(),
+      })
+      .parse(await response.json());
+    // shortcut: Read one catalog page; follow cursors when a provider requires pagination.
+    const entries = body.data ?? body.models;
+    if (!entries) return { models: [], error: "Invalid model list response." };
+    const models = entries.flatMap((entry) => {
+      const id =
+        typeof entry === "string"
+          ? entry
+          : entry && typeof entry === "object" && "id" in entry
+            ? entry.id
+            : entry && typeof entry === "object" && "name" in entry
+              ? entry.name
+              : null;
+      if (typeof id !== "string") return [];
+      const model = isGemini ? id.trim().replace(/^models\//, "") : id.trim();
+      return model ? [model] : [];
+    });
+    return { models };
+  } catch {
+    return {
+      models: [],
+      error: signal.aborted
+        ? "Request timed out after 10 seconds."
+        : "Failed to fetch models. Check the connection URL and API key.",
+    };
+  }
+}
+
+export async function registerProviderSettingsRoutes(
+  app: FastifyInstance,
+  options: {
+    auth: RequestAuthenticator;
+    store: RuntimeProviderConfigStore;
+    onChange: (connections: ProviderConnection[]) => void;
+  },
+) {
+  app.get("/api/provider-settings", async (request, reply) => {
+    const user = await options.auth.authenticate(request);
+    if (!user) return sendUnauthorized(reply);
+    return reply.send({
+      providers: options.store.getConnections().map(publicProvider),
+    });
+  });
+
+  app.get("/api/provider-settings/models", async (request, reply) => {
+    const user = await options.auth.authenticate(request);
+    if (!user) return sendUnauthorized(reply);
+    const parsedQuery = fetchModelsQuerySchema.safeParse(request.query);
+    if (!parsedQuery.success) {
+      return reply
+        .code(400)
+        .send({ message: "Invalid model discovery query." });
+    }
+    const { connectionId } = parsedQuery.data;
+    const connections = options.store
+      .getConnections()
+      .filter(
+        (connection) =>
+          connection.enabled &&
+          connection.apiKey &&
+          (connectionId === undefined ||
+            connection.connectionId === connectionId),
+      );
+    if (connections.length === 0) {
+      if (connectionId !== undefined) {
+        return reply.code(404).send({
+          message: "Connection not found, disabled, or missing an API key.",
+        });
+      }
+      return reply.code(400).send({
+        message:
+          "No active provider connections found. Save an enabled connection with an API key first.",
+      });
+    }
+    const results = await Promise.allSettled(
+      connections.map(fetchModelsFromProvider),
+    );
+    const rawModels: string[] = [];
+    const failures: Array<{ connectionId: string; message: string }> = [];
+    for (const [index, connection] of connections.entries()) {
+      const result = results[index];
+      const error =
+        result?.status === "fulfilled"
+          ? result.value.error
+          : "Failed to fetch models.";
+      if (error) {
+        failures.push({
+          connectionId: connection.connectionId,
+          message: error,
+        });
+      } else if (result?.status === "fulfilled") {
+        rawModels.push(...result.value.models);
+      }
+    }
+    const raw = [...new Set(rawModels)];
+    if (raw.length === 0) {
+      return reply
+        .code(failures.length === connections.length ? 502 : 404)
+        .send({
+          message:
+            failures.length === connections.length
+              ? `Failed to fetch models from providers. ${failures.map((failure) => `${failure.connectionId}: ${failure.message}`).join(" ")}`
+              : connectionId
+                ? "No models found for this connection."
+                : "No models found from configured providers.",
+          failures,
+        });
+    }
+    const models = {
+      chat: [] as string[],
+      image: [] as string[],
+      video: [] as string[],
+    };
+    for (const model of raw) models[classifyModel(model)].push(model);
+    for (const category of Object.values(models)) category.sort();
+    return reply.send({ total: raw.length, models, raw, failures });
+  });
+
+  app.patch<{ Params: { connectionId: string }; Body: unknown }>(
+    "/api/provider-settings/connections/:connectionId",
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) return sendUnauthorized(reply);
+      const parsed = importModelsSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ message: "Models must be a non-empty array of model IDs." });
+      }
+      const connection = options.store
+        .getConnections()
+        .find((item) => item.connectionId === request.params.connectionId);
+      if (!connection) {
+        return reply
+          .code(404)
+          .send({ message: "Provider connection not found." });
+      }
+      try {
+        const connections = await options.store.update([
+          {
+            connectionId: connection.connectionId,
+            baseUrl: connection.baseUrl,
+            models: [...new Set(parsed.data.models)],
+          },
+        ]);
+        options.onChange(connections);
+        return reply.send({ providers: connections.map(publicProvider) });
+      } catch (error) {
+        app.log.error({ err: error }, "Failed to import provider models");
+        return reply.code(500).send({ message: "Failed to save models." });
+      }
+    },
+  );
+
+  app.put<{ Body: unknown }>(
+    "/api/provider-settings",
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) return sendUnauthorized(reply);
+
+      const parsed = updateSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ message: "Invalid provider settings." });
+      }
+
+      try {
+        const patches = parsed.data.providers as ProviderSettingsPatch[];
+        const connections = await options.store.upsert(patches);
+        options.onChange(connections);
+        return reply.send({ providers: connections.map(publicProvider) });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.startsWith("Invalid provider settings")
+        ) {
+          return reply.code(400).send({ message: error.message });
+        }
+        if (
+          error instanceof Error &&
+          error.message.startsWith("Unknown provider")
+        ) {
+          return reply.code(400).send({ message: error.message });
+        }
+        app.log.error({ err: error }, "Failed to save provider settings");
+        return reply
+          .code(500)
+          .send({ message: "Failed to save provider settings." });
+      }
+    },
+  );
+
+  app.delete<{ Params: { connectionId: string } }>(
+    "/api/provider-settings/:connectionId",
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) return sendUnauthorized(reply);
+      try {
+        const connections = await options.store.deleteConnection(
+          request.params.connectionId,
+        );
+        options.onChange(connections);
+        return reply.send({ providers: connections.map(publicProvider) });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message === "Provider connection not found."
+        ) {
+          return reply.code(404).send({ message: error.message });
+        }
+        app.log.error({ err: error }, "Failed to delete provider connection");
+        return reply
+          .code(500)
+          .send({ message: "Failed to delete provider connection." });
+      }
+    },
+  );
+}
+
+function publicProvider(provider: ProviderConnection) {
+  const { apiKey, ...settings } = provider;
+  return {
+    ...settings,
+    hasKey: Boolean(apiKey),
+    keyPreview: maskSecret(apiKey),
+  };
+}
+
+function maskSecret(secret: string | undefined) {
+  if (!secret) return "";
+
+  // Short keys must stay fully masked so the visible ends never reveal the whole key.
+  if (secret.length <= 12) return "********";
+  return `${secret.slice(0, 8)}********${secret.slice(-4)}`;
+}
+
+function sendUnauthorized(reply: FastifyReply) {
+  return reply.code(401).send({
+    error: {
+      code: "unauthorized",
+      message: "Missing or invalid bearer token.",
+    },
+  });
+}

@@ -1,0 +1,118 @@
+import { getServerBaseUrl } from "./env";
+
+export type ProviderSettingsConnection = {
+  providerId: string;
+  connectionId: string;
+  protocol: "responses" | "openai-image" | "gemini";
+  baseUrl: string;
+  capabilities: Array<"chat" | "image">;
+  models: string[];
+  enabled: boolean;
+  hasKey: boolean;
+  keyPreview: string;
+};
+
+export type ProviderSettingsPatch = {
+  connectionId: string;
+  baseUrl: string;
+  providerId?: string;
+  protocol?: ProviderSettingsConnection["protocol"];
+  capabilities?: ProviderSettingsConnection["capabilities"];
+  models?: string[];
+  enabled?: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
+};
+
+export type FetchModelsResponse = {
+  total: number;
+  models: Record<"chat" | "image" | "video", string[]>;
+  raw: string[];
+  failures: Array<{ connectionId: string; message: string }>;
+};
+
+async function requestProviderSettings<
+  T = { providers: ProviderSettingsConnection[] },
+>(
+  accessToken: string,
+  init?: RequestInit,
+  path = "/api/provider-settings",
+): Promise<T> {
+  const response = await fetch(`${getServerBaseUrl()}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(
+      body?.message ??
+        body?.error?.message ??
+        (init?.method === "PUT" || init?.method === "PATCH"
+          ? "Failed to save provider settings."
+          : "Failed to load provider settings."),
+    );
+  }
+  return (await response.json()) as T;
+}
+
+export function fetchAvailableModels(
+  accessToken: string,
+  options?: { connectionId?: string },
+) {
+  const query =
+    options?.connectionId !== undefined
+      ? `?connectionId=${encodeURIComponent(options.connectionId)}`
+      : "";
+  return requestProviderSettings<FetchModelsResponse>(
+    accessToken,
+    undefined,
+    `/api/provider-settings/models${query}`,
+  );
+}
+
+export function updateProviderConnection(
+  accessToken: string,
+  connectionId: string,
+  updates: { models: string[] },
+) {
+  return requestProviderSettings(
+    accessToken,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    },
+    `/api/provider-settings/connections/${encodeURIComponent(connectionId)}`,
+  );
+}
+
+export function fetchProviderSettings(accessToken: string) {
+  return requestProviderSettings(accessToken);
+}
+
+export function updateProviderSettings(
+  accessToken: string,
+  providers: ProviderSettingsPatch[],
+) {
+  return requestProviderSettings(accessToken, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ providers }),
+  });
+}
+
+export function deleteProviderConnection(
+  accessToken: string,
+  connectionId: string,
+) {
+  return requestProviderSettings(
+    accessToken,
+    {
+      method: "DELETE",
+    },
+    `/api/provider-settings/${encodeURIComponent(connectionId)}`,
+  );
+}

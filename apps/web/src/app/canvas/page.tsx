@@ -17,7 +17,6 @@ import {
 import { CanvasLayersPanel } from "../../components/canvas-layers-panel";
 import { CanvasLogoMenu } from "../../components/canvas-logo-menu";
 import { ChatSidebar } from "../../components/chat-sidebar";
-import { CreditHeaderButton } from "../../components/credits/credit-header-button";
 import { EditableProjectName } from "../../components/editable-project-name";
 import { LoadingScreen } from "../../components/loading-screen";
 import { useJobFallbackPolling } from "../../hooks/use-job-fallback-polling";
@@ -350,16 +349,7 @@ function CanvasPageContent() {
       {/* Canvas always takes full width; on mobile/tablet, ChatSidebar overlays instead of side-by-side */}
       <div className="flex-1 relative min-w-0 overflow-hidden">
         {/* Header buttons group — canvas area top-right */}
-        <motion.div
-          className="absolute top-3 right-3 z-20 flex items-center gap-2"
-          animate={{
-            // When chat opens: move left to align CreditHeaderButton (not the reserved space) with sidebar edge
-            // Calculation: -(sidebarWidth - right-padding - gap - reserved-space-width)
-            x: chatOpen && sidebarWidth > 0 ? -(sidebarWidth - 12 - 8 - 72) : 0,
-          }}
-          transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-        >
-          <CreditHeaderButton />
+        <div className="absolute top-3 right-3 z-20">
           {/* Reserve space for Agent button to prevent layout shift */}
           <div className="relative w-[72px] h-[30px]">
             <AnimatePresence>
@@ -390,7 +380,7 @@ function CanvasPageContent() {
               )}
             </AnimatePresence>
           </div>
-        </motion.div>
+        </div>
         <CanvasEditor
           canvasId={canvasData.id}
           projectId={canvasData.projectId}

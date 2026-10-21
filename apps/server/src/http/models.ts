@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 
 import { type ModelInfo, modelListResponseSchema } from "@loomic/shared";
-import type { ServerEnv } from "../config/env.js";
+import { type ServerEnv, providerConnectionRoute } from "../config/env.js";
 
 const GOOGLE_MODELS: ModelInfo[] = [
   // Gemini 3 series (Preview)
@@ -43,11 +43,15 @@ export async function registerModelRoutes(
     if (env.googleApiKey || env.googleVertexProject)
       models.push(...GOOGLE_MODELS);
     for (const connection of env.providerConnections) {
-      if (!connection.apiKey || !connection.capabilities.includes("chat"))
+      if (
+        !connection.enabled ||
+        !connection.apiKey ||
+        !connection.capabilities.includes("chat")
+      )
         continue;
       models.push(
         ...connection.models.map((model) => ({
-          id: `${connection.providerId}/${connection.protocol}:${model}`,
+          id: `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`,
           name: model,
           displayName: model,
           model,

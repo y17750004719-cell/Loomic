@@ -10,6 +10,7 @@ import {
 } from "./agent/persistence/index.js";
 import { createAgentRunService } from "./agent/runtime.js";
 import { type ServerEnv, loadServerEnv } from "./config/env.js";
+import type { RuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
 import {
   type AgentRunMetadataService,
   createAgentRunMetadataService,
@@ -46,8 +47,8 @@ import {
   type UploadService,
   createUploadService,
 } from "./features/uploads/upload-service.js";
-import { createChange2ProBalanceService } from "./generation/providers/change2pro-balance.js";
 import { registerAllProviders } from "./generation/providers/register-all.js";
+import { clearProviders } from "./generation/providers/registry.js";
 import { registerCanvasRoutes } from "./http/canvases.js";
 import { registerChatRoutes } from "./http/chat.js";
 import { registerFontsRoutes } from "./http/fonts.js";
@@ -59,7 +60,7 @@ import { registerImageProxyRoute } from "./http/image-proxy.js";
 import { registerJobRoutes } from "./http/jobs.js";
 import { registerModelRoutes } from "./http/models.js";
 import { registerProjectRoutes } from "./http/projects.js";
-import { registerProviderBalanceRoute } from "./http/provider-balance.js";
+import { registerProviderSettingsRoutes } from "./http/provider-settings.js";
 import { registerRunRoutes } from "./http/runs.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerMarketplaceRoutes } from "./http/skills-marketplace.js";
@@ -92,6 +93,7 @@ export type BuildAppOptions = {
   mockEventDelayMs?: number;
   projectService?: ProjectService;
   settingsService?: SettingsService;
+  providerSettingsStore?: RuntimeProviderConfigStore;
   threadService?: ThreadService;
   viewerService?: ViewerService;
 };
@@ -248,10 +250,22 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
 
   void registerHealthRoutes(app, env);
-  void registerProviderBalanceRoute(app, {
-    auth,
-    balanceService: createChange2ProBalanceService(env),
-  });
+  if (options.providerSettingsStore) {
+    void registerProviderSettingsRoutes(app, {
+      auth,
+      store: options.providerSettingsStore,
+      onChange(connections) {
+        env.providerConnections = connections.filter(
+          (connection) =>
+            connection.enabled &&
+            connection.apiKey &&
+            connection.models.length > 0,
+        );
+        clearProviders();
+        registerAllProviders(env);
+      },
+    });
+  }
   void registerFontsRoutes(app, { env });
   void registerImageProxyRoute(app);
   void registerHomeAssetRoute(app, {

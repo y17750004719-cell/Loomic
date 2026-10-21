@@ -11,14 +11,21 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 
 import { buildApp } from "./app.js";
 import { loadServerEnv } from "./config/env.js";
+import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
 import { createViewerService } from "./features/bootstrap/ensure-user-foundation.js";
 import { createAdminSupabaseClient } from "./supabase/admin.js";
 import { createLocalRequestAuthenticator } from "./supabase/user.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
-const env = loadServerEnv();
+const initialEnv = loadServerEnv();
+const providerSettingsStore = createRuntimeProviderConfigStore();
+await providerSettingsStore.initialize(initialEnv.providerConnections);
+const env = loadServerEnv({
+  providerConnections: providerSettingsStore.getActiveConnections(),
+});
 const app = buildApp({
   env,
+  providerSettingsStore,
 });
 
 const host = process.env.HOST ?? "127.0.0.1";

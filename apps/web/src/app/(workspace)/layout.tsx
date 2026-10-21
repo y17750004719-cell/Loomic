@@ -3,8 +3,8 @@
 import type { ReactNode } from "react";
 
 import { AppSidebar } from "@/components/app-sidebar";
-import { CreditHeaderButton } from "@/components/credits/credit-header-button";
 import { PageTransition } from "@/components/page-transition";
+import { UserAvatar } from "@/components/user-avatar";
 
 export default function WorkspaceLayout({
   children,
@@ -23,9 +23,9 @@ export default function WorkspaceLayout({
       <AppSidebar />
       {/* pb-14 on mobile for the fixed bottom navigation bar, reset on md+ */}
       <main id="main" className="relative flex-1 overflow-auto pb-14 md:pb-0">
-        {/* Top-right header credits button */}
+        {/* Top-right user avatar */}
         <div className="absolute right-4 top-3 z-10">
-          <CreditHeaderButton />
+          <UserAvatar />
         </div>
         <PageTransition>{children}</PageTransition>
       </main>
