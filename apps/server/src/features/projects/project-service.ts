@@ -182,10 +182,13 @@ export function createProjectService(options: {
           "") as string,
         p_canvas_name: "Main Canvas",
       };
-      const { data, error } = await client.rpc("create_project_with_canvas_local", {
-        ...rpcInput,
-        p_user_id: viewer.profile.id,
-      });
+      const { data, error } = await client.rpc(
+        "create_project_with_canvas_local",
+        {
+          ...rpcInput,
+          p_user_id: viewer.profile.id,
+        },
+      );
 
       if (error) {
         throw mapProjectCreateError(error);
