@@ -8,8 +8,18 @@ describe("@loomic/web env helpers", () => {
   });
 
   it("loads without browser Supabase or Auth configuration", () => {
-    expect(loadWebEnv({}, { NODE_ENV: "test", NEXT_PUBLIC_SERVER_BASE_URL: "http://localhost:4010" })).toEqual({ serverBaseUrl: "http://localhost:4010" });
-    expect(loadWebEnv({}, { NODE_ENV: "test" })).toEqual({ serverBaseUrl: "http://localhost:3001" });
+    expect(
+      loadWebEnv(
+        {},
+        {
+          NODE_ENV: "test",
+          NEXT_PUBLIC_SERVER_BASE_URL: "http://localhost:4010",
+        },
+      ),
+    ).toEqual({ serverBaseUrl: "http://localhost:4010" });
+    expect(loadWebEnv({}, { NODE_ENV: "test" })).toEqual({
+      serverBaseUrl: "http://localhost:3001",
+    });
   });
 
   it("keeps getServerBaseUrl compatible with the default fallback", () => {

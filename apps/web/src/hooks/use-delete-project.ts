@@ -17,7 +17,6 @@ export function useDeleteProject(opts?: {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-
   /** Step 1: open confirm dialog */
   const requestDelete = useCallback((projectId: string) => {
     setPendingId(projectId);

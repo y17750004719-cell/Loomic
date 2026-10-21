@@ -299,9 +299,7 @@ export async function syncHomeAssets(
     assetsByPath.set(assetPath, url);
   }
   if (assetsByPath.size === 0)
-    throw new Error(
-      "No home-seeds assets were found in source files.",
-    );
+    throw new Error("No home-seeds assets were found in source files.");
 
   const pending = [...assetsByPath.entries()];
   const downloads = [];

@@ -215,7 +215,9 @@ describe("Projects page", () => {
     });
 
     renderProjectsPage();
-    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
     expect(mockSignOut).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
   });
@@ -270,7 +272,9 @@ describe("Projects page", () => {
     });
 
     renderProjectsPage();
-    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
     expect(mockSignOut).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
   });

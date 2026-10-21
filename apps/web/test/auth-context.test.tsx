@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { LOCAL_USER_ID } from "@loomic/shared";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { LOCAL_USER_ID } from "@loomic/shared";
 import { AuthProvider, useAuth } from "../src/lib/auth-context";
 
-afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 
 it("provides the fixed viewer immediately without browser Auth configuration", () => {
   vi.stubEnv("NEXT_PUBLIC_LOOMIC_AUTH_MODE", "supabase");
@@ -16,6 +19,10 @@ it("provides the fixed viewer immediately without browser Auth configuration", (
     expect(loading).toBe(false);
     return <span>{user.email}</span>;
   }
-  render(<AuthProvider><Consumer /></AuthProvider>);
+  render(
+    <AuthProvider>
+      <Consumer />
+    </AuthProvider>,
+  );
   expect(screen.getByText("local@loomic.app")).toBeInTheDocument();
 });

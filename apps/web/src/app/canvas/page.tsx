@@ -65,7 +65,7 @@ function CanvasPageContent() {
   const [initialPrompt] = useState(
     () => searchParams.get("prompt") ?? undefined,
   );
-  const { user, session, loading: authLoading } = useAuth();
+  const { session, loading: authLoading } = useAuth();
   const router = useRouter();
 
   const [canvasData, setCanvasData] = useState<{
@@ -273,11 +273,9 @@ function CanvasPageContent() {
   }, [canvasData]);
 
   // Reload when switching canvases.
-  const userId = user?.id;
-
   useEffect(() => {
     if (authLoading) return;
-    const token = accessTokenRef.current;
+    const token = accessToken;
     if (!canvasId || !token) return;
 
     setPageLoading(true);
@@ -306,7 +304,7 @@ function CanvasPageContent() {
         setError("Failed to load canvas.");
         setPageLoading(false);
       });
-  }, [authLoading, userId, canvasId]);
+  }, [authLoading, accessToken, canvasId]);
 
   if (!canvasId) {
     return (
