@@ -20,13 +20,25 @@ export function resolveDefaultAgentModel(env: {
 }): string {
   const route = env.providerConnections?.find(
     (connection) =>
-      connection.capabilities.includes("chat") && connection.apiKey,
+      connection.enabled &&
+      connection.capabilities.includes("chat") &&
+      connection.apiKey,
   );
-  if (route) return `${route.providerId}/${route.protocol}:${route.models[0]}`;
+  if (route)
+    return `${route.providerId}/${providerConnectionRoute(route)}:${route.models[0]}`;
   const hasGoogle = !!(env.googleApiKey || env.googleVertexProject);
 
   if (hasGoogle) return DEFAULT_GOOGLE_AGENT_MODEL;
   return DEFAULT_AGENT_MODEL;
+}
+
+/** Keep legacy model IDs stable while allowing multiple connections per protocol. */
+export function providerConnectionRoute(
+  connection: Pick<ProviderConnection, "connectionId" | "protocol">,
+) {
+  if (connection.connectionId === "chat-responses") return connection.protocol;
+  if (connection.connectionId === "chat-gemini") return connection.protocol;
+  return connection.connectionId;
 }
 
 export type AgentBackendMode = "filesystem" | "state";
@@ -59,7 +71,6 @@ export type ServerEnv = {
   googleVertexProject?: string;
   googleVertexVideoLocation?: string;
   localStorageRoot: string;
-  change2proBalanceUrl?: string;
   metasoApiBase?: string;
   metasoApiKey?: string;
   port: number;
@@ -128,9 +139,6 @@ export function loadServerEnv(
     overrides.volcesApiKey ?? normalizeOptionalString(source.VOLCES_API_KEY);
   const volcesBaseUrl =
     overrides.volcesBaseUrl ?? normalizeOptionalString(source.VOLCES_BASE_URL);
-  const change2proBalanceUrl =
-    overrides.change2proBalanceUrl ??
-    normalizeOptionalString(source.LOOMIC_CHANGE2PRO_BALANCE_URL);
   const skillsRoot =
     overrides.skillsRoot ?? normalizeOptionalString(source.LOOMIC_SKILLS_ROOT);
   const workerConcurrency =
@@ -195,7 +203,6 @@ export function loadServerEnv(
     ...(googleVertexLocation ? { googleVertexLocation } : {}),
     ...(googleVertexVideoLocation ? { googleVertexVideoLocation } : {}),
     localStorageRoot,
-    ...(change2proBalanceUrl ? { change2proBalanceUrl } : {}),
     ...(replicateApiToken ? { replicateApiToken } : {}),
     ...(metasoApiKey ? { metasoApiKey } : {}),
     ...(metasoApiBase ? { metasoApiBase } : {}),

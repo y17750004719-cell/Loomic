@@ -42,4 +42,33 @@ describe("registerAllProviders OpenAI connections", () => {
       },
     ]);
   });
+
+  it("selects the image implementation from protocol instead of connection ID", () => {
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "openai",
+              connectionId: "image-backup",
+              protocol: "openai-image",
+              apiKey: "image-key",
+              baseUrl: "https://api.openai.example/v1",
+              capabilities: ["image"],
+              models: ["dall-e-test"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      ),
+    );
+
+    expect(getAvailableImageModels()).toMatchObject([
+      {
+        id: "openai/image-backup:dall-e-test",
+        provider: "openai/image-backup",
+      },
+    ]);
+  });
 });

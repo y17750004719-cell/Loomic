@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fetchProviderBalance } from "../src/lib/credits-api";
 import { fetchGoogleFonts } from "../src/lib/font-api";
+import {
+  deleteProviderConnection,
+  fetchAvailableModels,
+  fetchProviderSettings,
+  updateProviderConnection,
+  updateProviderSettings,
+} from "../src/lib/provider-settings-api";
 
 const mockFetch = vi.fn();
 globalThis.fetch = mockFetch;
@@ -18,15 +24,44 @@ describe("authenticated API clients", () => {
     });
   });
 
-  it("authenticates Provider balance requests", async () => {
-    await fetchProviderBalance("token");
+  it("authenticates provider settings requests and sends updates", async () => {
+    await fetchProviderSettings("token");
     expect(mockFetch).toHaveBeenCalledWith(
-      "http://localhost:3001/api/provider/balance",
+      "http://localhost:3001/api/provider-settings",
       expect.objectContaining({ headers: { Authorization: "Bearer token" } }),
+    );
+
+    const providers = [
+      {
+        connectionId: "image-openai",
+        baseUrl: "https://images.example.test/v1",
+        apiKey: "new-secret",
+      },
+    ];
+    await updateProviderSettings("token", providers);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings",
+      expect.objectContaining({
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ providers }),
+      }),
+    );
+
+    await deleteProviderConnection("token", "image-backup");
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings/image-backup",
+      expect.objectContaining({
+        method: "DELETE",
+        headers: { Authorization: "Bearer token" },
+      }),
     );
   });
 
-  it("maps fonts and structured API errors", async () => {
+  it("maps fonts", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
@@ -37,27 +72,67 @@ describe("authenticated API clients", () => {
     await expect(fetchGoogleFonts("Inter", "sans")).resolves.toEqual([
       { family: "Inter", category: "sans", variants: ["400"] },
     ]);
+  });
 
+  it("authenticates model discovery and sends imports only to the encoded connection path", async () => {
+    await fetchAvailableModels("token");
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings/models",
+      expect.objectContaining({ headers: { Authorization: "Bearer token" } }),
+    );
+    await fetchAvailableModels("token", {
+      connectionId: "test/connection&other",
+    });
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings/models?connectionId=test%2Fconnection%26other",
+      expect.objectContaining({ headers: { Authorization: "Bearer token" } }),
+    );
+    await fetchAvailableModels("token", { connectionId: "" });
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings/models?connectionId=",
+      expect.any(Object),
+    );
+    await updateProviderConnection("token", "test/connection", {
+      models: ["gpt-4"],
+    });
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings/connections/test%2Fconnection",
+      expect.objectContaining({
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ models: ["gpt-4"] }),
+      }),
+    );
+  });
+
+  it("surfaces discovery and import errors including structured authentication errors", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,
-      status: 401,
-      json: async () => ({}),
+      json: async () => ({ message: "Request timed out." }),
     });
-    await expect(fetchProviderBalance("expired")).rejects.toMatchObject({
-      name: "ApiAuthError",
-    });
-
+    await expect(fetchAvailableModels("token")).rejects.toThrow(
+      "Request timed out.",
+    );
     mockFetch.mockResolvedValueOnce({
       ok: false,
-      status: 422,
       json: async () => ({
-        error: { code: "provider_error", message: "Provider unavailable" },
+        error: { message: "Missing or invalid bearer token." },
       }),
     });
-    await expect(fetchProviderBalance("token")).rejects.toMatchObject({
-      name: "ApiApplicationError",
-      code: "provider_error",
-      message: "Provider unavailable",
+    await expect(
+      updateProviderConnection("token", "chat-test", { models: ["gpt-4"] }),
+    ).rejects.toThrow("Missing or invalid bearer token.");
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      json: async () => {
+        throw new Error("not JSON");
+      },
     });
+    await expect(
+      updateProviderConnection("token", "chat-test", { models: ["gpt-4"] }),
+    ).rejects.toThrow("Failed to save provider settings.");
   });
 });

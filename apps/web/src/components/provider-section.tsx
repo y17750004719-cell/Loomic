@@ -1,0 +1,433 @@
+"use client";
+
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth-context";
+import {
+  type ProviderSettingsConnection,
+  type ProviderSettingsPatch,
+  deleteProviderConnection,
+  fetchProviderSettings,
+  updateProviderSettings,
+} from "@/lib/provider-settings-api";
+import {
+  ConnectionForm,
+  type ProviderFormData,
+} from "./providers/connection-form";
+
+type Protocol = ProviderSettingsConnection["protocol"];
+type ViewMode = "list" | "edit" | "create";
+
+const emptyForm: ProviderFormData = {
+  providerId: "",
+  connectionId: "",
+  protocol: "responses",
+  baseUrl: "https://api.example.com/v1",
+  apiKey: "",
+  clearApiKey: false,
+  capabilities: ["chat"],
+  models: "",
+  enabled: true,
+};
+
+export function ProviderSection() {
+  const { session } = useAuth();
+  const token = session?.access_token;
+  const [connections, setConnections] = useState<ProviderSettingsConnection[]>(
+    [],
+  );
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(
+    null,
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [editingConnectionId, setEditingConnectionId] = useState<string | null>(
+    null,
+  );
+  const [formData, setFormData] = useState<ProviderFormData>(emptyForm);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const providerSummaries = useMemo(() => {
+    const grouped = new Map<string, ProviderSettingsConnection[]>();
+    for (const connection of connections) {
+      const group = grouped.get(connection.providerId) ?? [];
+      group.push(connection);
+      grouped.set(connection.providerId, group);
+    }
+    return [...grouped.entries()]
+      .map(([providerId, items]) => ({
+        providerId,
+        displayName: protocolLabel(
+          items.find((item) => item.capabilities.includes("chat"))?.protocol ??
+            items[0]?.protocol,
+        ),
+        connectionCount: items.length,
+        hasAllKeys: items.every((item) => item.hasKey),
+      }))
+      .sort((a, b) => a.providerId.localeCompare(b.providerId));
+  }, [connections]);
+
+  const selectedConnections = useMemo(
+    () =>
+      connections
+        .filter((connection) => connection.providerId === selectedProviderId)
+        .sort((a, b) => a.connectionId.localeCompare(b.connectionId)),
+    [connections, selectedProviderId],
+  );
+
+  useEffect(() => {
+    if (!token) return;
+    let current = true;
+    fetchProviderSettings(token)
+      .then(({ providers }) => {
+        if (!current) return;
+        setConnections(providers);
+        setSelectedProviderId(providers[0]?.providerId ?? null);
+        setError(null);
+      })
+      .catch((loadError) => {
+        if (current)
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Failed to load provider settings.",
+          );
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [token]);
+
+  function selectProvider(providerId: string) {
+    setSelectedProviderId(providerId);
+    setViewMode("list");
+    setEditingConnectionId(null);
+    setError(null);
+    setSaved(false);
+  }
+
+  function startCreate(providerId?: string) {
+    const first = connections.find(
+      (connection) => connection.providerId === providerId,
+    );
+    setFormData({
+      ...emptyForm,
+      providerId: providerId ?? "",
+      baseUrl: first?.baseUrl ?? emptyForm.baseUrl,
+      capabilities: first?.capabilities ?? emptyForm.capabilities,
+    });
+    setEditingConnectionId(null);
+    setViewMode("create");
+    setError(null);
+    setSaved(false);
+  }
+
+  function startEdit(connection: ProviderSettingsConnection) {
+    setFormData({
+      providerId: connection.providerId,
+      connectionId: connection.connectionId,
+      protocol: connection.protocol,
+      baseUrl: connection.baseUrl,
+      apiKey: "",
+      clearApiKey: false,
+      capabilities: connection.capabilities,
+      models: connection.models.join(", "),
+      enabled: connection.enabled,
+    });
+    setEditingConnectionId(connection.connectionId);
+    setViewMode("edit");
+    setError(null);
+    setSaved(false);
+  }
+
+  async function saveForm(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token) return;
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    const models = formData.models
+      .split(",")
+      .map((model) => model.trim())
+      .filter(Boolean);
+    const patch: ProviderSettingsPatch = {
+      connectionId: formData.connectionId.trim(),
+      baseUrl: formData.baseUrl.trim(),
+      providerId: formData.providerId.trim(),
+      protocol: formData.protocol,
+      capabilities: formData.capabilities,
+      models,
+      enabled: formData.enabled,
+      ...(formData.apiKey.trim() ? { apiKey: formData.apiKey.trim() } : {}),
+      ...(formData.clearApiKey ? { clearApiKey: true } : {}),
+    };
+    try {
+      const result = await updateProviderSettings(token, [patch]);
+      setConnections(result.providers);
+      setSelectedProviderId(patch.providerId ?? selectedProviderId);
+      setViewMode("list");
+      setEditingConnectionId(null);
+      setSaved(true);
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : "Failed to save provider settings.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeConnection(connectionId: string) {
+    if (!token || !window.confirm(`Delete "${connectionId}"?`)) return;
+    setError(null);
+    try {
+      const result = await deleteProviderConnection(token, connectionId);
+      setConnections(result.providers);
+      const nextProvider =
+        result.providers.find((item) => item.providerId === selectedProviderId)
+          ?.providerId ??
+        result.providers[0]?.providerId ??
+        null;
+      setSelectedProviderId(nextProvider);
+      setViewMode("list");
+      setSaved(true);
+    } catch (deleteError) {
+      setError(
+        deleteError instanceof Error
+          ? deleteError.message
+          : "Failed to delete provider connection.",
+      );
+    }
+  }
+
+  if (loading)
+    return (
+      <p className="text-sm text-muted-foreground">Loading providers...</p>
+    );
+  if (error && connections.length === 0)
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {error}
+      </p>
+    );
+
+  return (
+    <div className="flex flex-col gap-6 md:flex-row">
+      <aside className="w-full shrink-0 md:w-56">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold">Providers</h2>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Add provider"
+            onClick={() => startCreate()}
+          >
+            <Plus aria-hidden="true" />
+          </Button>
+        </div>
+        <div className="space-y-1">
+          {providerSummaries.map((summary) => (
+            <button
+              key={summary.providerId}
+              type="button"
+              aria-pressed={selectedProviderId === summary.providerId}
+              onClick={() => selectProvider(summary.providerId)}
+              className={`flex min-h-14 w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors ${selectedProviderId === summary.providerId ? "border-primary/40 bg-accent text-foreground" : "border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"}`}
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium">
+                  {summary.providerId}
+                </span>
+                <span className="block text-xs">{summary.displayName}</span>
+                <span className="block text-xs">
+                  {summary.connectionCount} connection
+                  {summary.connectionCount === 1 ? "" : "s"}
+                </span>
+              </span>
+              {summary.hasAllKeys && (
+                <Check
+                  aria-label="All API keys configured"
+                  className="ml-2 h-4 w-4 shrink-0 text-emerald-600"
+                />
+              )}
+            </button>
+          ))}
+        </div>
+        {providerSummaries.length === 0 && (
+          <p className="text-xs text-muted-foreground">
+            Add a provider to configure a model connection.
+          </p>
+        )}
+      </aside>
+
+      <main className="min-w-0 flex-1">
+        {saved && viewMode === "list" && (
+          <output className="mb-3 text-sm text-emerald-700 dark:text-emerald-400">
+            Provider settings saved.
+          </output>
+        )}
+        {viewMode === "list" && selectedProviderId ? (
+          <ConnectionList
+            providerId={selectedProviderId}
+            connections={selectedConnections}
+            onAdd={() => startCreate(selectedProviderId)}
+            onEdit={startEdit}
+            onDelete={removeConnection}
+          />
+        ) : viewMode === "list" ? (
+          <EmptyPanel onAdd={() => startCreate()} />
+        ) : (
+          <ConnectionForm
+            key={editingConnectionId ?? "create"}
+            mode={viewMode}
+            token={token}
+            data={formData}
+            editingConnectionId={editingConnectionId}
+            keyPreview={
+              connections.find(
+                (connection) => connection.connectionId === editingConnectionId,
+              )?.keyPreview ?? ""
+            }
+            saving={saving}
+            error={error}
+            saved={saved}
+            onChange={setFormData}
+            onModelsSaved={setConnections}
+            onSubmit={saveForm}
+            onCancel={() => {
+              setViewMode("list");
+              setError(null);
+            }}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function ConnectionList({
+  providerId,
+  connections,
+  onAdd,
+  onEdit,
+  onDelete,
+}: {
+  providerId: string;
+  connections: ProviderSettingsConnection[];
+  onAdd: () => void;
+  onEdit: (connection: ProviderSettingsConnection) => void;
+  onDelete: (connectionId: string) => void;
+}) {
+  return (
+    <section>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
+            Provider
+          </p>
+          <h2 className="text-lg font-semibold">{providerId}</h2>
+        </div>
+        <Button type="button" size="sm" onClick={onAdd}>
+          <Plus aria-hidden="true" />
+          Add connection
+        </Button>
+      </div>
+      <div className="space-y-3">
+        {connections.map((connection) => (
+          <article
+            key={connection.connectionId}
+            className="rounded-xl border border-border bg-card p-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="truncate font-medium">
+                  {connection.connectionId}
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  {protocolLabel(connection.protocol)} · {connection.protocol}
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1 text-xs ${connection.hasKey ? "text-emerald-600" : "text-muted-foreground"}`}
+              >
+                {connection.hasKey ? (
+                  <Check aria-hidden="true" className="h-3.5 w-3.5" />
+                ) : null}
+                {connection.hasKey ? connection.keyPreview : "No API key"}
+              </span>
+            </div>
+            <dl className="mt-3 space-y-1 text-xs">
+              <div className="flex gap-3">
+                <dt className="w-20 shrink-0 text-muted-foreground">
+                  Base URL
+                </dt>
+                <dd className="min-w-0 truncate font-mono">
+                  {connection.baseUrl}
+                </dd>
+              </div>
+              <div className="flex gap-3">
+                <dt className="w-20 shrink-0 text-muted-foreground">Models</dt>
+                <dd className="min-w-0 truncate">
+                  {connection.models.join(", ") || "No models configured"}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-4 flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label={`Edit ${connection.connectionId}`}
+                onClick={() => onEdit(connection)}
+              >
+                <Pencil aria-hidden="true" />
+                Edit
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                onClick={() => onDelete(connection.connectionId)}
+              >
+                <Trash2 aria-hidden="true" />
+                Delete
+              </Button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function EmptyPanel({ onAdd }: { onAdd: () => void }) {
+  return (
+    <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-border p-8 text-center">
+      <p className="font-medium">No provider selected</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Create your first connection to start routing model requests.
+      </p>
+      <Button type="button" className="mt-4" size="sm" onClick={onAdd}>
+        <Plus aria-hidden="true" />
+        Add provider
+      </Button>
+    </div>
+  );
+}
+
+function protocolLabel(protocol: Protocol | undefined) {
+  if (protocol === "responses") return "Chat responses";
+  if (protocol === "openai-image") return "OpenAI image";
+  if (protocol === "gemini") return "Gemini";
+  return "Connection";
+}

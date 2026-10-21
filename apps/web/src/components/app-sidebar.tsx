@@ -1,10 +1,10 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { Settings2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { CreditBalance } from "@/components/credits/credit-balance";
 import { LoomicLogo } from "@/components/icons/loomic-logo";
 import { cn } from "@/lib/utils";
 
@@ -207,12 +207,17 @@ export function AppSidebar() {
         {/* Spacer pushes bottom section down */}
         <div className="flex-1" />
 
-        {/* Credits balance */}
-        <CreditBalance />
+        <Link
+          href="/settings?tab=providers"
+          title="Provider settings"
+          aria-label="Provider settings"
+          className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Settings2 aria-hidden="true" className="h-5 w-5" />
+        </Link>
 
         {/* Settings / Profile */}
         <NavButton item={SETTINGS_ITEM} active={isActive(SETTINGS_ITEM.href)} />
-
       </aside>
 
       {/* Mobile bottom navigation bar */}

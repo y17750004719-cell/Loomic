@@ -153,15 +153,16 @@ export function createStreamingChatModel(
 
   let connection = undefined;
   if (provider.includes("/")) {
-    const [providerId, protocol] = provider.split("/", 2);
-    provider = protocol ?? provider;
+    const [providerId, route] = provider.split("/", 2);
     connection = env.providerConnections.find(
       (candidate) =>
         candidate.providerId === providerId &&
-        candidate.protocol === provider &&
+        candidate.enabled &&
         candidate.capabilities.includes("chat") &&
-        candidate.models.includes(modelName),
+        candidate.models.includes(modelName) &&
+        (candidate.connectionId === route || candidate.protocol === route),
     );
+    provider = connection?.protocol ?? route ?? provider;
   }
 
   const hasGoogleApiKey = !!env.googleApiKey;

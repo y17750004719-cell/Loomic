@@ -67,7 +67,11 @@ export function registerAllProviders(env: ServerEnv): void {
   // Configured change2pro image connections. Chat connections are resolved by
   // the agent model factory and are intentionally not registered here.
   for (const connection of env.providerConnections) {
-    if (!connection.apiKey || !connection.capabilities.includes("image"))
+    if (
+      !connection.enabled ||
+      !connection.apiKey ||
+      !connection.capabilities.includes("image")
+    )
       continue;
     const providerName = `${connection.providerId}/${connection.connectionId}`;
     const modelMap = Object.fromEntries(
@@ -85,7 +89,7 @@ export function registerAllProviders(env: ServerEnv): void {
     // Keep the route prefix in the public model ID so identical model names
     // from different image connections cannot resolve to the wrong key.
 
-    if (connection.connectionId === "image-openai") {
+    if (connection.protocol === "openai-image") {
       registerImageProvider(
         new OpenAIImageProvider(connection.apiKey, connection.baseUrl, {
           name: providerName,
@@ -93,7 +97,7 @@ export function registerAllProviders(env: ServerEnv): void {
           modelMap,
         }),
       );
-    } else if (connection.connectionId === "image-gemini") {
+    } else if (connection.protocol === "gemini") {
       registerImageProvider(
         new GoogleImageProvider(connection.apiKey, {
           name: providerName,

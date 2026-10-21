@@ -1,0 +1,87 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { createRuntimeProviderConfigStore } from "./runtime-provider-config.js";
+
+describe("runtime provider config store", () => {
+  let directory: string;
+
+  afterEach(async () => {
+    if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  it("keeps API keys out of JSON and reloads them from a private env file", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-provider-settings-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([
+      {
+        providerId: "change2pro",
+        connectionId: "image-openai",
+        protocol: "openai-image",
+        apiKey: "initial-secret",
+        baseUrl: "https://api.example.test/v1",
+        capabilities: ["image"],
+        models: ["gpt-image-test"],
+        enabled: true,
+      },
+    ]);
+
+    await store.update([
+      {
+        connectionId: "image-openai",
+        baseUrl: "https://images.example.test/v1",
+        apiKey: "rotated-secret",
+      },
+    ]);
+    const json = await readFile(
+      join(directory, "provider_connections.json"),
+      "utf8",
+    );
+    const env = await readFile(join(directory, ".env"), "utf8");
+    const permissions = await stat(join(directory, ".env"));
+    const restartedStore = createRuntimeProviderConfigStore(directory);
+    await restartedStore.initialize([]);
+
+    expect(json).not.toContain("rotated-secret");
+    expect(env).toContain("rotated-secret");
+    expect(permissions.mode & 0o777).toBe(0o600);
+    expect(restartedStore.getActiveConnections()).toMatchObject([
+      {
+        connectionId: "image-openai",
+        apiKey: "rotated-secret",
+        baseUrl: "https://images.example.test/v1",
+      },
+    ]);
+  });
+
+  it("upserts new connections and removes their key when deleted", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-provider-settings-crud-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([]);
+
+    await store.upsert([
+      {
+        providerId: "openai",
+        connectionId: "image-backup",
+        protocol: "openai-image",
+        baseUrl: "https://api.openai.example/v1",
+        capabilities: ["image"],
+        models: ["dall-e-test"],
+        enabled: true,
+        apiKey: "openai-secret",
+      },
+    ]);
+    expect(store.getConnections()).toMatchObject([
+      { providerId: "openai", connectionId: "image-backup" },
+    ]);
+
+    await store.deleteConnection("image-backup");
+    expect(await readFile(join(directory, ".env"), "utf8")).not.toContain(
+      "openai-secret",
+    );
+    expect(store.getConnections()).toEqual([]);
+  });
+});

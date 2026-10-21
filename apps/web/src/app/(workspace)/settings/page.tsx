@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentSection } from "@/components/agent-section";
 import { ProfileSection } from "@/components/profile-section";
+import { ProviderSection } from "@/components/provider-section";
 import { SettingsSkeleton } from "@/components/skeletons/settings-skeleton";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -15,11 +16,12 @@ import {
   updateWorkspaceSettings,
 } from "@/lib/server-api";
 
-type SettingsTab = "profile" | "agent";
+type SettingsTab = "profile" | "agent" | "providers";
 
 const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "profile", label: "Profile" },
   { id: "agent", label: "Agent" },
+  { id: "providers", label: "Providers" },
 ];
 
 function SettingsPageContent() {
@@ -134,7 +136,7 @@ function SettingsPageContent() {
         </div>
       </div>
 
-      <div className="max-w-xl">
+      <div className={activeTab === "providers" ? "max-w-4xl" : "max-w-xl"}>
         {activeTab === "profile" ? (
           <ProfileSection
             displayName={profile.displayName}
@@ -147,6 +149,8 @@ function SettingsPageContent() {
             onSave={handleAgentSave}
             fetchModels={stableFetchModels}
           />
+        ) : activeTab === "providers" ? (
+          <ProviderSection />
         ) : null}
       </div>
     </div>
