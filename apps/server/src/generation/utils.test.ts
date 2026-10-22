@@ -4,11 +4,21 @@ import { aspectRatioToDimensions, downloadImageBuffer } from "./utils.js";
 
 describe("aspectRatioToDimensions", () => {
   it("keeps high-resolution dimensions within the 8.3 MP limit", () => {
-    const { width, height } = aspectRatioToDimensions("16:9", 3840);
+    const { width, height } = aspectRatioToDimensions("16:9", 3840, 8_294_400);
 
     expect(width * height).toBeLessThanOrEqual(8_294_400);
     expect(width % 64).toBe(0);
     expect(height % 64).toBe(0);
+  });
+
+  it.each([
+    ["1:1", 2048, 2048, 2048],
+    ["16:9", 2048, 2048, 1152],
+    ["9:16", 2048, 1152, 2048],
+    ["1:1", 4096, 4096, 4096],
+    ["16:9", 4096, 4096, 2304],
+  ])("preserves %s at base size %i", (ratio, base, width, height) => {
+    expect(aspectRatioToDimensions(ratio, base)).toEqual({ width, height });
   });
 });
 

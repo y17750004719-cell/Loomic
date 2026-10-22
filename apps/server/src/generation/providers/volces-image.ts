@@ -3,7 +3,11 @@ import type {
   ImageGenerateParams,
   ImageProvider,
 } from "../types.js";
-import { GenerationError, aspectRatioToDimensions } from "../utils.js";
+import {
+  GenerationError,
+  QUALITY_TO_BASE_SIZE,
+  aspectRatioToDimensions,
+} from "../utils.js";
 
 const DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
 
@@ -22,6 +26,7 @@ export class VolcesImageProvider implements ImageProvider {
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
     const { width, height } = aspectRatioToDimensions(
       params.aspectRatio ?? "1:1",
+      QUALITY_TO_BASE_SIZE[params.quality ?? "hd"],
     );
 
     const body = {

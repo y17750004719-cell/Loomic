@@ -56,6 +56,7 @@ export class OpenAIImageProvider implements ImageProvider {
     const { width, height } = aspectRatioToDimensions(
       params.aspectRatio ?? "1:1",
       baseSize,
+      8_294_400,
     );
     const size = `${width}x${height}`;
 

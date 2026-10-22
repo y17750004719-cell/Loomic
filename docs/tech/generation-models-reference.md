@@ -89,6 +89,12 @@ Tool 层的 `standard / hd / ultra` 被翻译为每个模型各自的分辨率�
 | Seedream 4 | `size` | "1K" | "2K" | "4K" |
 | Flux / Recraft / Nano Banana | (不传) | — | — | — |
 
+不传 `quality` 时，所有图片生成入口按 `hd` 处理。支持分辨率参数的模型默认请求 2K，`ultra` 保留模型原有的 4K 选项；Imagen 4 的 2K 上限和 Seedream 5 Lite 的 3K 上限保持不变。
+
+Google Developer API / Vertex 使用 `imageConfig.imageSize`（`1K` / `2K` / `4K`），Volces 使用对应的像素 `size`，例如默认正方形 `2048x2048`、16:9 `2048x1152`，`ultra` 正方形 `4096x4096`。OpenAI 保留原有的 8.3 MP 限制。
+
+Flux Kontext、Recraft V3 和旧版 Nano Banana 保留原生输出参数，不进行放大。所有模型返回的宽高均从实际图片文件读取，而不是根据请求参数推算；因此供应商实际输出的尺寸会如实显示在聊天、画布和任务结果中。
+
 #### Aspect Ratio 特殊处理
 
 | 模型 | 处理方式 |

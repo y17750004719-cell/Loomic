@@ -4,7 +4,11 @@ import type {
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import { GenerationError, aspectRatioToDimensions } from "../utils.js";
+import {
+  GenerationError,
+  QUALITY_TO_BASE_SIZE,
+  aspectRatioToDimensions,
+} from "../utils.js";
 
 const REPLICATE_API_BASE = "https://api.replicate.com/v1";
 
@@ -287,7 +291,11 @@ export class ReplicateImageProvider implements ImageProvider {
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
     const rawRatio = params.aspectRatio ?? "1:1";
     const aspectRatio = normalizeAspectRatio(params.model, rawRatio);
-    const { width, height } = aspectRatioToDimensions(aspectRatio);
+    const quality = params.quality ?? "hd";
+    const { width, height } = aspectRatioToDimensions(
+      aspectRatio,
+      RECRAFT_MODELS.has(params.model) ? 1024 : QUALITY_TO_BASE_SIZE[quality],
+    );
 
     const input: Record<string, unknown> = {
       prompt: params.prompt,
@@ -312,7 +320,7 @@ export class ReplicateImageProvider implements ImageProvider {
     }
 
     // Semantic params → model-specific translation
-    applyQuality(input, params.model, params.quality);
+    applyQuality(input, params.model, quality);
     applyOutputFormat(input, params.model, params.outputFormat);
 
     const response = await fetch(

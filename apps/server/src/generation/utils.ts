@@ -1,4 +1,11 @@
 import { structuredLogger } from "../utils/structured-logger.js";
+import type { ImageQuality } from "./types.js";
+
+export const QUALITY_TO_BASE_SIZE: Record<ImageQuality, number> = {
+  standard: 1024,
+  hd: 2048,
+  ultra: 4096,
+};
 
 const KNOWN_RATIOS: Record<string, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
@@ -12,15 +19,10 @@ function roundTo64(value: number): number {
   return Math.round(value / 64) * 64;
 }
 
-/**
- * GPT-Image 2.5 constraint: total pixels must be ≤ 8.3 MP (8,294,400 pixels).
- * Auto-scale down if the initial dimensions exceed this limit.
- */
-const MAX_TOTAL_PIXELS = 8_294_400; // 8.3 MP
-
 export function aspectRatioToDimensions(
   aspectRatio: string,
   baseSize = 1024,
+  maxTotalPixels = Number.POSITIVE_INFINITY,
 ): { width: number; height: number } {
   const known = KNOWN_RATIOS[aspectRatio];
   if (known && baseSize === 1024) return known;
@@ -42,10 +44,10 @@ export function aspectRatioToDimensions(
     height = roundTo64(baseSize);
   }
 
-  // Auto-scale down if exceeding 8.3 MP limit
+  // Only apply a pixel limit when the provider requests one.
   const totalPixels = width * height;
-  if (totalPixels > MAX_TOTAL_PIXELS) {
-    const scaleFactor = Math.sqrt(MAX_TOTAL_PIXELS / totalPixels);
+  if (totalPixels > maxTotalPixels) {
+    const scaleFactor = Math.sqrt(maxTotalPixels / totalPixels);
     width = Math.floor((width * scaleFactor) / 64) * 64;
     height = Math.floor((height * scaleFactor) / 64) * 64;
     structuredLogger.warn("generation_dimensions_downscaled", {
