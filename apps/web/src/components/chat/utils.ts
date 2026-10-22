@@ -5,6 +5,8 @@
  * and to allow tree-shaking of unused helpers.
  */
 
+import type { ToolBlock } from "@loomic/shared";
+
 /** Regex patterns for detecting image URLs in markdown content */
 const IMAGE_URL_RE = /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i;
 const SUPABASE_STORAGE_RE = /supabase\.\w+\/storage\/v1\//i;
@@ -21,32 +23,27 @@ export function isImageUrl(url: string): boolean {
 export type ToolDisplayConfig = {
   label: string;
   icon: string;
-  showCard: boolean;
 };
 
 const TOOL_CONFIG: Record<string, ToolDisplayConfig> = {
-  think: { label: "\u601d\u8003\u4e2d", icon: "tool", showCard: false },
+  think: { label: "\u601d\u8003\u4e2d", icon: "tool" },
   generate_image: {
     label: "\u751f\u6210\u56fe\u7247",
     icon: "image",
-    showCard: true,
   },
   generate_video: {
     label: "\u751f\u6210\u89c6\u9891",
     icon: "video",
-    showCard: true,
   },
   get_brand_kit: {
     label: "\u54c1\u724c\u5de5\u5177\u5305",
     icon: "palette",
-    showCard: true,
   },
   project_search: {
     label: "\u641c\u7d22\u9879\u76ee",
     icon: "search",
-    showCard: true,
   },
-  task: { label: "\u6267\u884c\u4efb\u52a1", icon: "tool", showCard: false },
+  task: { label: "\u6267\u884c\u4efb\u52a1", icon: "tool" },
 };
 
 export function getToolConfig(toolName: string): ToolDisplayConfig {
@@ -54,8 +51,62 @@ export function getToolConfig(toolName: string): ToolDisplayConfig {
     TOOL_CONFIG[toolName] ?? {
       label: formatToolName(toolName),
       icon: "tool",
-      showCard: true,
     }
+  );
+}
+
+export function getToolSummary(
+  toolName: string,
+  input?: Record<string, unknown>,
+): string {
+  switch (toolName) {
+    case "execute":
+    case "bash":
+      return typeof input?.command === "string" && input.command.trim()
+        ? `执行命令：${input.command.replace(/\s+/g, " ").trim()}`
+        : "执行命令";
+    case "read_file":
+    case "write_file":
+    case "edit_file": {
+      const label =
+        toolName === "read_file"
+          ? "读取文件"
+          : toolName === "write_file"
+            ? "写入文件"
+            : "编辑文件";
+      const path = input?.file_path ?? input?.path;
+      return typeof path === "string" && path
+        ? `${label}：${path.split(/[\\/]/).pop()}`
+        : label;
+    }
+    case "generate_image":
+    case "generate_video": {
+      const label = getToolConfig(toolName).label;
+      return typeof input?.prompt === "string" && input.prompt.trim()
+        ? `${label}：${input.prompt.replace(/\s+/g, " ").trim()}`
+        : typeof input?.model === "string"
+          ? formatModelDisplayName(input.model)
+          : label;
+    }
+    case "project_search":
+      return typeof input?.query === "string" && input.query.trim()
+        ? `搜索项目：${input.query.replace(/\s+/g, " ").trim()}`
+        : getToolConfig(toolName).label;
+    default:
+      return getToolConfig(toolName).label;
+  }
+}
+
+export function isToolFailure(block: ToolBlock): boolean {
+  const output = block.output;
+  const exitCode = output?.exitCode ?? output?.exit_code;
+  const text = block.outputSummary ?? "";
+  return Boolean(
+    output?.error ||
+      output?.success === false ||
+      (typeof exitCode === "number" && exitCode !== 0) ||
+      /^(?:Error:|处理失败：)/.test(text) ||
+      /\[Command failed with exit code -?\d+\]/.test(text),
   );
 }
 
@@ -82,45 +133,10 @@ export function formatParamName(name: string): string {
     .toLowerCase();
 }
 
-/** Format a parameter value for display, truncating long strings */
-export function formatParamValue(value: unknown): string {
-  if (value === null || value === undefined) return "\u2014";
-  if (typeof value === "string")
-    return value.length > 200 ? `${value.slice(0, 197)}...` : value;
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "number") return String(value);
-  if (Array.isArray(value))
-    return value.length === 0 ? "[]" : JSON.stringify(value);
-  return JSON.stringify(value);
-}
-
 /** Check if text looks like a human-readable string (not JSON) */
 export function isHumanReadable(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) return false;
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) return false;
   return true;
-}
-
-/** Format first 3 entries of tool output as preview lines */
-export function formatOutputPreview(output: Record<string, unknown>): string[] {
-  const entries = Object.entries(output).slice(0, 3);
-  return entries.map(([key, value]) => {
-    const formattedKey = formatParamName(key);
-    let formattedValue: string;
-    if (value === null || value === undefined) {
-      formattedValue = "\u2014";
-    } else if (typeof value === "string") {
-      formattedValue = value.length > 80 ? `${value.slice(0, 77)}...` : value;
-    } else if (typeof value === "boolean") {
-      formattedValue = value ? "Yes" : "No";
-    } else if (typeof value === "number") {
-      formattedValue = String(value);
-    } else if (Array.isArray(value)) {
-      formattedValue = `[${value.length} items]`;
-    } else {
-      formattedValue = "{...}";
-    }
-    return `${formattedKey}: ${formattedValue}`;
-  });
 }
