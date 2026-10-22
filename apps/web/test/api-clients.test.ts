@@ -5,6 +5,7 @@ import { fetchGoogleFonts } from "../src/lib/font-api";
 import {
   deleteProviderConnection,
   fetchAvailableModels,
+  fetchModelsFromTemporaryConnection,
   fetchProviderSettings,
   updateProviderConnection,
   updateProviderSettings,
@@ -134,5 +135,33 @@ describe("authenticated API clients", () => {
     await expect(
       updateProviderConnection("token", "chat-test", { models: ["gpt-4"] }),
     ).rejects.toThrow("Failed to save provider settings.");
+  });
+
+  it("sends temporary credentials in an authenticated POST body and surfaces preview errors", async () => {
+    const params = {
+      providerId: "preview",
+      protocol: "responses" as const,
+      baseUrl: "https://preview.example.test",
+      apiKey: "temporary-secret",
+    };
+    await fetchModelsFromTemporaryConnection("token", params);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      "http://localhost:3001/api/provider-settings/models/preview",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(params),
+      },
+    );
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({ message: "HTTP 401" }),
+    });
+    await expect(
+      fetchModelsFromTemporaryConnection("token", params),
+    ).rejects.toThrow("HTTP 401");
   });
 });

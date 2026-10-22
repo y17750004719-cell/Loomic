@@ -31,6 +31,13 @@ export type FetchModelsResponse = {
   failures: Array<{ connectionId: string; message: string }>;
 };
 
+export type TemporaryConnectionParams = {
+  providerId: string;
+  protocol: ProviderSettingsConnection["protocol"];
+  baseUrl: string;
+  apiKey: string;
+};
+
 async function requestProviderSettings<
   T = { providers: ProviderSettingsConnection[] },
 >(
@@ -70,6 +77,21 @@ export function fetchAvailableModels(
     accessToken,
     undefined,
     `/api/provider-settings/models${query}`,
+  );
+}
+
+export function fetchModelsFromTemporaryConnection(
+  accessToken: string,
+  params: TemporaryConnectionParams,
+) {
+  return requestProviderSettings<FetchModelsResponse>(
+    accessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    },
+    "/api/provider-settings/models/preview",
   );
 }
 

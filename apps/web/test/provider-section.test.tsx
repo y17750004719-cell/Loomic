@@ -19,6 +19,7 @@ const fetchProviderSettings = vi.hoisted(() => vi.fn());
 const updateProviderSettings = vi.hoisted(() => vi.fn());
 const deleteProviderConnection = vi.hoisted(() => vi.fn());
 const fetchAvailableModels = vi.hoisted(() => vi.fn());
+const fetchModelsFromTemporaryConnection = vi.hoisted(() => vi.fn());
 const updateProviderConnection = vi.hoisted(() => vi.fn());
 const showToast = vi.hoisted(() => vi.fn());
 
@@ -27,6 +28,7 @@ vi.mock("@/lib/provider-settings-api", () => ({
   updateProviderSettings,
   deleteProviderConnection,
   fetchAvailableModels,
+  fetchModelsFromTemporaryConnection,
   updateProviderConnection,
 }));
 
@@ -66,7 +68,7 @@ describe("ProviderSection", () => {
     updateProviderSettings.mockImplementation(async () =>
       fetchProviderSettings(),
     );
-    fetchAvailableModels.mockResolvedValue({
+    const discoveredModels = {
       total: 3,
       models: {
         chat: ["gpt-6-sol", "new-chat"],
@@ -75,7 +77,9 @@ describe("ProviderSection", () => {
       },
       raw: ["gpt-6-sol", "new-chat", "flux-pro"],
       failures: [],
-    });
+    };
+    fetchAvailableModels.mockResolvedValue(discoveredModels);
+    fetchModelsFromTemporaryConnection.mockResolvedValue(discoveredModels);
     updateProviderConnection.mockImplementation(
       async (_token, connectionId, { models }) => {
         const { providers } = await fetchProviderSettings();
@@ -185,14 +189,261 @@ describe("ProviderSection", () => {
     expect(
       screen.getByRole("button", { name: "Clear API key" }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Fetch Models" })).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Fetch Models" }),
-    ).toHaveAttribute("title", "Please save this connection first");
+      screen.getByRole("button", { name: "Test & Fetch Models" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Test & Fetch Models" }),
+    ).toHaveAttribute(
+      "title",
+      "Please fill in Provider ID, Protocol, Base URL, and API Key",
+    );
     expect(screen.getByText(/No models configured/)).toBeInTheDocument();
     expect(
       screen.getByText("Advanced: Edit models manually").closest("details"),
     ).not.toHaveAttribute("open");
+  });
+
+  it.each([
+    {
+      entry: "Add provider",
+      providerId: "beeapi",
+      connectionId: "deepseek",
+      baseUrl: "https://beeapi.ai",
+      locked: false,
+    },
+    {
+      entry: "Add connection",
+      providerId: "change2pro",
+      connectionId: "video-generation",
+      baseUrl: "https://api.example/v1",
+      locked: true,
+    },
+  ])(
+    "previews models through $entry and saves the connection once",
+    async ({ entry, providerId, connectionId, baseUrl, locked }) => {
+      const settings = await fetchProviderSettings();
+      updateProviderSettings.mockResolvedValueOnce({
+        providers: [
+          ...settings.providers,
+          {
+            ...settings.providers[0],
+            providerId,
+            connectionId,
+            baseUrl,
+            models: ["new-chat"],
+          },
+        ],
+      });
+      const user = userEvent.setup();
+      render(<ProviderSection />);
+      await user.click(await screen.findByRole("button", { name: entry }));
+      const providerInput = screen.getByLabelText("Provider ID");
+      if (locked) {
+        expect(providerInput).toBeDisabled();
+        expect(providerInput).toHaveValue(providerId);
+      } else {
+        expect(providerInput).toBeEnabled();
+        expect(providerInput).toHaveValue("");
+        await user.type(providerInput, providerId);
+        const urlInput = screen.getByLabelText("Base URL");
+        await user.clear(urlInput);
+        await user.type(urlInput, baseUrl);
+      }
+      await user.type(screen.getByLabelText("Connection ID"), connectionId);
+      const fetchButton = screen.getByRole("button", {
+        name: "Test & Fetch Models",
+      });
+      expect(fetchButton).toBeDisabled();
+      await user.type(screen.getByLabelText("API Key"), "temporary-secret");
+      expect(fetchButton).toBeEnabled();
+      await user.click(fetchButton);
+      expect(fetchModelsFromTemporaryConnection).toHaveBeenCalledWith("local", {
+        providerId,
+        protocol: "responses",
+        baseUrl,
+        apiKey: "temporary-secret",
+      });
+      const picker = await screen.findByRole("dialog");
+      await user.click(
+        within(picker).getByRole("checkbox", { name: "new-chat" }),
+      );
+      await user.click(
+        within(picker).getByRole("button", { name: "Use Selected Models (1)" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("region", { name: "Models" })).toHaveTextContent(
+        "new-chat",
+      );
+      expect(updateProviderConnection).not.toHaveBeenCalled();
+      expect(updateProviderSettings).not.toHaveBeenCalled();
+      expect(fetchAvailableModels).not.toHaveBeenCalled();
+
+      await user.click(fetchButton);
+      const reopened = await screen.findByRole("dialog");
+      expect(
+        within(reopened).getByRole("checkbox", { name: /new-chat/ }),
+      ).toBeChecked();
+      await user.click(
+        within(reopened).getByRole("button", { name: "Cancel" }),
+      );
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(updateProviderSettings).toHaveBeenCalledOnce(),
+      );
+      expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
+        expect.objectContaining({
+          providerId,
+          connectionId,
+          protocol: "responses",
+          baseUrl,
+          apiKey: "temporary-secret",
+          models: ["new-chat"],
+        }),
+      ]);
+      expect(
+        await screen.findByRole("button", { name: `Edit ${connectionId}` }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /change2pro/i }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("unlocks Provider ID when switching from adding a connection to adding a provider", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: "Add connection" }),
+    );
+    expect(screen.getByLabelText("Provider ID")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(screen.getByLabelText("Provider ID")).toBeEnabled();
+    expect(screen.getByLabelText("Provider ID")).toHaveValue("");
+    expect(screen.getByLabelText("API Key")).toHaveValue("");
+  });
+
+  it("preserves selected models after changing the preview key and saves the replacement key", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: "Add connection" }),
+    );
+    await user.type(screen.getByLabelText("Connection ID"), "new-chat");
+    const keyInput = screen.getByLabelText("API Key");
+    await user.type(keyInput, "initial-key");
+    const fetchButton = screen.getByRole("button", {
+      name: "Test & Fetch Models",
+    });
+    await user.click(fetchButton);
+    const picker = await screen.findByRole("dialog");
+    await user.click(
+      within(picker).getByRole("checkbox", { name: "new-chat" }),
+    );
+    await user.click(
+      within(picker).getByRole("button", { name: "Use Selected Models (1)" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    await user.clear(keyInput);
+    await user.type(keyInput, "replacement-key");
+    expect(screen.getByRole("region", { name: "Models" })).toHaveTextContent(
+      "new-chat",
+    );
+    await user.click(fetchButton);
+    expect(fetchModelsFromTemporaryConnection).toHaveBeenLastCalledWith(
+      "local",
+      {
+        providerId: "change2pro",
+        protocol: "responses",
+        baseUrl: "https://api.example/v1",
+        apiKey: "replacement-key",
+      },
+    );
+    const reopened = await screen.findByRole("dialog");
+    expect(
+      within(reopened).getByRole("checkbox", { name: /new-chat/ }),
+    ).toBeChecked();
+    await user.click(within(reopened).getByRole("button", { name: "Cancel" }));
+    expect(updateProviderSettings).not.toHaveBeenCalled();
+    expect(updateProviderConnection).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
+    expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
+      apiKey: "replacement-key",
+      models: ["new-chat"],
+    });
+  });
+
+  it("lets users correct temporary URL and key failures without creating a connection", async () => {
+    fetchModelsFromTemporaryConnection
+      .mockRejectedValueOnce(new Error("Invalid connection parameters."))
+      .mockRejectedValueOnce(new Error("HTTP 401"));
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /add connection/i }),
+    );
+    const baseUrl = screen.getByLabelText("Base URL");
+    await user.clear(baseUrl);
+    await user.type(baseUrl, "preview.example.test");
+    await user.type(screen.getByLabelText("API Key"), "wrong-key");
+    const fetchButton = screen.getByRole("button", {
+      name: "Test & Fetch Models",
+    });
+    await user.click(fetchButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Invalid connection parameters.",
+    );
+    await user.clear(baseUrl);
+    await user.type(baseUrl, "https://preview.example.test");
+    await user.click(fetchButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 401");
+    const apiKey = screen.getByLabelText("API Key");
+    await user.clear(apiKey);
+    await user.type(apiKey, "correct-key");
+    await user.click(fetchButton);
+    await screen.findByRole("dialog");
+    expect(fetchModelsFromTemporaryConnection).toHaveBeenLastCalledWith(
+      "local",
+      {
+        providerId: "change2pro",
+        protocol: "responses",
+        baseUrl: "https://preview.example.test",
+        apiKey: "correct-key",
+      },
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(updateProviderSettings).not.toHaveBeenCalled();
+    expect(updateProviderConnection).not.toHaveBeenCalled();
+  });
+
+  it("validates IDs and requires nonblank preview fields", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: "Add provider" }),
+    );
+    await user.type(screen.getByLabelText("Connection ID"), "Invalid_ID");
+    expect(screen.getByLabelText("Connection ID")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    const provider = screen.getByLabelText("Provider ID");
+    await user.clear(provider);
+    await user.type(provider, "bad.id");
+    expect(provider).toHaveAttribute("aria-invalid", "true");
+    await user.clear(provider);
+    await user.type(provider, "Bee_API");
+    expect(provider).toHaveAttribute("aria-invalid", "false");
+    await user.type(screen.getByLabelText("API Key"), "   ");
+    expect(
+      screen.getByRole("button", { name: "Test & Fetch Models" }),
+    ).toBeDisabled();
   });
 
   it("allows saving a new connection without models before discovery", async () => {
@@ -237,10 +488,15 @@ describe("ProviderSection", () => {
     const baseUrl = screen.getByLabelText("Base URL");
     await user.clear(baseUrl);
     await user.type(baseUrl, "https://unsaved.example/v1");
+    await user.type(
+      screen.getByLabelText("API Key"),
+      "unsaved-replacement-key",
+    );
     await user.click(screen.getByRole("button", { name: "Fetch Models" }));
     expect(fetchAvailableModels).toHaveBeenCalledWith("local", {
       connectionId: "chat-responses",
     });
+    expect(fetchModelsFromTemporaryConnection).not.toHaveBeenCalled();
     const picker = await screen.findByRole("dialog", {
       name: "Select Models to Import",
     });

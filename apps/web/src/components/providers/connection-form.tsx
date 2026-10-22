@@ -10,6 +10,7 @@ import {
   type FetchModelsResponse,
   type ProviderSettingsConnection,
   fetchAvailableModels,
+  fetchModelsFromTemporaryConnection,
   updateProviderConnection,
 } from "@/lib/provider-settings-api";
 import { ModelPicker } from "../model-picker";
@@ -33,6 +34,7 @@ export type ProviderFormData = {
 
 export function ConnectionForm({
   mode,
+  providerIdLocked,
   token,
   data,
   editingConnectionId,
@@ -46,6 +48,7 @@ export function ConnectionForm({
   onCancel,
 }: {
   mode: "edit" | "create";
+  providerIdLocked: boolean;
   token: string | undefined;
   data: ProviderFormData;
   editingConnectionId: string | null;
@@ -74,23 +77,45 @@ export function ConnectionForm({
     .split(",")
     .map((model) => model.trim())
     .filter(Boolean);
+  const missingPreviewFields =
+    !data.providerId.trim() || !data.baseUrl.trim() || !data.apiKey.trim();
+  const invalidProviderId =
+    !!data.providerId &&
+    !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(data.providerId);
+  const invalidConnectionId =
+    !!data.connectionId &&
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.connectionId);
 
   async function fetchModels() {
-    if (!token || !editingConnectionId) return;
+    if (!token) return;
     setFetchingModels(true);
     setFetchError(null);
     try {
-      const result = await fetchAvailableModels(token, {
-        connectionId: editingConnectionId,
-      });
+      let result: FetchModelsResponse;
+      if (mode === "create") {
+        result = await fetchModelsFromTemporaryConnection(token, {
+          providerId: data.providerId.trim(),
+          protocol: data.protocol,
+          baseUrl: data.baseUrl.trim(),
+          apiKey: data.apiKey.trim(),
+        });
+      } else {
+        if (!editingConnectionId) return;
+        result = await fetchAvailableModels(token, {
+          connectionId: editingConnectionId,
+        });
+      }
       if (result.total === 0) {
-        const message = `No models found from connection "${editingConnectionId}".`;
+        const message =
+          mode === "create"
+            ? "No models found from this provider."
+            : `No models found from connection "${editingConnectionId}".`;
         setFetchError(message);
         toast(message);
         return;
       }
       setFetchedModels(result);
-      success(`Found ${result.total} model(s) from "${editingConnectionId}".`);
+      success(`Found ${result.total} model(s).`);
     } catch (fetchError) {
       const message =
         fetchError instanceof Error
@@ -104,6 +129,10 @@ export function ConnectionForm({
   }
 
   async function importModels(models: string[]) {
+    if (mode === "create") {
+      set("models", models.join(", "));
+      return;
+    }
     if (!token || !editingConnectionId)
       throw new Error("Save this connection first.");
     const result = await updateProviderConnection(token, editingConnectionId, {
@@ -143,10 +172,19 @@ export function ConnectionForm({
         <Input
           id="provider-id"
           required
+          disabled={providerIdLocked}
           value={data.providerId}
           onChange={(event) => set("providerId", event.target.value)}
           placeholder="openai"
+          pattern="[a-zA-Z0-9]+(?:(?:-|_)[a-zA-Z0-9]+)*"
+          aria-invalid={invalidProviderId}
+          aria-describedby={invalidProviderId ? "provider-id-error" : undefined}
         />
+        {invalidProviderId && (
+          <p id="provider-id-error" className="text-xs text-destructive">
+            Use letters, numbers, and single hyphens or underscores (no dots).
+          </p>
+        )}
       </div>
       <div className="space-y-2">
         <Label htmlFor="connection-id">Connection ID</Label>
@@ -157,7 +195,17 @@ export function ConnectionForm({
           value={data.connectionId}
           onChange={(event) => set("connectionId", event.target.value)}
           placeholder="image-openai"
+          pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+          aria-invalid={invalidConnectionId}
+          aria-describedby={
+            invalidConnectionId ? "connection-id-error" : undefined
+          }
         />
+        {invalidConnectionId && (
+          <p id="connection-id-error" className="text-xs text-destructive">
+            Use lowercase letters, numbers, and single hyphens.
+          </p>
+        )}
         {mode === "edit" && (
           <p className="text-xs text-muted-foreground">
             Connection ID cannot be changed after creation.
@@ -221,16 +269,20 @@ export function ConnectionForm({
                 saving ||
                 fetchingModels ||
                 !token ||
-                !editingConnectionId ||
-                !keyPreview ||
-                data.clearApiKey
+                (mode === "create"
+                  ? missingPreviewFields
+                  : !editingConnectionId || !keyPreview || data.clearApiKey)
               }
               title={
-                !editingConnectionId
-                  ? "Please save this connection first"
-                  : !keyPreview || data.clearApiKey
-                    ? "Save an API key before fetching models"
-                    : "Fetch available models from this saved connection"
+                mode === "create"
+                  ? missingPreviewFields
+                    ? "Please fill in Provider ID, Protocol, Base URL, and API Key"
+                    : "Test this connection and fetch available models"
+                  : !editingConnectionId
+                    ? "Please save this connection first"
+                    : !keyPreview || data.clearApiKey
+                      ? "Save an API key before fetching models"
+                      : "Fetch available models from this saved connection"
               }
             >
               {fetchingModels ? (
@@ -241,7 +293,11 @@ export function ConnectionForm({
               ) : (
                 <RefreshCw aria-hidden="true" />
               )}
-              {fetchingModels ? "Fetching..." : "Fetch Models"}
+              {fetchingModels
+                ? "Fetching..."
+                : mode === "create"
+                  ? "Test & Fetch Models"
+                  : "Fetch Models"}
             </Button>
           </div>
         </div>
@@ -249,9 +305,9 @@ export function ConnectionForm({
           <ModelsList models={models} />
         </div>
         <p className="text-xs text-muted-foreground">
-          Fetch uses this connection's saved URL and API key.
-          {mode === "create" &&
-            " You can leave models blank and save this connection first."}
+          {mode === "create"
+            ? "Test with the current connection details. Selected models are saved when you save this connection."
+            : "Fetch uses this connection's saved URL and API key."}
         </p>
         <details>
           <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -368,12 +424,13 @@ export function ConnectionForm({
           Cancel
         </Button>
       </div>
-      {fetchedModels && editingConnectionId && (
+      {fetchedModels && (
         <ModelPicker
           models={fetchedModels.models}
           failures={fetchedModels.failures}
           existingModels={models}
-          connectionId={editingConnectionId}
+          connectionId={editingConnectionId ?? data.providerId}
+          saveToForm={mode === "create"}
           onClose={() => setFetchedModels(null)}
           onSave={importModels}
         />

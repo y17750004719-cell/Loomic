@@ -27,6 +27,7 @@ export function ModelPicker({
   failures,
   existingModels,
   connectionId,
+  saveToForm = false,
   onClose,
   onSave,
 }: {
@@ -34,6 +35,7 @@ export function ModelPicker({
   failures: FetchModelsResponse["failures"];
   existingModels: string[];
   connectionId?: string;
+  saveToForm?: boolean;
   onClose: () => void;
   onSave: (models: string[]) => Promise<void>;
 }) {
@@ -94,6 +96,7 @@ export function ModelPicker({
           <DialogDescription>
             Choose models to import.{" "}
             <strong>This will replace the current models list.</strong>
+            {saveToForm && " Save the connection to apply your selection."}
           </DialogDescription>
           {connectionId && (
             <p className="text-xs text-muted-foreground">
@@ -226,7 +229,9 @@ export function ModelPicker({
             ) : (
               <Check aria-hidden="true" />
             )}
-            {saving ? "Saving..." : `Import & Save (${selected.size})`}
+            {saving
+              ? "Saving..."
+              : `${saveToForm ? "Use Selected Models" : "Import & Save"} (${selected.size})`}
           </Button>
         </DialogFooter>
       </DialogContent>

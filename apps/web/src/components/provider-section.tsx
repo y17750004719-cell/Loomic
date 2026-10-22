@@ -42,6 +42,7 @@ export function ProviderSection() {
     null,
   );
   const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [creatingForProvider, setCreatingForProvider] = useState(false);
   const [editingConnectionId, setEditingConnectionId] = useState<string | null>(
     null,
   );
@@ -114,6 +115,7 @@ export function ProviderSection() {
   }
 
   function startCreate(providerId?: string) {
+    setCreatingForProvider(providerId !== undefined);
     const first = connections.find(
       (connection) => connection.providerId === providerId,
     );
@@ -290,6 +292,7 @@ export function ProviderSection() {
           <ConnectionForm
             key={editingConnectionId ?? "create"}
             mode={viewMode}
+            providerIdLocked={viewMode === "create" && creatingForProvider}
             token={token}
             data={formData}
             editingConnectionId={editingConnectionId}
