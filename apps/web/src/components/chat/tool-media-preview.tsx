@@ -18,22 +18,40 @@ export const MediaShimmer = memo(function MediaShimmer({
   aspectRatio,
   modelName,
 }: { isVideoTool: boolean; aspectRatio: string; modelName?: string }) {
+  if (!isVideoTool) {
+    return (
+      <output
+        aria-label="图片生成中"
+        aria-busy="true"
+        className="flex max-h-[280px] w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-muted p-4 text-sm text-muted-foreground"
+        style={{
+          aspectRatio: aspectRatio.replace(":", " / "),
+          maxWidth: `calc(280px * ${aspectRatio.replace(":", " / ")})`,
+        }}
+      >
+        <span className="flex items-center justify-center gap-2">
+          <LoaderCircle
+            aria-hidden="true"
+            className="h-4 w-4 shrink-0 motion-safe:animate-spin"
+          />
+          <span>图片生成中...</span>
+        </span>
+      </output>
+    );
+  }
+
   return (
     <div className="overflow-hidden rounded-xl border border-border">
       <div
         className="relative flex max-h-[280px] w-full items-center justify-center overflow-hidden bg-muted text-muted-foreground/50"
         style={{ aspectRatio: aspectRatio.replace(":", " / ") }}
       >
-        {isVideoTool ? (
-          <Video className="h-10 w-10" />
-        ) : (
-          <ImageIcon className="h-10 w-10" />
-        )}
+        <Video className="h-10 w-10" />
         <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-transparent via-white/30 to-transparent" />
       </div>
       <div className="px-3 py-2">
         <div className="text-[12px] font-medium text-muted-foreground/70">
-          {isVideoTool ? "视频生成中..." : "图片生成中..."}
+          视频生成中...
         </div>
         {modelName && (
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">

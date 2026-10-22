@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { ChatMessage } from "../src/components/chat-message";
 
 const userRole = "user" as const;
 const assistantRole = "assistant" as const;
+
+afterEach(cleanup);
 
 describe("ChatMessage inline content", () => {
   it("renders text, skill, asset, and image in content block order", async () => {
@@ -61,6 +63,59 @@ describe("ChatMessage inline content", () => {
     expect(bubble?.querySelector('[title="Vogue Cover"]')).toBeInTheDocument();
     expect(
       bubble?.querySelector('[aria-label="upload.png"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an accessible image loading state until the image is ready", () => {
+    const { rerender } = render(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          {
+            type: "tool",
+            toolCallId: "image-loading",
+            toolName: "generate_image",
+            status: "running",
+            input: { model: "google/nano-banana-pro", aspectRatio: "16:9" },
+          },
+        ]}
+      />,
+    );
+
+    const status = screen.getByRole("status", { name: "图片生成中" });
+    expect(status).toHaveAttribute("aria-busy", "true");
+    expect(status).toHaveTextContent("图片生成中...");
+    expect(screen.getAllByText("Nano Banana Pro")).toHaveLength(1);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+
+    rerender(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          {
+            type: "tool",
+            toolCallId: "image-loading",
+            toolName: "generate_image",
+            status: "completed",
+            artifacts: [
+              {
+                type: "image",
+                url: "https://example.com/generated.png",
+                mimeType: "image/png",
+                width: 1024,
+                height: 576,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("status", { name: "图片生成中" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Generated image" }),
     ).toBeInTheDocument();
   });
 
