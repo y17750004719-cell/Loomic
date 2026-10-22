@@ -9,6 +9,7 @@ import type {
 } from "../types.js";
 import {
   GenerationError,
+  QUALITY_TO_BASE_SIZE,
   aspectRatioToDimensions,
   fetchAsBase64,
 } from "../utils.js";
@@ -198,7 +199,10 @@ export class GoogleVertexImageProvider implements ImageProvider {
 
     const mimeType = inlineData.mimeType ?? "image/png";
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
-    const { width, height } = aspectRatioToDimensions(aspectRatio);
+    const { width, height } = aspectRatioToDimensions(
+      aspectRatio,
+      QUALITY_TO_BASE_SIZE[params.quality ?? "hd"],
+    );
 
     return { url: dataUri, mimeType, width, height };
   }

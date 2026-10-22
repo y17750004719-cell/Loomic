@@ -27,6 +27,10 @@ describe("OpenAIImageProvider", () => {
     });
 
     expect(result.url).toBe("https://cdn.example/image.png");
+    expect(result).toMatchObject({ width: 2048, height: 2048 });
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({ size: "2048x2048" });
     const request = fetchMock.mock.calls[0]?.[0];
     const requestUrl =
       request instanceof Request ? request.url : String(request);
