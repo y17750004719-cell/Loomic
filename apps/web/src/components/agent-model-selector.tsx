@@ -51,6 +51,45 @@ function ProviderLogo({ provider }: { provider: string }) {
   return null;
 }
 
+/**
+ * Check if a model option is currently selected.
+ * Handles both simple model IDs and composite format (providerId/connectionId:model).
+ */
+function isModelSelected(m: ModelOption, currentModel: string | null): boolean {
+  if (!currentModel) return false;
+  if (currentModel === m.id) return true;
+
+  // Try to parse the current model ID
+  const colonIndex = currentModel.indexOf(":");
+  if (colonIndex <= 0) {
+    // Simple format: direct comparison with model name
+    return currentModel === m.model || currentModel === m.id;
+  }
+
+  // Composite format: extract providerId/connectionId:model
+  const route = currentModel.slice(0, colonIndex);
+  const modelName = currentModel.slice(colonIndex + 1);
+
+  const slashIndex = route.indexOf("/");
+  if (slashIndex <= 0) {
+    // No provider/connection info, just compare model name
+    return modelName === m.model || modelName === m.id;
+  }
+
+  const providerId = route.slice(0, slashIndex);
+  const connectionId = route.slice(slashIndex + 1);
+
+  // Match rules:
+  // 1. Model name matches
+  // 2. Provider ID matches
+  // 3. Connection ID matches
+  return (
+    (modelName === m.model || modelName === m.id) &&
+    (m.providerId === providerId || m.provider === providerId) &&
+    m.connectionId === connectionId
+  );
+}
+
 export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
   const { model, setModel } = useAgentModel();
   const [open, setOpen] = useState(false);
@@ -93,8 +132,6 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
   }, [open]);
 
   const isActive = model !== null;
-  const selectedModel = models.find((m) => m.id === model);
-  const displayLabel = selectedModel ? selectedModel.name : "Agent";
 
   // Auto-positioning popover (above or below based on available space)
   const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
@@ -150,9 +187,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
         >
           <path fill="currentColor" d={SPARKLE_ICON_PATH} />
         </svg>
-        <span className={compact ? "text-[11px]" : "text-xs"}>
-          {displayLabel}
-        </span>
+        <span className={compact ? "text-[11px]" : "text-xs"}>Agent</span>
       </button>
       {open &&
         typeof document !== "undefined" &&
@@ -215,6 +250,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
                     <button
                       key={m.id}
                       type="button"
+                      aria-pressed={isModelSelected(m, model)}
                       onClick={() => {
                         setModel({
                           model: m.model ?? m.id,
@@ -227,13 +263,13 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
                         setOpen(false);
                       }}
                       className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors ${
-                        model === m.id
+                        isModelSelected(m, model)
                           ? "bg-accent/10 text-accent-foreground"
                           : "hover:bg-muted"
                       }`}
                     >
                       <span className="flex-1 text-left">{m.name}</span>
-                      {model === m.id && (
+                      {isModelSelected(m, model) && (
                         <svg
                           aria-hidden="true"
                           className="h-3 w-3 text-accent-foreground"

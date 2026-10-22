@@ -146,7 +146,13 @@ function selectionFromModelId(model: string): AgentModelSelection {
 
 function toModelId(selection: AgentModelSelection): string {
   if (selection.providerId && selection.connectionId) {
-    return `${selection.providerId}/${selection.protocol ?? selection.connectionId}:${selection.model}`;
+    // Keep the server's legacy routes while preserving distinct custom connections.
+    const route =
+      selection.connectionId === "chat-responses" ||
+      selection.connectionId === "chat-gemini"
+        ? (selection.protocol ?? selection.connectionId)
+        : selection.connectionId;
+    return `${selection.providerId}/${route}:${selection.model}`;
   }
   return selection.model;
 }

@@ -46,7 +46,26 @@ const fetchModelsQuerySchema = z
   .object({ connectionId: z.string().trim().min(1).optional() })
   .strict();
 
-async function fetchModelsFromProvider(connection: ProviderConnection) {
+const temporaryConnectionSchema = z
+  .object({
+    providerId: z
+      .string()
+      .min(1)
+      .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i),
+    protocol: z.enum(["responses", "openai-image", "gemini"]),
+    baseUrl: z.string().url().refine(isHttpUrl),
+    apiKey: z
+      .string()
+      .trim()
+      .min(1)
+      .max(4096)
+      .regex(/^[^\r\n]+$/),
+  })
+  .strict();
+
+async function fetchModelsFromProvider(
+  connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey">,
+) {
   const baseUrl = connection.baseUrl.replace(/\/+$/, "");
   const isGemini = connection.protocol === "gemini";
   const url = isGemini
@@ -96,6 +115,21 @@ async function fetchModelsFromProvider(connection: ProviderConnection) {
         : "Failed to fetch models. Check the connection URL and API key.",
     };
   }
+}
+
+function modelDiscoveryResponse(
+  rawModels: string[],
+  failures: Array<{ connectionId: string; message: string }>,
+) {
+  const raw = [...new Set(rawModels)];
+  const models = {
+    chat: [] as string[],
+    image: [] as string[],
+    video: [] as string[],
+  };
+  for (const model of raw) models[classifyModel(model)].push(model);
+  for (const category of Object.values(models)) category.sort();
+  return { total: raw.length, models, raw, failures };
 }
 
 export async function registerProviderSettingsRoutes(
@@ -164,8 +198,7 @@ export async function registerProviderSettingsRoutes(
         rawModels.push(...result.value.models);
       }
     }
-    const raw = [...new Set(rawModels)];
-    if (raw.length === 0) {
+    if (rawModels.length === 0) {
       return reply
         .code(failures.length === connections.length ? 502 : 404)
         .send({
@@ -178,15 +211,33 @@ export async function registerProviderSettingsRoutes(
           failures,
         });
     }
-    const models = {
-      chat: [] as string[],
-      image: [] as string[],
-      video: [] as string[],
-    };
-    for (const model of raw) models[classifyModel(model)].push(model);
-    for (const category of Object.values(models)) category.sort();
-    return reply.send({ total: raw.length, models, raw, failures });
+    return reply.send(modelDiscoveryResponse(rawModels, failures));
   });
+
+  app.post<{ Body: unknown }>(
+    "/api/provider-settings/models/preview",
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) return sendUnauthorized(reply);
+      const parsed = temporaryConnectionSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ message: "Invalid connection parameters." });
+      }
+      const result = await fetchModelsFromProvider(parsed.data);
+      if (result.error) {
+        return reply.code(502).send({
+          message: result.error,
+          ...modelDiscoveryResponse(
+            [],
+            [{ connectionId: "temp-preview", message: result.error }],
+          ),
+        });
+      }
+      return reply.send(modelDiscoveryResponse(result.models, []));
+    },
+  );
 
   app.patch<{ Params: { connectionId: string }; Body: unknown }>(
     "/api/provider-settings/connections/:connectionId",

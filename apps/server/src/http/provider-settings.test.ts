@@ -268,6 +268,158 @@ describe("provider model discovery and import", () => {
     expect(fetchModels).not.toHaveBeenCalled();
   });
 
+  it("authenticates temporary discovery before fetching", async () => {
+    authenticated = false;
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/provider-settings/models/preview",
+      payload: {
+        providerId: "preview",
+        protocol: "responses",
+        baseUrl: "https://preview.example.test",
+        apiKey: "temporary-secret",
+      },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(fetchModels).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each(["responses", "openai-image", "gemini"])(
+    "previews %s models without saved connections or persisting credentials",
+    async (protocol) => {
+      await store.deleteConnection(connection.connectionId);
+      const files = ["provider_connections.json", ".env"];
+      const before = await Promise.all(
+        files.map((file) => readFile(join(directory, file), "utf8")),
+      );
+      fetchModels.mockResolvedValueOnce(
+        protocol === "gemini"
+          ? Response.json({
+              models: [
+                { name: "models/gemini-2.5-flash" },
+                { name: "models/imagen-4" },
+                { name: "models/imagen-4" },
+              ],
+            })
+          : Response.json({
+              data: [{ id: "gpt-4" }, { id: "flux-pro" }, { id: "gpt-4" }],
+            }),
+      );
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/provider-settings/models/preview",
+        payload: {
+          providerId: "preview",
+          protocol,
+          baseUrl: "https://preview.example.test/v1///",
+          apiKey: " temporary-secret ",
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        total: 2,
+        raw:
+          protocol === "gemini"
+            ? ["gemini-2.5-flash", "imagen-4"]
+            : ["gpt-4", "flux-pro"],
+        models: {
+          chat: protocol === "gemini" ? ["gemini-2.5-flash"] : ["gpt-4"],
+          image: protocol === "gemini" ? ["imagen-4"] : ["flux-pro"],
+          video: [],
+        },
+        failures: [],
+      });
+      expect(fetchModels).toHaveBeenCalledOnce();
+      expect(fetchModels).toHaveBeenCalledWith(
+        `https://preview.example.test/${protocol === "gemini" ? "v1beta" : "v1"}/models`,
+        expect.objectContaining({
+          headers: {
+            Authorization: "Bearer temporary-secret",
+            ...(protocol === "gemini"
+              ? { "x-goog-api-key": "temporary-secret" }
+              : {}),
+          },
+          redirect: "error",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      expect(response.body).not.toContain("temporary-secret");
+      expect(store.getConnections()).toEqual([]);
+      expect(
+        await Promise.all(
+          files.map((file) => readFile(join(directory, file), "utf8")),
+        ),
+      ).toEqual(before);
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { providerId: "bad.id" },
+    { protocol: "unknown" },
+    { baseUrl: "preview.example.test" },
+    { baseUrl: "file:///tmp/models" },
+    { baseUrl: "https://user:password@preview.example.test" },
+    { baseUrl: "https://preview.example.test?api_key=secret" },
+    { baseUrl: "https://preview.example.test#fragment" },
+    { apiKey: " " },
+    { apiKey: "secret\nheader" },
+    { apiKey: "s".repeat(4097) },
+    { connectionId: "unexpected" },
+  ])(
+    "rejects invalid temporary parameters (%j) without fetching",
+    async (overrides) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/provider-settings/models/preview",
+        payload: {
+          providerId: "preview",
+          protocol: "responses",
+          baseUrl: "https://preview.example.test",
+          apiKey: "temporary-secret",
+          ...overrides,
+        },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().message).toBe("Invalid connection parameters.");
+      expect(response.body).not.toContain("temporary-secret");
+      expect(fetchModels).not.toHaveBeenCalled();
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports temporary upstream failures and empty results without saving", async () => {
+    const payload = {
+      providerId: "preview",
+      protocol: "responses",
+      baseUrl: "https://preview.example.test",
+      apiKey: "temporary-secret",
+    };
+    fetchModels.mockResolvedValueOnce(
+      new Response("temporary-secret", { status: 401 }),
+    );
+    const failed = await app.inject({
+      method: "POST",
+      url: "/api/provider-settings/models/preview",
+      payload,
+    });
+    expect(failed.statusCode).toBe(502);
+    expect(failed.json().message).toBe("HTTP 401");
+    expect(failed.body).not.toContain(payload.apiKey);
+
+    fetchModels.mockResolvedValueOnce(Response.json({ data: [] }));
+    const empty = await app.inject({
+      method: "POST",
+      url: "/api/provider-settings/models/preview",
+      payload,
+    });
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toMatchObject({ total: 0, raw: [], failures: [] });
+    expect(store.getConnections()).toEqual([connection]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("fetches only the requested connection, excluding siblings and other providers", async () => {
     await store.upsert([
       {

@@ -2,7 +2,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { useAgentModel } from "../src/hooks/use-agent-model";
+import {
+  normalizeAgentModelValue,
+  useAgentModel,
+} from "../src/hooks/use-agent-model";
 
 describe("useAgentModel", () => {
   beforeEach(() => {
@@ -49,5 +52,23 @@ describe("useAgentModel", () => {
     const { result } = renderHook(() => useAgentModel());
 
     expect(result.current.model).toBe("change2pro/responses:gpt-6-sol");
+  });
+
+  it("preserves custom connection IDs when selecting and restoring models", () => {
+    const selection = {
+      providerId: "beeapi",
+      connectionId: "deepseek",
+      protocol: "responses",
+      model: "deepseek-v4.1-flash",
+    };
+    const { result } = renderHook(() => useAgentModel());
+    act(() => result.current.setModel(selection));
+    expect(result.current.model).toBe("beeapi/deepseek:deepseek-v4.1-flash");
+    expect(normalizeAgentModelValue(JSON.stringify(selection))).toBe(
+      "beeapi/deepseek:deepseek-v4.1-flash",
+    );
+    expect(
+      normalizeAgentModelValue("beeapi/deepseek:deepseek-v4.1-flash"),
+    ).toBe("beeapi/deepseek:deepseek-v4.1-flash");
   });
 });
