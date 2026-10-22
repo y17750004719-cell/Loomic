@@ -15,6 +15,13 @@ import { isImageUrl } from "./utils";
  * every render, which would force ReactMarkdown to remount its tree.
  */
 const markdownComponents: Components = {
+  table({ children }) {
+    return (
+      <div className="max-w-full overflow-x-auto">
+        <table>{children}</table>
+      </div>
+    );
+  },
   a({ href, children }) {
     if (href && isImageUrl(href)) {
       return (
@@ -73,7 +80,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
   const safeText = text || "";
 
   return (
-    <div className="markdown-content text-sm leading-[1.6] text-foreground">
+    <div className="markdown-content min-w-0 max-w-full text-sm leading-[1.6] text-foreground [overflow-wrap:anywhere]">
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         components={markdownComponents}

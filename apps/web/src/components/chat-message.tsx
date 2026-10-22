@@ -100,7 +100,7 @@ const UserMessage = React.memo(function UserMessage({
       className="flex w-full flex-col items-end gap-2 pl-10"
     >
       {contentBlocks.length > 0 && (
-        <div className="inline-block cursor-text select-text rounded-xl bg-muted px-3 py-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-foreground [word-break:break-word]">
+        <div className="inline-block max-w-full cursor-text select-text rounded-xl bg-muted px-3 py-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-foreground [word-break:break-word]">
           {contentBlocks.map((block, idx) => {
             if (block.type === "text") return block.text;
             if (block.type === "mention")
