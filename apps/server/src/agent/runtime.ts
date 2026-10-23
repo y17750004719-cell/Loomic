@@ -44,8 +44,6 @@ import {
 } from "./deep-agent.js";
 import type { AgentPersistenceService } from "./persistence/index.js";
 import { adaptDeepAgentStream } from "./stream-adapter.js";
-// execute 工具由 deepagents 内置提供（LocalShellBackend 作为 sandbox backend）
-// 不需要自定义代码执行工具
 import type { SubmitImageJobFn } from "./tools/image-generate.js";
 import type { SubmitVideoJobFn } from "./tools/video-generate.js";
 import {
@@ -785,13 +783,13 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         }
       }
 
-      // Create backend — production uses StateBackend (no local shell).
+      // Every backend route is read-only to the agent; media jobs persist separately.
       const backendResult = createAgentBackend(options.env, run.canvasId, {
         hasWorkspaceSkills: workspaceSkills.length > 0,
       });
 
+      let agent: LoomicAgent | undefined;
       try {
-        let agent: LoomicAgent;
         try {
           const resolvedModel = run.modelOverride
             ? run.modelOverride.includes(":")
@@ -924,9 +922,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             ...(run.canvasId ? { canvasId: run.canvasId } : {}),
             ...(persistence ? { checkpointer: persistence.checkpointer } : {}),
             env: options.env,
+            ...(options.createUserClient
+              ? { createUserClient: options.createUserClient }
+              : {}),
             ...(resolvedModel ? { model: resolvedModel } : {}),
             ...(persistImage ? { persistImage } : {}),
-            // execute 工具由 LocalShellBackend 自动提供，无需手动传递
             ...(submitImageJob ? { submitImageJob } : {}),
             ...(submitVideoJob ? { submitVideoJob } : {}),
             ...(persistence ? { store: persistence.store } : {}),
@@ -1048,6 +1048,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             },
             {
               ...(run.threadId ||
+              run.sessionId ||
               run.canvasId ||
               run.accessToken ||
               run.userId ||
@@ -1056,6 +1057,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     configurable: {
                       ...(run.threadId ? { thread_id: run.threadId } : {}),
                       ...(run.canvasId ? { canvas_id: run.canvasId } : {}),
+                      ...(run.sessionId ? { session_id: run.sessionId } : {}),
                       ...(run.accessToken
                         ? { access_token: run.accessToken }
                         : {}),
@@ -1151,6 +1153,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           return;
         }
       } finally {
+        agent?.dispose?.();
         if (backendResult.sandboxDir) {
           rm(backendResult.sandboxDir, { recursive: true, force: true }).catch(
             (err) =>

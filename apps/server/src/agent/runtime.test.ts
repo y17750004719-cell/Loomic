@@ -119,7 +119,9 @@ describe("agent runtime", () => {
         };
       })(),
     );
-    const { service } = createService(streamEvents);
+    const { service, agent } = createService(streamEvents);
+    const dispose = vi.fn();
+    agent.dispose = dispose;
     const response = service.createRun(baseInput, {
       accessToken: "secret-token",
       model: "provider:model",
@@ -143,12 +145,14 @@ describe("agent runtime", () => {
     expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({
       configurable: {
         access_token: "secret-token",
+        session_id: "session-1",
         user_id: "user-1",
       },
       signal: expect.any(AbortSignal),
       version: "v2",
     });
     expect(await collect(service.streamRun(response.runId))).toEqual([]);
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it("turns stream exceptions into a client-safe failure event", async () => {

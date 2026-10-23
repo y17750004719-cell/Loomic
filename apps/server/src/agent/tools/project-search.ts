@@ -93,6 +93,14 @@ function resolveBackend(
   if (typeof backend === "function") {
     return backend({
       state: runtime.state,
+      // deepagents and ToolRuntime use different LangGraph store type versions.
+      ...(runtime.store
+        ? {
+            store: runtime.store as unknown as NonNullable<
+              Parameters<BackendFactory>[0]["store"]
+            >,
+          }
+        : {}),
     });
   }
 

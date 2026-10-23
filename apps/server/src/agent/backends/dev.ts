@@ -2,24 +2,25 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   type BackendFactory,
+  type BackendProtocol,
   CompositeBackend,
-  FilesystemBackend,
-  LocalShellBackend,
   type StateAndStore,
   StoreBackend,
 } from "deepagents";
 
 import type { ServerEnv } from "../../config/env.js";
 import type { AgentBackendResult } from "./index.js";
+import { ReadOnlyBackend } from "./readonly-backend.js";
+import { ReadOnlyFilesystem } from "./readonly-filesystem.js";
 
 type AgentBackendEnv = Pick<ServerEnv, "agentFilesRoot" | "skillsRoot">;
 
 const DEFAULT_DEV_SANDBOX_ROOT = "/tmp/loomic-sandbox-dev";
 
 /**
- * Create a development backend with local sandbox execution.
+ * Create a development backend with a temporary filesystem root.
  *
- * Uses LocalShellBackend for code execution. The agent's workspace files
+ * Command execution is unavailable. The agent's workspace files
  * are stored locally at agentFilesRoot, and skills are loaded from skillsRoot.
  */
 export function createDevelopmentBackend(
@@ -46,29 +47,12 @@ export function createDevelopmentBackend(
     env.skillsRoot ?? join(env.agentFilesRoot, "skills"),
   );
 
-  const sandbox = new LocalShellBackend({
-    rootDir: sandboxDir,
-    timeout: 120,
-    maxOutputBytes: 200_000,
-    env: {
-      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-      HOME: process.env.HOME ?? "/tmp",
-      FONT_DIR: join(skillsRoot, "canvas-design", "canvas-fonts"),
-      PYTHONDONTWRITEBYTECODE: "1",
-    },
-  });
-  const skillsBackend = new FilesystemBackend({
-    rootDir: skillsRoot,
-    virtualMode: true,
-  });
-
-  const workspaceBackend = new FilesystemBackend({
-    rootDir: env.agentFilesRoot,
-    virtualMode: true,
-  });
+  const sandbox = new ReadOnlyFilesystem(sandboxDir);
+  const skillsBackend = new ReadOnlyFilesystem(skillsRoot);
+  const workspaceBackend = new ReadOnlyFilesystem(env.agentFilesRoot);
 
   const factory: BackendFactory = (stateAndStore: StateAndStore) => {
-    const routes: Record<string, FilesystemBackend | StoreBackend> = {
+    const routes: Record<string, BackendProtocol> = {
       "/workspace/": workspaceBackend,
       "/skills/": skillsBackend,
     };
@@ -84,7 +68,7 @@ export function createDevelopmentBackend(
       });
     }
 
-    return new CompositeBackend(sandbox, routes);
+    return new ReadOnlyBackend(new CompositeBackend(sandbox, routes));
   };
 
   return { factory, sandboxDir: realSandboxDir };

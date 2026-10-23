@@ -18,8 +18,11 @@ import { structuredLogger } from "../utils/structured-logger.js";
 import {
   type AgentBackendResult,
   createAgentBackend,
+  createReadOnlyBackendFactory,
 } from "./backends/index.js";
+import { createImageVision } from "./image-vision.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
+import { readonlyToolsMiddleware } from "./readonly-tools.js";
 import { createResponsesFetch } from "./responses-fetch.js";
 import { createVideoSubAgent } from "./sub-agents.js";
 import type {
@@ -33,7 +36,7 @@ import type { WorkspaceSkillEntry } from "./workspace-skills.js";
 export type LoomicAgent = Pick<
   ReturnType<typeof createDeepAgent>,
   "stream" | "streamEvents"
->;
+> & { dispose?: () => void };
 
 export type LoomicAgentFactory = (options: {
   backendResult?: AgentBackendResult;
@@ -66,6 +69,7 @@ export function createLoomicDeepAgent(options: {
 }): LoomicAgent {
   const backendResult =
     options.backendResult ?? createAgentBackend(options.env, options.canvasId);
+  const backend = createReadOnlyBackendFactory(backendResult.factory);
 
   const modelSpec = options.model ?? createDefaultModelSpecifier(options.env);
   const resolvedModel =
@@ -105,35 +109,51 @@ export function createLoomicDeepAgent(options: {
     systemPrompt += `\n\n## Skills\n\nThe following skills are enabled in this workspace:\n${skillsList}`;
   }
 
-  return createDeepAgent({
-    backend: backendResult.factory,
+  const imageVision = createImageVision({
+    createUserClient,
+    ...(options.env.authMode === "local"
+      ? { localStorageRoot: options.env.localStorageRoot }
+      : {}),
+  });
+  const tools = createMainAgentTools(backend, {
+    imageVision,
+    createUserClient,
+    ...(options.env.authMode === "local"
+      ? {
+          localStorageRoot: options.env.localStorageRoot,
+        }
+      : {}),
+    ...(options.persistImage ? { persistImage: options.persistImage } : {}),
+    ...(options.submitImageJob
+      ? { submitImageJob: options.submitImageJob }
+      : {}),
+    ...(options.submitVideoJob
+      ? { submitVideoJob: options.submitVideoJob }
+      : {}),
+  });
+
+  const agent = createDeepAgent({
+    backend,
     ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
     model: resolvedModel,
     name: "loomic",
     ...(options.store ? { store: options.store } : {}),
-    subagents: [createVideoSubAgent()],
+    subagents: [
+      createVideoSubAgent(options.submitVideoJob),
+      {
+        name: "general-purpose",
+        description:
+          "Analyze project files and canvas content, or generate new media under the same read-only restrictions as the main assistant.",
+        systemPrompt: LOOMIC_SYSTEM_PROMPT,
+        tools,
+        middleware: [readonlyToolsMiddleware, imageVision.middleware],
+      },
+    ],
     systemPrompt,
-    tools: createMainAgentTools(backendResult.factory, {
-      createUserClient,
-      ...(options.env.authMode === "local"
-        ? {
-            localStorageRoot: options.env.localStorageRoot,
-            localBaseUrl: `http://localhost:${options.env.port}`,
-          }
-        : {}),
-      ...(options.persistImage ? { persistImage: options.persistImage } : {}),
-      ...(backendResult.sandboxDir
-        ? { sandboxDir: backendResult.sandboxDir }
-        : {}),
-
-      ...(options.submitImageJob
-        ? { submitImageJob: options.submitImageJob }
-        : {}),
-      ...(options.submitVideoJob
-        ? { submitVideoJob: options.submitVideoJob }
-        : {}),
-    }),
+    middleware: [readonlyToolsMiddleware, imageVision.middleware],
+    tools,
   });
+  return Object.assign(agent, { dispose: imageVision.dispose });
 }
 
 /**

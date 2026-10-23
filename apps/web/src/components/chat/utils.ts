@@ -26,6 +26,12 @@ export type ToolDisplayConfig = {
 };
 
 const TOOL_CONFIG: Record<string, ToolDisplayConfig> = {
+  list_images: { label: "查找图片", icon: "search" },
+  view_images: { label: "查看图片", icon: "eye" },
+  inspect_canvas: { label: "分析画布", icon: "eye" },
+  ls: { label: "列出目录", icon: "search" },
+  glob: { label: "查找文件", icon: "search" },
+  grep: { label: "搜索文件", icon: "search" },
   think: { label: "\u601d\u8003\u4e2d", icon: "tool" },
   generate_image: {
     label: "\u751f\u6210\u56fe\u7247",
@@ -60,6 +66,14 @@ export function getToolSummary(
   input?: Record<string, unknown>,
 ): string {
   switch (toolName) {
+    case "list_images":
+      return typeof input?.query === "string" && input.query.trim()
+        ? `查找图片：${input.query.replace(/\s+/g, " ").trim()}`
+        : "查找图片";
+    case "view_images":
+      return Array.isArray(input?.imageRefs)
+        ? `查看图片：${input.imageRefs.length} 张`
+        : "查看图片";
     case "execute":
     case "bash":
       return typeof input?.command === "string" && input.command.trim()
@@ -92,6 +106,14 @@ export function getToolSummary(
       return typeof input?.query === "string" && input.query.trim()
         ? `搜索项目：${input.query.replace(/\s+/g, " ").trim()}`
         : getToolConfig(toolName).label;
+    case "ls":
+    case "glob":
+    case "grep": {
+      const detail = input?.pattern ?? input?.path;
+      return typeof detail === "string" && detail
+        ? `${getToolConfig(toolName).label}：${detail}`
+        : getToolConfig(toolName).label;
+    }
     default:
       return getToolConfig(toolName).label;
   }

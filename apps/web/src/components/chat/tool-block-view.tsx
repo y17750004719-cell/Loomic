@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import React, { useId, useState } from "react";
 
-import type { ImageArtifact, ToolBlock } from "@loomic/shared";
+import {
+  type ImageArtifact,
+  type ToolBlock,
+  isToolReadonly,
+} from "@loomic/shared";
 import { ChatImage } from "./image-lightbox";
 import {
   ImageArtifactCard,
@@ -52,6 +56,10 @@ export const ToolBlockView = React.memo(function ToolBlockView({
 }: { block: ToolBlock; accessToken?: string }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
+  const readonly = React.useMemo(
+    () => isToolReadonly(block.toolName),
+    [block.toolName],
+  );
   const config = getToolConfig(block.toolName);
   const completed = block.status === "completed";
   const failed = completed && isToolFailure(block);
@@ -132,6 +140,11 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         )}
         <ToolIcon type={config.icon} className="h-3.5 w-3.5 shrink-0" />
+        {readonly && (
+          <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[10px] text-green-800 dark:bg-green-950 dark:text-green-300">
+            只读
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate">{summary}</span>
         {hasDetails && (
           <ChevronRight

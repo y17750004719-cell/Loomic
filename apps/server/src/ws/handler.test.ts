@@ -164,6 +164,7 @@ describe("Agent WebSocket stream", () => {
       expect.objectContaining({
         configurable: {
           access_token: "local",
+          session_id: "session-1",
           user_id: LOCAL_USER_ID,
         },
       }),
