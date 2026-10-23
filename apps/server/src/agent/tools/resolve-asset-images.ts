@@ -49,7 +49,7 @@ export async function resolveAssetImages(
     ) {
       resolved.push(ref);
       structuredLogger.info("asset_resolution_url_passthrough", {
-        assetId: ref,
+        referenceType: ref.startsWith("data:") ? "inline" : "remote",
       });
       continue;
     }
