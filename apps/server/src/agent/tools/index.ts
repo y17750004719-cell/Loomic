@@ -2,13 +2,13 @@ import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
 
 import type { UserSupabaseClient } from "../../supabase/user.js";
-import { createImageEditTool } from "./image-edit.js";
+import type { ImageVision } from "../image-vision.js";
 import {
   type PersistImageFn,
   type SubmitImageJobFn,
   createImageGenerateTool,
 } from "./image-generate.js";
-import { createPersistSandboxFileTool } from "./persist-sandbox-file.js";
+import { createInspectCanvasTool } from "./inspect-canvas.js";
 import { createProjectSearchTool } from "./project-search.js";
 import {
   type SubmitVideoJobFn,
@@ -16,7 +16,6 @@ import {
 } from "./video-generate.js";
 
 export { createImageGenerateTool } from "./image-generate.js";
-export { createImageEditTool } from "./image-edit.js";
 export { createVideoGenerateTool } from "./video-generate.js";
 
 // ---------------------------------------------------------------------------
@@ -36,57 +35,43 @@ export { createVideoGenerateTool } from "./video-generate.js";
 //   task        — 分发子任务到 subagent
 //   write_todos — 管理 TODO 列表
 //
-// 我们使用 LocalShellBackend 作为 CompositeBackend 的 default backend，
-// 它实现了 SandboxBackendProtocol，因此 execute 工具自动可用。
-// 代码执行无需额外自定义工具。
+// The agent wraps its backend in ReadOnlyBackend, which is not a sandbox and
+// rejects writes even when deepagents exposes the built-in write tools.
 //
 // CompositeBackend 路由互不干扰：
 //   /workspace/  → StoreBackend (PostgresStore) — 文件持久化
 //   /memories/   → StoreBackend (PostgresStore) — agent 记忆
 //   /skills/     → FilesystemBackend            — 系统 skills
-//   default      → LocalShellBackend            — execute + 临时文件
+//   default      → read-only backend wrapper     — read access only
 // ---------------------------------------------------------------------------
 
 export function createMainAgentTools(
   backend: BackendProtocol | BackendFactory,
   deps: {
     createUserClient: (accessToken: string) => UserSupabaseClient;
+    imageVision: ImageVision;
     localStorageRoot?: string;
-    localBaseUrl?: string;
     persistImage?: PersistImageFn;
-    sandboxDir?: string;
     submitImageJob?: SubmitImageJobFn;
     submitVideoJob?: SubmitVideoJobFn;
   },
 ) {
   const tools: StructuredTool[] = [
     createProjectSearchTool(backend),
+    createInspectCanvasTool({ createUserClient: deps.createUserClient }),
+    ...deps.imageVision.tools,
     createImageGenerateTool({
+      imageVision: deps.imageVision,
       ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
       ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
       ...(deps.localStorageRoot
         ? { localStorageRoot: deps.localStorageRoot }
         : {}),
-    }),
-    createImageEditTool({
-      createUserClient: deps.createUserClient,
-      ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
-      ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
     }),
     createVideoGenerateTool({
       ...(deps.submitVideoJob ? { submitVideoJob: deps.submitVideoJob } : {}),
     }),
-    createPersistSandboxFileTool({
-      createUserClient: deps.createUserClient,
-      ...(deps.localStorageRoot
-        ? { localStorageRoot: deps.localStorageRoot }
-        : {}),
-      ...(deps.localBaseUrl ? { localBaseUrl: deps.localBaseUrl } : {}),
-      ...(deps.sandboxDir ? { sandboxDir: deps.sandboxDir } : {}),
-    }),
-    // execute 工具由 deepagents FilesystemMiddleware 自动注入，
-    // 因为 CompositeBackend 的 default backend 是 LocalShellBackend。
-    // 不需要在这里手动注册。
+    // File persistence and image editing mutate user content and are disabled.
   ];
   return tools;
 }

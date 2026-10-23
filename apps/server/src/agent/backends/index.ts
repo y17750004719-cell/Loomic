@@ -3,6 +3,7 @@ import type { BackendFactory } from "deepagents";
 import type { ServerEnv } from "../../config/env.js";
 import { createDevelopmentBackend } from "./dev.js";
 import { createProductionBackendFactory } from "./prod.js";
+import { ReadOnlyBackend } from "./readonly-backend.js";
 
 type AgentBackendEnv = Pick<
   ServerEnv,
@@ -13,6 +14,12 @@ export type AgentBackendResult = {
   factory: BackendFactory;
   sandboxDir?: string;
 };
+
+export function createReadOnlyBackendFactory(
+  backend: BackendFactory,
+): BackendFactory {
+  return (stateAndStore) => new ReadOnlyBackend(backend(stateAndStore));
+}
 
 export function createAgentBackend(
   env: AgentBackendEnv,

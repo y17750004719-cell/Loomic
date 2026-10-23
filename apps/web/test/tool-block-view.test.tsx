@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import type { ToolBlock } from "@loomic/shared";
+import { type ToolBlock, isToolReadonly } from "@loomic/shared";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ToolBlockView } from "../src/components/chat/tool-block-view";
 
-afterEach(cleanup);
+vi.mock("@loomic/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@loomic/shared")>();
+  return { ...actual, isToolReadonly: vi.fn(actual.isToolReadonly) };
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 const command: ToolBlock = {
   type: "tool",
@@ -21,6 +29,59 @@ const command: ToolBlock = {
 };
 
 describe("compact tool calls", () => {
+  it("reuses readonly checks for 100 blocks until their tool names change", () => {
+    const blocks = Array.from({ length: 100 }, (_, index) => ({
+      ...command,
+      toolCallId: `read-${index}`,
+      toolName: "read_file",
+    }));
+    const { rerender } = render(
+      blocks.map((block) => (
+        <ToolBlockView key={block.toolCallId} block={block} />
+      )),
+    );
+    expect(isToolReadonly).toHaveBeenCalledTimes(100);
+    rerender(
+      blocks.map((block) => (
+        <ToolBlockView
+          key={block.toolCallId}
+          block={{ ...block, status: "running" }}
+        />
+      )),
+    );
+    expect(isToolReadonly).toHaveBeenCalledTimes(100);
+    rerender(
+      blocks.map((block, index) => (
+        <ToolBlockView
+          key={block.toolCallId}
+          block={{
+            ...block,
+            toolName: index === 0 ? "generate_image" : block.toolName,
+          }}
+        />
+      )),
+    );
+    expect(isToolReadonly).toHaveBeenCalledTimes(101);
+    expect(screen.getAllByText("只读")).toHaveLength(99);
+  });
+
+  it.each([
+    "read_file",
+    "project_search",
+    "inspect_canvas",
+    "list_images",
+    "view_images",
+  ])("labels %s as read-only", (toolName) => {
+    render(<ToolBlockView block={{ ...command, toolName }} />);
+    expect(screen.getByText("只读")).toBeInTheDocument();
+  });
+
+  it("does not label media generation as read-only", () => {
+    render(
+      <ToolBlockView block={{ ...command, toolName: "generate_image" }} />,
+    );
+    expect(screen.queryByText("只读")).not.toBeInTheDocument();
+  });
   it("hides logs by default and toggles complete details with the keyboard", async () => {
     const user = userEvent.setup();
     const longCommand = `python script.py --prompt ${"x".repeat(300)}`;
@@ -60,6 +121,12 @@ describe("compact tool calls", () => {
       "生成图片：a quiet forest",
     ],
     ["project_search", { query: "brand colors" }, "搜索项目：brand colors"],
+    ["list_images", { query: "红色海报" }, "查找图片：红色海报"],
+    [
+      "view_images",
+      { imageRefs: ["canvas:one", "asset:two"] },
+      "查看图片：2 张",
+    ],
     ["custom_tool", { command: { unexpected: true } }, "Custom Tool"],
   ])("summarizes %s from its input", (toolName, input, summary) => {
     render(<ToolBlockView block={{ ...command, toolName, input }} />);

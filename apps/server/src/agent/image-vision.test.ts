@@ -1,0 +1,921 @@
+import assert from "node:assert/strict";
+import {
+  AIMessage,
+  AIMessageChunk,
+  type BaseMessage,
+  HumanMessage,
+} from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
+import { ChatVertexAI } from "@langchain/google-vertexai";
+import { MemorySaver } from "@langchain/langgraph";
+import { ChatOpenAIResponses } from "@langchain/openai";
+import { StateBackend } from "deepagents";
+import sharp from "sharp";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadServerEnv } from "../config/env.js";
+import { createLoomicDeepAgent } from "./deep-agent.js";
+import { createImageVision } from "./image-vision.js";
+import { createImageGenerateTool } from "./tools/image-generate.js";
+
+type Row = Record<string, unknown>;
+
+async function fixture() {
+  const png = await sharp({
+    create: { width: 64, height: 32, channels: 3, background: "#fc0000" },
+  })
+    .png()
+    .toBuffer();
+  const dataUri = `data:image/png;base64,${png.toString("base64")}`;
+  const tables: Record<string, Row[]> = {
+    chat_sessions: [{ id: "session-1", canvas_id: "canvas-1" }],
+    canvases: [
+      {
+        id: "canvas-1",
+        project_id: "project-1",
+        updated_at: "2026-10-23T00:00:00Z",
+        content: {
+          elements: [
+            {
+              id: "element-1",
+              type: "image",
+              fileId: "file-1",
+              width: 10,
+              height: 5,
+              customData: { title: "红色海报" },
+            },
+            { id: "deleted", type: "image", isDeleted: true, fileId: "file-1" },
+          ],
+          files: { "file-1": { dataURL: dataUri } },
+        },
+      },
+    ],
+    projects: [{ id: "project-1", workspace_id: "workspace-1" }],
+    workspaces: [{ id: "workspace-1", owner_user_id: "user-1" }],
+    asset_objects: [
+      {
+        id: "upload-1",
+        workspace_id: "workspace-1",
+        bucket: "project-assets",
+        object_path: "workspace-1/upload.png",
+      },
+    ],
+    chat_messages: [
+      {
+        id: "old",
+        session_id: "session-1",
+        role: "user",
+        content: "原图",
+        created_at: "2026-10-20T00:00:00Z",
+        content_blocks: [
+          {
+            type: "image",
+            source: "upload",
+            assetId: "upload-1",
+            url: "https://expired.example/image",
+            name: "原始红色海报",
+          },
+        ],
+      },
+      {
+        id: "new",
+        session_id: "session-1",
+        role: "assistant",
+        content: "生成完成",
+        created_at: "2026-10-22T00:00:00Z",
+        content_blocks: [
+          {
+            type: "tool",
+            toolName: "generate_image",
+            artifacts: [
+              {
+                type: "image",
+                title: "新的蓝色海报",
+                url: dataUri,
+                width: 64,
+                height: 32,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "foreign",
+        session_id: "other-session",
+        content: "Secret",
+        created_at: "2026-10-23T00:00:00Z",
+        content_blocks: [
+          { type: "image", source: "upload", assetId: "secret", url: dataUri },
+        ],
+      },
+    ],
+  };
+  const download = vi.fn(async () => ({
+    data: new Blob([new Uint8Array(png)]),
+    error: null,
+  }));
+  const queries: Array<{ table: string; filters: Array<[string, unknown]> }> =
+    [];
+  const client = {
+    from(table: string) {
+      const filters: Array<[string, unknown]> = [];
+      const ordering: Array<[string, boolean]> = [];
+      let start = 0;
+      let end = Number.POSITIVE_INFINITY;
+      queries.push({ table, filters });
+      const get = () => {
+        const rows = (tables[table] ?? []).filter((row) =>
+          filters.every(([key, value]) => row[key] === value),
+        );
+        rows.sort((a, b) => {
+          for (const [key, ascending] of ordering) {
+            const result = String(a[key]).localeCompare(String(b[key]));
+            if (result) return ascending ? result : -result;
+          }
+          return 0;
+        });
+        return rows.slice(start, end + 1);
+      };
+      const query = {
+        select: vi.fn(() => query),
+        eq: vi.fn((key, value) => {
+          filters.push([key, value]);
+          return query;
+        }),
+        order: vi.fn((key, options) => {
+          ordering.push([key, options.ascending]);
+          return query;
+        }),
+        range: vi.fn((from, to) => {
+          start = from;
+          end = to;
+          return query;
+        }),
+        maybeSingle: vi.fn(async () => ({
+          data: get()[0] ?? null,
+          error: null,
+        })),
+        // biome-ignore lint/suspicious/noThenProperty: Match PostgREST's awaitable query builder.
+        then(resolve: (value: unknown) => unknown) {
+          return Promise.resolve({ data: get(), error: null }).then(resolve);
+        },
+      };
+      return query;
+    },
+    storage: { from: vi.fn(() => ({ download })) },
+  };
+  const configurable = {
+    access_token: "local",
+    session_id: "session-1",
+    canvas_id: "canvas-1",
+    user_id: "user-1",
+    checkpoint_ns: "tools:node",
+  };
+  const config = { configurable };
+  const createUserClient = () => client as never;
+  const vision = createImageVision({ createUserClient });
+  const list = (input = {}) =>
+    vision.tools[0].invoke(input, config) as Promise<{
+      images: Array<{ imageRef: string; name: string; source: string }>;
+      nextCursor: string | null;
+      error?: string;
+    }>;
+  const view = (imageRefs: string[]) =>
+    vision.tools[1].invoke({ imageRefs }, config) as Promise<{
+      images: Array<{
+        status: string;
+        previewWidth: number;
+        previewHeight: number;
+      }>;
+      error?: string;
+    }>;
+  return {
+    tables,
+    dataUri,
+    png,
+    download,
+    queries,
+    config,
+    createUserClient,
+    vision,
+    list,
+    view,
+  };
+}
+
+async function injectedMessages(
+  vision: ReturnType<typeof createImageVision>,
+  config: unknown,
+  messages: BaseMessage[] = [],
+) {
+  const handler = vi.fn(async (request) => new AIMessage("Done"));
+  const wrapModelCall = vision.middleware.wrapModelCall;
+  assert(wrapModelCall);
+  await wrapModelCall({ messages, runtime: config } as never, handler);
+  const call = handler.mock.calls[0];
+  assert(call);
+  return call[0].messages as BaseMessage[];
+}
+
+describe("scoped historical image access", () => {
+  it("finds uploads, generated artifacts and canvas elements without exposing URLs or pixels", async () => {
+    const f = await fixture();
+    const result = await f.list();
+    expect(result.images.map((image) => image.source)).toEqual([
+      "generated",
+      "upload",
+      "canvas",
+    ]);
+    expect(result.images.map((image) => image.imageRef)).toContain(
+      "canvas:element-1",
+    );
+    expect(
+      result.images.some(
+        (image) =>
+          image.imageRef.includes("secret") ||
+          image.imageRef.includes("deleted"),
+      ),
+    ).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(/data:image|https:|assetId/);
+    expect((await f.list({ query: "原始红色" })).images).toHaveLength(1);
+    expect(
+      f.queries.find((query) => query.table === "workspaces")?.filters,
+    ).toContainEqual(["owner_user_id", "user-1"]);
+  });
+
+  it("paginates past the database row limit and survives a fresh run", async () => {
+    const f = await fixture();
+    f.tables.chat_messages = Array.from({ length: 105 }, (_, i) => ({
+      id: `m${String(i).padStart(3, "0")}`,
+      session_id: "session-1",
+      role: "user",
+      created_at: "2026-10-23T00:00:00Z",
+      content_blocks: [
+        {
+          type: "image",
+          source: "canvas-ref",
+          assetId: `element-${i}`,
+          url: f.dataUri,
+          name: `Picture ${i}`,
+        },
+      ],
+    }));
+    const first = await f.list();
+    expect(first.images).toHaveLength(20);
+    expect(first.nextCursor).toBe("20");
+    expect((await f.list({ cursor: "100" })).images).toHaveLength(6);
+    const restarted = createImageVision({
+      createUserClient: f.createUserClient,
+    });
+    const firstImage = first.images[0];
+    assert(firstImage);
+    const result = await restarted.tools[1].invoke(
+      { imageRefs: [firstImage.imageRef] },
+      f.config,
+    );
+    expect(result).toMatchObject({ images: [{ status: "viewed" }] });
+  });
+
+  it("uses stored files for expired URLs and resolves an element id separately from an asset id", async () => {
+    const f = await fixture();
+    const result = await f.view([
+      "asset:upload-1",
+      "canvas:element-1",
+      "asset:foreign",
+    ]);
+    expect(result.images.map((image) => image.status)).toEqual([
+      "viewed",
+      "viewed",
+      "error",
+    ]);
+    expect(f.download).toHaveBeenCalledWith("workspace-1/upload.png");
+    expect(await f.vision.resolveReference("canvas:element-1", f.config)).toBe(
+      f.dataUri,
+    );
+    expect(JSON.stringify(result)).not.toContain("base64");
+    f.tables.asset_objects = [];
+    expect((await f.view(["asset:upload-1"])).error).toBeDefined();
+  });
+
+  it("does not expose another user, mismatched session/canvas or arbitrary URL/path", async () => {
+    const f = await fixture();
+    f.config.configurable.user_id = "other-user";
+    expect((await f.list()).error).toMatch(/not permitted/);
+    expect(f.queries.filter((q) => q.table === "chat_messages")).toHaveLength(
+      0,
+    );
+    f.config.configurable.user_id = "user-1";
+    f.config.configurable.canvas_id = "other-canvas";
+    expect((await f.list()).error).toMatch(/session/);
+    f.config.configurable.canvas_id = "canvas-1";
+    const result = await f.view(["https://127.0.0.1/secret", "/etc/passwd"]);
+    expect(result.images.every((image) => image.status === "error")).toBe(true);
+    expect(f.download).not.toHaveBeenCalled();
+  });
+
+  it("reads OSS markers, recovered files, and signed storage paths without fetching expired URLs", async () => {
+    const f = await fixture();
+    const canvas = f.tables.canvases?.[0];
+    assert(canvas);
+    const content = canvas.content as {
+      files: Record<string, unknown>;
+      elements: unknown[];
+    };
+    content.files["file-1"] = {
+      dataURL:
+        "oss://project-assets/workspace-1/canvas-files/canvas-1/image.png",
+    };
+    expect((await f.view(["canvas:element-1"])).error).toBeUndefined();
+    canvas.recovered_files = {
+      "file-1": {
+        storageUrl:
+          "https://expired.example/storage/v1/object/sign/project-assets/workspace-1/recovered.png?token=expired",
+      },
+    };
+    expect((await f.view(["canvas:element-1"])).error).toBeUndefined();
+    expect(f.download).toHaveBeenLastCalledWith("workspace-1/recovered.png");
+    canvas.recovered_files = {
+      "file-1": { dataURL: "oss://project-assets/other-workspace/private.png" },
+    };
+    expect((await f.view(["canvas:element-1"])).error).toBeDefined();
+  });
+
+  it("restores legacy generation records and rejects cyclic or unstored remote references", async () => {
+    const f = await fixture();
+    f.tables.assets = [
+      {
+        id: "legacy-asset",
+        workspace_id: "workspace-1",
+        url: "oss://project-assets/workspace-1/generated/legacy.png",
+      },
+    ];
+    f.tables.chat_messages = [
+      {
+        id: "legacy",
+        session_id: "session-1",
+        role: "assistant",
+        created_at: "2026-10-23T00:00:00Z",
+        content_blocks: null,
+        tool_activities: [
+          {
+            toolName: "generate_image",
+            input: { prompt: "Legacy forest" },
+            output: {
+              assetId: "legacy-asset",
+              imageUrl: "https://expired.example/legacy.png",
+              title: "Legacy output",
+            },
+          },
+        ],
+      },
+    ];
+    const result = await f.list({ query: "forest" });
+    expect(result.images).toHaveLength(1);
+    expect((await f.view(["asset:legacy-asset"])).images[0]?.status).toBe(
+      "viewed",
+    );
+    expect(f.download).toHaveBeenLastCalledWith(
+      "workspace-1/generated/legacy.png",
+    );
+    const asset = f.tables.assets[0];
+    assert(asset);
+    asset.url = "oss://legacy-asset";
+    expect((await f.view(["asset:legacy-asset"])).error).toBeDefined();
+    f.tables.assets = [];
+    const legacyMessage = f.tables.chat_messages[0];
+    assert(legacyMessage);
+    legacyMessage.tool_activities = [
+      {
+        toolName: "generate_image",
+        output: { imageUrl: "https://127.0.0.1/secret", title: "Remote image" },
+      },
+    ];
+    const remote = (await f.list()).images[0];
+    assert(remote);
+    expect((await f.view([remote.imageRef])).error).toBeDefined();
+  });
+
+  it("limits preview size without enlarging small images and keeps original bytes for generation", async () => {
+    const f = await fixture();
+    const big = await sharp({
+      create: { width: 4096, height: 2048, channels: 3, background: "white" },
+    })
+      .png()
+      .toBuffer();
+    f.vision.rememberGenerated(f.config, {
+      imageUrl: `data:image/png;base64,${big.toString("base64")}`,
+    });
+    const latest = (await f.list()).images[0];
+    assert(latest);
+    const result = await f.view([latest.imageRef, "canvas:element-1"]);
+    expect(result.images[0]).toMatchObject({
+      previewWidth: 2048,
+      previewHeight: 1024,
+    });
+    expect(result.images[1]).toMatchObject({
+      previewWidth: 64,
+      previewHeight: 32,
+    });
+    const original = await f.vision.resolveReference(latest.imageRef, f.config);
+    expect(
+      Buffer.from(original.slice(original.indexOf(",") + 1), "base64"),
+    ).toEqual(big);
+  });
+
+  it("injects request-only visual content, caps the cache at four, and isolates executions", async () => {
+    const f = await fixture();
+    const messages = [new HumanMessage("Compare the previous images")];
+    expect(await injectedMessages(f.vision, f.config, messages)).toEqual(
+      messages,
+    );
+    const refs = Array.from({ length: 5 }, (_, i) =>
+      f.vision.rememberGenerated(f.config, {
+        imageUrl: f.dataUri,
+        title: `image-${i}`,
+      }),
+    );
+    await f.view(refs.slice(0, 4));
+    await f.view(refs.slice(4));
+    f.config.configurable.checkpoint_ns = "model:next";
+    const injected = await injectedMessages(f.vision, f.config, messages);
+    const visual = injected.at(-1);
+    assert(visual);
+    const blocks = visual.content as Array<{
+      type: string;
+      text?: string;
+    }>;
+    expect(blocks.filter((block) => block.type === "image_url")).toHaveLength(
+      4,
+    );
+    expect(JSON.stringify(blocks)).not.toContain(refs[0]);
+    expect(JSON.stringify(messages)).not.toContain("data:image");
+    f.config.configurable.checkpoint_ns = "tools:parent|model:subagent";
+    expect(await injectedMessages(f.vision, f.config, messages)).toEqual(
+      messages,
+    );
+    f.config.configurable.checkpoint_ns = "model:next";
+    f.config.configurable.user_id = "another-user";
+    expect(await injectedMessages(f.vision, f.config, messages)).toEqual(
+      messages,
+    );
+    f.config.configurable.user_id = "user-1";
+    f.vision.dispose();
+    expect(await injectedMessages(f.vision, f.config, messages)).toEqual(
+      messages,
+    );
+  });
+
+  it.each([false, true])(
+    "keeps four preview executions per context, including failed reads: %s",
+    async (failLastRead) => {
+      const f = await fixture();
+      f.tables.chat_sessions?.push({
+        id: "session-2",
+        canvas_id: "canvas-1",
+      });
+      const otherContext = {
+        configurable: { ...f.config.configurable, session_id: "session-2" },
+      };
+      await f.vision.tools[1].invoke(
+        { imageRefs: ["canvas:element-1"] },
+        otherContext,
+      );
+      const executions = Array.from({ length: 5 }, (_, index) => ({
+        configurable: {
+          ...f.config.configurable,
+          checkpoint_ns: `agent-${index}|tools:view`,
+        },
+      }));
+      for (const [index, config] of executions.entries()) {
+        await f.vision.tools[1].invoke(
+          {
+            imageRefs: [
+              failLastRead && index === 4 ? "missing" : "canvas:element-1",
+            ],
+          },
+          config,
+        );
+      }
+      expect(await injectedMessages(f.vision, executions[0])).toEqual([]);
+      for (const config of executions.slice(1, failLastRead ? 4 : 5)) {
+        expect(await injectedMessages(f.vision, config)).toHaveLength(1);
+      }
+      if (failLastRead) {
+        expect(await injectedMessages(f.vision, executions[4])).toEqual([]);
+      }
+      expect(await injectedMessages(f.vision, otherContext)).toHaveLength(1);
+    },
+  );
+
+  it("keeps the latest twenty generated images per context and clears all caches on dispose", async () => {
+    const f = await fixture();
+    const initialRefs = (await f.list()).images.map((image) => image.imageRef);
+    f.tables.chat_sessions?.push({ id: "session-2", canvas_id: "canvas-1" });
+    const otherContext = {
+      configurable: { ...f.config.configurable, session_id: "session-2" },
+    };
+    const otherRef = f.vision.rememberGenerated(otherContext, {
+      imageUrl: f.dataUri,
+    });
+    const refs = Array.from({ length: 30 }, () =>
+      f.vision.rememberGenerated(f.config, { imageUrl: f.dataUri }),
+    );
+    expect((await f.list()).images.map((image) => image.imageRef)).toEqual(
+      refs.slice(-20).reverse(),
+    );
+    await expect(
+      f.vision.resolveReference(refs[0] ?? "", f.config),
+    ).rejects.toThrow("unavailable");
+    expect(await f.vision.resolveReference(otherRef, otherContext)).toBe(
+      f.dataUri,
+    );
+    await f.view(refs.slice(-1));
+    f.vision.dispose();
+    expect(await injectedMessages(f.vision, f.config)).toEqual([]);
+    expect((await f.list()).images.map((image) => image.imageRef)).toEqual(
+      initialRefs,
+    );
+    await expect(
+      f.vision.resolveReference(otherRef, otherContext),
+    ).rejects.toThrow("unavailable");
+  });
+
+  it("lets generate_image immediately view and reuse a just-generated original", async () => {
+    const f = await fixture();
+    const submitImageJob = vi.fn(async () => ({
+      jobId: "j1",
+      imageUrl: f.dataUri,
+      width: 64,
+      height: 32,
+    }));
+    const generate = createImageGenerateTool({
+      imageVision: f.vision,
+      submitImageJob,
+      availableModels: [],
+    });
+    const result = (await generate.invoke(
+      { title: "New result", prompt: "red poster" },
+      f.config,
+    )) as { imageRef: string };
+    expect(result.imageRef).toMatch(/^generated:/);
+    expect((await f.view([result.imageRef])).images[0]?.status).toBe("viewed");
+    await generate.invoke(
+      { title: "Edit", prompt: "add blue", inputImages: [result.imageRef] },
+      f.config,
+    );
+    expect(submitImageJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ inputImages: [f.dataUri] }),
+    );
+    const callCount = submitImageJob.mock.calls.length;
+    expect(
+      await generate.invoke(
+        { title: "Edit", prompt: "edit", inputImages: ["canvas:foreign"] },
+        f.config,
+      ),
+    ).toMatchObject({ error: "missing_input_images" });
+    expect(submitImageJob).toHaveBeenCalledTimes(callCount);
+  });
+});
+
+class VisionModel extends FakeListChatModel {
+  readonly inputs: BaseMessage[][] = [];
+  readonly toolNames: string[][] = [];
+  private cursor = 0;
+  constructor(private readonly replies: AIMessage[]) {
+    super({ responses: ["unused"] });
+  }
+  override bindTools(tools: Parameters<FakeListChatModel["bindTools"]>[0]) {
+    this.toolNames.push(tools.map((tool) => tool.name));
+    return this.withConfig({});
+  }
+  override async _generate(messages: BaseMessage[]) {
+    this.inputs.push(messages);
+    const message = this.replies[this.cursor++] ?? new AIMessage("Done");
+    return {
+      generations: [
+        {
+          message,
+          text: typeof message.content === "string" ? message.content : "",
+        },
+      ],
+    };
+  }
+  override async *_streamResponseChunks(messages: BaseMessage[]) {
+    const { generations } = await this._generate(messages);
+    const generation = generations[0];
+    assert(generation);
+    const { message, text } = generation;
+    yield new ChatGenerationChunk({
+      message: new AIMessageChunk({
+        content: message.content,
+        ...(message.tool_calls ? { tool_calls: message.tool_calls } : {}),
+      }),
+      text,
+    });
+  }
+}
+
+describe("vision in the real agent graph", () => {
+  it("keeps parallel subagent previews separate while both agents are active", async () => {
+    const f = await fixture();
+    let previewReady = () => {};
+    let secondBranchReady = () => {};
+    const waitForPreview = new Promise<void>((resolve) => {
+      previewReady = resolve;
+    });
+    const waitForSecondBranch = new Promise<void>((resolve) => {
+      secondBranchReady = resolve;
+    });
+    class ParallelModel extends VisionModel {
+      constructor() {
+        super([]);
+      }
+      override async _generate(messages: BaseMessage[]) {
+        this.inputs.push(messages);
+        const hasToolResult = messages.some(
+          (message) => message.getType() === "tool",
+        );
+        let message: AIMessage;
+        if (messages.some((m) => m.content === "VIEW branch-A")) {
+          if (!hasToolResult) {
+            message = new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "view-A",
+                  name: "view_images",
+                  args: { imageRefs: ["canvas:element-1"] },
+                },
+              ],
+            });
+          } else {
+            previewReady();
+            await waitForSecondBranch;
+            message = new AIMessage("Image analyzed");
+          }
+        } else if (messages.some((m) => m.content === "LIST branch-B")) {
+          if (!hasToolResult) {
+            await waitForPreview;
+            message = new AIMessage({
+              content: "",
+              tool_calls: [{ id: "list-B", name: "list_images", args: {} }],
+            });
+          } else {
+            secondBranchReady();
+            message = new AIMessage("Images listed");
+          }
+        } else {
+          message = hasToolResult
+            ? new AIMessage("Done")
+            : new AIMessage({
+                content: "",
+                tool_calls: [
+                  {
+                    id: "task-A",
+                    name: "task",
+                    args: {
+                      description: "VIEW branch-A",
+                      subagent_type: "general-purpose",
+                    },
+                  },
+                  {
+                    id: "task-B",
+                    name: "task",
+                    args: {
+                      description: "LIST branch-B",
+                      subagent_type: "general-purpose",
+                    },
+                  },
+                ],
+              });
+        }
+        return {
+          generations: [
+            {
+              message,
+              text: typeof message.content === "string" ? message.content : "",
+            },
+          ],
+        };
+      }
+    }
+    const model = new ParallelModel();
+    const agent = createLoomicDeepAgent({
+      model,
+      createUserClient: f.createUserClient,
+      env: loadServerEnv({}, {}),
+      backendResult: { factory: (runtime) => new StateBackend(runtime) },
+    });
+    for await (const _update of await agent.stream(
+      { messages: [new HumanMessage("Parallel check")] },
+      f.config,
+    )) {
+    }
+    const a = model.inputs.filter((input) =>
+      input.some((m) => m.content === "VIEW branch-A"),
+    );
+    const b = model.inputs.filter((input) =>
+      input.some((m) => m.content === "LIST branch-B"),
+    );
+    expect(a).toHaveLength(2);
+    expect(b).toHaveLength(2);
+    expect(JSON.stringify(a[1])).toContain("data:image");
+    expect(JSON.stringify(b)).not.toContain("data:image");
+    agent.dispose?.();
+  });
+
+  it("shows the image to the main model but never checkpoints or streams the preview", async () => {
+    const f = await fixture();
+    const model = new VisionModel([
+      new AIMessage({
+        content: "",
+        tool_calls: [
+          {
+            id: "v1",
+            name: "view_images",
+            args: { imageRefs: ["canvas:element-1"] },
+          },
+        ],
+      }),
+      new AIMessage("I can see the red image"),
+    ]);
+    const checkpointer = new MemorySaver();
+    const agent = createLoomicDeepAgent({
+      model,
+      checkpointer,
+      createUserClient: f.createUserClient,
+      env: loadServerEnv({}, {}),
+      backendResult: { factory: (runtime) => new StateBackend(runtime) },
+    });
+    const config = {
+      configurable: {
+        ...f.config.configurable,
+        checkpoint_ns: "",
+        thread_id: "vision-test",
+      },
+    };
+    const events = [];
+    for await (const event of agent.streamEvents(
+      { messages: [new HumanMessage("分析画布上的图片")] },
+      { ...config, version: "v2" },
+    )) {
+      if (event.event === "on_tool_end") events.push(event.data.output);
+    }
+    expect(JSON.stringify(model.inputs.at(-1))).toContain('"type":"image_url"');
+    expect(model.toolNames.flat()).toContain("list_images");
+    expect(model.toolNames.flat()).not.toContain("execute");
+    const checkpoint = await checkpointer.getTuple(config);
+    expect(JSON.stringify(checkpoint?.checkpoint.channel_values)).not.toContain(
+      "data:image",
+    );
+    expect(JSON.stringify(events)).not.toContain("data:image");
+    agent.dispose?.();
+  });
+
+  it("lets a general-purpose subagent see images without leaking its previews to the parent", async () => {
+    const f = await fixture();
+    const model = new VisionModel([
+      new AIMessage({
+        content: "",
+        tool_calls: [
+          {
+            id: "task1",
+            name: "task",
+            args: {
+              description: "Inspect canvas:element-1",
+              subagent_type: "general-purpose",
+            },
+          },
+        ],
+      }),
+      new AIMessage({
+        content: "",
+        tool_calls: [
+          {
+            id: "view1",
+            name: "view_images",
+            args: { imageRefs: ["canvas:element-1"] },
+          },
+        ],
+      }),
+      new AIMessage("The image is red"),
+      new AIMessage("The analysis is ready"),
+    ]);
+    const agent = createLoomicDeepAgent({
+      model,
+      createUserClient: f.createUserClient,
+      env: loadServerEnv({}, {}),
+      backendResult: { factory: (runtime) => new StateBackend(runtime) },
+    });
+    for await (const _update of await agent.stream(
+      { messages: [new HumanMessage("Delegate image analysis")] },
+      f.config,
+    )) {
+    }
+    expect(model.inputs).toHaveLength(4);
+    expect(JSON.stringify(model.inputs[2])).toContain('"type":"image_url"');
+    expect(JSON.stringify(model.inputs[3])).not.toContain("data:image");
+    agent.dispose?.();
+  });
+});
+
+class VertexPayloadModel extends ChatVertexAI {
+  requestBody(messages: BaseMessage[]) {
+    return this.connection.formatData(messages, this.invocationParams({}));
+  }
+}
+
+describe("provider vision payloads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function visualInput() {
+    const f = await fixture();
+    await f.view(["canvas:element-1"]);
+    f.config.configurable.checkpoint_ns = "model:next";
+    return injectedMessages(f.vision, f.config, [
+      new HumanMessage("What color is this image?"),
+    ]);
+  }
+
+  it("sends input_image content through the installed OpenAI Responses adapter", async () => {
+    const requests: Row[] = [];
+    const model = new ChatOpenAIResponses({
+      model: "gpt-test",
+      apiKey: "test",
+      maxRetries: 0,
+      configuration: {
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)));
+          return new Response(
+            JSON.stringify({
+              id: "resp_test",
+              object: "response",
+              created_at: 0,
+              status: "completed",
+              output: [
+                {
+                  type: "message",
+                  id: "msg_test",
+                  role: "assistant",
+                  status: "completed",
+                  content: [
+                    { type: "output_text", text: "red", annotations: [] },
+                  ],
+                },
+              ],
+            }),
+            { headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    });
+    await model.invoke(await visualInput());
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0])).toContain('"type":"input_image"');
+    expect(JSON.stringify(requests[0])).toContain("data:image/png;base64,");
+  });
+
+  it("sends inlineData through the installed Gemini adapter", async () => {
+    const requests: Row[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: { role: "model", parts: [{ text: "red" }] },
+                finishReason: "STOP",
+                index: 0,
+              },
+            ],
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    const model = new ChatGoogleGenerativeAI({
+      model: "gemini-2.5-flash",
+      apiKey: "test",
+      maxRetries: 0,
+    });
+    await model.invoke(await visualInput());
+    expect(requests).toHaveLength(1);
+    const body = JSON.stringify(requests[0]);
+    expect(body).toContain('"inlineData":{"data":');
+    expect(body).toContain('"mimeType":"image/png"');
+  });
+
+  it("formats inlineData with the installed Vertex request builder", async () => {
+    const model = new VertexPayloadModel({
+      model: "gemini-2.5-flash",
+      authOptions: { projectId: "test-project" },
+      location: "us-central1",
+    });
+    const body = JSON.stringify(await model.requestBody(await visualInput()));
+    expect(body).toContain('"inlineData":');
+    expect(body).toContain('"mimeType":"image/png"');
+  });
+});
