@@ -16,6 +16,7 @@ import {
   registerVideoProvider,
 } from "../generation/providers/registry.js";
 import { createLoomicDeepAgent } from "./deep-agent.js";
+import { readonlyToolsMiddleware } from "./readonly-tools.js";
 
 class ScriptedModel extends FakeListChatModel {
   readonly boundTools: string[][] = [];
@@ -122,6 +123,27 @@ async function runAgent(
 
 describe("agent read-only enforcement", () => {
   afterEach(clearProviders);
+
+  it.each(["write_file", "execute"])(
+    "returns a non-retryable permission denial for %s without executing it",
+    async (toolName) => {
+      const handler = vi.fn();
+      const result = await readonlyToolsMiddleware.wrapToolCall?.(
+        {
+          toolCall: { name: toolName, id: "blocked-1", args: {} },
+        } as never,
+        handler,
+      );
+      expect(result).toBeInstanceOf(ToolMessage);
+      expect(result).toMatchObject({
+        content: `PERMISSION DENIED: Tool "${toolName}" is disabled in read-only mode. This assistant can only read and analyze content, not modify files, edit canvas items, or execute commands. Do not retry this tool.`,
+        status: "error",
+        name: toolName,
+        tool_call_id: "blocked-1",
+      });
+      expect(handler).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps project reads, search and image generation working", async () => {
     const submitImageJob = vi.fn().mockResolvedValue({

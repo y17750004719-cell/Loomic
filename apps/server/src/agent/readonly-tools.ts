@@ -20,8 +20,7 @@ export const readonlyToolsMiddleware = createMiddleware({
       toolName: request.toolCall.name,
     });
     return new ToolMessage({
-      content:
-        "Error: This assistant can read and analyze content but cannot modify files, edit existing canvas items, or execute commands.",
+      content: `PERMISSION DENIED: Tool "${request.toolCall.name}" is disabled in read-only mode. This assistant can only read and analyze content, not modify files, edit canvas items, or execute commands. Do not retry this tool.`,
       status: "error",
       name: request.toolCall.name,
       tool_call_id: request.toolCall.id ?? "",
