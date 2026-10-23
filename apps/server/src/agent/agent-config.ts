@@ -4,6 +4,7 @@ import type { UserSupabaseClient } from "../supabase/user.js";
 export type AgentConfigurable = {
   access_token?: string;
   canvas_id?: string;
+  session_id?: string;
   user_id?: string;
   workspace_id?: string;
   project_id?: string;
@@ -25,6 +26,9 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
   }
   if (typeof configurable.canvas_id === "string") {
     result.canvas_id = configurable.canvas_id;
+  }
+  if (typeof configurable.session_id === "string") {
+    result.session_id = configurable.session_id;
   }
   if (typeof configurable.user_id === "string") {
     result.user_id = configurable.user_id;

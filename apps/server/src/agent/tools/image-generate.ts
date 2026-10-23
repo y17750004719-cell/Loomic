@@ -11,6 +11,7 @@ import type { ImageQuality, OutputFormat } from "../../generation/types.js";
 import type { UserSupabaseClient } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
+import type { ImageVision } from "../image-vision.js";
 import { createAsset } from "./asset-service.js";
 import { resolveAssetImages } from "./resolve-asset-images.js";
 
@@ -75,7 +76,7 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
       .array(z.string())
       .optional()
       .describe(
-        "Reference image URLs for editing/transformation. Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
+        "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
       ),
   });
 }
@@ -330,6 +331,7 @@ export async function runImageGenerate(
 }
 
 export function createImageGenerateTool(deps?: {
+  imageVision?: ImageVision;
   localStorageRoot?: string;
   persistImage?: PersistImageFn;
   submitImageJob?: SubmitImageJobFn;
@@ -343,9 +345,31 @@ export function createImageGenerateTool(deps?: {
     : "No models available";
 
   return tool(
-    async (input: ImageGenerateInput, config) => {
+    async (initialInput: ImageGenerateInput, config) => {
+      let input = initialInput;
+      const imageVision = deps?.imageVision;
       const attachmentMap = getAgentConfigurable(config).user_attachment_map;
-      return await runImageGenerate(
+      if (imageVision && input.inputImages?.length) {
+        try {
+          input = {
+            ...input,
+            inputImages: await Promise.all(
+              input.inputImages.map((ref) =>
+                /^(asset|message|canvas|generated):/.test(ref)
+                  ? imageVision.resolveReference(ref, config)
+                  : ref,
+              ),
+            ),
+          };
+        } catch {
+          return {
+            summary:
+              "Reference image could not be read. Use list_images to find an accessible image.",
+            error: "missing_input_images",
+          };
+        }
+      }
+      const result = await runImageGenerate(
         input,
         deps?.persistImage,
         deps?.submitImageJob,
@@ -353,6 +377,17 @@ export function createImageGenerateTool(deps?: {
         config,
         deps?.localStorageRoot,
       );
+      return !result.error &&
+        (result.assetId || result.imageUrl) &&
+        deps?.imageVision
+        ? {
+            ...result,
+            imageRef: deps.imageVision.rememberGenerated(config, {
+              ...result,
+              prompt: input.prompt,
+            }),
+          }
+        : result;
     },
     {
       name: "generate_image",
