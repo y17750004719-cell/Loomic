@@ -1,0 +1,69 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChatInput } from "../src/components/chat-input";
+import { ToastProvider } from "../src/components/toast";
+import { useMessageQueue } from "../src/hooks/use-message-queue";
+
+vi.mock("../src/components/agent-model-selector", () => ({
+  AgentModelSelector: () => null,
+}));
+vi.mock("../src/components/image-model-preference", () => ({
+  ImageModelPreferencePopover: () => null,
+}));
+
+afterEach(cleanup);
+
+function setup(streaming = true, isUploading = false) {
+  const onSend = vi.fn();
+  function Harness() {
+    const messageQueue = useMessageQueue();
+    return (
+      <ToastProvider>
+        <ChatInput
+          streaming={streaming}
+          messageQueue={messageQueue}
+          onSend={onSend}
+          isUploading={isUploading}
+        />
+        <output>{messageQueue.length}</output>
+      </ToastProvider>
+    );
+  }
+  render(<Harness />);
+  const input = screen.getByRole("textbox");
+  input.textContent = "next question";
+  fireEvent.input(input);
+  return { input, onSend };
+}
+
+describe("ChatInput queue shortcuts", () => {
+  it.each(["Enter", "Tab"])("queues on %s while streaming", (key) => {
+    const { input, onSend } = setup();
+    fireEvent.keyDown(input, { key });
+    expect(screen.getByRole("status")).toHaveTextContent("1");
+    expect(input).toBeEmptyDOMElement();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key });
+    expect(screen.getByRole("status")).toHaveTextContent("1");
+  });
+  it.each(["Enter", "Tab"])("sends immediately on %s when idle", (key) => {
+    const { input, onSend } = setup(false);
+    fireEvent.keyDown(input, { key });
+    expect(onSend).toHaveBeenCalledWith("next question");
+  });
+  it("preserves composition, Shift+Enter and Shift+Tab", () => {
+    const { input } = setup();
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(input).toHaveTextContent("next question");
+    expect(screen.getByRole("status")).toHaveTextContent("0");
+  });
+  it("keeps the draft while attachments upload", () => {
+    const { input } = setup(true, true);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input).toHaveTextContent("next question");
+    expect(screen.getByRole("status")).toHaveTextContent("0");
+  });
+});
