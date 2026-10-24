@@ -149,9 +149,15 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 
 - **Node.js** >= 20
 - **pnpm** >= 10 (`npm install -g pnpm`)
+- **Docker Desktop** (for Supabase local development)
 - **Supabase CLI** (`brew install supabase/tap/supabase`)
-- A [Supabase](https://supabase.com) project (free tier works)
 - At least one AI API key (Google or OpenAI)
+
+### Quick Start (macOS)
+
+**最快捷方式**：双击项目根目录的 `start.command` 文件，自动完成所有步骤。
+
+或者按照以下步骤手动启动：
 
 ### 1. Clone & Install
 
@@ -161,14 +167,18 @@ cd Loomic
 pnpm install
 ```
 
-### 2. Set Up Supabase
-
-Start the local PostgreSQL, API and queue services, then apply migrations:
+### 2. Set Up Docker & Supabase
 
 ```bash
+# 启动 Docker Desktop（如果未运行）
+open -a Docker
+
+# 启动 Supabase 本地数据库
 supabase start
 supabase migration up --local
 ```
+
+Supabase 会在 Docker 中创建本地 PostgreSQL 实例（端口 54322）。
 
 For an existing database, back it up and migrate Storage before applying
 `20261018000003_cleanup_local_mode.sql`. This migration merges projects into one
@@ -177,13 +187,56 @@ settings conflict, and removes billing, membership, Brand Kit and home seed tabl
 It also closes direct database access for browser roles. Do not apply it to a shared
 or hosted multi-user deployment.
 
+**注意**：数据保存在 Docker 中。如果关闭 Docker，下次启动 `supabase start` 会自动恢复数据。
+
 ### 3. Configure Environment
 
 ```bash
 cp .env.example .env.local
+nano .env.local  # 填写 Supabase 和 AI Provider 配置
 ```
 
-Edit `.env.local` with your credentials:
+关键配置项（使用 Supabase 本地开发）：
+
+```bash
+# Supabase 本地开发配置（supabase start 后显示）
+SUPABASE_URL=http://127.0.0.1:54321
+SUPABASE_SERVICE_ROLE_KEY=<从 supabase status 获取>
+SUPABASE_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+
+# 本地存储
+LOOMIC_STORAGE_ROOT=~/.loomic/storage
+
+# AI Provider（至少配置一个）
+GOOGLE_API_KEY=your-google-api-key
+# 或 OpenAI
+OPENAI_API_KEY=your-openai-api-key
+```
+
+### 4. Start Development
+
+```bash
+# 方式 1：一键启动（推荐）
+./start.command
+
+# 方式 2：命令行启动
+pnpm dev
+```
+
+访问 http://localhost:3000
+
+### 便捷脚本
+
+| 脚本 | 功能 |
+|------|------|
+| `./start.command` | 🚀 一键启动（自动检测 Docker/Supabase） |
+| `./stop.command` | ⏹️ 停止所有服务（保留数据） |
+| `./health-check.command` | 🏥 环境健康检查 |
+
+**提示**：
+- 启动脚本会自动启动 Docker 和 Supabase
+- 停止脚本只停止服务，数据保留在 Docker 中
+- 下次启动会自动恢复数据
 
 The local distribution uses the single-user mode below. It keeps the existing
 PostgreSQL/Supabase database for projects and agent state, while removing login,
