@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import type { MessageMention } from "@loomic/shared";
+import type { ContentBlock, MessageMention } from "@loomic/shared";
 import {
   act,
   cleanup,
@@ -124,4 +124,34 @@ describe("RichTextInput", () => {
     const editor = screen.getByRole("textbox");
     expect(editor).toHaveAttribute("contenteditable", "false");
   });
+});
+
+it("restores an inert draft with exact inline order and full mention data", () => {
+  const ref = createRef<RichTextInputHandle>();
+  const mention = {
+    mentionType: "skill" as const,
+    id: "skill",
+    label: "Polish",
+    slug: "polish",
+  };
+  const blocks: ContentBlock[] = [
+    { type: "text", text: "<script>inert</script>\n" },
+    { type: "mention", ...mention },
+    { type: "text", text: " between " },
+    {
+      type: "image",
+      assetId: "image",
+      url: "https://example.test/image.png",
+      mimeType: "image/png",
+      source: "upload",
+      name: "image.png",
+    },
+    { type: "text", text: " end" },
+  ];
+  render(<RichTextInput ref={ref} onChange={vi.fn()} />);
+  act(() => ref.current?.restoreDraft(blocks));
+  expect(ref.current?.getInlineBlocks()).toEqual(blocks);
+  expect(ref.current?.getMentions()).toEqual([mention]);
+  expect(screen.getByRole("textbox")).toHaveFocus();
+  expect(screen.getByRole("textbox").querySelector("script")).toBeNull();
 });

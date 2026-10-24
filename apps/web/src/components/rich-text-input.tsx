@@ -25,9 +25,9 @@ import {
   findImageNode,
   findMentionNode,
   readPlainText,
-  snapshotDeletion,
   updateImageNode,
 } from "./rich-text-dom";
+import { restoreInlineBlocks } from "./rich-text-draft";
 import { RichTextEditorContent } from "./rich-text-editor-content";
 import {
   type RichTextHoverPreview,
@@ -39,6 +39,7 @@ import type { RichTextInputProps } from "./rich-text-input-props";
 export type { RichTextImage } from "./rich-text-dom";
 
 export interface RichTextInputHandle {
+  restoreDraft: (blocks: ContentBlock[]) => void;
   focus: () => void;
   clear: () => void;
   getValue: () => string;
@@ -183,6 +184,18 @@ export const RichTextInput = forwardRef<
     ref,
     () => ({
       focus: () => contenteditable.focus(),
+      restoreDraft: (blocks) => {
+        const root = rootRef.current;
+        if (!root) return;
+        contenteditable.clear();
+        setMentions(restoreInlineBlocks(root, blocks));
+        deletionRef.current = null;
+        lastInputRef.current = null;
+        setLightbox(null);
+        contenteditable.focus();
+        notifyChange();
+        mentionTrigger.clear();
+      },
       clear: () => {
         contenteditable.clear();
         setLightbox(null);
@@ -282,32 +295,6 @@ export const RichTextInput = forwardRef<
       activeElement.focus();
     if (changed) notifyChange();
   }, [attachments, contenteditable, insertNodeAtRange, notifyChange, rootRef]);
-
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const beforeInput = (event: InputEvent) => {
-      if (composingRef.current || event.isComposing) return;
-      const deletion = event.inputType.startsWith("delete");
-      const history =
-        event.inputType === "historyUndo" || event.inputType === "historyRedo";
-      deletionRef.current = deletion || history ? snapshotDeletion(root) : null;
-      breaksBeforeDeletionRef.current = deletion
-        ? new Set(root.querySelectorAll("br"))
-        : null;
-    };
-    root.addEventListener("beforeinput", beforeInput);
-    return () => root.removeEventListener("beforeinput", beforeInput);
-  }, [rootRef]);
-
-  useEffect(() => {
-    const remember = () => {
-      if (rootRef.current?.contains(document.activeElement))
-        contenteditable.rememberSelection();
-    };
-    document.addEventListener("selectionchange", remember);
-    return () => document.removeEventListener("selectionchange", remember);
-  }, [contenteditable, rootRef]);
 
   const { handleClick, handleInput, handleKeyDown, showPreview } =
     useRichTextInputEvents({

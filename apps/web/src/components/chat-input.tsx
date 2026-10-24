@@ -38,7 +38,7 @@ type ChatInputProps = {
 };
 
 export type ChatInputHandle = {
-  restoreDraft?: (draft: DraftMessage) => boolean;
+  restoreDraft: (draft: DraftMessage) => boolean;
   /** Insert a mention at cursor position */
   insertMention: (mention: MessageMention) => void;
   replaceTriggerWithMention: (
@@ -84,6 +84,22 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const modelBtnRef = useRef<HTMLButtonElement>(null);
 
     useImperativeHandle(ref, () => ({
+      restoreDraft(draft) {
+        const editor = richTextInputRef.current;
+        if (!editor) return false;
+        if (editor.getInlineBlocks().length > 0 || attachments?.length) {
+          toast(
+            "Send or clear your current draft before editing a queued message",
+          );
+          return false;
+        }
+        editor.restoreDraft(
+          draft.contentBlocks.length
+            ? draft.contentBlocks
+            : [{ type: "text", text: draft.text }],
+        );
+        return true;
+      },
       insertMention(mention: MessageMention) {
         richTextInputRef.current?.insertMention(mention);
       },
@@ -107,8 +123,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       },
       clearInput() {
         richTextInputRef.current?.clear();
-        setValue("");
-        setInlineBlockCount(0);
       },
     }));
 
@@ -154,9 +168,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       } else {
         onSend(trimmed);
       }
-      setValue("");
       richTextInputRef.current?.clear();
-      setInlineBlockCount(0);
     }, [
       value,
       disabled,
@@ -189,10 +201,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       },
       [handleSubmit, value, inlineBlockCount],
     );
-
-    const handleChange = useCallback((newValue: string) => {
-      setValue(newValue);
-    }, []);
 
     const insertAttachments = useCallback(
       (next: ImageAttachmentState[] | undefined) => {
@@ -279,7 +287,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           <RichTextInput
             ref={richTextInputRef}
             disabled={Boolean(disabled)}
-            onChange={handleChange}
+            onChange={setValue}
             onAtQuery={onAtQuery}
             onSlashQuery={onSlashQuery}
             onInlineBlocksChange={(blocks) =>

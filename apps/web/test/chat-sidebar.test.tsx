@@ -274,6 +274,62 @@ describe("ChatSidebar", () => {
     ).toEqual(["first", "second", "third"]);
   });
 
+  it("edits a queued attachment and skill without overwriting a current draft", async () => {
+    const user = userEvent.setup();
+    fetchWorkspaceSkillsMock.mockResolvedValue({
+      skills: [{ id: "skill", name: "Polish", slug: "polish", enabled: true }],
+    });
+    renderSelection();
+    const input = await screen.findByRole("textbox");
+    await waitFor(() =>
+      expect(input).toHaveAttribute("contenteditable", "true"),
+    );
+    await typeAtEnd(input, "first");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledTimes(1));
+    await typeAtEnd(input, "before /pol");
+    await user.click(await screen.findByRole("button", { name: /Polish/i }));
+    const uploadInput =
+      document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(uploadInput).not.toBeNull();
+    if (!uploadInput) return;
+    await user.upload(
+      uploadInput,
+      new File(["image"], "upload.png", { type: "image/png" }),
+    );
+    await waitFor(() =>
+      expect(
+        input.querySelector('[data-asset-id="upload1"]'),
+      ).toBeInTheDocument(),
+    );
+    await typeAtEnd(input, "after");
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(screen.getByText("1 message queued")).toBeInTheDocument();
+    await typeAtEnd(input, "keep this draft");
+    fireEvent.click(screen.getByRole("button", { name: "View Queue" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit queued message 1" }),
+    );
+    expect(input).toHaveTextContent("keep this draft");
+    expect(screen.getByText("1 message queued")).toBeInTheDocument();
+    input.replaceChildren();
+    fireEvent.input(input);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit queued message 1" }),
+    );
+    expect(input).toHaveFocus();
+    expect(input).toHaveTextContent("before Polish");
+    expect(
+      input.querySelector('[data-asset-id="upload1"]'),
+    ).toBeInTheDocument();
+    expect(
+      input.querySelector('[data-mention-id="skill"]'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("1 message queued")).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText("1 message queued")).toBeInTheDocument();
+  });
+
   it("appends selected images in candidate order without the old summary or a focus change", async () => {
     const view = renderSelection();
     const input = await screen.findByRole("textbox");
