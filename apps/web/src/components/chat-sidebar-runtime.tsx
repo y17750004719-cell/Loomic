@@ -25,6 +25,7 @@ import {
 } from "../hooks/use-create-project";
 import type { ReadyAttachment } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
+import { useMessageQueue } from "../hooks/use-message-queue";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
@@ -71,6 +72,7 @@ export function ChatSidebar({
   onWidthChange,
 }: ChatSidebarProps) {
   const breakpoint = useBreakpoint();
+  const messageQueue = useMessageQueue();
 
   // ── Session & message management (extracted hook with LRU cache) ──
   const {
@@ -155,6 +157,7 @@ export function ChatSidebar({
   } = useSidebarResize(onWidthChange);
 
   const handleSend = useChatSidebarSend({
+    messageQueue,
     accessTokenRef,
     activeImageGenerationPreferenceRef,
     activeSessionIdRef,
@@ -257,6 +260,8 @@ export function ChatSidebar({
 
   const panelContent = (
     <ChatSidebarPanel
+      messageQueue={messageQueue}
+      onQueued={clearComposerAttachments}
       accessToken={accessToken}
       sessions={sessions}
       activeSessionId={activeSessionId}
