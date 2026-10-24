@@ -6,6 +6,7 @@ import type {
   ImageGenerationPreference,
   MessageMention,
 } from "@loomic/shared";
+import { AnimatePresence } from "framer-motion";
 import React from "react";
 
 import type { Message } from "../hooks/use-chat-sessions";
@@ -23,11 +24,14 @@ import { ChatInput } from "./chat-input";
 import { ChatMessage } from "./chat-message";
 import { ChatSkills } from "./chat-skills";
 import { ErrorBoundary } from "./error-boundary";
+import { MessageQueueIndicator } from "./message-queue-indicator";
+import { MessageQueuePanel } from "./message-queue-panel";
 import { SessionSelector } from "./session-selector";
 import {
   type SkillCommandItem,
   SkillCommandPicker,
 } from "./skill-command-picker";
+import { useToast } from "./toast";
 
 type ChatSidebarPanelProps = {
   messageQueue: MessageQueueAPI;
@@ -99,6 +103,19 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     onSkillSelect,
   } = props;
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
+  const [showQueuePanel, setShowQueuePanel] = React.useState(false);
+  const { toast } = useToast();
+  const handleEditQueueMessage = React.useCallback(
+    (id: string) => {
+      const message = messageQueue.queue.find((item) => item.id === id);
+      if (!message || message.status === "sending") return;
+      if (!inputRef.current?.restoreDraft?.(message)) return;
+      messageQueue.remove(id);
+      setShowQueuePanel(false);
+      toast("Message loaded to input");
+    },
+    [messageQueue, inputRef, toast],
+  );
   const latestMessage = messages[messages.length - 1];
   // Scroll when a new message is appended; the callback intentionally only
   // reads the stable ref while the count is the trigger.
@@ -178,6 +195,21 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
         </div>
       </ErrorBoundary>
       <div className="relative">
+        <AnimatePresence>
+          {showQueuePanel && !messageQueue.isEmpty && (
+            <MessageQueuePanel
+              queue={messageQueue.queue}
+              onRemove={messageQueue.remove}
+              onEdit={handleEditQueueMessage}
+              onClose={() => setShowQueuePanel(false)}
+            />
+          )}
+        </AnimatePresence>
+        <MessageQueueIndicator
+          queueLength={messageQueue.length}
+          expanded={showQueuePanel}
+          onViewQueue={() => setShowQueuePanel((open) => !open)}
+        />
         {atQuery !== null && (
           <MessageMentionPicker
             items={mentionItems}
