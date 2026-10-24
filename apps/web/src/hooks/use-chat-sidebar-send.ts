@@ -1,10 +1,11 @@
-import { type RefObject, useCallback } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 import type {
   ContentBlock,
   ImageArtifact,
   ImageGenerationPreference,
   MessageMention,
+  QueuedMessage,
   StreamEvent,
   VideoArtifact,
   VideoGenerationPreference,
@@ -14,6 +15,7 @@ import { clientLogger } from "../lib/client-logger";
 import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 import type { ReadyAttachment } from "./use-image-attachments";
+import type { MessageQueueAPI } from "./use-message-queue";
 import type { WebSocketHandle } from "./use-websocket";
 
 type MessageUpdater = (
@@ -44,6 +46,7 @@ function blockToMention(
 }
 
 export function useChatSidebarSend({
+  messageQueue,
   accessTokenRef,
   activeImageGenerationPreferenceRef,
   activeSessionIdRef,
@@ -64,6 +67,7 @@ export function useChatSidebarSend({
   updateSessionMessages,
   ws,
 }: {
+  messageQueue?: MessageQueueAPI;
   accessTokenRef: RefObject<string>;
   activeImageGenerationPreferenceRef: RefObject<
     ImageGenerationPreference | undefined
@@ -88,15 +92,21 @@ export function useChatSidebarSend({
   updateSessionMessages: MessageUpdater;
   ws: WebSocketHandle;
 }) {
-  return useCallback(
+  const inFlight = useRef(false);
+  const handleSend = useCallback(
     async (
       text: string,
       attachmentsOverride?: ReadyAttachment[],
       imageGenerationPreferenceOverride?: ImageGenerationPreference,
       mentionsOverride?: MessageMention[],
+      queuedMessage?: QueuedMessage,
     ) => {
       const currentSessionId = activeSessionIdRef.current;
-      if (streaming || !currentSessionId) return;
+      if (streaming || inFlight.current || !currentSessionId || !ws.connected)
+        return;
+      inFlight.current = true;
+      if (queuedMessage)
+        messageQueue?.updateStatus(queuedMessage.id, "sending");
 
       const currentImageGenerationPreference =
         imageGenerationPreferenceOverride ??
@@ -104,12 +114,13 @@ export function useChatSidebarSend({
       const currentVideoGenerationPreference =
         activeVideoGenerationPreferenceRef.current;
       const inlineBlocks =
-        attachmentsOverride !== undefined || mentionsOverride !== undefined
+        queuedMessage?.contentBlocks ??
+        (attachmentsOverride !== undefined || mentionsOverride !== undefined
           ? [
               ...(text ? [{ type: "text" as const, text }] : []),
               ...(mentionsOverride ?? []).map(mentionToBlock),
             ]
-          : (chatInputRef.current?.getInlineBlocks() ?? []);
+          : (chatInputRef.current?.getInlineBlocks() ?? []));
       const inlineImageIds = new Set(
         inlineBlocks.flatMap((block) =>
           block.type === "image" ? [block.assetId] : [],
@@ -153,18 +164,12 @@ export function useChatSidebarSend({
         role: "user" as const,
         contentBlocks,
       };
-      clearComposerAttachments();
-      chatInputRef.current?.clearInput();
+      if (!queuedMessage) {
+        clearComposerAttachments();
+        chatInputRef.current?.clearInput();
+      }
       updateSessionMessages(currentSessionId, (prev) => [...prev, userMsg]);
 
-      // Persist immediately so a failed or disconnected run does not lose the user's prompt.
-      saveMessage(accessTokenRef.current, currentSessionId, {
-        role: "user",
-        content: promptText,
-        contentBlocks,
-      }).catch((error) =>
-        console.error("[chat] Failed to save user message:", error),
-      );
       autoTitleSession(promptText);
 
       const assistantId = `assistant-${Date.now()}`;
@@ -179,18 +184,26 @@ export function useChatSidebarSend({
       ]);
       setStreaming(true);
 
+      let cleanup = () => {};
       try {
+        // Save before starting a run so a persistence failure cannot silently lose a prompt.
+        await saveMessage(accessTokenRef.current, currentSessionId, {
+          role: "user",
+          content: promptText,
+          contentBlocks,
+        });
         const perf = {
           t0Send: performance.now(),
           tAck: 0,
           gotFirstToken: false,
         };
-        let resolveStream!: () => void;
+        let resolveStream: () => void = () => {};
+        let terminalError: Error | undefined;
         const streamDone = new Promise<void>((resolve) => {
           resolveStream = resolve;
         });
         const runIdRef = { current: "" };
-        const cleanup = ws.onEvent((event) => {
+        cleanup = ws.onEvent((event) => {
           if (!runIdRef.current || event.runId !== runIdRef.current) return;
           if (!perf.gotFirstToken && event.type === "message.delta") {
             perf.gotFirstToken = true;
@@ -232,6 +245,8 @@ export function useChatSidebarSend({
             event.type === "run.failed" ||
             event.type === "run.canceled"
           ) {
+            if (event.type !== "run.completed")
+              terminalError = new Error(event.type);
             resolveStream();
           }
         });
@@ -277,8 +292,14 @@ export function useChatSidebarSend({
           );
         });
         await streamDone;
-        cleanup();
-      } catch {
+        if (terminalError) throw terminalError;
+        if (queuedMessage) messageQueue?.remove(queuedMessage.id);
+      } catch (error) {
+        console.error("[chat] Send failed:", error);
+        if (queuedMessage) {
+          messageQueue?.updateStatus(queuedMessage.id, "failed");
+          showToast("Failed to send queued message. Queue paused.", "error");
+        }
         updateSessionMessages(currentSessionId, (prev) =>
           prev.map((message) => {
             if (
@@ -297,10 +318,13 @@ export function useChatSidebarSend({
           }),
         );
       } finally {
+        cleanup();
+        inFlight.current = false;
         setStreaming(false);
       }
     },
     [
+      messageQueue,
       accessTokenRef,
       activeImageGenerationPreferenceRef,
       activeSessionIdRef,
@@ -322,4 +346,19 @@ export function useChatSidebarSend({
       ws,
     ],
   );
+
+  useEffect(() => {
+    if (streaming || inFlight.current || !ws.connected || !messageQueue) return;
+    if (
+      messageQueue.queue.some(
+        (message) =>
+          message.status === "failed" || message.status === "sending",
+      )
+    )
+      return;
+    const next = messageQueue.queue[0];
+    if (next) void handleSend(next.text, undefined, undefined, undefined, next);
+  }, [streaming, ws.connected, messageQueue, handleSend]);
+
+  return handleSend;
 }
