@@ -277,7 +277,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         >
           <RichTextInput
             ref={richTextInputRef}
-            disabled={disabled}
+            disabled={Boolean(disabled)}
             onChange={handleChange}
             onAtQuery={onAtQuery}
             onSlashQuery={onSlashQuery}
