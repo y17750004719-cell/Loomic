@@ -251,6 +251,13 @@ describe("ChatSidebar", () => {
         await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledTimes(1));
     }
     expect(mockWs.startRun).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("2 messages queued")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "View Queue" }));
+    expect(screen.getByText("Queued Messages (2)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close queue" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Queued Messages (2)")).not.toBeInTheDocument(),
+    );
     for (const count of [2, 3]) {
       await act(async () => {
         for (const listener of listeners)

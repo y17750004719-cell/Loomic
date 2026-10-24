@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import type { MessageMention } from "@loomic/shared";
+import type { DraftMessage, MessageMention } from "@loomic/shared";
 import type { ImageAttachmentState } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import type { MessageQueueAPI } from "../hooks/use-message-queue";
@@ -38,6 +38,7 @@ type ChatInputProps = {
 };
 
 export type ChatInputHandle = {
+  restoreDraft?: (draft: DraftMessage) => boolean;
   /** Insert a mention at cursor position */
   insertMention: (mention: MessageMention) => void;
   replaceTriggerWithMention: (
