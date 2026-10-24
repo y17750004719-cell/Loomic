@@ -49,6 +49,7 @@ import {
 } from "./features/uploads/upload-service.js";
 import { registerAllProviders } from "./generation/providers/register-all.js";
 import { clearProviders } from "./generation/providers/registry.js";
+import { registerAdminCleanupRoutes } from "./http/admin-cleanup.js";
 import { registerCanvasRoutes } from "./http/canvases.js";
 import { registerChatRoutes } from "./http/chat.js";
 import { registerFontsRoutes } from "./http/fonts.js";
@@ -141,6 +142,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.projectService ??
     createProjectService({
       createUserClient,
+      getAdminClient,
       viewerService,
       ...(localMode
         ? {
@@ -250,6 +252,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
 
   void registerHealthRoutes(app, env);
+  void registerAdminCleanupRoutes(app, {
+    auth,
+    getAdminClient,
+    ...(env.adminCleanupToken ? { adminToken: env.adminCleanupToken } : {}),
+    ...(localMode ? { localStorageRoot: env.localStorageRoot } : {}),
+  });
   if (options.providerSettingsStore) {
     void registerProviderSettingsRoutes(app, {
       auth,

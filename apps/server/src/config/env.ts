@@ -59,6 +59,7 @@ export type ProviderConnection = {
 };
 
 export type ServerEnv = {
+  adminCleanupToken?: string;
   authMode: AuthMode;
   agentBackendMode: AgentBackendMode;
   agentFilesRoot?: string;
@@ -95,6 +96,9 @@ export function loadServerEnv(
   overrides: Partial<ServerEnv> = {},
   source: NodeJS.ProcessEnv = process.env,
 ): ServerEnv {
+  const adminCleanupToken =
+    overrides.adminCleanupToken ??
+    normalizeOptionalString(source.LOOMIC_ADMIN_CLEANUP_TOKEN);
   const localStorageRoot =
     overrides.localStorageRoot ??
     expandHome(normalizeOptionalString(source.LOOMIC_STORAGE_ROOT)) ??
@@ -182,6 +186,7 @@ export function loadServerEnv(
     });
 
   return {
+    ...(adminCleanupToken ? { adminCleanupToken } : {}),
     authMode: "local",
     agentBackendMode:
       overrides.agentBackendMode ??

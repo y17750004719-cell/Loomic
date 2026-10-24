@@ -23,6 +23,16 @@ function createApp() {
 }
 
 describe("buildApp", () => {
+  it("registers manual cleanup but disables it without a maintenance token", async () => {
+    const app = buildApp({ env: { adminCleanupToken: "" } });
+    apps.push(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/admin/cleanup-storage",
+    });
+    expect(response.statusCode).toBe(503);
+  });
+
   it("registers the health route and accepts requests without an origin", async () => {
     const app = createApp();
     const response = await app.inject({ method: "GET", url: "/api/health" });
