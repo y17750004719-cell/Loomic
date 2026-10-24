@@ -58,4 +58,16 @@ describe("useMessageQueue", () => {
     act(() => result.current.clear());
     expect(result.current.length).toBe(0);
   });
+  it("drops the old queue synchronously when session or canvas scope changes", () => {
+    const { result, rerender } = renderHook(
+      ({ scope }) => useMessageQueue(scope),
+      { initialProps: { scope: "canvas:one" } },
+    );
+    act(() => result.current.enqueue(draft("old")));
+    rerender({ scope: "canvas:two" });
+    expect(result.current.isEmpty).toBe(true);
+    act(() => result.current.enqueue(draft("new")));
+    rerender({ scope: "another-canvas:two" });
+    expect(result.current.isEmpty).toBe(true);
+  });
 });

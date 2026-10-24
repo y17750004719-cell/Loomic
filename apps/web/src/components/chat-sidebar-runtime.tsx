@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import type {
   ImageArtifact,
@@ -29,6 +29,7 @@ import { useMessageQueue } from "../hooks/use-message-queue";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
+import { buildChatDraft } from "../lib/chat-message-draft";
 import type { CanvasSelectedElement } from "./canvas-editor";
 import type { CanvasImageItem } from "./canvas-image-picker";
 import { ChatSidebarLayout } from "./chat-sidebar-layout";
@@ -72,7 +73,6 @@ export function ChatSidebar({
   onWidthChange,
 }: ChatSidebarProps) {
   const breakpoint = useBreakpoint();
-  const messageQueue = useMessageQueue();
 
   // ── Session & message management (extracted hook with LRU cache) ──
   const {
@@ -80,6 +80,7 @@ export function ChatSidebar({
     activeSessionId,
     activeSessionIdRef,
     messages,
+    messagesRef,
     sessionsLoading,
     messagesLoading,
     streaming,
@@ -97,6 +98,7 @@ export function ChatSidebar({
     initialSessionId,
     onSessionChange,
   });
+  const messageQueue = useMessageQueue(`${canvasId}:${activeSessionId ?? ""}`);
 
   // ── Stream event handler (extracted hook, shared between send & reconnect) ──
   const { applyStreamEvent } = useChatStream(updateSessionMessages);
@@ -156,28 +158,35 @@ export function ChatSidebar({
     handleResizeKeyDown,
   } = useSidebarResize(onWidthChange);
 
-  const { handleSend, queueRecovery } = useChatSidebarSend({
-    messageQueue,
-    accessTokenRef,
-    activeImageGenerationPreferenceRef,
-    activeSessionIdRef,
-    activeVideoGenerationPreferenceRef,
-    agentModelRef,
-    applyStreamEvent,
-    autoTitleSession,
-    canvasId,
-    chatInputRef,
-    clearComposerAttachments,
-    onCanvasSync,
-    onImageGenerated,
-    onStreamEvent,
-    onVideoGenerated,
-    setStreaming,
-    showToast,
-    streaming,
-    updateSessionMessages,
-    ws,
-  });
+  const { handleSend, queueRecovery, pauseResumedQueue, hasActiveSend } =
+    useChatSidebarSend({
+      messageQueue,
+      accessTokenRef,
+      activeImageGenerationPreferenceRef,
+      activeSessionIdRef,
+      activeVideoGenerationPreferenceRef,
+      agentModelRef,
+      applyStreamEvent,
+      autoTitleSession,
+      canvasId,
+      chatInputRef,
+      clearComposerAttachments,
+      onCanvasSync,
+      onImageGenerated,
+      onStreamEvent,
+      onVideoGenerated,
+      setStreaming,
+      showToast,
+      streaming,
+      updateSessionMessages,
+      ws,
+    });
+  const handleResumedRunFailure = useCallback(() => {
+    const message = [...messagesRef.current]
+      .reverse()
+      .find((item) => item.role === "user");
+    if (message) pauseResumedQueue(buildChatDraft("", message.contentBlocks));
+  }, [messagesRef, pauseResumedQueue]);
 
   // ── Auto-send initial prompt ──
   useEffect(() => {
@@ -242,6 +251,8 @@ export function ChatSidebar({
   ]);
 
   useChatSidebarReconnect({
+    hasActiveSend,
+    onRunFailed: handleResumedRunFailure,
     activeSessionIdRef,
     applyStreamEvent,
     canvasId,

@@ -111,6 +111,41 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const [showQueuePanel, setShowQueuePanel] = React.useState(false);
   const { toast } = useToast();
+  const previousSession = React.useRef(activeSessionId);
+  React.useEffect(() => {
+    if (previousSession.current === activeSessionId) return;
+    previousSession.current = activeSessionId;
+    setShowQueuePanel(false);
+  }, [activeSessionId]);
+  const confirmQueueClear = React.useCallback(() => {
+    if (
+      !messageQueue.isEmpty &&
+      !window.confirm(
+        `You have ${messageQueue.length} queued message${messageQueue.length === 1 ? "" : "s"}. Clear queue and switch chats?`,
+      )
+    )
+      return false;
+    queueRecovery.clear();
+    setShowQueuePanel(false);
+    return true;
+  }, [messageQueue, queueRecovery]);
+  const selectSession = React.useCallback(
+    (sessionId: string) => {
+      if (sessionId !== activeSessionId && confirmQueueClear())
+        onSelectSession(sessionId);
+    },
+    [activeSessionId, confirmQueueClear, onSelectSession],
+  );
+  const newChat = React.useCallback(() => {
+    if (confirmQueueClear()) onNewChat();
+  }, [confirmQueueClear, onNewChat]);
+  const deleteSession = React.useCallback(
+    (sessionId: string) => {
+      if (sessionId !== activeSessionId || confirmQueueClear())
+        onDeleteSession(sessionId);
+    },
+    [activeSessionId, confirmQueueClear, onDeleteSession],
+  );
   const handleEditQueueMessage = React.useCallback(
     (id: string) => {
       const message = messageQueue.queue.find((item) => item.id === id);
@@ -141,9 +176,9 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
             <SessionSelector
               sessions={sessions}
               activeSessionId={activeSessionId}
-              onSelect={onSelectSession}
-              onNewChat={onNewChat}
-              onDelete={onDeleteSession}
+              onSelect={selectSession}
+              onNewChat={newChat}
+              onDelete={deleteSession}
             />
           )}
         </div>
@@ -239,7 +274,9 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
         <ChatInput
           ref={inputRef}
           onSend={(text) => void onSend(text)}
-          disabled={sessionsLoading || !activeSessionId || !connected}
+          disabled={
+            sessionsLoading || messagesLoading || !activeSessionId || !connected
+          }
           streaming={streaming || queueRecovery.paused}
           messageQueue={messageQueue}
           onQueued={onQueued}

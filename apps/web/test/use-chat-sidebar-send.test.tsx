@@ -1,6 +1,6 @@
 import type { StreamEvent } from "@loomic/shared";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { StrictMode, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatInputHandle } from "../src/components/chat-input";
 import { useChatSidebarSend } from "../src/hooks/use-chat-sidebar-send";
@@ -36,15 +36,23 @@ function setup() {
   const clearAttachments = vi.fn();
   const result = renderHook(
     () => {
-      const queue = useMessageQueue();
+      const [session, setSession] = useState("session");
+      const sessionRef = useRef(session);
+      sessionRef.current = session;
+      const queue = useMessageQueue(session);
+      const [connected, setConnected] = useState(true);
       const [streaming, setStreaming] = useState(true);
-      const { handleSend: send, queueRecovery } = useChatSidebarSend({
+      const {
+        handleSend: send,
+        queueRecovery,
+        pauseResumedQueue,
+      } = useChatSidebarSend({
         messageQueue: queue,
         streaming,
         setStreaming,
-        ws,
+        ws: { ...ws, connected },
         accessTokenRef: { current: "token" },
-        activeSessionIdRef: { current: "session" },
+        activeSessionIdRef: sessionRef,
         activeImageGenerationPreferenceRef: { current: undefined },
         activeVideoGenerationPreferenceRef: { current: undefined },
         agentModelRef: { current: null },
@@ -61,7 +69,16 @@ function setup() {
         showToast: vi.fn(),
         updateSessionMessages: vi.fn(),
       });
-      return { queue, streaming, setStreaming, send, queueRecovery };
+      return {
+        queue,
+        streaming,
+        setStreaming,
+        send,
+        queueRecovery,
+        pauseResumedQueue,
+        setSession,
+        setConnected,
+      };
     },
     { wrapper: StrictMode },
   );
@@ -207,5 +224,92 @@ describe("queued sending", () => {
     );
     await finish();
     await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(3));
+  });
+  it("discards a pending save on session change and keeps the new session usable", async () => {
+    let resolveSave = () => {};
+    saveMessage.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const { result, ws } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("old"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(saveMessage).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.setSession("other");
+      result.current.setStreaming(false);
+    });
+    expect(result.current.queue.isEmpty).toBe(true);
+    await act(async () => resolveSave());
+    expect(ws.startRun).not.toHaveBeenCalled();
+    act(() => {
+      void result.current.send("new");
+    });
+    await waitFor(() =>
+      expect(ws.startRun).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: "other", prompt: "new" }),
+        expect.any(Function),
+      ),
+    );
+  });
+
+  it("does not resend an accepted message across disconnection and replay", async () => {
+    const { result, ws, finish } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("one"));
+      result.current.queue.enqueue(draft("two"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(1));
+    act(() => result.current.setConnected(false));
+    await finish();
+    expect(ws.startRun).toHaveBeenCalledTimes(1);
+    act(() => result.current.setConnected(true));
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    await finish();
+    await finish();
+    expect(ws.startRun).toHaveBeenCalledTimes(2);
+    expect(result.current.queue.isEmpty).toBe(true);
+  });
+  it("disposes an already-persisted retry when changing session", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { result, ws, finish } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("one"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(1));
+    await finish("run.failed");
+    act(() => result.current.queueRecovery.retry());
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      result.current.setSession("other");
+      result.current.setStreaming(false);
+    });
+    expect(result.current.queueRecovery.paused).toBe(false);
+    expect(result.current.queue.isEmpty).toBe(true);
+    expect(saveMessage).toHaveBeenCalledTimes(1);
+  });
+  it("pauses and retries a failed resumed run using its persisted draft", async () => {
+    const { result, ws } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("followup"));
+      result.current.pauseResumedQueue(draft("resumed prompt"));
+      result.current.setStreaming(false);
+    });
+    expect(result.current.queueRecovery.paused).toBe(true);
+    expect(ws.startRun).not.toHaveBeenCalled();
+    act(() => result.current.queueRecovery.retry());
+    await waitFor(() =>
+      expect(ws.startRun).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: "resumed prompt" }),
+        expect.any(Function),
+      ),
+    );
+    expect(saveMessage).not.toHaveBeenCalled();
   });
 });

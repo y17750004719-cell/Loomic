@@ -1,13 +1,22 @@
 "use client";
 
 import type { DraftMessage, QueuedMessage } from "@loomic/shared";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export const MAX_QUEUE_SIZE = 10;
 
-export function useMessageQueue() {
+export function useMessageQueue(scopeKey?: string) {
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const queueRef = useRef(queue);
+  const scopeRef = useRef(scopeKey);
+  const scopeChanged = scopeRef.current !== scopeKey;
+  if (scopeChanged) {
+    scopeRef.current = scopeKey;
+    queueRef.current = [];
+  }
+  useEffect(() => {
+    if (scopeChanged) setQueue([]);
+  }, [scopeChanged]);
 
   // Reserve changes synchronously: rapid submissions and effects share one FIFO.
   const update = useCallback((next: QueuedMessage[]) => {
