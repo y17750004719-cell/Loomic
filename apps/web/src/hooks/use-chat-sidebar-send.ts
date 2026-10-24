@@ -1,7 +1,12 @@
-import { type RefObject, useCallback, useEffect, useRef } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type {
-  ContentBlock,
   ImageArtifact,
   ImageGenerationPreference,
   MessageMention,
@@ -11,6 +16,7 @@ import type {
   VideoGenerationPreference,
 } from "@loomic/shared";
 import type { ChatInputHandle } from "../components/chat-input";
+import { buildChatDraft } from "../lib/chat-message-draft";
 import { clientLogger } from "../lib/client-logger";
 import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
@@ -29,21 +35,12 @@ type StreamApplier = (
   sessionId: string,
 ) => void;
 
-function mentionToBlock(
-  mention: MessageMention,
-): Extract<ContentBlock, { type: "mention" }> {
-  return { type: "mention", ...mention } as Extract<
-    ContentBlock,
-    { type: "mention" }
-  >;
-}
-
-function blockToMention(
-  block: Extract<ContentBlock, { type: "mention" }>,
-): MessageMention {
-  const { type: _type, ...mention } = block;
-  return mention as MessageMention;
-}
+type SendFailure = {
+  message: QueuedMessage;
+  sessionId: string;
+  persisted: boolean;
+  queued: boolean;
+};
 
 export function useChatSidebarSend({
   messageQueue,
@@ -93,6 +90,7 @@ export function useChatSidebarSend({
   ws: WebSocketHandle;
 }) {
   const inFlight = useRef(false);
+  const [failure, setFailure] = useState<SendFailure | null>(null);
   const handleSend = useCallback(
     async (
       text: string,
@@ -100,8 +98,9 @@ export function useChatSidebarSend({
       imageGenerationPreferenceOverride?: ImageGenerationPreference,
       mentionsOverride?: MessageMention[],
       queuedMessage?: QueuedMessage,
+      retry?: SendFailure,
     ) => {
-      const currentSessionId = activeSessionIdRef.current;
+      const currentSessionId = retry?.sessionId ?? activeSessionIdRef.current;
       if (streaming || inFlight.current || !currentSessionId || !ws.connected)
         return;
       inFlight.current = true;
@@ -118,49 +117,33 @@ export function useChatSidebarSend({
         (attachmentsOverride !== undefined || mentionsOverride !== undefined
           ? [
               ...(text ? [{ type: "text" as const, text }] : []),
-              ...(mentionsOverride ?? []).map(mentionToBlock),
+              ...(mentionsOverride ?? []).map((mention) => ({
+                type: "mention" as const,
+                ...mention,
+              })),
             ]
           : (chatInputRef.current?.getInlineBlocks() ?? []));
-      const inlineImageIds = new Set(
-        inlineBlocks.flatMap((block) =>
-          block.type === "image" ? [block.assetId] : [],
-        ),
+      const draft = buildChatDraft(
+        text,
+        inlineBlocks,
+        queuedMessage?.attachments ?? attachmentsOverride,
       );
-      const contentBlocks: ContentBlock[] = [
-        ...(inlineBlocks.length > 0
-          ? inlineBlocks
-          : text
-            ? [{ type: "text" as const, text }]
-            : []),
-      ];
-      for (const attachment of attachmentsOverride ?? []) {
-        if (inlineImageIds.has(attachment.assetId)) continue;
-        inlineImageIds.add(attachment.assetId);
-        contentBlocks.push({ type: "image", ...attachment });
-      }
-      const attachmentIds = new Set<string>();
-      const currentAttachments: ReadyAttachment[] = contentBlocks.flatMap(
-        (block) => {
-          if (block.type !== "image" || attachmentIds.has(block.assetId))
-            return [];
-          attachmentIds.add(block.assetId);
-          const { type: _type, name, ...attachment } = block;
-          return [{ ...attachment, ...(name ? { name } : {}) }];
-        },
-      );
-      const currentMentions = contentBlocks.flatMap((block) =>
-        block.type === "mention" ? [blockToMention(block)] : [],
-      );
-      const promptText = contentBlocks
-        .filter(
-          (block): block is Extract<ContentBlock, { type: "text" }> =>
-            block.type === "text",
-        )
-        .map((block) => block.text)
-        .join("")
-        .trim();
+      const {
+        text: promptText,
+        contentBlocks,
+        attachments: currentAttachments,
+        mentions: currentMentions,
+      } = draft;
+      const message: QueuedMessage = queuedMessage ?? {
+        ...draft,
+        id: crypto.randomUUID(),
+        queuedAt: new Date(),
+        status: "pending",
+      };
+      const queued = retry?.queued ?? Boolean(queuedMessage);
+      let persisted = retry?.persisted ?? false;
       const userMsg = {
-        id: `user-${Date.now()}`,
+        id: `user-${message.id}`,
         role: "user" as const,
         contentBlocks,
       };
@@ -168,11 +151,13 @@ export function useChatSidebarSend({
         clearComposerAttachments();
         chatInputRef.current?.clearInput();
       }
-      updateSessionMessages(currentSessionId, (prev) => [...prev, userMsg]);
+      updateSessionMessages(currentSessionId, (prev) =>
+        prev.some((item) => item.id === userMsg.id) ? prev : [...prev, userMsg],
+      );
 
       autoTitleSession(promptText);
 
-      const assistantId = `assistant-${Date.now()}`;
+      const assistantId = `assistant-${crypto.randomUUID()}`;
       updateSessionMessages(currentSessionId, (prev) => [
         ...prev,
         {
@@ -187,11 +172,15 @@ export function useChatSidebarSend({
       let cleanup = () => {};
       try {
         // Save before starting a run so a persistence failure cannot silently lose a prompt.
-        await saveMessage(accessTokenRef.current, currentSessionId, {
-          role: "user",
-          content: promptText,
-          contentBlocks,
-        });
+        // shortcut: a lost save response can duplicate history on manual retry; add server idempotency when supported.
+        if (!persisted) {
+          await saveMessage(accessTokenRef.current, currentSessionId, {
+            role: "user",
+            content: promptText,
+            contentBlocks,
+          });
+          persisted = true;
+        }
         const perf = {
           t0Send: performance.now(),
           tAck: 0,
@@ -286,7 +275,12 @@ export function useChatSidebarSend({
             (ack) => {
               clearTimeout(timeout);
               perf.tAck = performance.now();
-              runIdRef.current = ack.payload.runId as string;
+              const runId = ack.payload.runId;
+              if (typeof runId !== "string" || !runId) {
+                reject(new Error("Run acknowledgement missing run ID"));
+                return;
+              }
+              runIdRef.current = runId;
               resolve();
             },
           );
@@ -296,9 +290,15 @@ export function useChatSidebarSend({
         if (queuedMessage) messageQueue?.remove(queuedMessage.id);
       } catch (error) {
         console.error("[chat] Send failed:", error);
-        if (queuedMessage) {
-          messageQueue?.updateStatus(queuedMessage.id, "failed");
-          showToast("Failed to send queued message. Queue paused.", "error");
+        if (activeSessionIdRef.current === currentSessionId) {
+          setFailure({
+            message,
+            sessionId: currentSessionId,
+            persisted,
+            queued,
+          });
+          if (queued) messageQueue?.updateStatus(message.id, "failed");
+          showToast("Message failed. Queue paused.", "error");
         }
         updateSessionMessages(currentSessionId, (prev) =>
           prev.map((message) => {
@@ -347,8 +347,50 @@ export function useChatSidebarSend({
     ],
   );
 
+  const retryQueue = useCallback(() => {
+    if (
+      !failure ||
+      streaming ||
+      inFlight.current ||
+      !ws.connected ||
+      activeSessionIdRef.current !== failure.sessionId
+    )
+      return;
+    setFailure(null);
+    void handleSend(
+      failure.message.text,
+      undefined,
+      undefined,
+      undefined,
+      failure.message,
+      failure,
+    );
+  }, [failure, streaming, ws.connected, activeSessionIdRef, handleSend]);
+
+  const skipQueue = useCallback(() => {
+    if (failure?.queued) messageQueue?.remove(failure.message.id);
+    setFailure(null);
+  }, [failure, messageQueue]);
+
+  const clearQueue = useCallback(() => {
+    messageQueue?.clear();
+    setFailure(null);
+  }, [messageQueue]);
+
   useEffect(() => {
-    if (streaming || inFlight.current || !ws.connected || !messageQueue) return;
+    if (
+      failure?.queued &&
+      !messageQueue?.queue.some((message) => message.id === failure.message.id)
+    )
+      setFailure(null);
+    if (
+      failure ||
+      streaming ||
+      inFlight.current ||
+      !ws.connected ||
+      !messageQueue
+    )
+      return;
     if (
       messageQueue.queue.some(
         (message) =>
@@ -358,7 +400,15 @@ export function useChatSidebarSend({
       return;
     const next = messageQueue.queue[0];
     if (next) void handleSend(next.text, undefined, undefined, undefined, next);
-  }, [streaming, ws.connected, messageQueue, handleSend]);
+  }, [failure, streaming, ws.connected, messageQueue, handleSend]);
 
-  return handleSend;
+  return {
+    handleSend,
+    queueRecovery: {
+      paused: Boolean(failure),
+      retry: retryQueue,
+      skip: skipQueue,
+      clear: clearQueue,
+    },
+  };
 }

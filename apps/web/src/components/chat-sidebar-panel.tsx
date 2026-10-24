@@ -26,6 +26,10 @@ import { ChatSkills } from "./chat-skills";
 import { ErrorBoundary } from "./error-boundary";
 import { MessageQueueIndicator } from "./message-queue-indicator";
 import { MessageQueuePanel } from "./message-queue-panel";
+import {
+  MessageQueueRecovery,
+  type QueueRecovery,
+} from "./message-queue-recovery";
 import { SessionSelector } from "./session-selector";
 import {
   type SkillCommandItem,
@@ -35,6 +39,7 @@ import { useToast } from "./toast";
 
 type ChatSidebarPanelProps = {
   messageQueue: MessageQueueAPI;
+  queueRecovery: QueueRecovery;
   onQueued: () => void;
   accessToken: string;
   sessions: ChatSessionSummary[];
@@ -73,6 +78,7 @@ type ChatSidebarPanelProps = {
 export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
   const {
     messageQueue,
+    queueRecovery,
     onQueued,
     accessToken,
     sessions,
@@ -195,6 +201,10 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
         </div>
       </ErrorBoundary>
       <div className="relative">
+        <MessageQueueRecovery
+          recovery={queueRecovery}
+          busy={streaming || !connected}
+        />
         <AnimatePresence>
           {showQueuePanel && !messageQueue.isEmpty && (
             <MessageQueuePanel
@@ -230,7 +240,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
           ref={inputRef}
           onSend={(text) => void onSend(text)}
           disabled={sessionsLoading || !activeSessionId || !connected}
-          streaming={streaming}
+          streaming={streaming || queueRecovery.paused}
           messageQueue={messageQueue}
           onQueued={onQueued}
           attachments={attachments}

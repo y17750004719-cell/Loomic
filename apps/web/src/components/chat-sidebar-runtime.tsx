@@ -156,7 +156,7 @@ export function ChatSidebar({
     handleResizeKeyDown,
   } = useSidebarResize(onWidthChange);
 
-  const handleSend = useChatSidebarSend({
+  const { handleSend, queueRecovery } = useChatSidebarSend({
     messageQueue,
     accessTokenRef,
     activeImageGenerationPreferenceRef,
@@ -260,6 +260,7 @@ export function ChatSidebar({
 
   const panelContent = (
     <ChatSidebarPanel
+      queueRecovery={queueRecovery}
       messageQueue={messageQueue}
       onQueued={clearComposerAttachments}
       accessToken={accessToken}
