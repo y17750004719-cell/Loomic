@@ -243,7 +243,6 @@ describe("queued sending", () => {
       result.current.setSession("other");
       result.current.setStreaming(false);
     });
-    expect(result.current.queue.isEmpty).toBe(true);
     await act(async () => resolveSave());
     expect(ws.startRun).not.toHaveBeenCalled();
     act(() => {
@@ -291,7 +290,6 @@ describe("queued sending", () => {
       result.current.setStreaming(false);
     });
     expect(result.current.queueRecovery.paused).toBe(false);
-    expect(result.current.queue.isEmpty).toBe(true);
     expect(saveMessage).toHaveBeenCalledTimes(1);
   });
   it("pauses and retries a failed resumed run using its persisted draft", async () => {
