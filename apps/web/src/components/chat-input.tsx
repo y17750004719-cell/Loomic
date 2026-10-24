@@ -385,6 +385,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </button>
           </div>
         </div>
+        <p className="px-1 pt-1 text-[11px] text-muted-foreground">
+          Press <kbd>Enter</kbd> / <kbd>Tab</kbd> to{" "}
+          {streaming || (messageQueue && !messageQueue.isEmpty)
+            ? "queue"
+            : "send"}
+          {" · "}
+          <kbd>Shift+Enter</kbd> for a new line
+        </p>
       </div>
     );
   },
