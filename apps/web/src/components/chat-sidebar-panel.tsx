@@ -13,6 +13,7 @@ import type {
   ImageAttachmentState,
   ReadyAttachment,
 } from "../hooks/use-image-attachments";
+import type { MessageQueueAPI } from "../hooks/use-message-queue";
 import {
   MessageMentionPicker,
   type MessageMentionPickerItem,
@@ -29,6 +30,8 @@ import {
 } from "./skill-command-picker";
 
 type ChatSidebarPanelProps = {
+  messageQueue: MessageQueueAPI;
+  onQueued: () => void;
   accessToken: string;
   sessions: ChatSessionSummary[];
   activeSessionId: string | null;
@@ -65,6 +68,8 @@ type ChatSidebarPanelProps = {
 
 export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
   const {
+    messageQueue,
+    onQueued,
     accessToken,
     sessions,
     activeSessionId,
@@ -192,7 +197,10 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
         <ChatInput
           ref={inputRef}
           onSend={(text) => void onSend(text)}
-          disabled={streaming || sessionsLoading}
+          disabled={sessionsLoading || !activeSessionId || !connected}
+          streaming={streaming}
+          messageQueue={messageQueue}
+          onQueued={onQueued}
           attachments={attachments}
           onAddFiles={onAddFiles}
           onRemoveAttachment={onRemoveAttachment}

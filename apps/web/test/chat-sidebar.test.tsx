@@ -12,6 +12,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { StreamEvent } from "@loomic/shared";
 import type { CanvasSelectedElement } from "../src/components/canvas-editor";
 import type { CanvasImageItem } from "../src/components/canvas-image-picker";
 import { ChatSidebar } from "../src/components/chat-sidebar";
@@ -228,6 +229,43 @@ describe("ChatSidebar", () => {
       },
     };
   }
+
+  it("keeps input enabled while streaming and drains two queued questions in order", async () => {
+    const listeners = new Set<(event: StreamEvent) => void>();
+    mockWs.onEvent = (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    };
+    renderSelection();
+    const input = await screen.findByRole("textbox");
+    await waitFor(() =>
+      expect(input).toHaveAttribute("contenteditable", "true"),
+    );
+    for (const [index, text] of ["first", "second", "third"].entries()) {
+      input.textContent = text;
+      fireEvent.input(input);
+      fireEvent.keyDown(input, { key: index === 1 ? "Tab" : "Enter" });
+      if (index === 0)
+        await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledTimes(1));
+    }
+    expect(mockWs.startRun).toHaveBeenCalledTimes(1);
+    for (const count of [2, 3]) {
+      await act(async () => {
+        for (const listener of listeners)
+          listener({
+            type: "run.completed",
+            runId: "run_123",
+            timestamp: new Date().toISOString(),
+          });
+      });
+      await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledTimes(count));
+    }
+    expect(
+      vi.mocked(mockWs.startRun).mock.calls.map(([payload]) => payload.prompt),
+    ).toEqual(["first", "second", "third"]);
+  });
 
   it("appends selected images in candidate order without the old summary or a focus change", async () => {
     const view = renderSelection();
@@ -591,9 +629,7 @@ describe("ChatSidebar", () => {
   });
 
   it("resumes an active run after reconnect and forwards its completion", async () => {
-    const listeners = new Set<
-      (event: import("@loomic/shared").StreamEvent) => void
-    >();
+    const listeners = new Set<(event: StreamEvent) => void>();
     const onStreamEvent = vi.fn();
     vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
       listeners.add(listener);
