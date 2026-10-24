@@ -11,6 +11,7 @@ import {
 import type { MessageMention } from "@loomic/shared";
 import type { ImageAttachmentState } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
+import type { MessageQueueAPI } from "../hooks/use-message-queue";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import { AgentModelSelector } from "./agent-model-selector";
 import { ImageModelPreferencePopover } from "./image-model-preference";
@@ -19,10 +20,14 @@ import {
   RichTextInput,
   type RichTextInputHandle,
 } from "./rich-text-input";
+import { useToast } from "./toast";
 
 type ChatInputProps = {
   onSend: (message: string) => void;
   disabled?: boolean;
+  streaming?: boolean;
+  messageQueue?: MessageQueueAPI;
+  onQueued?: () => void;
   attachments?: ImageAttachmentState[];
   onAddFiles?: (files: File[]) => ImageAttachmentState[] | undefined;
   onRemoveAttachment?: (id: string) => void;
@@ -54,6 +59,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     {
       onSend,
       disabled,
+      streaming = false,
+      messageQueue,
+      onQueued,
       attachments,
       onAddFiles,
       onRemoveAttachment,
@@ -65,6 +73,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     ref,
   ) {
     const [value, setValue] = useState("");
+    const { toast } = useToast();
     const [inlineBlockCount, setInlineBlockCount] = useState(0);
     const richTextInputRef = useRef<RichTextInputHandle>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -103,7 +112,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }));
 
     const handleSubmit = useCallback(() => {
-      const trimmed = value.trim();
+      const trimmed =
+        richTextInputRef.current?.getValue().trim() ?? value.trim();
       const hasInlineContent =
         (richTextInputRef.current?.getInlineBlocks().length ?? 0) > 0;
       const hasReadyAttachment = attachments?.some((attachment) =>
@@ -115,21 +125,68 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         isUploading
       )
         return;
-      onSend(trimmed);
+      if (attachments?.some((attachment) => attachment.error)) {
+        toast("Retry or remove failed uploads before sending", "error");
+        return;
+      }
+      if (streaming || (messageQueue && !messageQueue.isEmpty)) {
+        if (!messageQueue) return;
+        const contentBlocks = richTextInputRef.current?.getInlineBlocks() ?? [];
+        try {
+          messageQueue.enqueue({
+            text: trimmed,
+            contentBlocks,
+            attachments: contentBlocks.flatMap((block) =>
+              block.type === "image" ? [block] : [],
+            ),
+            mentions: richTextInputRef.current?.getMentions() ?? [],
+          });
+        } catch (error) {
+          toast(
+            error instanceof Error ? error.message : "Unable to queue message",
+            "error",
+          );
+          return;
+        }
+        onQueued?.();
+        toast("Message queued", "success");
+      } else {
+        onSend(trimmed);
+      }
       setValue("");
       richTextInputRef.current?.clear();
       setInlineBlockCount(0);
-    }, [value, disabled, isUploading, onSend, attachments]);
+    }, [
+      value,
+      disabled,
+      isUploading,
+      onSend,
+      attachments,
+      streaming,
+      messageQueue,
+      onQueued,
+      toast,
+    ]);
 
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent) => {
         // Ignore Enter during IME composition (e.g. Chinese input confirming a candidate)
-        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+        if (
+          (e.key === "Enter" || e.key === "Tab") &&
+          !e.shiftKey &&
+          !e.nativeEvent.isComposing &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey
+        ) {
+          // Empty Tab keeps normal keyboard focus navigation available.
+          if (e.key === "Tab" && !value.trim() && inlineBlockCount === 0)
+            return;
           e.preventDefault();
           handleSubmit();
         }
       },
-      [handleSubmit],
+      [handleSubmit, value, inlineBlockCount],
     );
 
     const handleChange = useCallback((newValue: string) => {
@@ -220,6 +277,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         >
           <RichTextInput
             ref={richTextInputRef}
+            disabled={disabled}
             onChange={handleChange}
             onAtQuery={onAtQuery}
             onSlashQuery={onSlashQuery}
@@ -299,6 +357,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             <button
               type="button"
               onClick={handleSubmit}
+              aria-label={streaming ? "Queue message" : "Send message"}
               disabled={disabled || !hasContent || isUploading}
               className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed"
             >
