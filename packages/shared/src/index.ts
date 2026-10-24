@@ -12,3 +12,4 @@ export * from "./job-contracts.js";
 export * from "./skill-contracts.js";
 export * from "./tool-permissions.js";
 export * from "./ws-protocol.js";
+export * from "./types/message-queue.js";
