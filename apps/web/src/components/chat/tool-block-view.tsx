@@ -116,6 +116,27 @@ export const ToolBlockView = React.memo(function ToolBlockView({
       : config.label;
   return (
     <div className="min-w-0 max-w-full space-y-1">
+      {isMediaTool && !completed && (
+        <MediaShimmer
+          isVideoTool={isVideoTool}
+          aspectRatio={aspectRatio}
+          {...(modelName ? { modelName } : {})}
+        />
+      )}
+      {mediaError && (
+        <MediaErrorCard isVideoTool={isVideoTool} error={mediaError} />
+      )}
+      {isImageTool && completed && imageArtifact ? (
+        <ImageArtifactCard
+          artifact={imageArtifact}
+          cardTitle={title}
+          {...(modelName ? { modelName } : {})}
+          aspectRatio={aspectRatio}
+          hasDetails={hasDetails}
+          onOpenPanel={() => setExpanded(true)}
+          {...(accessToken ? { accessToken } : {})}
+        />
+      ) : null}
       <button
         type="button"
         onClick={() => setExpanded((value) => !value)}
@@ -153,27 +174,6 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           />
         )}
       </button>
-      {isMediaTool && !completed && (
-        <MediaShimmer
-          isVideoTool={isVideoTool}
-          aspectRatio={aspectRatio}
-          {...(modelName ? { modelName } : {})}
-        />
-      )}
-      {mediaError && (
-        <MediaErrorCard isVideoTool={isVideoTool} error={mediaError} />
-      )}
-      {isImageTool && completed && imageArtifact ? (
-        <ImageArtifactCard
-          artifact={imageArtifact}
-          cardTitle={title}
-          {...(modelName ? { modelName } : {})}
-          aspectRatio={aspectRatio}
-          hasDetails={hasDetails}
-          onOpenPanel={() => setExpanded(true)}
-          {...(accessToken ? { accessToken } : {})}
-        />
-      ) : null}
       {expanded && hasDetails && (
         <section
           id={detailsId}
