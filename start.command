@@ -98,6 +98,79 @@ print_line "===================="
 print_line "项目目录：$ROOT_DIR"
 print_line ""
 
+# ── Check Docker ──────────────────────────────────────────────
+print_line "【1/5】检查 Docker 状态..."
+
+if ! command -v docker >/dev/null 2>&1; then
+  print_line "错误：未找到 Docker。Supabase 本地开发需要 Docker Desktop。"
+  print_line "下载地址：https://www.docker.com/products/docker-desktop"
+  pause_before_exit
+  exit 1
+fi
+
+if ! docker ps >/dev/null 2>&1; then
+  print_line "Docker 未运行，正在启动 Docker Desktop..."
+  open -a Docker
+
+  docker_ready=0
+  for i in $(seq 1 30); do
+    if docker ps >/dev/null 2>&1; then
+      docker_ready=1
+      break
+    fi
+    printf "."
+    sleep 1
+  done
+  printf "\n"
+
+  if [[ "$docker_ready" -eq 0 ]]; then
+    print_line "错误：Docker 启动超时。请手动启动 Docker Desktop 后重试。"
+    pause_before_exit
+    exit 1
+  fi
+  print_line "✓ Docker 已启动"
+else
+  print_line "✓ Docker 已运行"
+fi
+
+# ── Check Supabase CLI ────────────────────────────────────────
+print_line ""
+print_line "【2/5】检查 Supabase CLI..."
+
+if ! command -v supabase >/dev/null 2>&1; then
+  print_line "错误：未找到 Supabase CLI。请先安装："
+  print_line "  brew install supabase/tap/supabase"
+  pause_before_exit
+  exit 1
+fi
+print_line "✓ Supabase CLI 已安装"
+
+# ── Start Supabase ────────────────────────────────────────────
+print_line ""
+print_line "【3/5】启动 Supabase 本地数据库..."
+
+supabase_running=0
+if supabase status 2>/dev/null | grep -q "API URL"; then
+  supabase_running=1
+  print_line "✓ Supabase 已运行"
+else
+  print_line "正在启动 Supabase..."
+  if supabase start >/dev/null 2>&1; then
+    supabase_running=1
+    print_line "✓ Supabase 启动成功"
+  else
+    print_line "警告：Supabase 启动失败，尝试继续（如果使用远程数据库）"
+  fi
+fi
+
+if [[ "$supabase_running" -eq 1 ]]; then
+  print_line ""
+  supabase status 2>/dev/null | grep -E "API URL|DB URL" | head -2 || true
+fi
+
+print_line ""
+print_line "【4/5】检查依赖和环境变量..."
+
 if [[ "${#PNPM_CMD[@]}" -eq 0 ]]; then
   print_line "错误：未找到 pnpm 或 Corepack。请先安装 Node.js 22+，再重新运行此文件。"
   pause_before_exit
@@ -345,6 +418,10 @@ clear_port() {
 
   print_line "端口 ${port} 已强制释放。"
 }
+
+print_line ""
+print_line "【5/5】清理端口和启动服务..."
+print_line ""
 
 for port in "$WEB_PORT" "$API_PORT"; do
   if ! clear_port "$port"; then
