@@ -1,4 +1,8 @@
-import type { ContentBlock, ImageAttachment, MessageMention } from "../contracts.js";
+import type {
+  ContentBlock,
+  ImageAttachment,
+  MessageMention,
+} from "../contracts.js";
 
 export interface DraftMessage {
   text: string;
