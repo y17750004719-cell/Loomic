@@ -330,6 +330,35 @@ describe("ChatSidebar", () => {
     expect(screen.getByText("1 message queued")).toBeInTheDocument();
   });
 
+  it.each([false, true])(
+    "confirms queued messages before switching chats (clear: %s)",
+    async (clear) => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(clear);
+      renderSelection();
+      const input = await screen.findByRole("textbox");
+      await waitFor(() =>
+        expect(input).toHaveAttribute("contenteditable", "true"),
+      );
+      for (const text of ["first", "queued"]) {
+        input.textContent = text;
+        fireEvent.input(input);
+        fireEvent.keyDown(input, { key: "Enter" });
+      }
+      expect(screen.getByText("1 message queued")).toBeInTheDocument();
+      fireEvent.click(screen.getByTitle("New Chat"));
+      expect(confirm).toHaveBeenCalledWith(
+        expect.stringContaining("1 queued message"),
+      );
+      if (clear) {
+        await waitFor(() => expect(createSessionMock).toHaveBeenCalled());
+        expect(screen.queryByText("1 message queued")).not.toBeInTheDocument();
+      } else {
+        expect(createSessionMock).not.toHaveBeenCalled();
+        expect(screen.getByText("1 message queued")).toBeInTheDocument();
+      }
+    },
+  );
+
   it("appends selected images in candidate order without the old summary or a focus change", async () => {
     const view = renderSelection();
     const input = await screen.findByRole("textbox");

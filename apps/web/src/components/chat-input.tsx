@@ -129,24 +129,18 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const handleSubmit = useCallback(() => {
       const trimmed =
         richTextInputRef.current?.getValue().trim() ?? value.trim();
-      const hasInlineContent =
-        (richTextInputRef.current?.getInlineBlocks().length ?? 0) > 0;
-      const hasReadyAttachment = attachments?.some((attachment) =>
-        Boolean(attachment.assetId && attachment.url && !attachment.error),
+      const blocks = richTextInputRef.current?.getInlineBlocks() ?? [];
+      const hasInlineContent = blocks.some(
+        (block) => block.type !== "text" || block.text.trim(),
       );
-      if (
-        (!trimmed && !hasInlineContent && !hasReadyAttachment) ||
-        disabled ||
-        isUploading
-      )
-        return;
+      if ((!trimmed && !hasInlineContent) || disabled || isUploading) return;
       if (attachments?.some((attachment) => attachment.error)) {
         toast("Retry or remove failed uploads before sending", "error");
         return;
       }
       if (streaming || (messageQueue && !messageQueue.isEmpty)) {
         if (!messageQueue) return;
-        const contentBlocks = richTextInputRef.current?.getInlineBlocks() ?? [];
+        const contentBlocks = blocks;
         try {
           messageQueue.enqueue({
             text: trimmed,
@@ -183,6 +177,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent) => {
+        if (e.target !== e.currentTarget || e.nativeEvent.keyCode === 229)
+          return;
         // Ignore Enter during IME composition (e.g. Chinese input confirming a candidate)
         if (
           (e.key === "Enter" || e.key === "Tab") &&

@@ -1,0 +1,65 @@
+import type { RunCreateRequest, StreamEvent } from "@loomic/shared";
+import { afterEach, expect, it, vi } from "vitest";
+import type { WebSocketHandle } from "../src/hooks/use-websocket";
+import { runChatStream } from "../src/lib/run-chat-stream";
+
+const request: RunCreateRequest = {
+  sessionId: "s",
+  conversationId: "c",
+  canvasId: "c",
+  prompt: "test",
+};
+function setup() {
+  const unsubscribe = vi.fn();
+  const listeners = new Set<(event: StreamEvent) => void>();
+  const ws: WebSocketHandle = {
+    connected: true,
+    startRun: vi.fn(),
+    cancelRun: vi.fn(),
+    resumeCanvas: vi.fn(),
+    registerRPC: vi.fn(() => () => {}),
+    onEvent: (listener) => {
+      listeners.add(listener);
+      return () => {
+        unsubscribe();
+        listeners.delete(listener);
+      };
+    },
+  };
+  return { ws, unsubscribe, listeners };
+}
+afterEach(() => vi.useRealTimers());
+
+it("pauses on a missing acknowledgement and always removes the listener", async () => {
+  vi.useFakeTimers();
+  const { ws, unsubscribe } = setup();
+  const promise = runChatStream(
+    ws,
+    request,
+    vi.fn(),
+    new AbortController().signal,
+  );
+  const rejected = expect(promise).rejects.toThrow("ack timeout");
+  await vi.advanceTimersByTimeAsync(10_000);
+  await rejected;
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("cleans up on local disposal and ignores a late acknowledgement", async () => {
+  vi.useFakeTimers();
+  const { ws, unsubscribe, listeners } = setup();
+  const controller = new AbortController();
+  const promise = runChatStream(ws, request, vi.fn(), controller.signal);
+  const rejected = expect(promise).rejects.toThrow("Chat changed");
+  controller.abort();
+  await rejected;
+  vi.mocked(ws.startRun).mock.calls[0]?.[1]?.({
+    type: "command.ack",
+    action: "agent.run",
+    payload: { runId: "late" },
+  });
+  expect(listeners.size).toBe(0);
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});

@@ -10,6 +10,8 @@ type MessageUpdater = (
 ) => void;
 
 export function useChatSidebarReconnect({
+  hasActiveSend,
+  onRunFailed,
   activeSessionIdRef,
   applyStreamEvent,
   canvasId,
@@ -25,6 +27,8 @@ export function useChatSidebarReconnect({
   updateSessionMessages,
   ws,
 }: {
+  hasActiveSend?: () => boolean;
+  onRunFailed?: () => void;
   activeSessionIdRef: React.RefObject<string | null>;
   applyStreamEvent: (
     event: StreamEvent,
@@ -45,10 +49,20 @@ export function useChatSidebarReconnect({
   ws: WebSocketHandle;
 }) {
   const prevConnectedRef = useRef(false);
+  const resumeUnsubscribe = useRef(() => {});
+  const activeSessionId = activeSessionIdRef.current;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resumed listeners belong to one canvas/session.
+  useEffect(
+    () => () => resumeUnsubscribe.current(),
+    [canvasId, activeSessionId],
+  );
 
   useEffect(() => {
     if (!ws.connected || sessionsLoading) {
-      if (!ws.connected) prevConnectedRef.current = false;
+      if (!ws.connected) {
+        prevConnectedRef.current = false;
+        resumeUnsubscribe.current();
+      }
       return;
     }
     if (prevConnectedRef.current) return;
@@ -60,10 +74,13 @@ export function useChatSidebarReconnect({
 
     void (async () => {
       await reloadMessages(sessionId);
+      if (activeSessionIdRef.current !== sessionId) return;
       ws.resumeCanvas(canvasId, (ack) => {
+        if (activeSessionIdRef.current !== sessionId) return;
         const activeRunId = (ack.payload as Record<string, unknown>)
           .activeRunId;
         if (!activeRunId || typeof activeRunId !== "string") return;
+        if (hasActiveSend?.()) return;
 
         setStreaming(true);
         const assistantId = `resumed_${activeRunId}`;
@@ -103,13 +120,18 @@ export function useChatSidebarReconnect({
             event.type === "run.failed" ||
             event.type === "run.canceled"
           ) {
+            if (event.type !== "run.completed") onRunFailed?.();
             setStreaming(false);
             unsub();
+            resumeUnsubscribe.current = () => {};
           }
         });
+        resumeUnsubscribe.current = unsub;
       });
     })();
   }, [
+    hasActiveSend,
+    onRunFailed,
     activeSessionIdRef,
     applyStreamEvent,
     canvasId,

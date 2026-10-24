@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import type {
+  DraftMessage,
   ImageArtifact,
   ImageGenerationPreference,
   MessageMention,
@@ -18,6 +19,7 @@ import type {
 import type { ChatInputHandle } from "../components/chat-input";
 import { buildChatDraft } from "../lib/chat-message-draft";
 import { clientLogger } from "../lib/client-logger";
+import { runChatStream } from "../lib/run-chat-stream";
 import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 import type { ReadyAttachment } from "./use-image-attachments";
@@ -89,8 +91,19 @@ export function useChatSidebarSend({
   updateSessionMessages: MessageUpdater;
   ws: WebSocketHandle;
 }) {
-  const inFlight = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
+  const activeSessionId = activeSessionIdRef.current;
   const [failure, setFailure] = useState<SendFailure | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: canvas/session changes dispose the previous send, including pending saves.
+  useEffect(() => {
+    setFailure(null);
+    return () => {
+      const attempt = inFlight.current;
+      inFlight.current = null;
+      attempt?.abort();
+    };
+  }, [canvasId, activeSessionId]);
+
   const handleSend = useCallback(
     async (
       text: string,
@@ -103,7 +116,8 @@ export function useChatSidebarSend({
       const currentSessionId = retry?.sessionId ?? activeSessionIdRef.current;
       if (streaming || inFlight.current || !currentSessionId || !ws.connected)
         return;
-      inFlight.current = true;
+      const attempt = new AbortController();
+      inFlight.current = attempt;
       if (queuedMessage)
         messageQueue?.updateStatus(queuedMessage.id, "sending");
 
@@ -169,126 +183,97 @@ export function useChatSidebarSend({
       ]);
       setStreaming(true);
 
-      let cleanup = () => {};
+      let onAbort = () => {};
       try {
         // Save before starting a run so a persistence failure cannot silently lose a prompt.
         // shortcut: a lost save response can duplicate history on manual retry; add server idempotency when supported.
         if (!persisted) {
-          await saveMessage(accessTokenRef.current, currentSessionId, {
-            role: "user",
-            content: promptText,
-            contentBlocks,
+          const aborted = new Promise<never>((_resolve, reject) => {
+            onAbort = () => reject(new Error("Chat changed during send"));
+            attempt.signal.addEventListener("abort", onAbort, { once: true });
           });
+
+          await Promise.race([
+            saveMessage(accessTokenRef.current, currentSessionId, {
+              role: "user",
+              content: promptText,
+              contentBlocks,
+            }),
+            aborted,
+          ]);
           persisted = true;
         }
         const perf = {
           t0Send: performance.now(),
-          tAck: 0,
           gotFirstToken: false,
         };
-        let resolveStream: () => void = () => {};
-        let terminalError: Error | undefined;
-        const streamDone = new Promise<void>((resolve) => {
-          resolveStream = resolve;
-        });
-        const runIdRef = { current: "" };
-        cleanup = ws.onEvent((event) => {
-          if (!runIdRef.current || event.runId !== runIdRef.current) return;
-          if (!perf.gotFirstToken && event.type === "message.delta") {
-            perf.gotFirstToken = true;
-            clientLogger.debug("chat_first_token", {
-              elapsedMs: performance.now() - perf.t0Send,
-              ackToTokenMs: performance.now() - perf.tAck,
-            });
-          }
-          applyStreamEvent(event, assistantId, currentSessionId);
-          onStreamEvent?.(event);
-          const backendInserted =
-            event.type === "tool.completed" &&
-            event.output &&
-            typeof (event.output as Record<string, unknown>).elementId ===
-              "string";
-          if (
-            event.type === "tool.completed" &&
-            event.artifacts &&
-            event.toolName !== "screenshot_canvas" &&
-            !backendInserted
-          ) {
-            for (const artifact of event.artifacts) {
-              if (artifact.type === "image") onImageGenerated?.(artifact);
-              if (artifact.type === "video") onVideoGenerated?.(artifact);
+        await runChatStream(
+          ws,
+          {
+            sessionId: currentSessionId,
+            conversationId: canvasId,
+            prompt: promptText,
+            canvasId,
+            accessToken: accessTokenRef.current,
+            ...(currentAttachments.length > 0
+              ? { attachments: currentAttachments }
+              : {}),
+            ...(currentMentions.length > 0
+              ? { mentions: currentMentions }
+              : {}),
+            ...(currentImageGenerationPreference
+              ? {
+                  imageGenerationPreference: currentImageGenerationPreference,
+                }
+              : {}),
+            ...(currentVideoGenerationPreference
+              ? {
+                  videoGenerationPreference: currentVideoGenerationPreference,
+                }
+              : {}),
+            ...(agentModelRef.current ? { model: agentModelRef.current } : {}),
+          },
+          (event) => {
+            if (!perf.gotFirstToken && event.type === "message.delta") {
+              perf.gotFirstToken = true;
+              clientLogger.debug("chat_first_token", {
+                elapsedMs: performance.now() - perf.t0Send,
+              });
             }
-          }
-          if (event.type === "canvas.sync") onCanvasSync?.();
-          if (
-            event.type === "run.failed" &&
-            (agentModelRef.current ?? "").includes("preview")
-          ) {
-            showToast(
-              "当前 Preview 模型请求不稳定，建议切换模型后重试",
-              "error",
-            );
-          }
-          if (
-            event.type === "run.completed" ||
-            event.type === "run.failed" ||
-            event.type === "run.canceled"
-          ) {
-            if (event.type !== "run.completed")
-              terminalError = new Error(event.type);
-            resolveStream();
-          }
-        });
-
-        await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(() => {
-            cleanup();
-            reject(new Error("WebSocket ack timeout — connection may be down"));
-          }, 10_000);
-          ws.startRun(
-            {
-              sessionId: currentSessionId,
-              conversationId: canvasId,
-              prompt: promptText,
-              canvasId,
-              accessToken: accessTokenRef.current,
-              ...(currentAttachments.length > 0
-                ? { attachments: currentAttachments }
-                : {}),
-              ...(currentMentions.length > 0
-                ? { mentions: currentMentions }
-                : {}),
-              ...(currentImageGenerationPreference
-                ? {
-                    imageGenerationPreference: currentImageGenerationPreference,
-                  }
-                : {}),
-              ...(currentVideoGenerationPreference
-                ? {
-                    videoGenerationPreference: currentVideoGenerationPreference,
-                  }
-                : {}),
-              ...(agentModelRef.current
-                ? { model: agentModelRef.current }
-                : {}),
-            },
-            (ack) => {
-              clearTimeout(timeout);
-              perf.tAck = performance.now();
-              const runId = ack.payload.runId;
-              if (typeof runId !== "string" || !runId) {
-                reject(new Error("Run acknowledgement missing run ID"));
-                return;
+            applyStreamEvent(event, assistantId, currentSessionId);
+            onStreamEvent?.(event);
+            const backendInserted =
+              event.type === "tool.completed" &&
+              event.output &&
+              typeof (event.output as Record<string, unknown>).elementId ===
+                "string";
+            if (
+              event.type === "tool.completed" &&
+              event.artifacts &&
+              event.toolName !== "screenshot_canvas" &&
+              !backendInserted
+            ) {
+              for (const artifact of event.artifacts) {
+                if (artifact.type === "image") onImageGenerated?.(artifact);
+                if (artifact.type === "video") onVideoGenerated?.(artifact);
               }
-              runIdRef.current = runId;
-              resolve();
-            },
-          );
-        });
-        await streamDone;
-        if (terminalError) throw terminalError;
+            }
+            if (event.type === "canvas.sync") onCanvasSync?.();
+            if (
+              event.type === "run.failed" &&
+              (agentModelRef.current ?? "").includes("preview")
+            ) {
+              showToast(
+                "当前 Preview 模型请求不稳定，建议切换模型后重试",
+                "error",
+              );
+            }
+          },
+          attempt.signal,
+        );
         if (queuedMessage) messageQueue?.remove(queuedMessage.id);
       } catch (error) {
+        if (attempt.signal.aborted) return;
         console.error("[chat] Send failed:", error);
         if (activeSessionIdRef.current === currentSessionId) {
           setFailure({
@@ -318,9 +303,11 @@ export function useChatSidebarSend({
           }),
         );
       } finally {
-        cleanup();
-        inFlight.current = false;
-        setStreaming(false);
+        attempt.signal.removeEventListener("abort", onAbort);
+        if (inFlight.current === attempt) {
+          inFlight.current = null;
+          setStreaming(false);
+        }
       }
     },
     [
@@ -377,6 +364,27 @@ export function useChatSidebarSend({
     setFailure(null);
   }, [messageQueue]);
 
+  const pauseResumedQueue = useCallback(
+    (draft: DraftMessage) => {
+      const sessionId = activeSessionIdRef.current;
+      if (!sessionId || inFlight.current) return;
+      setFailure({
+        message: {
+          ...draft,
+          id: crypto.randomUUID(),
+          queuedAt: new Date(),
+          status: "failed",
+        },
+        sessionId,
+        persisted: true,
+        queued: false,
+      });
+      showToast("Message failed. Queue paused.", "error");
+    },
+    [activeSessionIdRef, showToast],
+  );
+  const hasActiveSend = useCallback(() => Boolean(inFlight.current), []);
+
   useEffect(() => {
     if (
       failure?.queued &&
@@ -404,6 +412,8 @@ export function useChatSidebarSend({
 
   return {
     handleSend,
+    pauseResumedQueue,
+    hasActiveSend,
     queueRecovery: {
       paused: Boolean(failure),
       retry: retryQueue,

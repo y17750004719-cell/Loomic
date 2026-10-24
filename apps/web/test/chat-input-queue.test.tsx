@@ -68,4 +68,19 @@ describe("ChatInput queue shortcuts", () => {
     expect(input).toHaveTextContent("next question");
     expect(screen.getByRole("status")).toHaveTextContent("0");
   });
+  it("keeps a draft when the queue is full and ignores whitespace-only input", () => {
+    const { input } = setup();
+    input.textContent = "   ";
+    fireEvent.input(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("status")).toHaveTextContent("0");
+    for (let i = 0; i < 11; i++) {
+      input.textContent = `question ${i}`;
+      fireEvent.input(input);
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    expect(screen.getByRole("status")).toHaveTextContent("10");
+    expect(input).toHaveTextContent("question 10");
+    expect(screen.getByText("Queue is full (10 messages)")).toBeInTheDocument();
+  });
 });
