@@ -1,7 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { QueuedMessage } from "@loomic/shared";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MessageQueueIndicator } from "../src/components/message-queue-indicator";
+import { MessageQueuePanel } from "../src/components/message-queue-panel";
 
 afterEach(cleanup);
 
@@ -21,4 +29,65 @@ it("hides an empty queue and opens a populated queue with the correct count", ()
   }
   fireEvent.click(screen.getByRole("button", { name: "View Queue" }));
   expect(onViewQueue).toHaveBeenCalledOnce();
+});
+
+it("previews metadata, edits/removes pending entries and protects a sending entry", async () => {
+  const queue: QueuedMessage[] = [
+    {
+      id: "one",
+      text: "A question",
+      contentBlocks: [],
+      attachments: [
+        {
+          assetId: "a",
+          url: "https://example.test/a.png",
+          mimeType: "image/png",
+          source: "upload",
+        },
+      ],
+      mentions: [
+        { mentionType: "skill", id: "s", label: "Skill", slug: "skill" },
+      ],
+      status: "pending",
+      queuedAt: new Date(),
+    },
+    {
+      id: "two",
+      text: "In flight",
+      contentBlocks: [],
+      attachments: [],
+      mentions: [],
+      status: "sending",
+      queuedAt: new Date(),
+    },
+  ];
+  const onEdit = vi.fn();
+  const onRemove = vi.fn();
+  const onClose = vi.fn();
+  render(
+    <MessageQueuePanel
+      queue={queue}
+      onEdit={onEdit}
+      onRemove={onRemove}
+      onClose={onClose}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByText("Queued Messages (2)")).toBeVisible(),
+  );
+  expect(screen.getByText("1 attachment")).toBeVisible();
+  expect(screen.getByText("1 mention")).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit queued message 1" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove queued message 1" }),
+  );
+  expect(onEdit).toHaveBeenCalledWith("one");
+  expect(onRemove).toHaveBeenCalledWith("one");
+  expect(
+    screen.getByRole("button", { name: "Edit queued message 2" }),
+  ).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Close queue" }));
+  expect(onClose).toHaveBeenCalledOnce();
 });
