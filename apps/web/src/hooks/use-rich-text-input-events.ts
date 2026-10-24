@@ -59,6 +59,32 @@ export function useRichTextInputEvents({
   setMentions: (value: MessageMention[]) => void;
   setPreview: (value: RichTextHoverPreview | null) => void;
 }) {
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const beforeInput = (event: InputEvent) => {
+      if (composingRef.current || event.isComposing) return;
+      const deletion = event.inputType.startsWith("delete");
+      const history =
+        event.inputType === "historyUndo" || event.inputType === "historyRedo";
+      deletionRef.current = deletion || history ? snapshotDeletion(root) : null;
+      breaksBeforeDeletionRef.current = deletion
+        ? new Set(root.querySelectorAll("br"))
+        : null;
+    };
+    root.addEventListener("beforeinput", beforeInput);
+    return () => root.removeEventListener("beforeinput", beforeInput);
+  }, [rootRef, composingRef, deletionRef, breaksBeforeDeletionRef]);
+
+  useEffect(() => {
+    const remember = () => {
+      if (rootRef.current?.contains(document.activeElement))
+        contenteditable.rememberSelection();
+    };
+    document.addEventListener("selectionchange", remember);
+    return () => document.removeEventListener("selectionchange", remember);
+  }, [contenteditable, rootRef]);
+
   const handleInput = useCallback(
     (event: React.FormEvent<HTMLDivElement>) => {
       if (!composingRef.current) {
