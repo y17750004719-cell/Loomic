@@ -10,6 +10,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { MessageQueueIndicator } from "../src/components/message-queue-indicator";
 import { MessageQueuePanel } from "../src/components/message-queue-panel";
+import { MessageQueueRecovery } from "../src/components/message-queue-recovery";
 
 afterEach(cleanup);
 
@@ -90,4 +91,27 @@ it("previews metadata, edits/removes pending entries and protects a sending entr
   ).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Close queue" }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("keeps recovery actions available after a failure and disables retry offline", () => {
+  const recovery = {
+    paused: true,
+    retry: vi.fn(),
+    skip: vi.fn(),
+    clear: vi.fn(),
+  };
+  const { rerender } = render(
+    <MessageQueueRecovery recovery={recovery} busy={false} />,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Message failed. Queue paused.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear Queue" }));
+  expect(recovery.retry).toHaveBeenCalledOnce();
+  expect(recovery.skip).toHaveBeenCalledOnce();
+  expect(recovery.clear).toHaveBeenCalledOnce();
+  rerender(<MessageQueueRecovery recovery={recovery} busy />);
+  expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
 });

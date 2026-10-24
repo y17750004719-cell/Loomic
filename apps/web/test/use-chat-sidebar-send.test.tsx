@@ -1,7 +1,7 @@
 import type { StreamEvent } from "@loomic/shared";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { StrictMode, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatInputHandle } from "../src/components/chat-input";
 import { useChatSidebarSend } from "../src/hooks/use-chat-sidebar-send";
 import { useMessageQueue } from "../src/hooks/use-message-queue";
@@ -38,7 +38,7 @@ function setup() {
     () => {
       const queue = useMessageQueue();
       const [streaming, setStreaming] = useState(true);
-      const send = useChatSidebarSend({
+      const { handleSend: send, queueRecovery } = useChatSidebarSend({
         messageQueue: queue,
         streaming,
         setStreaming,
@@ -50,7 +50,10 @@ function setup() {
         agentModelRef: { current: null },
         canvasId: "canvas",
         chatInputRef: {
-          current: { clearInput } as unknown as ChatInputHandle,
+          current: {
+            clearInput,
+            getInlineBlocks: () => [],
+          } as unknown as ChatInputHandle,
         },
         clearComposerAttachments: clearAttachments,
         applyStreamEvent: vi.fn(),
@@ -58,20 +61,24 @@ function setup() {
         showToast: vi.fn(),
         updateSessionMessages: vi.fn(),
       });
-      return { queue, streaming, setStreaming, send };
+      return { queue, streaming, setStreaming, send, queueRecovery };
     },
     { wrapper: StrictMode },
   );
   const finish = async (
-    type: "run.completed" | "run.canceled" = "run.completed",
+    type: "run.completed" | "run.canceled" | "run.failed" = "run.completed",
   ) => {
     await act(async () => {
-      for (const listener of listeners)
-        listener({
-          type,
-          runId: `run-${run}`,
-          timestamp: new Date().toISOString(),
-        });
+      const base = { runId: `run-${run}`, timestamp: new Date().toISOString() };
+      const event: StreamEvent =
+        type === "run.failed"
+          ? {
+              ...base,
+              type,
+              error: { code: "run_failed", message: "provider failed" },
+            }
+          : { ...base, type };
+      for (const listener of listeners) listener(event);
     });
   };
   return { ...result, ws, finish, clearInput, clearAttachments };
@@ -84,6 +91,10 @@ const draft = (text: string) => ({
   mentions: [],
 });
 beforeEach(() => saveMessage.mockReset().mockResolvedValue(undefined));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("queued sending", () => {
   it("runs FIFO once per completion and preserves a newly typed draft", async () => {
@@ -123,5 +134,78 @@ describe("queued sending", () => {
     expect(result.current.queue.length).toBe(2);
     expect(ws.startRun).not.toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+  it("retries the failed run once without saving the same user message twice", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { result, ws, finish } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("one"));
+      result.current.queue.enqueue(draft("two"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(1));
+    await finish("run.failed");
+    expect(result.current.queueRecovery.paused).toBe(true);
+    expect(result.current.queue.queue[0]?.status).toBe("failed");
+    act(() => {
+      result.current.queueRecovery.retry();
+      result.current.queueRecovery.retry();
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    expect(saveMessage).toHaveBeenCalledTimes(1);
+    await finish();
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(3));
+    expect(saveMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["skip", "clear"] as const)(
+    "%s resolves a paused queue",
+    async (action) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      saveMessage.mockRejectedValueOnce(new Error("offline"));
+      const { result, ws } = setup();
+      act(() => {
+        result.current.queue.enqueue(draft("one"));
+        result.current.queue.enqueue(draft("two"));
+        result.current.setStreaming(false);
+      });
+      await waitFor(() =>
+        expect(result.current.queueRecovery.paused).toBe(true),
+      );
+      act(() => result.current.queueRecovery[action]());
+      expect(result.current.queueRecovery.paused).toBe(false);
+      if (action === "skip") {
+        await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(1));
+        expect(ws.startRun).toHaveBeenCalledWith(
+          expect.objectContaining({ prompt: "two" }),
+          expect.any(Function),
+        );
+      } else {
+        expect(result.current.queue.isEmpty).toBe(true);
+        expect(ws.startRun).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("pauses queued followups when the original direct message fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { result, ws, finish } = setup();
+    act(() => result.current.setStreaming(false));
+    act(() => {
+      void result.current.send("original");
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(1));
+    act(() => result.current.queue.enqueue(draft("followup")));
+    await finish("run.failed");
+    expect(result.current.queueRecovery.paused).toBe(true);
+    expect(ws.startRun).toHaveBeenCalledTimes(1);
+    act(() => result.current.queueRecovery.retry());
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    expect(ws.startRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: "original" }),
+      expect.any(Function),
+    );
+    await finish();
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(3));
   });
 });
