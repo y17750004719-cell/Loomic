@@ -3,6 +3,22 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_AGENT_MODEL, loadServerEnv } from "./env.js";
 
 describe("loadServerEnv AI routes", () => {
+  it("keeps manual cleanup disabled unless a server-only token is configured", () => {
+    expect(loadServerEnv({}, {}).adminCleanupToken).toBeUndefined();
+    expect(
+      loadServerEnv(
+        {},
+        { LOOMIC_ADMIN_CLEANUP_TOKEN: "  maintenance-secret  " },
+      ).adminCleanupToken,
+    ).toBe("maintenance-secret");
+    expect(
+      loadServerEnv(
+        { adminCleanupToken: "override" },
+        { LOOMIC_ADMIN_CLEANUP_TOKEN: "env" },
+      ).adminCleanupToken,
+    ).toBe("override");
+  });
+
   it("parses local single-user settings without removing provider routes", () => {
     const env = loadServerEnv(
       {},

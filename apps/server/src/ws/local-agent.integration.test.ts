@@ -46,6 +46,7 @@ it.skipIf(process.env.LOOMIC_TEST_LOCAL_AGENT !== "1")(
     const createUserClient = createUserSupabaseClientFactory(env);
     const projectService = createProjectService({
       createUserClient,
+      getAdminClient: () => admin,
       viewerService,
       localStorageRoot: env.localStorageRoot,
     });

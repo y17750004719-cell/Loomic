@@ -4,6 +4,7 @@ import type {
   ProjectUpdateRequest,
 } from "@loomic/shared";
 
+import type { AdminSupabaseClient } from "../../supabase/admin.js";
 import type {
   AuthenticatedUser,
   UserSupabaseClient,
@@ -13,6 +14,7 @@ import {
   BootstrapError,
   type ViewerService,
 } from "../bootstrap/ensure-user-foundation.js";
+import { deleteUnusedAssetsForProject } from "../canvas/canvas-asset-cleanup.js";
 import {
   localStorageObjectUrl,
   writeLocalAsset,
@@ -89,6 +91,7 @@ export class ProjectServiceError extends Error {
 
 export function createProjectService(options: {
   createUserClient: (accessToken: string) => UserSupabaseClient;
+  getAdminClient: () => AdminSupabaseClient;
   localStorageRoot?: string;
   localBaseUrl?: string;
   viewerService: ViewerService;
@@ -131,6 +134,26 @@ export function createProjectService(options: {
           PROJECT_DELETE_FAILED_MESSAGE,
           500,
         );
+      }
+
+      const startedAt = Date.now();
+      try {
+        const result = await deleteUnusedAssetsForProject(
+          options.getAdminClient(),
+          projectId,
+          options.localStorageRoot,
+        );
+        structuredLogger.info("project_archived_with_cleanup", {
+          projectId,
+          ...result,
+          duration: Date.now() - startedAt,
+        });
+      } catch (error) {
+        // Archiving already succeeded; preserve assets if reference checks fail.
+        structuredLogger.error("project_asset_cleanup_failed", {
+          projectId,
+          error,
+        });
       }
     },
     async getProject(user, projectId) {

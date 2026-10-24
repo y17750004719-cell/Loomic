@@ -920,6 +920,23 @@ export type Database = {
     }
     Functions: {
       bootstrap_local_viewer: { Args: never; Returns: Json }
+      canvas_asset_reference_documents: {
+        Args: { p_exclude_project_id?: string }
+        Returns: string[]
+      }
+      referenced_canvas_asset_keys: {
+        Args: { p_keys: string[]; p_exclude_project_id?: string }
+        Returns: string[]
+      }
+      get_project_asset_cleanup_candidates: {
+        Args: { p_project_id: string }
+        Returns: {
+          asset_id: string | null
+          bucket: string
+          object_path: string
+          referenced: boolean
+        }[]
+      }
       cleanup_orphaned_canvas_assets: {
         Args: { p_delete_after?: string; p_grace_period?: string }
         Returns: {

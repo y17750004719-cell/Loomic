@@ -14,7 +14,6 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
 import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
-import { cleanupOrphanedCanvasFiles } from "./features/canvas/canvas-file-cleanup.js";
 import {
   type ExecutorContext,
   getExecutor,
@@ -79,10 +78,11 @@ async function main() {
   });
   const workerId = env.workerId ?? randomUUID().slice(0, 8);
   const tag = `[worker:${workerId}]`;
-  const runCanvasCleanup = () =>
-    cleanupOrphanedCanvasFiles(getAdminClient()).catch((error) =>
-      structuredLogger.error("worker_canvas_cleanup_failed", { tag, error }),
-    );
+  structuredLogger.info("worker_auto_cleanup_disabled", {
+    tag,
+    reason:
+      "User-driven cleanup: archive a project or explicitly run admin maintenance.",
+  });
 
   // Base context — per-message fields (queue, msgId, renewVt) are added in processMessage
   const baseCtx = {
@@ -114,7 +114,6 @@ async function main() {
   const shutdown = async () => {
     if (!running) return;
     running = false;
-    if (canvasCleanupTimer) clearInterval(canvasCleanupTimer);
     const totalInFlight = [...inFlightByQueue.values()].reduce(
       (n, s) => n + s.size,
       0,
@@ -133,12 +132,6 @@ async function main() {
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
-
-  const canvasCleanupTimer =
-    env.authMode === "local"
-      ? undefined
-      : setInterval(runCanvasCleanup, 24 * 60 * 60 * 1000);
-  if (env.authMode !== "local") void runCanvasCleanup();
 
   const concurrencyDesc = QUEUES.map(
     (q) => `${q}=${CONCURRENCY_BY_QUEUE[q] ?? 1}`,
