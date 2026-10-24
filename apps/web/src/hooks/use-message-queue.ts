@@ -17,6 +17,7 @@ export function useMessageQueue(scopeKey?: string) {
   useEffect(() => {
     if (scopeChanged) setQueue([]);
   }, [scopeChanged]);
+  const visibleQueue = scopeChanged ? [] : queue;
 
   // Reserve changes synchronously: rapid submissions and effects share one FIFO.
   const update = useCallback((next: QueuedMessage[]) => {
@@ -69,17 +70,19 @@ export function useMessageQueue(scopeKey?: string) {
 
   return useMemo(
     () => ({
-      queue,
-      isEmpty: queue.length === 0,
-      length: queue.length,
-      isProcessing: queue.some((message) => message.status === "sending"),
+      queue: visibleQueue,
+      isEmpty: visibleQueue.length === 0,
+      length: visibleQueue.length,
+      isProcessing: visibleQueue.some(
+        (message) => message.status === "sending",
+      ),
       enqueue,
       dequeue,
       remove,
       clear,
       updateStatus,
     }),
-    [queue, enqueue, dequeue, remove, clear, updateStatus],
+    [visibleQueue, enqueue, dequeue, remove, clear, updateStatus],
   );
 }
 
