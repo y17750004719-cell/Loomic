@@ -41,6 +41,7 @@ describe("ChatInput queue shortcuts", () => {
   it.each(["Enter", "Tab"])("queues on %s while streaming", (key) => {
     const { input, onSend } = setup();
     fireEvent.keyDown(input, { key });
+    expect(screen.getByText(/to queue/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("1");
     expect(input).toBeEmptyDOMElement();
     expect(onSend).not.toHaveBeenCalled();
@@ -49,6 +50,7 @@ describe("ChatInput queue shortcuts", () => {
   });
   it.each(["Enter", "Tab"])("sends immediately on %s when idle", (key) => {
     const { input, onSend } = setup(false);
+    expect(screen.getByText(/to send/)).toBeInTheDocument();
     fireEvent.keyDown(input, { key });
     expect(onSend).toHaveBeenCalledWith("next question");
   });
