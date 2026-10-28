@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createExcalidrawImageElement,
   fetchAsDataURL,
+  getConnectedImageInputs,
   insertImageOnCanvas,
   isVideoUrl,
+  replaceGeneratorWithMedia,
   scaleToFit,
 } from "../src/lib/canvas-elements";
 import {
@@ -176,6 +178,50 @@ describe("canvas generator and element helpers", () => {
     }
   });
 
+  it("aborts image conversion while a FileReader is still running", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SERVER_BASE_URL", "http://localhost:3001");
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(["image"], { type: "image/png" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    let reader: PendingFileReader | undefined;
+    class PendingFileReader {
+      result: string | ArrayBuffer | null = null;
+      readyState = 1;
+      onload: ((event: ProgressEvent<FileReader>) => unknown) | null = null;
+      onerror: ((event: ProgressEvent<FileReader>) => unknown) | null = null;
+      onabort: ((event: ProgressEvent<FileReader>) => unknown) | null = null;
+      readAsDataURL = vi.fn(() => {
+        reader = this;
+      });
+      abort = vi.fn(() => {
+        this.readyState = 2;
+        this.onabort?.({} as ProgressEvent<FileReader>);
+      });
+    }
+    vi.stubGlobal("FileReader", PendingFileReader);
+    const controller = new AbortController();
+    try {
+      const conversion = fetchAsDataURL(
+        "https://cdn.test/image.png",
+        controller.signal,
+      );
+      for (let attempt = 0; attempt < 5 && !reader; attempt++)
+        await Promise.resolve();
+      expect(reader).toBeDefined();
+      expect(fetchMock).toHaveBeenCalledWith(expect.any(String), {
+        signal: controller.signal,
+      });
+      controller.abort();
+      await expect(conversion).rejects.toMatchObject({ name: "AbortError" });
+      expect(reader?.abort).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("converts proxied images and refreshes expired asset URLs once", async () => {
     const fetchMock = vi
       .fn()
@@ -236,5 +282,120 @@ describe("canvas generator and element helpers", () => {
     expect(getAssetUrl).toHaveBeenCalledWith("token", "asset-1");
     expect(addFiles).toHaveBeenCalledOnce();
     expect(elements).toHaveLength(1);
+  });
+  it("resolves live connection inputs and rejects generators without an output image", () => {
+    const edge = {
+      id: "edge",
+      fromElementId: "source",
+      toElementId: "generator",
+      dataType: "image",
+    };
+    const source = {
+      id: "source",
+      type: "image",
+      fileId: "file",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      customData: { connections: [edge] },
+    };
+    const generator = {
+      ...source,
+      id: "generator",
+      type: "rectangle",
+      customData: { type: "image-generator" },
+    };
+    let elements: ExcalidrawElement[] = [source, generator];
+    const api = {
+      getSceneElements: () => elements,
+      getFiles: () => ({
+        file: {
+          id: "file",
+          dataURL: "data:image/png;base64,AQID",
+          mimeType: "image/png",
+          created: 0,
+        },
+      }),
+    };
+    expect(getConnectedImageInputs(api, "generator")).toEqual([
+      "data:image/png;base64,AQID",
+    ]);
+    elements = [
+      {
+        ...source,
+        type: "rectangle",
+        fileId: null,
+        customData: { ...source.customData, type: "image-generator" },
+      },
+      generator,
+    ];
+    expect(() => getConnectedImageInputs(api, "generator")).toThrow(
+      "上游组件尚无可用图片",
+    );
+    elements = [{ ...source, isDeleted: true }, generator];
+    expect(getConnectedImageInputs(api, "generator")).toEqual([]);
+  });
+
+  it("preserves generator identity, current geometry, and edges when media replaces it", () => {
+    const edge = {
+      id: "edge",
+      fromElementId: "generator",
+      toElementId: "next",
+      dataType: "image",
+    };
+    const generator: ExcalidrawElement = {
+      id: "generator",
+      type: "rectangle",
+      x: 70,
+      y: 80,
+      width: 90,
+      height: 100,
+      angle: Math.PI,
+      version: 4,
+      customData: { type: "image-generator", connections: [edge] },
+    };
+    const media = createExcalidrawImageElement({
+      fileId: "new",
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 200,
+    });
+    const updateScene = vi.fn();
+    replaceGeneratorWithMedia(
+      { getSceneElements: () => [generator], updateScene },
+      "generator",
+      media,
+    );
+    expect(updateScene).toHaveBeenCalledWith({
+      captureUpdate: "IMMEDIATELY",
+      elements: [
+        expect.objectContaining({
+          id: "generator",
+          type: "image",
+          x: 70,
+          y: 80,
+          width: 90,
+          height: 100,
+          angle: Math.PI,
+          version: 5,
+          customData: expect.objectContaining({ connections: [edge] }),
+        }),
+      ],
+    });
+    expect(
+      updateScene.mock.calls[0]?.[0].elements[0].customData.type,
+    ).toBeUndefined();
+    updateScene.mockClear();
+    replaceGeneratorWithMedia(
+      {
+        getSceneElements: () => [{ ...generator, isDeleted: true }],
+        updateScene,
+      },
+      "generator",
+      media,
+    );
+    expect(updateScene).not.toHaveBeenCalled();
   });
 });

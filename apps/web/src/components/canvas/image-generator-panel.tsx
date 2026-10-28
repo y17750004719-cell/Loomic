@@ -1,13 +1,18 @@
 "use client";
 
-import { ImageUp } from "lucide-react";
-import { useRef, useState } from "react";
+import type { ElementConnection } from "@loomic/shared";
+import { ImageUp, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import {
   createGeneratorId,
   useImageGeneratorPanel,
 } from "../../hooks/use-image-generator-panel";
+import {
+  fetchAsDataURL,
+  getConnectedImageInputs,
+} from "../../lib/canvas-elements";
 import type { ImageGeneratorData } from "../../lib/canvas-image-generator";
 import type { ExcalidrawApi } from "../../lib/excalidraw-types";
 
@@ -18,6 +23,7 @@ type ImageGeneratorPanelProps = {
   excalidrawApi: ExcalidrawApi;
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
+  connections?: readonly ElementConnection[];
   onClose: () => void;
 };
 
@@ -35,8 +41,16 @@ export function ImageGeneratorPanel({
   excalidrawApi,
   accessToken,
   canvasScrollZoom,
+  connections,
   onClose,
 }: ImageGeneratorPanelProps) {
+  const [refImages, setRefImages] = useState<
+    Array<{
+      id: string;
+      dataUrl: string;
+      isFromConnection?: boolean;
+    }>
+  >([]);
   const {
     prompt,
     setPrompt,
@@ -65,15 +79,83 @@ export function ImageGeneratorPanel({
     elementId,
     elementBounds,
     data,
+    additionalInputImages: refImages
+      .filter((image) => !image.isFromConnection)
+      .map((image) => image.dataUrl),
     excalidrawApi,
     accessToken,
     canvasScrollZoom,
+    connections,
     onClose,
   });
-  const [refImages, setRefImages] = useState<
-    Array<{ id: string; dataUrl: string; file: File }>
-  >([]);
   const refInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    setRefImages((prev) => prev.filter((image) => !image.isFromConnection));
+
+    let connectedUrls: string[];
+    try {
+      connectedUrls = getConnectedImageInputs(
+        excalidrawApi,
+        elementId,
+        connections,
+      );
+    } catch (error) {
+      console.warn("[image-gen] Failed to resolve connected inputs:", error);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (connectedUrls.length === 0) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void Promise.all(
+      connectedUrls.map((url) =>
+        url.startsWith("data:") ? Promise.resolve(url) : fetchAsDataURL(url),
+      ),
+    )
+      .then((dataUrls) => {
+        if (cancelled) return;
+        setRefImages((prev) => [
+          ...prev.filter((image) => !image.isFromConnection),
+          ...dataUrls.map((dataUrl) => ({
+            id: createGeneratorId(),
+            dataUrl,
+            isFromConnection: true,
+          })),
+        ]);
+      })
+      .catch((error) => {
+        if (!cancelled)
+          console.warn("[image-gen] Failed to load connected inputs:", error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [connections, elementId, excalidrawApi]);
+
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
+  useEffect(() => {
+    const container = document.createElement("div");
+    container.setAttribute("data-element-id", elementId);
+    container.setAttribute("data-panel-type", "image-generator");
+    document.body.appendChild(container);
+    setPortalContainer(container);
+    return () => {
+      container.remove();
+    };
+  }, [elementId]);
+
+  if (!portalContainer) return null;
 
   return createPortal(
     <div
@@ -83,6 +165,67 @@ export function ImageGeneratorPanel({
       onKeyDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
+      <input
+        ref={refInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (!files) return;
+          for (const file of Array.from(files)) {
+            const reader = new FileReader();
+            reader.onload = () => {
+              setRefImages((prev) => [
+                ...prev,
+                {
+                  id: createGeneratorId(),
+                  dataUrl: reader.result as string,
+                },
+              ]);
+            };
+            reader.readAsDataURL(file);
+          }
+          e.target.value = "";
+        }}
+      />
+
+      {/* Reference images sit above the prompt, matching the upload composer. */}
+      <div className="mb-1 flex max-w-full items-center gap-2 overflow-x-auto px-1 py-1">
+        {refImages.map((img) => (
+          <div key={img.id} className="group relative h-16 w-16 shrink-0">
+            <img
+              src={img.dataUrl}
+              alt="ref"
+              className="h-full w-full rounded-xl border border-border object-cover"
+            />
+            {!img.isFromConnection && (
+              <button
+                type="button"
+                onClick={() =>
+                  setRefImages((prev) => prev.filter((r) => r.id !== img.id))
+                }
+                aria-label="删除参考图"
+                className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full bg-foreground text-background shadow-sm group-hover:flex"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => refInputRef.current?.click()}
+          aria-label="添加参考图"
+          title="添加参考图"
+          className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted/60 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <ImageUp className="h-4 w-4" />
+          <span>参考图</span>
+        </button>
+      </div>
+
       {/* Prompt textarea */}
       <textarea
         ref={textareaRef}
@@ -108,7 +251,7 @@ export function ImageGeneratorPanel({
 
       {/* Bottom toolbar */}
       <div className="mt-1 flex items-center justify-between">
-        {/* Left: model + ref image */}
+        {/* Left: model */}
         <div className="flex items-center">
           {/* Model selector */}
           <div className="relative">
@@ -176,71 +319,6 @@ export function ImageGeneratorPanel({
               </div>
             )}
           </div>
-
-          {/* Reference image upload */}
-          <input
-            ref={refInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              const files = e.target.files;
-              if (!files) return;
-              for (const file of Array.from(files)) {
-                const reader = new FileReader();
-                reader.onload = () => {
-                  setRefImages((prev) => [
-                    ...prev,
-                    {
-                      id: createGeneratorId(),
-                      dataUrl: reader.result as string,
-                      file,
-                    },
-                  ]);
-                };
-                reader.readAsDataURL(file);
-              }
-              e.target.value = "";
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => refInputRef.current?.click()}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-muted ${
-              refImages.length > 0
-                ? "text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-            title="Add reference image"
-          >
-            <ImageUp className="h-3.5 w-3.5" />
-          </button>
-          {/* Ref image thumbnails */}
-          {refImages.length > 0 && (
-            <div className="flex items-center gap-1 ml-1">
-              {refImages.map((img) => (
-                <div key={img.id} className="relative group">
-                  <img
-                    src={img.dataUrl}
-                    alt="ref"
-                    className="h-7 w-7 rounded object-cover border border-border"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRefImages((prev) =>
-                        prev.filter((r) => r.id !== img.id),
-                      )
-                    }
-                    className="absolute -top-1 -right-1 hidden group-hover:flex h-3.5 w-3.5 items-center justify-center rounded-full bg-primary text-primary-foreground text-[8px]"
-                  >
-                    x
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Right: quality + ratio + generate */}
@@ -336,6 +414,6 @@ export function ImageGeneratorPanel({
         </div>
       </div>
     </div>,
-    document.body,
+    portalContainer,
   );
 }

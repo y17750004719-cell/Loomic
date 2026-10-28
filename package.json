@@ -11,6 +11,7 @@
     "test:workspace": "node --test tests/*.test.mjs",
     "test:packages": "turbo run test",
     "test": "pnpm run test:workspace && pnpm run test:packages",
+    "migrate:connections": "pnpm --filter @loomic/server migrate:connections",
     "sync:home-assets": "node scripts/sync-home-assets.mjs",
     "probe:providers": "node --env-file=.env.local scripts/probe-provider-models.mjs",
     "typecheck": "turbo run typecheck"

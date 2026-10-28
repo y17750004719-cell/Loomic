@@ -1,4 +1,11 @@
-import type { ImageArtifact, VideoArtifact } from "@loomic/shared";
+import {
+  type ElementConnection,
+  type ImageArtifact,
+  type VideoArtifact,
+  filterCanvasConnections,
+  getCanvasConnections,
+  mediaConnectionData,
+} from "@loomic/shared";
 
 import { getServerBaseUrl } from "./env";
 import type {
@@ -108,13 +115,12 @@ export function createExcalidrawImageElement(opts: {
     scale: [1, 1],
     crop: null,
   };
-  if (opts.title || opts.source || opts.storageUrl) {
-    element.customData = {
-      ...(opts.title ? { title: opts.title } : {}),
-      ...(opts.source ? { source: opts.source } : {}),
-      ...(opts.storageUrl ? { storageUrl: opts.storageUrl } : {}),
-    };
-  }
+  element.customData = {
+    ...mediaConnectionData("image"),
+    ...(opts.title ? { title: opts.title } : {}),
+    ...(opts.source ? { source: opts.source } : {}),
+    ...(opts.storageUrl ? { storageUrl: opts.storageUrl } : {}),
+  };
   return element;
 }
 
@@ -122,7 +128,10 @@ export function createExcalidrawImageElement(opts: {
  * Fetch an image URL and convert it to a data URL string.
  * Local assets are fetched directly; external images use the CORS proxy.
  */
-export async function fetchAsDataURL(url: string): Promise<string> {
+export async function fetchAsDataURL(
+  url: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const serverUrl = getServerBaseUrl();
   const parsed = new URL(url, serverUrl);
   const isLocalAsset =
@@ -133,7 +142,7 @@ export async function fetchAsDataURL(url: string): Promise<string> {
     ? parsed.toString()
     : `${serverUrl}/api/proxy-image?url=${encodeURIComponent(url)}`;
 
-  const response = await fetch(fetchUrl);
+  const response = await fetch(fetchUrl, ...(signal ? [{ signal }] : []));
   if (!response.ok) {
     let detail = "";
     try {
@@ -145,11 +154,31 @@ export async function fetchAsDataURL(url: string): Promise<string> {
     throw new Error(`Failed to fetch image (HTTP ${response.status})${detail}`);
   }
   const blob = await response.blob();
+  signal?.throwIfAborted();
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () =>
+    const cleanup = () => signal?.removeEventListener("abort", abort);
+    const abort = () => {
+      reader.abort();
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    reader.onload = () => {
+      cleanup();
+      resolve(reader.result as string);
+    };
+    reader.onerror = () => {
+      cleanup();
       reject(new Error("Failed to convert image to data URL"));
+    };
+    reader.onabort = () => {
+      cleanup();
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    signal?.addEventListener("abort", abort, { once: true });
     reader.readAsDataURL(blob);
   });
 }
@@ -282,6 +311,7 @@ export async function insertVideoOnCanvas(
       width,
       height,
       customData: {
+        ...mediaConnectionData("video"),
         isVideo: true,
         mimeType: artifact.mimeType,
         durationSeconds: artifact.durationSeconds,
@@ -302,4 +332,73 @@ function generateId(): string {
   return (
     Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
   ).slice(0, 20);
+}
+
+/** Resolve live upstream images when generation starts, rather than copying stale URLs into the target. */
+export function getConnectedImageInputs(
+  api: Pick<ExcalidrawApi, "getSceneElements" | "getFiles">,
+  elementId: string,
+  canvasConnections?: readonly ElementConnection[],
+): string[] {
+  const elements = api.getSceneElements();
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const files = api.getFiles();
+  const connections = canvasConnections
+    ? filterCanvasConnections(elements, canvasConnections)
+    : getCanvasConnections(elements);
+  return [
+    ...new Set(
+      connections
+        .filter(
+          (connection) =>
+            connection.toElementId === elementId &&
+            connection.dataType === "image",
+        )
+        .map((connection) => {
+          const source = byId.get(connection.fromElementId);
+          const file = source?.fileId ? files[source.fileId] : undefined;
+          const url =
+            file?.dataURL && !file.dataURL.startsWith("oss://")
+              ? file.dataURL
+              : source?.customData?.storageUrl;
+          if (typeof url !== "string" || !url)
+            throw new Error(
+              "连接的上游组件尚无可用图片，请先完成上游生成或等待图片加载。",
+            );
+          return url;
+        }),
+    ),
+  ];
+}
+
+/** Preserve identity and connections when a generator becomes its generated media. */
+export function replaceGeneratorWithMedia(
+  api: Pick<ExcalidrawApi, "getSceneElements" | "updateScene">,
+  elementId: string,
+  media: ExcalidrawElement,
+): void {
+  let found = false;
+  const elements = api.getSceneElements().map((element) => {
+    if (element.id !== elementId || element.isDeleted) return element;
+    found = true;
+    return {
+      ...media,
+      id: elementId,
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      angle: element.angle ?? 0,
+      locked: element.locked ?? false,
+      boundElements: element.boundElements ?? null,
+      groupIds: element.groupIds ?? [],
+      frameId: element.frameId ?? null,
+      version: (typeof element.version === "number" ? element.version : 0) + 1,
+      customData: {
+        ...media.customData,
+        connections: element.customData?.connections ?? [],
+      },
+    };
+  });
+  if (found) api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
 }

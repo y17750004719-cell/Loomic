@@ -1,3 +1,8 @@
+import {
+  type ElementConnection,
+  elementConnectionSchema,
+  getCanvasConnectionsError,
+} from "@loomic/shared";
 import { z } from "zod";
 
 import type { CanvasContent, CanvasFile } from "./types.js";
@@ -13,11 +18,24 @@ const canvasFileSchema = z
   .passthrough()
   .refine((file) => Boolean(file.dataURL || file.storageUrl));
 
-const canvasContentSchema: z.ZodType<CanvasContent> = z.object({
-  elements: z.array(z.record(z.string(), z.unknown())),
-  appState: z.record(z.string(), z.unknown()),
-  files: z.record(z.string(), canvasFileSchema),
-});
+const canvasContentSchema: z.ZodType<CanvasContent> = z
+  .object({
+    elements: z.array(z.record(z.string(), z.unknown())),
+    appState: z.record(z.string(), z.unknown()),
+    files: z.record(z.string(), canvasFileSchema),
+    connections: z
+      .array(
+        z.custom<ElementConnection>(
+          (value) => elementConnectionSchema.safeParse(value).success,
+        ),
+      )
+      .optional(),
+  })
+  .refine(
+    (content) =>
+      !getCanvasConnectionsError(content.elements, content.connections ?? []),
+    { message: "Invalid canvas connections" },
+  );
 
 export function parseCanvasContent(content: unknown): CanvasContent {
   const normalized =

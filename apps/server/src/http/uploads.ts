@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { fileTypeFromBuffer } from "file-type";
 
 import {
   applicationErrorResponseSchema,
@@ -13,15 +14,10 @@ import {
   UploadServiceError,
   readLocalAsset,
 } from "../features/uploads/upload-service.js";
+import { ALLOWED_IMAGE_TYPES } from "../lib/file-validation.js";
 import type { RequestAuthenticator } from "../supabase/user.js";
 
-const ALLOWED_MIME_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-  "image/svg+xml",
-]);
+const ALLOWED_MIME_TYPES = new Set<string>(ALLOWED_IMAGE_TYPES);
 
 export async function registerUploadRoutes(
   app: FastifyInstance,
@@ -134,7 +130,12 @@ export async function registerUploadRoutes(
             bucket,
             path.join("/"),
           );
-          return reply.type(mimeTypeFromPath(path.at(-1) ?? "")).send(buffer);
+          const pathMimeType = mimeTypeFromPath(path.at(-1) ?? "");
+          const mimeType =
+            pathMimeType === "application/octet-stream"
+              ? ((await fileTypeFromBuffer(buffer))?.mime ?? pathMimeType)
+              : pathMimeType;
+          return reply.type(mimeType).send(buffer);
         } catch {
           return reply.code(404).send();
         }

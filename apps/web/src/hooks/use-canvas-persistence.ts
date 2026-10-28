@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import {
+  type ElementConnection,
+  filterCanvasConnections,
+  stripElementConnections,
+} from "@loomic/shared";
 import { getCanvasImageItems } from "../components/canvas-image-picker";
 import { fetchAsDataURL } from "../lib/canvas-elements";
 import { normalizeCanvasElements } from "../lib/canvas-normalize";
@@ -17,6 +22,7 @@ import {
 } from "../lib/server-api";
 
 const SAVE_DEBOUNCE_MS = 1500;
+const RETRY_MS = 3000;
 const THUMBNAIL_DEBOUNCE_MS = 10_000;
 const THUMBNAIL_MAX_SIZE = 400;
 
@@ -98,6 +104,7 @@ function serializeCanvasFiles(
           };
         } catch (error) {
           console.error(`[canvas-editor] failed to upload file ${id}:`, error);
+          throw error;
         } finally {
           uploadingFilesRef.current.delete(id);
         }
@@ -111,7 +118,9 @@ export function useCanvasPersistence(options: {
   canvasId: string;
   projectId: string;
   accessToken: string;
+  initialVersion?: number | undefined;
   initialContent: InitialContent;
+  connections?: readonly ElementConnection[];
   onApiReady?: (api: ExcalidrawApi) => void;
   onSelectionChange?: (elements: CanvasSelectedElement[]) => void;
 }) {
@@ -119,30 +128,70 @@ export function useCanvasPersistence(options: {
     canvasId,
     projectId,
     accessToken,
+    initialVersion,
     initialContent,
+    connections = [],
     onApiReady,
     onSelectionChange,
   } = options;
   const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawApi | null>(
     null,
   );
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+  const reportSaveError = useCallback(
+    (error: unknown) => {
+      logCanvasSaveError(canvasId, error);
+      if (mountedRef.current)
+        setSaveError(
+          "画布保存失败，修改仍保留在当前页面。请检查网络后继续编辑以重试。",
+        );
+    },
+    [canvasId],
+  );
   const accessTokenRef = useRef(accessToken);
   accessTokenRef.current = accessToken;
   const canvasIdRef = useRef(canvasId);
   canvasIdRef.current = canvasId;
+  const connectionsRef = useRef<readonly ElementConnection[]>(connections);
+  connectionsRef.current = connections;
   const initialFilesRef = useRef(initialContent.files);
-  initialFilesRef.current = initialContent.files;
+  useEffect(() => {
+    initialFilesRef.current = {
+      ...initialFilesRef.current,
+      ...initialContent.files,
+    };
+  }, [initialContent.files]);
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const thumbnailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const normalizedRef = useRef(false);
   const hydratedRef = useRef(false);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const versionRef = useRef(initialVersion);
+  const observedVersionRef = useRef({ canvasId, version: initialVersion });
+  useEffect(() => {
+    if (observedVersionRef.current.canvasId !== canvasId) {
+      observedVersionRef.current = { canvasId, version: initialVersion };
+      versionRef.current = initialVersion;
+    } else if (observedVersionRef.current.version !== initialVersion) {
+      observedVersionRef.current.version = initialVersion;
+      versionRef.current = Math.max(
+        versionRef.current ?? 0,
+        initialVersion ?? 0,
+      );
+    }
+  }, [canvasId, initialVersion]);
   const uploadingFilesRef = useRef(new Set<string>());
   const storageFilesReadyRef = useRef(false);
-  const initialElementCountRef = useRef(
-    initialContent.elements.filter((e) => !e.isDeleted).length,
-  );
   const prevSelectionRef = useRef<CanvasSelectedElement[]>([]);
   const pendingSaveRef = useRef<{
     elements: Record<string, unknown>[];
@@ -167,46 +216,57 @@ export function useCanvasPersistence(options: {
         inline[fileId] = fileData;
       }
     }
-    storageFilesReadyRef.current = pending.length === 0;
     return { inlineFiles: inline, pendingUrls: pending };
   }, [initialContent.files]);
+  const [loadedUrls, setLoadedUrls] = useState<typeof pendingUrls | null>(null);
+  storageFilesReadyRef.current =
+    pendingUrls.length === 0 || loadedUrls === pendingUrls;
 
   useEffect(() => {
     if (!excalidrawApi || pendingUrls.length === 0) return;
     let cancelled = false;
-    void Promise.all(
-      pendingUrls.map(async ({ fileId, url, meta }) => {
-        try {
-          const dataURL = await fetchAsDataURL(url);
-          return {
-            id: typeof meta.id === "string" ? meta.id : fileId,
-            mimeType:
-              typeof meta.mimeType === "string"
-                ? meta.mimeType
-                : (dataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png"),
-            created:
-              typeof meta.created === "number" ? meta.created : Date.now(),
-            dataURL,
-          } satisfies ExcalidrawFile;
-        } catch (error) {
-          console.warn(
-            `[canvas-editor] Failed to resolve file ${fileId}:`,
-            error,
-          );
-          return null;
-        }
-      }),
-    ).then((files) => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
+    const loadFiles = async () => {
+      const files = await Promise.all(
+        pendingUrls.map(async ({ fileId, url, meta }) => {
+          try {
+            const dataURL = await fetchAsDataURL(url, controller.signal);
+            return {
+              id: typeof meta.id === "string" ? meta.id : fileId,
+              mimeType:
+                typeof meta.mimeType === "string"
+                  ? meta.mimeType
+                  : (dataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png"),
+              created:
+                typeof meta.created === "number" ? meta.created : Date.now(),
+              dataURL,
+            } satisfies ExcalidrawFile;
+          } catch (error) {
+            console.warn(
+              `[canvas-editor] Failed to resolve file ${fileId}:`,
+              error,
+            );
+            return null;
+          }
+        }),
+      );
       if (cancelled) return;
       const resolved = files.filter(
         (file): file is ExcalidrawFile => file !== null,
       );
       if (resolved.length > 0) excalidrawApi.addFiles(resolved);
-      if (resolved.length === pendingUrls.length)
-        storageFilesReadyRef.current = true;
-    });
+      if (resolved.length === pendingUrls.length) setLoadedUrls(pendingUrls);
+      else {
+        setSaveError("画布图片加载失败，正在重试；加载完成后会继续保存。");
+        retryTimer = setTimeout(() => void loadFiles(), RETRY_MS);
+      }
+    };
+    void loadFiles();
     return () => {
       cancelled = true;
+      controller.abort();
+      clearTimeout(retryTimer);
     };
   }, [excalidrawApi, pendingUrls]);
 
@@ -220,7 +280,6 @@ export function useCanvasPersistence(options: {
 
   useEffect(() => {
     if (!excalidrawApi || normalizedRef.current) return;
-    normalizedRef.current = true;
     const schedule =
       typeof window !== "undefined" && window.requestIdleCallback
         ? window.requestIdleCallback.bind(window)
@@ -230,7 +289,8 @@ export function useCanvasPersistence(options: {
       typeof window !== "undefined" && window.cancelIdleCallback
         ? window.cancelIdleCallback.bind(window)
         : clearTimeout;
-    const idleHandle = schedule(async () => {
+    const idleHandle = schedule(() => {
+      normalizedRef.current = true;
       try {
         const elements = excalidrawApi
           .getSceneElements()
@@ -238,75 +298,111 @@ export function useCanvasPersistence(options: {
         const { changed } = normalizeCanvasElements(elements);
         if (changed) {
           excalidrawApi.updateScene({ elements, captureUpdate: "NONE" });
-          const files = await serializeCanvasFiles(
+        }
+      } catch (error) {
+        reportSaveError(error);
+      }
+      hydratedRef.current = true;
+      setHydrated(true);
+    });
+    return () => cancel(idleHandle);
+  }, [excalidrawApi, reportSaveError]);
+
+  const savePending = useCallback(async () => {
+    if (
+      savingRef.current ||
+      !hydratedRef.current ||
+      !storageFilesReadyRef.current ||
+      !excalidrawApi
+    )
+      return;
+    savingRef.current = true;
+    try {
+      while (pendingSaveRef.current) {
+        const pending = pendingSaveRef.current;
+        const files: Record<string, Record<string, unknown>> = {
+          ...initialFilesRef.current,
+          ...(await serializeCanvasFiles(
             excalidrawApi.getFiles(),
             initialFilesRef.current,
             accessTokenRef.current,
             projectId,
             canvasId,
             uploadingFilesRef,
-          );
-          const appState = excalidrawApi.getAppState();
-          const content = {
-            elements: elements.filter((element) => !element.isDeleted),
-            appState: {
-              viewBackgroundColor: appState.viewBackgroundColor,
-              gridModeEnabled: appState.gridModeEnabled,
-            },
-            files,
-          };
-          saveCanvas(
-            accessTokenRef.current,
-            canvasIdRef.current,
-            content,
-          ).catch((error) => logCanvasSaveError(canvasIdRef.current, error));
+          )),
+        };
+        for (const element of pending.elements) {
+          if (
+            element.type === "image" &&
+            typeof element.fileId === "string" &&
+            !files[element.fileId]?.dataURL &&
+            !files[element.fileId]?.storageUrl
+          ) {
+            throw new Error(`Missing canvas file: ${element.fileId}`);
+          }
         }
-      } catch (error) {
-        console.warn("[canvas-editor] normalization failed:", error);
+        const content = {
+          ...pending,
+          files,
+          connections: filterCanvasConnections(
+            pending.elements,
+            connectionsRef.current,
+          ),
+        };
+        const result = await saveCanvas(
+          accessTokenRef.current,
+          canvasId,
+          content,
+          versionRef.current,
+        );
+        if (result)
+          versionRef.current = Math.max(
+            versionRef.current ?? 0,
+            result.version,
+          );
+        initialFilesRef.current = { ...initialFilesRef.current, ...files };
+        if (mountedRef.current) setSaveError(null);
+        if (pendingSaveRef.current === pending) pendingSaveRef.current = null;
       }
-      hydratedRef.current = true;
-    });
-    return () => cancel(idleHandle);
-  }, [excalidrawApi, canvasId, projectId]);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      reportSaveError(error);
+      if (
+        error instanceof ApiApplicationError &&
+        error.code === "canvas_version_conflict"
+      ) {
+        setSaveError(
+          "画布已在其他位置更新。当前修改仍保留在页面，请先备份修改再刷新画布。",
+        );
+      } else {
+        saveTimerRef.current = setTimeout(() => void savePending(), RETRY_MS);
+      }
+    } finally {
+      savingRef.current = false;
+    }
+  }, [canvasId, projectId, excalidrawApi, reportSaveError]);
 
   const handleChange = useCallback(
     (elements: readonly ExcalidrawElement[], appState: ExcalidrawAppState) => {
       if (!hydratedRef.current || !storageFilesReadyRef.current) return;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      pendingSaveRef.current = { elements: [], appState: {}, files: {} };
-      saveTimerRef.current = setTimeout(() => {
-        const serialized = excalidrawApi
-          ? serializeCanvasFiles(
-              excalidrawApi.getFiles(),
-              initialFilesRef.current,
-              accessTokenRef.current,
-              projectId,
-              canvasId,
-              uploadingFilesRef,
-            )
-          : {};
-        const save = (files: Record<string, Record<string, unknown>>) => {
-          const content = {
-            elements: elements.filter(
-              (element) => !element.isDeleted,
-            ) as Record<string, unknown>[],
-            appState: {
-              viewBackgroundColor: appState.viewBackgroundColor,
-              gridModeEnabled: appState.gridModeEnabled,
-            },
-            files,
-          };
-          pendingSaveRef.current = content;
-          saveCanvas(accessTokenRef.current, canvasId, content)
-            .then(() => {
-              if (pendingSaveRef.current === content)
-                pendingSaveRef.current = null;
-            })
-            .catch((error) => logCanvasSaveError(canvasId, error));
-        };
-        if (serialized instanceof Promise) void serialized.then(save);
-        else save(serialized);
-      }, SAVE_DEBOUNCE_MS);
+      pendingSaveRef.current = {
+        elements: stripElementConnections(
+          elements.filter((element) => !element.isDeleted),
+        ),
+        appState: {
+          viewBackgroundColor: appState.viewBackgroundColor,
+          gridModeEnabled: appState.gridModeEnabled,
+          zoom: appState.zoom,
+          scrollX: appState.scrollX,
+          scrollY: appState.scrollY,
+        },
+        files: {},
+      };
+      saveTimerRef.current = setTimeout(
+        () => void savePending(),
+        SAVE_DEBOUNCE_MS,
+      );
 
       if (thumbnailTimerRef.current) clearTimeout(thumbnailTimerRef.current);
       thumbnailTimerRef.current = setTimeout(async () => {
@@ -408,36 +504,38 @@ export function useCanvasPersistence(options: {
         onSelectionChangeRef.current(selected);
       }
     },
-    [canvasId, projectId, excalidrawApi],
+    [projectId, excalidrawApi, savePending],
   );
 
   useEffect(() => {
     const flush = () => {
       if (
         !pendingSaveRef.current ||
+        savingRef.current ||
         !excalidrawApi ||
         !hydratedRef.current ||
         !storageFilesReadyRef.current
       )
         return;
       const sceneElements = excalidrawApi.getSceneElements();
-      if (
-        sceneElements.filter((element) => !element.isDeleted).length === 0 &&
-        initialElementCountRef.current > 0
-      )
-        return;
       const payload = {
-        elements: sceneElements.filter((element) => !element.isDeleted),
+        elements: stripElementConnections(
+          sceneElements.filter((element) => !element.isDeleted),
+        ),
         appState: {
           viewBackgroundColor: excalidrawApi.getAppState().viewBackgroundColor,
           gridModeEnabled: excalidrawApi.getAppState().gridModeEnabled,
+          zoom: excalidrawApi.getAppState().zoom,
+          scrollX: excalidrawApi.getAppState().scrollX,
+          scrollY: excalidrawApi.getAppState().scrollY,
         },
-        files: Object.fromEntries(
-          Object.entries(excalidrawApi.getFiles()).flatMap(([fileId, file]) => {
-            const marker = initialFilesRef.current[fileId]?.dataURL;
-            return typeof marker === "string" && marker.startsWith("oss://")
-              ? [
-                  [
+        files: {
+          ...initialFilesRef.current,
+          ...Object.fromEntries(
+            Object.entries(excalidrawApi.getFiles()).map(([fileId, file]) => {
+              const marker = initialFilesRef.current[fileId]?.dataURL;
+              return typeof marker === "string" && marker.startsWith("oss://")
+                ? [
                     fileId,
                     {
                       id: fileId,
@@ -445,16 +543,47 @@ export function useCanvasPersistence(options: {
                       mimeType: file.mimeType,
                       created: file.created,
                     },
-                  ],
-                ]
-              : [];
-          }),
+                  ]
+                : [fileId, file];
+            }),
+          ),
+        } as Record<string, Record<string, unknown>>,
+        connections: filterCanvasConnections(
+          sceneElements,
+          connectionsRef.current,
         ),
       };
-      saveCanvas(accessTokenRef.current, canvasIdRef.current, payload).catch(
-        (error) => logCanvasSaveError(canvasIdRef.current, error),
-      );
-      pendingSaveRef.current = null;
+      for (const element of payload.elements) {
+        if (
+          element.type === "image" &&
+          typeof element.fileId === "string" &&
+          !payload.files[element.fileId]?.dataURL &&
+          !payload.files[element.fileId]?.storageUrl
+        )
+          return;
+      }
+      const pending = pendingSaveRef.current;
+      savingRef.current = true;
+      saveCanvas(
+        accessTokenRef.current,
+        canvasIdRef.current,
+        payload,
+        versionRef.current,
+      )
+        .then((result) => {
+          if (result)
+            versionRef.current = Math.max(
+              versionRef.current ?? 0,
+              result.version,
+            );
+          if (pendingSaveRef.current === pending) pendingSaveRef.current = null;
+        })
+        .catch(reportSaveError)
+        .finally(() => {
+          savingRef.current = false;
+          if (mountedRef.current && pendingSaveRef.current !== pending)
+            void savePending();
+        });
     };
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (uploadingFilesRef.current.size > 0) {
@@ -471,7 +600,24 @@ export function useCanvasPersistence(options: {
       if (thumbnailTimerRef.current) clearTimeout(thumbnailTimerRef.current);
       flush();
     };
-  }, [excalidrawApi]);
+  }, [excalidrawApi, reportSaveError, savePending]);
 
-  return { excalidrawApi, inlineFiles, handleExcalidrawApi, handleChange };
+  const scheduleReadySave = useCallback(() => {
+    if (!excalidrawApi) return;
+    handleChange(excalidrawApi.getSceneElements(), excalidrawApi.getAppState());
+  }, [excalidrawApi, handleChange]);
+
+  useEffect(() => {
+    if (!hydrated || (pendingUrls.length > 0 && loadedUrls !== pendingUrls))
+      return;
+    scheduleReadySave();
+  }, [hydrated, loadedUrls, pendingUrls, scheduleReadySave]);
+
+  return {
+    excalidrawApi,
+    inlineFiles,
+    saveError,
+    handleExcalidrawApi,
+    handleChange,
+  };
 }

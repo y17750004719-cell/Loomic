@@ -1,5 +1,6 @@
 "use client";
 
+import type { ElementConnection } from "@loomic/shared";
 import {
   ArrowUpRight,
   Circle,
@@ -14,7 +15,6 @@ import {
   Video,
 } from "lucide-react";
 import { memo } from "react";
-import { createPortal } from "react-dom";
 
 import { useCanvasToolMenuState } from "../hooks/use-canvas-tool-menu-state";
 import type { ExcalidrawApi } from "../lib/excalidraw-types";
@@ -80,14 +80,15 @@ type CanvasToolMenuProps = {
   leftPanelOpen?: boolean;
   chatOpen?: boolean;
   sidebarWidth?: number;
+  connections?: readonly ElementConnection[];
 };
 
 const GeneratingOverlay = memo(function GeneratingOverlay({
-  id,
   screenX,
   screenY,
   screenW,
   screenH,
+  angle,
   model,
 }: {
   id: string;
@@ -95,20 +96,22 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
   screenY: number;
   screenW: number;
   screenH: number;
+  angle: number;
   model?: string;
 }) {
   return (
-    <div
-      className="pointer-events-none fixed overflow-hidden rounded-lg"
+    <output
+      aria-label="生成状态"
+      className="pointer-events-none absolute z-10 overflow-hidden rounded-lg"
       style={{
         left: screenX,
         top: screenY,
         width: screenW,
         height: screenH,
-        zIndex: 99,
+        transform: `rotate(${angle}rad)`,
       }}
     >
-      <div className="absolute inset-0 flex flex-col items-center justify-center bg-muted">
+      <span className="absolute inset-0 flex flex-col items-center justify-center bg-muted">
         <ImageUp
           aria-hidden="true"
           className="size-12 text-muted-foreground/40"
@@ -126,17 +129,17 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
         <span className="mt-1 text-[11px] text-muted-foreground">
           Generating...
         </span>
-      </div>
-      <div className="absolute inset-0 animate-shimmer-scan">
-        <div
-          className="h-full w-1/2"
+      </span>
+      <span className="absolute inset-0 animate-shimmer-scan">
+        <span
+          className="block h-full w-1/2"
           style={{
             background:
               "linear-gradient(110deg, transparent 0%, rgba(255,255,255,0.5) 50%, transparent 100%)",
           }}
         />
-      </div>
-    </div>
+      </span>
+    </output>
   );
 });
 
@@ -146,8 +149,9 @@ export function CanvasToolMenu({
   leftPanelOpen,
   chatOpen,
   sidebarWidth = 400,
+  connections = [],
 }: CanvasToolMenuProps) {
-  const state = useCanvasToolMenuState(excalidrawApi);
+  const state = useCanvasToolMenuState(excalidrawApi, connections);
 
   return (
     <>
@@ -206,12 +210,14 @@ export function CanvasToolMenu({
         state.generatorData &&
         state.generatorBounds && (
           <ImageGeneratorPanel
+            key={state.activeGeneratorId}
             elementId={state.activeGeneratorId}
             elementBounds={state.generatorBounds}
             data={state.generatorData}
             excalidrawApi={excalidrawApi}
             accessToken={accessToken}
             canvasScrollZoom={state.canvasScrollZoom}
+            connections={connections}
             onClose={state.closeImageGenerator}
           />
         )}
@@ -223,6 +229,7 @@ export function CanvasToolMenu({
           excalidrawApi={excalidrawApi}
           accessToken={accessToken}
           canvasScrollZoom={state.canvasScrollZoom}
+          connections={connections}
           onClose={state.closeVideoGenerator}
         />
       )}
@@ -244,13 +251,9 @@ export function CanvasToolMenu({
             onClose={state.closeVideoPlayer}
           />
         )}
-      {state.generatingElements.length > 0 &&
-        createPortal(
-          state.generatingElements.map((element) => (
-            <GeneratingOverlay key={element.id} {...element} />
-          )),
-          document.body,
-        )}
+      {state.generatingElements.map((element) => (
+        <GeneratingOverlay key={element.id} {...element} />
+      ))}
     </>
   );
 }

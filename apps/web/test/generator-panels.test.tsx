@@ -1,10 +1,23 @@
 import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  createExcalidrawImageElement: vi.fn(() => ({ id: "new-image" })),
+  createExcalidrawImageElement: vi.fn(() => ({
+    id: "new-image",
+    type: "image",
+    customData: {},
+  })),
   fetchAsDataURL: vi.fn(),
   fetchImageModels: vi.fn(),
   fetchVideoModels: vi.fn(),
@@ -32,6 +45,9 @@ const {
   updateVideoGeneratorElement,
 } = mocks;
 
+vi.mock("@excalidraw/excalidraw", () => ({
+  convertToExcalidrawElements: (elements: unknown[]) => elements,
+}));
 vi.mock("../src/lib/server-api", () => ({
   fetchImageModels: mocks.fetchImageModels,
   fetchVideoModels: mocks.fetchVideoModels,
@@ -39,15 +55,22 @@ vi.mock("../src/lib/server-api", () => ({
   generateVideoDirect: mocks.generateVideoDirect,
   getAssetUrl: mocks.getAssetUrl,
 }));
-vi.mock("../src/lib/canvas-image-generator", () => ({
+vi.mock("../src/lib/canvas-image-generator", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../src/lib/canvas-image-generator")
+  >()),
   resizeImageGeneratorElement: mocks.resizeImageGeneratorElement,
   updateImageGeneratorElement: mocks.updateImageGeneratorElement,
 }));
-vi.mock("../src/lib/canvas-video-generator", () => ({
+vi.mock("../src/lib/canvas-video-generator", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../src/lib/canvas-video-generator")
+  >()),
   resizeVideoGeneratorElement: mocks.resizeVideoGeneratorElement,
   updateVideoGeneratorElement: mocks.updateVideoGeneratorElement,
 }));
-vi.mock("../src/lib/canvas-elements", () => ({
+vi.mock("../src/lib/canvas-elements", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/canvas-elements")>()),
   createExcalidrawImageElement: mocks.createExcalidrawImageElement,
   fetchAsDataURL: mocks.fetchAsDataURL,
 }));
@@ -60,6 +83,8 @@ vi.mock("../src/hooks/use-generation-error-handler", () => ({
   }),
 }));
 
+import { CanvasToolMenu } from "../src/components/canvas-tool-menu";
+import { ImageGeneratorPanel } from "../src/components/canvas/image-generator-panel";
 import { useGeneratorPanel } from "../src/hooks/use-generator-panel";
 import {
   createGeneratorId,
@@ -167,6 +192,41 @@ describe("generator hooks", () => {
 
   it("loads image models, updates controls, and completes image generation", async () => {
     const excalidrawApi = api();
+    const incoming = {
+      id: "in",
+      fromElementId: "source",
+      toElementId: "generator",
+      dataType: "image",
+    };
+    const outgoing = {
+      id: "out",
+      fromElementId: "generator",
+      toElementId: "next",
+      dataType: "image",
+    };
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
+      {
+        id: "source",
+        type: "image",
+        fileId: "ref",
+        customData: { connections: [incoming] },
+      },
+      {
+        id: "generator",
+        type: "rectangle",
+        customData: { ...imageData, connections: [outgoing] },
+      },
+      { id: "next", type: "image" },
+    ] as never);
+    vi.mocked(excalidrawApi.getFiles).mockReturnValue({
+      ref: {
+        id: "ref",
+        dataURL: "data:image/png;base64,AQID",
+        mimeType: "image/png",
+        created: 0,
+      },
+    });
+
     const onClose = vi.fn();
     const { result } = renderHook(() =>
       useImageGeneratorPanel({
@@ -176,6 +236,7 @@ describe("generator hooks", () => {
         elementBounds: { height: 200, width: 200, x: 0, y: 0 },
         elementId: "generator",
         excalidrawApi,
+        additionalInputImages: ["data:image/png;base64,MANUAL"],
         onClose,
       }),
     );
@@ -217,14 +278,342 @@ describe("generator hooks", () => {
       connectionId: "connection-1",
       model: "image-model",
       quality: "standard",
+      signal: expect.any(AbortSignal),
+      inputImages: [
+        "data:image/png;base64,MANUAL",
+        "data:image/png;base64,AQID",
+      ],
+    });
+    expect(
+      vi.mocked(excalidrawApi.updateScene).mock.calls[0]?.[0].elements?.[1],
+    ).toMatchObject({
+      id: "generator",
+      type: "image",
+      customData: { connections: [outgoing] },
     });
     expect(excalidrawApi.addFiles).toHaveBeenCalledOnce();
     expect(excalidrawApi.updateScene).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("isolates simultaneous image panels and cleans up their portals in Strict Mode", async () => {
+    fetchImageModels.mockReturnValue(new Promise(() => {}));
+    const excalidrawApi = api();
+    const first = { id: "first", data: imageData };
+    const second = {
+      id: "second",
+      data: { ...imageData, prompt: "draw a moon", aspectRatio: "16:9" },
+    };
+    const others = ["third", "fourth", "fifth"].map((id) => ({
+      id,
+      data: { ...imageData, prompt: `draw ${id}` },
+    }));
+    const panels = (items: Array<typeof first>) => (
+      <StrictMode>
+        {items.map(({ id, data }) => (
+          <ImageGeneratorPanel
+            key={id}
+            accessToken="token"
+            canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+            data={data}
+            elementBounds={{ height: 200, width: 200, x: 0, y: 0 }}
+            elementId={id}
+            excalidrawApi={excalidrawApi}
+            onClose={vi.fn()}
+          />
+        ))}
+      </StrictMode>
+    );
+    const view = render(panels([first, second, ...others]));
+    const firstPortal = document.querySelector<HTMLElement>(
+      '[data-panel-type="image-generator"][data-element-id="first"]',
+    );
+    const secondPortal = document.querySelector<HTMLElement>(
+      '[data-panel-type="image-generator"][data-element-id="second"]',
+    );
+    if (!firstPortal || !secondPortal) throw new Error("missing panel portal");
+    expect(
+      document.querySelectorAll('[data-panel-type="image-generator"]'),
+    ).toHaveLength(5);
+    expect(within(firstPortal).getByRole("textbox")).toHaveValue("draw a sun");
+    expect(within(secondPortal).getByRole("textbox")).toHaveValue(
+      "draw a moon",
+    );
+    fireEvent.change(within(firstPortal).getByRole("textbox"), {
+      target: { value: "edited sun" },
+    });
+    const fileInput = firstPortal.querySelector('input[type="file"]');
+    if (!fileInput) throw new Error("missing reference image input");
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["manual"], "manual.png", { type: "image/png" })],
+      },
+    });
+    await waitFor(() =>
+      expect(within(firstPortal).getAllByAltText("ref")).toHaveLength(1),
+    );
+    expect(within(secondPortal).queryAllByAltText("ref")).toHaveLength(0);
+    expect(within(secondPortal).getByRole("textbox")).toHaveValue(
+      "draw a moon",
+    );
+    expect(
+      within(secondPortal).getByRole("button", { name: "16:9" }),
+    ).toBeVisible();
+    for (const { id, data } of others) {
+      const portal = document.querySelector<HTMLElement>(
+        `[data-panel-type="image-generator"][data-element-id="${id}"]`,
+      );
+      if (!portal) throw new Error(`missing panel portal: ${id}`);
+      expect(within(portal).getByRole("textbox")).toHaveValue(data.prompt);
+      expect(within(portal).queryAllByAltText("ref")).toHaveLength(0);
+    }
+
+    view.rerender(panels([second, ...others]));
+    expect(firstPortal).not.toBeInTheDocument();
+    expect(secondPortal).toBeInTheDocument();
+    expect(
+      document.querySelectorAll('[data-panel-type="image-generator"]'),
+    ).toHaveLength(4);
+    expect(within(secondPortal).getByRole("textbox")).toHaveValue(
+      "draw a moon",
+    );
+    view.unmount();
+    expect(
+      document.querySelectorAll('[data-panel-type="image-generator"]'),
+    ).toHaveLength(0);
+  });
+
+  it("uses the selected generator's settings without carrying over prompt, uploads, or dropdowns", async () => {
+    const excalidrawApi = api();
+    const elements = [
+      {
+        id: "generator",
+        type: "rectangle",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 200,
+        customData: imageData,
+      },
+      {
+        id: "second",
+        type: "rectangle",
+        x: 250,
+        y: 0,
+        width: 200,
+        height: 200,
+        customData: {
+          ...imageData,
+          prompt: "draw a moon",
+          quality: "standard",
+          aspectRatio: "16:9",
+        },
+      },
+      ...["third", "fourth", "fifth"].map((id) => ({
+        id,
+        type: "rectangle",
+        x: 500,
+        y: 0,
+        width: 200,
+        height: 200,
+        customData: {
+          ...imageData,
+          prompt: `draw ${id}`,
+          quality: "standard",
+          aspectRatio: "16:9",
+        },
+      })),
+    ];
+    let elementsWithFirstDraft = elements;
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue(
+      elements as never,
+    );
+    const appState = excalidrawApi.getAppState();
+    vi.mocked(excalidrawApi.getAppState).mockReturnValue({
+      ...appState,
+      selectedElementIds: { generator: true },
+    });
+    const view = render(
+      <CanvasToolMenu accessToken="token" excalidrawApi={excalidrawApi} />,
+    );
+    await waitFor(() =>
+      expect(view.getByRole("textbox")).toHaveValue("draw a sun"),
+    );
+    fireEvent.change(view.getByRole("textbox"), {
+      target: { value: "edited sun" },
+    });
+    expect(updateImageGeneratorElement).toHaveBeenLastCalledWith(
+      excalidrawApi,
+      "generator",
+      { prompt: "edited sun" },
+      "EVENTUALLY",
+    );
+    elementsWithFirstDraft = elements.map((element) =>
+      element.id === "generator"
+        ? {
+            ...element,
+            customData: { ...element.customData, prompt: "edited sun" },
+          }
+        : element,
+    );
+    const fileInput = document.querySelector('input[type="file"]');
+    if (!fileInput) throw new Error("missing reference image input");
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["manual"], "manual.png", { type: "image/png" })],
+      },
+    });
+    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(1));
+    fireEvent.click(view.getByRole("button", { name: "2K" }));
+    expect(view.getAllByRole("button", { name: "2K" })).toHaveLength(2);
+
+    const onChange = vi.mocked(excalidrawApi.onChange).mock.calls[0]?.[0];
+    if (!onChange) throw new Error("missing scene subscription");
+    for (const element of elements.slice(1)) {
+      act(() => {
+        onChange(elementsWithFirstDraft as never, {
+          ...appState,
+          selectedElementIds: { [element.id]: true },
+        });
+      });
+      expect(view.getByRole("textbox")).toHaveValue(element.customData.prompt);
+      expect(view.queryAllByAltText("ref")).toHaveLength(0);
+      expect(view.getByRole("button", { name: "1K" })).toBeVisible();
+      expect(view.getByRole("button", { name: "16:9" })).toBeVisible();
+      expect(
+        view.queryByRole("button", { name: "2K" }),
+      ).not.toBeInTheDocument();
+      expect(
+        document.querySelector('[data-element-id="generator"]'),
+      ).not.toBeInTheDocument();
+      expect(
+        document.querySelectorAll('[data-panel-type="image-generator"]'),
+      ).toHaveLength(1);
+      fireEvent.change(view.getByRole("textbox"), {
+        target: { value: `edited ${element.id}` },
+      });
+    }
+    act(() => {
+      onChange(elementsWithFirstDraft as never, {
+        ...appState,
+        selectedElementIds: { generator: true },
+      });
+    });
+    expect(view.getByRole("textbox")).toHaveValue("edited sun");
+    expect(view.queryAllByAltText("ref")).toHaveLength(0);
+    expect(generateImageDirect).not.toHaveBeenCalled();
+  });
+
+  it("only allows deleting manual references and keeps connected inputs until disconnected", async () => {
+    const excalidrawApi = api();
+    const connection = {
+      dataType: "image" as const,
+      fromElementId: "source",
+      id: "connection",
+      toElementId: "generator",
+    };
+    const secondConnection = {
+      ...connection,
+      id: "connection-2",
+      fromElementId: "source-2",
+    };
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
+      { id: "source", type: "image", fileId: "ref" },
+      { id: "source-2", type: "image", fileId: "ref-2" },
+      { id: "generator", type: "rectangle", customData: imageData },
+    ] as never);
+    vi.mocked(excalidrawApi.getFiles).mockReturnValue({
+      ref: {
+        id: "ref",
+        dataURL: "data:image/png;base64,AQID",
+        mimeType: "image/png",
+        created: 0,
+      },
+      "ref-2": {
+        id: "ref-2",
+        dataURL: "data:image/png;base64,BAUG",
+        mimeType: "image/png",
+        created: 0,
+      },
+    });
+
+    const view = render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={imageData}
+        elementBounds={{ height: 200, width: 200, x: 0, y: 0 }}
+        elementId="generator"
+        excalidrawApi={excalidrawApi}
+        connections={[connection, secondConnection]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const upload = new File(["manual"], "manual.png", { type: "image/png" });
+    const fileInput =
+      document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!fileInput) throw new Error("reference image input was not rendered");
+    fireEvent.change(fileInput, {
+      target: { files: [upload] },
+    });
+    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(3));
+    const promptAndImages = Array.from(
+      view.baseElement.querySelectorAll("img[alt='ref'], textarea"),
+    );
+    expect(promptAndImages.map((element) => element.tagName)).toEqual([
+      "IMG",
+      "IMG",
+      "IMG",
+      "TEXTAREA",
+    ]);
+    const deleteButtons = view.getAllByRole("button", {
+      name: "删除参考图",
+      hidden: true,
+    });
+    expect(deleteButtons).toHaveLength(1);
+    expect(
+      deleteButtons[0]?.parentElement?.querySelector("img"),
+    ).toHaveAttribute("src", "data:image/png;base64,bWFudWFs");
+    fireEvent.click(deleteButtons[0] as HTMLButtonElement);
+    expect(
+      view.getAllByAltText("ref").map((img) => img.getAttribute("src")),
+    ).toEqual(["data:image/png;base64,AQID", "data:image/png;base64,BAUG"]);
+    expect(
+      view.queryAllByRole("button", { name: "删除参考图", hidden: true }),
+    ).toHaveLength(0);
+    fireEvent.keyDown(view.getByPlaceholderText("今天我们要创作什么"), {
+      key: "Enter",
+    });
+    await waitFor(() =>
+      expect(generateImageDirect).toHaveBeenCalledWith(
+        "token",
+        "draw a sun",
+        expect.objectContaining({
+          inputImages: [
+            "data:image/png;base64,AQID",
+            "data:image/png;base64,BAUG",
+          ],
+        }),
+      ),
+    );
+    view.rerender(
+      <ImageGeneratorPanel
+        accessToken="token"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={imageData}
+        elementBounds={{ height: 200, width: 200, x: 0, y: 0 }}
+        elementId="generator"
+        excalidrawApi={excalidrawApi}
+        connections={[]}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(view.queryAllByAltText("ref")).toHaveLength(0));
+  });
+
   it.each([false, true])(
-    "settles generation after closing the panel without restoring deleted elements (deleted: %s)",
+    "aborts generation when closing and discards late results (deleted: %s)",
     async (deleted) => {
       let resolveGeneration!: (result: {
         assetId: string;
@@ -254,7 +643,11 @@ describe("generator hooks", () => {
       act(() => {
         generation = result.current.handleGenerate();
       });
+      await waitFor(() => expect(generateImageDirect).toHaveBeenCalledOnce());
+      const signal = generateImageDirect.mock.lastCall?.[2]
+        .signal as AbortSignal;
       unmount();
+      expect(signal.aborted).toBe(true);
       if (deleted) {
         vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
           { id: "generator", type: "rectangle", isDeleted: true } as never,
@@ -268,11 +661,151 @@ describe("generator hooks", () => {
         });
         await generation;
       });
-      expect(excalidrawApi.addFiles).toHaveBeenCalledTimes(deleted ? 0 : 1);
-      expect(excalidrawApi.updateScene).toHaveBeenCalledTimes(deleted ? 0 : 1);
+      expect(excalidrawApi.addFiles).not.toHaveBeenCalled();
+      expect(excalidrawApi.updateScene).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
     },
   );
+
+  it("passes connected reference images into video generation and retains its element ID", async () => {
+    fetchVideoModels.mockResolvedValue({
+      models: [{ id: "video-model", displayName: "Video", provider: "test" }],
+    });
+    generateVideoDirect.mockResolvedValue({
+      url: "https://cdn.example/video.mp4",
+      mimeType: "video/mp4",
+      durationSeconds: 5,
+    });
+    const excalidrawApi = api();
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
+      {
+        id: "source",
+        type: "image",
+        fileId: "ref",
+        customData: {
+          connections: [
+            {
+              id: "edge",
+              fromElementId: "source",
+              toElementId: "generator",
+              dataType: "image",
+            },
+          ],
+        },
+      },
+      {
+        id: "generator",
+        type: "rectangle",
+        x: 20,
+        y: 30,
+        width: 100,
+        height: 100,
+        customData: videoData,
+      },
+    ] as never);
+    vi.mocked(excalidrawApi.getFiles).mockReturnValue({
+      ref: {
+        id: "ref",
+        dataURL: "data:image/png;base64,AQID",
+        mimeType: "image/png",
+        created: 0,
+      },
+    });
+    const { result } = renderHook(() =>
+      useVideoGeneratorPanel({
+        accessToken: "token",
+        canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+        data: videoData,
+        elementBounds: { x: 0, y: 0, width: 200, height: 200 },
+        elementId: "generator",
+        excalidrawApi,
+        onClose: vi.fn(),
+      }),
+    );
+    await waitFor(() => expect(result.current.model).toBe("video-model"));
+    await act(async () => {
+      await result.current.handleGenerate(null, null);
+    });
+    expect(generateVideoDirect).toHaveBeenCalledWith(
+      "token",
+      "make a sunrise",
+      expect.objectContaining({
+        inputImages: ["data:image/png;base64,AQID"],
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(excalidrawApi.updateScene).toHaveBeenCalledWith(
+      expect.objectContaining({
+        elements: expect.arrayContaining([
+          expect.objectContaining({
+            id: "generator",
+            type: "embeddable",
+            x: 20,
+            y: 30,
+            customData: expect.objectContaining({
+              isVideo: true,
+              outputPort: { type: "output", dataType: "video" },
+            }),
+          }),
+        ]),
+      }),
+    );
+  });
+
+  it("aborts a pending video request when its panel unmounts", async () => {
+    let resolveGeneration!: (result: {
+      url: string;
+      mimeType: string;
+      durationSeconds: number;
+    }) => void;
+    fetchVideoModels.mockResolvedValueOnce({
+      models: [
+        {
+          id: "video-model",
+          displayName: "Video",
+          description: "",
+          provider: "test",
+        },
+      ],
+    });
+    generateVideoDirect.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveGeneration = resolve;
+      }),
+    );
+    const excalidrawApi = api();
+    const { result, unmount } = renderHook(() =>
+      useVideoGeneratorPanel({
+        accessToken: "token",
+        canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+        data: { ...videoData, model: "video-model" },
+        elementBounds: { height: 200, width: 200, x: 0, y: 0 },
+        elementId: "generator",
+        excalidrawApi,
+        onClose: vi.fn(),
+      }),
+    );
+    await waitFor(() =>
+      expect(result.current.currentModel?.id).toBe("video-model"),
+    );
+    let generation!: Promise<void>;
+    act(() => {
+      generation = result.current.handleGenerate(null, null);
+    });
+    await waitFor(() => expect(generateVideoDirect).toHaveBeenCalledOnce());
+    const signal = generateVideoDirect.mock.lastCall?.[2].signal as AbortSignal;
+    unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      resolveGeneration({
+        url: "https://cdn.example/video.mp4",
+        mimeType: "video/mp4",
+        durationSeconds: 5,
+      });
+      await generation;
+    });
+    expect(excalidrawApi.updateScene).not.toHaveBeenCalled();
+  });
 
   it("records image generation failures and exposes video model policies", async () => {
     generateImageDirect.mockRejectedValueOnce(new Error("provider failed"));

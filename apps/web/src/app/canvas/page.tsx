@@ -72,10 +72,12 @@ function CanvasPageContent() {
     id: string;
     name: string;
     projectId: string;
+    version: number;
     content: {
       elements: Record<string, unknown>[];
       appState: Record<string, unknown>;
       files: Record<string, Record<string, unknown>>;
+      connections?: unknown[] | undefined;
     };
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +161,16 @@ function CanvasPageContent() {
     const api = excalidrawApiRef.current;
     const token = accessTokenRef.current;
     if (!api || !token || !canvasData) return;
+    const sceneRevision = (elements: readonly ExcalidrawElement[]) =>
+      JSON.stringify(
+        elements.map(({ id, version, versionNonce, updated }) => [
+          id,
+          version,
+          versionNonce,
+          updated,
+        ]),
+      );
+    const previousRevision = sceneRevision(api.getSceneElements());
     try {
       const { canvas } = await fetchCanvas(token, canvasData.id);
       const elements = parseCanvasElements(canvas.content.elements);
@@ -225,11 +237,16 @@ function CanvasPageContent() {
             created: number;
           } => file !== null,
         );
-        if (usableFiles.length > 0) {
-          api.addFiles(usableFiles);
-        }
+        if (usableFiles.length !== Object.keys(files).length) return;
+        if (sceneRevision(api.getSceneElements()) !== previousRevision) return;
+        if (usableFiles.length > 0) api.addFiles(usableFiles);
       }
 
+      // Do not replace edits made while the server snapshot was loading.
+      if (sceneRevision(api.getSceneElements()) !== previousRevision) return;
+      setCanvasData((current) =>
+        current ? { ...current, version: canvas.version } : current,
+      );
       api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
     } catch (err) {
       console.warn("Failed to sync canvas:", err);
@@ -286,10 +303,12 @@ function CanvasPageContent() {
           id: c.id,
           name: c.name,
           projectId: c.projectId,
+          version: c.version,
           content: {
             elements: c.content.elements ?? [],
             appState: c.content.appState ?? {},
             files: c.content.files ?? {},
+            connections: c.content.connections,
           },
         });
         setPageLoading(false);
@@ -380,10 +399,12 @@ function CanvasPageContent() {
           </div>
         </div>
         <CanvasEditor
+          key={canvasData.id}
           canvasId={canvasData.id}
           projectId={canvasData.projectId}
           accessToken={accessToken}
           initialContent={canvasData.content}
+          initialVersion={canvasData.version}
           onApiReady={handleApiReady}
           leftPanelOpen={layersOpen || filesOpen}
           chatOpen={chatOpen}

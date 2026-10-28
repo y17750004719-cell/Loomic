@@ -1,3 +1,4 @@
+import { type ConnectionCustomData, mediaConnectionData } from "@loomic/shared";
 import { getViewportCenter } from "./canvas-elements";
 import type { ExcalidrawApi, ExcalidrawElement } from "./excalidraw-types";
 
@@ -14,7 +15,7 @@ export type VideoGeneratorStatus =
   | "completed"
   | "error";
 
-export type VideoGeneratorData = {
+export type VideoGeneratorData = ConnectionCustomData & {
   type: "video-generator";
   status: VideoGeneratorStatus;
   prompt: string;
@@ -69,6 +70,7 @@ export function createVideoGeneratorElement(
   const center = getViewportCenter(api.getAppState());
 
   const customData: VideoGeneratorData = {
+    ...mediaConnectionData("video"),
     type: "video-generator",
     status: "idle",
     prompt: "",

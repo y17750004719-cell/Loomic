@@ -1,3 +1,5 @@
+import type { ElementConnection } from "@loomic/shared";
+
 /**
  * Excalidraw 文件数据结构
  */
@@ -42,6 +44,9 @@ export interface CanvasContent {
 
   /** 文件映射 */
   files: Record<string, Record<string, unknown>>;
+
+  /** Connections between native Excalidraw elements. */
+  connections?: ElementConnection[] | undefined;
 }
 
 /**

@@ -31,8 +31,14 @@ export function buildChatDraft(
     attachments: contentBlocks.flatMap((block) => {
       if (block.type !== "image" || seen.has(block.assetId)) return [];
       seen.add(block.assetId);
-      const { type: _type, name, ...attachment } = block;
-      return [{ ...attachment, ...(name ? { name } : {}) }];
+      const { type: _type, name, source, ...attachment } = block;
+      return [
+        {
+          ...attachment,
+          source: source === "generated" ? "canvas-ref" : source,
+          ...(name ? { name } : {}),
+        },
+      ];
     }),
     mentions: contentBlocks.flatMap((block) => {
       if (block.type !== "mention") return [];

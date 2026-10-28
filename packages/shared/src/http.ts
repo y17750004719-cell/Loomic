@@ -54,6 +54,9 @@ export const unauthenticatedErrorResponseSchema = z.object({
 
 export const applicationErrorCodeSchema = z.enum([
   "application_error",
+  "invalid_request",
+  "provider_not_configured",
+  "service_unavailable",
   "bootstrap_failed",
   "brand_kit_not_found",
   "brand_kit_create_failed",

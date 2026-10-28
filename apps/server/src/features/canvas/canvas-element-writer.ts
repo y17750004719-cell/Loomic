@@ -1,8 +1,13 @@
 // apps/server/src/features/canvas/canvas-element-writer.ts
 
-import type { CanvasContent, Json } from "@loomic/shared";
+import {
+  type CanvasContent,
+  type Json,
+  mediaConnectionData,
+} from "@loomic/shared";
 import type { UserSupabaseClient } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
+import { parseCanvasContent } from "./type-guards.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -137,6 +142,7 @@ function buildImageElement(
     scale: [1, 1],
     crop: null,
     customData: {
+      ...mediaConnectionData("image"),
       ...(opts.title ? { title: opts.title } : {}),
       source: "generated" as const,
     },
@@ -175,6 +181,7 @@ function buildVideoElement(
     link: opts.signedUrl,
     locked: false,
     customData: {
+      ...mediaConnectionData("video"),
       isVideo: true,
       mimeType: opts.mimeType,
       ...(opts.durationSeconds != null
@@ -193,6 +200,54 @@ function buildVideoElement(
 const CANVAS_FILES_BUCKET = "project-assets";
 const IMAGE_MAX_SIZE = 600;
 const VIDEO_MAX_SIZE = 800;
+
+async function appendCanvasElement(
+  client: UserSupabaseClient,
+  canvasId: string,
+  build: (content: CanvasContent) => {
+    element: CanvasElement;
+    files?: CanvasContent["files"];
+  },
+): Promise<InsertResult> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const { data, error } = await client
+      .from("canvases")
+      .select("content, version")
+      .eq("id", canvasId)
+      .single();
+    if (error || !data) throw new Error(`Canvas not found: ${canvasId}`);
+    const originalContent =
+      data.content &&
+      typeof data.content === "object" &&
+      !Array.isArray(data.content)
+        ? (data.content as Record<string, unknown>)
+        : {};
+    const content = parseCanvasContent(data.content ?? {});
+    const { element, files } = build(content);
+    const { data: updated, error: writeError } = await client
+      .from("canvases")
+      .update({
+        content: {
+          ...originalContent,
+          ...content,
+          elements: [...content.elements, element],
+          ...(files ? { files } : {}),
+        } as unknown as Json,
+        version: data.version + 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", canvasId)
+      .eq("version", data.version)
+      .select("id")
+      .maybeSingle();
+    if (writeError)
+      throw new Error(`Failed to write canvas: ${writeError.message}`);
+    if (updated) return { elementId: element.id as string };
+    // Jitter lets contending workers make progress without synchronizing retries.
+    await new Promise((resolve) => setTimeout(resolve, 1 + Math.random() * 10));
+  }
+  throw new Error("Canvas update conflict - too many retries");
+}
 
 /**
  * Insert an image element into a canvas. Reads current content, appends element
@@ -228,67 +283,38 @@ export async function insertImageElement(
   const base64 = buffer.toString("base64");
   const dataURL = `data:${opts.mimeType};base64,${base64}`;
 
-  // 2. Read canvas
-  const { data, error } = await client
-    .from("canvases")
-    .select("content")
-    .eq("id", opts.canvasId)
-    .single();
-
-  if (error || !data) {
-    throw new Error(`Canvas not found: ${opts.canvasId}`);
-  }
-
-  const content = (data.content as CanvasContent) ?? {
-    elements: [],
-    appState: {},
-  };
-  const elements: CanvasElement[] = (content.elements as CanvasElement[]) ?? [];
-  const files = content.files ?? {};
-
-  // 3. Placement
-  const placement = calculateAutoPlacement(
-    elements,
-    opts.width,
-    opts.height,
-    IMAGE_MAX_SIZE,
-  );
-
-  // 4. Build element + files entry with base64 dataURL
   const fileId = generateId();
-  const element = buildImageElement(fileId, placement, opts);
-
-  const updatedFiles = {
-    ...files,
-    [fileId]: {
-      id: fileId,
-      dataURL,
-      mimeType: opts.mimeType,
-      created: Date.now(),
-    },
-  };
-
-  // 5. Write
-  const updatedContent = {
-    ...content,
-    elements: [...elements, element],
-    files: updatedFiles,
-  };
-
-  const { error: writeError } = await client
-    .from("canvases")
-    .update({ content: updatedContent as unknown as Json })
-    .eq("id", opts.canvasId);
-
-  if (writeError) {
-    throw new Error(`Failed to write canvas: ${writeError.message}`);
-  }
+  const result = await appendCanvasElement(
+    client,
+    opts.canvasId,
+    (content) => ({
+      element: buildImageElement(
+        fileId,
+        calculateAutoPlacement(
+          content.elements,
+          opts.width,
+          opts.height,
+          IMAGE_MAX_SIZE,
+        ),
+        opts,
+      ),
+      files: {
+        ...content.files,
+        [fileId]: {
+          id: fileId,
+          dataURL,
+          mimeType: opts.mimeType,
+          created: Date.now(),
+        },
+      },
+    }),
+  );
 
   structuredLogger.info("canvas_image_element_inserted", {
     canvasId: opts.canvasId,
-    elementId: element.id,
+    elementId: result.elementId,
   });
-  return { elementId: element.id as string };
+  return result;
 }
 
 /**
@@ -299,52 +325,25 @@ export async function insertVideoElement(
   client: UserSupabaseClient,
   opts: VideoInsertOpts,
 ): Promise<InsertResult> {
-  // 1. Read
-  const { data, error } = await client
-    .from("canvases")
-    .select("content")
-    .eq("id", opts.canvasId)
-    .single();
-
-  if (error || !data) {
-    throw new Error(`Canvas not found: ${opts.canvasId}`);
-  }
-
-  const content = (data.content as CanvasContent) ?? {
-    elements: [],
-    appState: {},
-  };
-  const elements: CanvasElement[] = (content.elements as CanvasElement[]) ?? [];
-
-  // 2. Placement
-  const placement = calculateAutoPlacement(
-    elements,
-    opts.width,
-    opts.height,
-    VIDEO_MAX_SIZE,
+  const result = await appendCanvasElement(
+    client,
+    opts.canvasId,
+    (content) => ({
+      element: buildVideoElement(
+        calculateAutoPlacement(
+          content.elements,
+          opts.width,
+          opts.height,
+          VIDEO_MAX_SIZE,
+        ),
+        opts,
+      ),
+    }),
   );
-
-  // 3. Build element
-  const element = buildVideoElement(placement, opts);
-
-  // 4. Write
-  const updatedContent = {
-    ...content,
-    elements: [...elements, element],
-  };
-
-  const { error: writeError } = await client
-    .from("canvases")
-    .update({ content: updatedContent as unknown as Json })
-    .eq("id", opts.canvasId);
-
-  if (writeError) {
-    throw new Error(`Failed to write canvas: ${writeError.message}`);
-  }
 
   structuredLogger.info("canvas_video_element_inserted", {
     canvasId: opts.canvasId,
-    elementId: element.id,
+    elementId: result.elementId,
   });
-  return { elementId: element.id as string };
+  return result;
 }

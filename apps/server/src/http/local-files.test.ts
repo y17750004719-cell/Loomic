@@ -20,6 +20,17 @@ describe("GET /api/local-files/*", () => {
     const filePath = join(root, "project-assets", "workspace-1", "thumb.webp");
     await mkdir(dirname(filePath), { recursive: true });
     await writeFile(filePath, "thumbnail-bytes");
+    const extensionlessFilePath = join(
+      root,
+      "project-assets",
+      "workspace-1",
+      "canvas-image-file-id",
+    );
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await writeFile(extensionlessFilePath, png);
 
     const authenticate = vi.fn().mockResolvedValue(user);
     const app = Fastify();
@@ -41,6 +52,14 @@ describe("GET /api/local-files/*", () => {
       expect(response.headers["content-type"]).toContain("image/webp");
       expect(response.body).toBe("thumbnail-bytes");
       expect(authenticate).toHaveBeenCalledTimes(1);
+
+      const extensionless = await app.inject({
+        method: "GET",
+        url: "/api/local-files/project-assets/workspace-1/canvas-image-file-id",
+      });
+      expect(extensionless.statusCode).toBe(200);
+      expect(extensionless.headers["content-type"]).toContain("image/png");
+      expect(extensionless.rawPayload).toEqual(png);
 
       authenticate.mockResolvedValueOnce(null);
       const unauthorized = await app.inject({
