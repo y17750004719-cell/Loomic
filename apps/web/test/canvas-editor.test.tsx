@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanvasEditor } from "../src/components/canvas-editor";
 import type {
@@ -9,6 +15,13 @@ import type {
   ExcalidrawElement,
   ExcalidrawFile,
 } from "../src/lib/excalidraw-types";
+
+const storedFile = {
+  id: "file",
+  dataURL: "oss://project-assets/workspace/file.png",
+  mimeType: "image/png",
+  created: 0,
+};
 
 const mocks = vi.hoisted(() => ({
   api: null as ExcalidrawApi | null,
@@ -19,6 +32,16 @@ const mocks = vi.hoisted(() => ({
       ) => void)
     | null,
   save: vi.fn().mockResolvedValue(undefined),
+  upload: vi.fn(),
+  listeners: new Set<
+    (elements: readonly ExcalidrawElement[], state: ExcalidrawAppState) => void
+  >(),
+  notifyOnRender: false,
+  renderCommits: 0,
+  nativeDelete: vi.fn(),
+  apiCallback: null as ((api: ExcalidrawApi) => void) | null,
+  loadInitialData: false,
+  setElements: (_elements: ExcalidrawElement[]) => {},
 }));
 
 vi.mock("@excalidraw/excalidraw/index.css", () => ({}));
@@ -26,19 +49,53 @@ vi.mock("next-themes", () => ({
   useTheme: () => ({ resolvedTheme: "light" }),
 }));
 vi.mock("next/dynamic", async () => {
-  const { useEffect } = await import("react");
+  const { useLayoutEffect } = await import("react");
   return {
     default: () =>
       function ExcalidrawMock(props: {
         onChange: typeof mocks.onChange;
+        initialData: { elements: ExcalidrawElement[] };
         excalidrawAPI: (api: ExcalidrawApi) => void;
       }) {
         mocks.onChange = props.onChange;
-        useEffect(() => {
+        mocks.apiCallback = props.excalidrawAPI;
+        useLayoutEffect(() => {
           if (!mocks.api) throw new Error("Excalidraw API is not initialized");
+          if (mocks.loadInitialData)
+            mocks.setElements(props.initialData.elements);
           props.excalidrawAPI(mocks.api);
         }, []);
-        return null;
+        useLayoutEffect(() => {
+          mocks.renderCommits += 1;
+          if (!mocks.notifyOnRender || !mocks.api) return;
+          const elements = mocks.api.getSceneElements();
+          const state = mocks.api.getAppState();
+          props.onChange?.(elements, state);
+          for (const listener of mocks.listeners) listener(elements, state);
+        });
+        return (
+          <div
+            className="excalidraw"
+            role="application"
+            tabIndex={-1}
+            onKeyDown={(event) => {
+              if (event.key !== "Delete" || !mocks.api) return;
+              mocks.nativeDelete();
+              const selected = mocks.api.getAppState().selectedElementIds ?? {};
+              mocks.api.updateScene({
+                elements: mocks.api
+                  .getSceneElements()
+                  .map((element) =>
+                    selected[element.id]
+                      ? { ...element, isDeleted: true }
+                      : element,
+                  ),
+                appState: { selectedElementIds: {} },
+                captureUpdate: "IMMEDIATELY",
+              });
+            }}
+          />
+        );
       },
   };
 });
@@ -48,6 +105,7 @@ vi.mock("../src/lib/canvas-normalize", () => ({
 vi.mock("../src/lib/server-api", () => ({
   ApiApplicationError: class extends Error {},
   saveCanvas: mocks.save,
+  uploadFile: mocks.upload,
   uploadThumbnail: vi.fn(),
 }));
 vi.mock("../src/components/canvas-tool-menu", () => ({
@@ -60,7 +118,8 @@ vi.mock("../src/components/canvas/video-canvas-element", () => ({
 describe("canvas selection media bridge", () => {
   let files: Record<string, ExcalidrawFile>;
   let elements: ExcalidrawElement[];
-  const state: ExcalidrawAppState = {
+  let state: ExcalidrawAppState;
+  const initialState: ExcalidrawAppState = {
     width: 1000,
     height: 800,
     scrollX: 0,
@@ -72,6 +131,17 @@ describe("canvas selection media bridge", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    state = { ...initialState, selectedElementIds: { image: true } };
+    mocks.save.mockReset().mockResolvedValue(undefined);
+    mocks.upload.mockReset();
+    mocks.listeners.clear();
+    mocks.notifyOnRender = false;
+    mocks.renderCommits = 0;
+    mocks.nativeDelete.mockReset();
+    mocks.loadInitialData = false;
+    mocks.setElements = (next) => {
+      elements = next;
+    };
     files = {};
     elements = [
       {
@@ -90,8 +160,17 @@ describe("canvas selection media bridge", () => {
       getFiles: () => files,
       getSceneElements: () => elements,
       getAppState: () => state,
-      updateScene: vi.fn(),
-      onChange: vi.fn(),
+      updateScene: vi.fn((scene) => {
+        if (scene.elements) elements = [...scene.elements];
+        if (scene.appState) state = { ...state, ...scene.appState };
+        mocks.onChange?.(elements, state);
+      }),
+      onChange: vi.fn((listener) => {
+        mocks.listeners.add(listener);
+        return () => {
+          mocks.listeners.delete(listener);
+        };
+      }),
       setActiveTool: vi.fn(),
       scrollToContent: vi.fn(),
     };
@@ -101,12 +180,15 @@ describe("canvas selection media bridge", () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   function emitChange(
     nextElements: readonly ExcalidrawElement[],
     nextState: ExcalidrawAppState,
   ) {
+    elements = [...nextElements];
+    state = nextState;
     const onChange = mocks.onChange;
     if (!onChange) throw new Error("Excalidraw onChange is not initialized");
     act(() => onChange(nextElements, nextState));
@@ -118,6 +200,28 @@ describe("canvas selection media bridge", () => {
     return item;
   }
 
+  it("settles when Excalidraw emits unchanged scene state on every render", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.notifyOnRender = true;
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{ elements, appState: {}, files: { file: storedFile } }}
+      />,
+    );
+    expect(screen.queryByText("出错了")).toBeNull();
+    const apiCallback = mocks.apiCallback;
+    expect(mocks.apiCallback).toBe(apiCallback);
+    const commits = mocks.renderCommits;
+    act(() => {
+      for (const listener of mocks.listeners) listener(elements, { ...state });
+    });
+    expect(mocks.renderCommits).toBe(commits);
+    expect(log).not.toHaveBeenCalled();
+  });
+
   it("publishes file recovery and metadata changes with unchanged selection IDs, but ignores dragging", () => {
     const onSelectionChange = vi.fn();
     render(
@@ -125,7 +229,7 @@ describe("canvas selection media bridge", () => {
         canvasId="canvas"
         projectId="project"
         accessToken="token"
-        initialContent={{ elements, appState: {}, files: {} }}
+        initialContent={{ elements, appState: {}, files: { file: storedFile } }}
         onSelectionChange={onSelectionChange}
       />,
     );
@@ -188,7 +292,7 @@ describe("canvas selection media bridge", () => {
     expect(onSelectionChange).toHaveBeenLastCalledWith([]);
   });
 
-  it("keeps stored file markers in autosave payloads", () => {
+  it("keeps stored file markers in autosave payloads", async () => {
     const storedFile = {
       id: "file",
       dataURL: "oss://project-assets/workspace/canvas/file.png",
@@ -212,8 +316,8 @@ describe("canvas selection media bridge", () => {
       vi.advanceTimersByTime(2);
     });
     emitChange(elements, state);
-    act(() => {
-      vi.advanceTimersByTime(1500);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
     });
 
     expect(mocks.save).toHaveBeenCalledWith(
@@ -224,6 +328,401 @@ describe("canvas selection media bridge", () => {
           file: expect.objectContaining({ dataURL: storedFile.dataURL }),
         },
       }),
+      undefined,
     );
+  });
+
+  it("shows save failures and clears the message after a successful retry", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.save.mockRejectedValueOnce(new Error("offline"));
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{
+          elements,
+          appState: {},
+          files: { file: storedFile },
+        }}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("保存失败");
+    emitChange(elements, state);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    log.mockRestore();
+  });
+
+  it("serializes saves and advances the optimistic version", async () => {
+    let resolveFirst!: (value: { version: number }) => void;
+    mocks.save
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValue({ version: 6 });
+    elements = [
+      { id: "shape", type: "rectangle", x: 0, y: 0, width: 10, height: 10 },
+    ];
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialVersion={5}
+        initialContent={{ elements, appState: {}, files: {} }}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+
+    emitChange(elements, state);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.save.mock.calls[0]?.[3]).toBe(5);
+
+    const shape = elements[0];
+    if (!shape) throw new Error("Missing shape fixture");
+    elements = [{ ...shape, x: 50 }];
+    emitChange(elements, state);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst({ version: 6 });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(mocks.save.mock.calls[1]?.[2].elements).toEqual(elements);
+    expect(mocks.save.mock.calls[1]?.[3]).toBe(6);
+  });
+
+  it("preserves new image data on unmount before the autosave debounce", async () => {
+    const view = render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{ elements: [], appState: {}, files: {} }}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    files.file = {
+      id: "file",
+      dataURL: "data:image/png;base64,new",
+      mimeType: "image/png",
+      created: 0,
+    };
+    emitChange(elements, state);
+    view.unmount();
+    expect(mocks.save.mock.lastCall?.[2].files.file.dataURL).toBe(
+      files.file.dataURL,
+    );
+  });
+
+  it("blocks incomplete autosaves when an image upload fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        blob: async () => new Blob(["image"], { type: "image/png" }),
+      }),
+    );
+    mocks.upload.mockRejectedValue(new Error("upload offline"));
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{ elements, appState: {}, files: {} }}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    files.file = {
+      id: "file",
+      dataURL: "data:image/png;base64,new",
+      mimeType: "image/png",
+      created: 0,
+    };
+    emitChange(elements, state);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("保存失败");
+    expect(files.file.dataURL).toBe("data:image/png;base64,new");
+  });
+  it("connects media in the existing canvas, saves, follows transforms, and supports undo snapshots", async () => {
+    mocks.loadInitialData = true;
+    const target = {
+      ...elements[0],
+      id: "target",
+      x: 300,
+      customData: { title: "Target" },
+    } as ExcalidrawElement;
+    elements.push(target);
+    const original = [...elements];
+    const props = {
+      canvasId: "canvas",
+      projectId: "project",
+      accessToken: "token",
+      initialContent: { elements, appState: {}, files: { file: storedFile } },
+    };
+    const view = render(<CanvasEditor {...props} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    expect(screen.queryByRole("button", { name: "节点视图" })).toBeNull();
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Canvas image 输出 image" }),
+      { key: "Enter" },
+    );
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "Target 输入 image" }),
+      { key: "Enter" },
+    );
+    const connected = [...elements];
+    expect(mocks.api?.updateScene).toHaveBeenCalledWith(
+      expect.objectContaining({ captureUpdate: "IMMEDIATELY" }),
+    );
+    expect(elements[0]?.customData?.title).toBe("Canvas image");
+    expect(screen.getAllByRole("button", { name: /选择连接/ })).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    const saved = mocks.save.mock.lastCall?.[2];
+    expect(saved.connections).toEqual([
+      expect.objectContaining({
+        fromElementId: "image",
+        toElementId: "target",
+        dataType: "image",
+      }),
+    ]);
+    emitChange(
+      connected.map((element) => ({
+        ...element,
+        x: element.x + 50,
+        angle: Math.PI / 2,
+      })),
+      { ...state, zoom: { value: 2 }, scrollX: 10 },
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Canvas image 输出 image" })
+        .getAttribute("cx"),
+    ).toBe("220");
+    emitChange(
+      connected.map((element) =>
+        element.id === "target" ? { ...element, isDeleted: true } : element,
+      ),
+      state,
+    );
+    expect(screen.queryByRole("button", { name: /选择连接/ })).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.save.mock.lastCall?.[2].connections).toEqual([]);
+    emitChange(connected, state);
+    expect(screen.getAllByRole("button", { name: /选择连接/ })).toHaveLength(1);
+    emitChange(original, state);
+    expect(screen.queryByRole("button", { name: /选择连接/ })).toBeNull();
+    emitChange(connected, state);
+    view.unmount();
+    render(<CanvasEditor {...props} initialContent={saved} />);
+    expect(screen.getAllByRole("button", { name: /选择连接/ })).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const line = screen.getByRole("button", { name: /选择连接/ });
+    fireEvent.click(line);
+    expect(screen.getByRole("button", { name: /选择连接/ })).toBe(line);
+    fireEvent.keyDown(line, { key: "Delete" });
+    expect(screen.queryByRole("button", { name: /选择连接/ })).toBeNull();
+    expect(elements.every((element) => !element.isDeleted)).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.save.mock.lastCall?.[2].connections).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "deletes a marquee selection in one history update (mixed elements: %s)",
+    async (mixed) => {
+      mocks.loadInitialData = true;
+      const image = elements[0];
+      if (!image) throw new Error("Missing image fixture");
+      elements = [
+        image,
+        { ...image, id: "target", x: 300 },
+        { ...image, id: "source2", y: 200 },
+        { ...image, id: "target2", x: 300, y: 200 },
+        { ...image, id: "source3", y: 400 },
+        { ...image, id: "target3", x: 300, y: 400 },
+      ];
+      const connections = [
+        {
+          id: "first",
+          fromElementId: "image",
+          toElementId: "target",
+          dataType: "image",
+        },
+        {
+          id: "second",
+          fromElementId: "source2",
+          toElementId: "target2",
+          dataType: "image",
+        },
+        {
+          id: "third",
+          fromElementId: "source3",
+          toElementId: "target3",
+          dataType: "image",
+        },
+      ];
+      const { container } = render(
+        <CanvasEditor
+          canvasId="canvas"
+          projectId="project"
+          accessToken="token"
+          initialContent={{
+            elements,
+            appState: {},
+            files: { file: storedFile },
+            connections,
+          }}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2);
+      });
+      const before = [...elements];
+      emitChange(elements, {
+        ...state,
+        selectedElementIds: mixed ? { image: true, source3: true } : {},
+        selectionElement: { x: 150, y: 40, width: 80, height: 220 },
+      });
+      emitChange(elements, { ...state, selectionElement: null });
+      expect(
+        screen
+          .getByRole("button", { name: "选择连接 first" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+      expect(
+        screen
+          .getByRole("button", { name: "选择连接 second" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+      if (!mocks.api) throw new Error("API not ready");
+      vi.mocked(mocks.api.updateScene).mockClear();
+      fireEvent.keyDown(container.firstElementChild as Element, {
+        key: "Delete",
+      });
+      expect(mocks.api.updateScene).toHaveBeenCalledTimes(mixed ? 2 : 1);
+      expect(mocks.nativeDelete).toHaveBeenCalledTimes(mixed ? 1 : 0);
+      expect(document.activeElement).toBe(screen.getByRole("application"));
+      expect(
+        vi
+          .mocked(mocks.api.updateScene)
+          .mock.calls.filter(
+            ([scene]) => scene.captureUpdate === "IMMEDIATELY",
+          ),
+      ).toHaveLength(1);
+      expect(mocks.api.updateScene).toHaveBeenCalledWith(
+        expect.objectContaining({ captureUpdate: "IMMEDIATELY" }),
+      );
+      expect(
+        elements
+          .filter((element) => element.isDeleted)
+          .map((element) => element.id),
+      ).toEqual(mixed ? ["image", "source3"] : []);
+      expect(
+        screen.queryByRole("button", { name: "选择连接 first" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "选择连接 second" }),
+      ).toBeNull();
+      expect(
+        screen.queryAllByRole("button", { name: /选择连接/ }),
+      ).toHaveLength(mixed ? 0 : 1);
+      const after = [...elements];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(mocks.save.mock.lastCall?.[2].connections).toEqual(
+        mixed ? [] : [connections[2]],
+      );
+      emitChange(before, { ...state, selectedElementIds: {} });
+      expect(screen.getAllByRole("button", { name: /选择连接/ })).toHaveLength(
+        3,
+      );
+      emitChange(after, state);
+      expect(
+        screen.queryAllByRole("button", { name: /选择连接/ }),
+      ).toHaveLength(mixed ? 0 : 1);
+    },
+  );
+
+  it("hydrates top-level persisted connections into native scene history", async () => {
+    mocks.loadInitialData = true;
+    elements.push({
+      ...elements[0],
+      id: "target",
+      x: 300,
+    } as ExcalidrawElement);
+    const connection = {
+      id: "persisted",
+      fromElementId: "image",
+      toElementId: "target",
+      dataType: "image",
+    };
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{
+          elements,
+          appState: {},
+          files: { file: storedFile },
+          connections: [connection],
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "选择连接 persisted" }),
+    ).toBeTruthy();
+    expect(elements[0]?.customData?.connections).toEqual([connection]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.save.mock.lastCall?.[2].connections).toEqual([connection]);
   });
 });

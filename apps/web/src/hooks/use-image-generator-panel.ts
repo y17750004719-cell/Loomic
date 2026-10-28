@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ElementConnection } from "@loomic/shared";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   createExcalidrawImageElement,
   fetchAsDataURL,
+  getConnectedImageInputs,
+  replaceGeneratorWithMedia,
 } from "../lib/canvas-elements";
 import {
   type ImageGeneratorData,
@@ -27,6 +30,8 @@ type PanelOptions = {
   excalidrawApi: ExcalidrawApi;
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
+  connections?: readonly ElementConnection[] | undefined;
+  additionalInputImages?: readonly string[] | undefined;
   onClose: () => void;
 };
 
@@ -44,9 +49,11 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     excalidrawApi,
     accessToken,
     canvasScrollZoom,
+    connections,
+    additionalInputImages,
     onClose,
   } = options;
-  const [prompt, setPrompt] = useState(data.prompt);
+  const [prompt, setPromptState] = useState(data.prompt);
   const [model, setModel] = useState(data.model);
   const [aspectRatio, setAspectRatio] = useState(data.aspectRatio);
   const [quality, setQuality] = useState(data.quality);
@@ -57,16 +64,35 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   const [showRatioDropdown, setShowRatioDropdown] = useState(false);
   const [showQualityDropdown, setShowQualityDropdown] = useState(false);
   const { handleGenerationError } = useGenerationErrorHandler();
-  const mountedRef = useRef(true);
-  const { panelRef, textareaRef, accessTokenRef, screenX, screenY } =
-    useGeneratorPanel({ accessToken, prompt, elementBounds, canvasScrollZoom });
+  const {
+    panelRef,
+    textareaRef,
+    accessTokenRef,
+    abortRef,
+    mountedRef,
+    screenX,
+    screenY,
+  } = useGeneratorPanel({
+    accessToken,
+    prompt,
+    elementBounds,
+    canvasScrollZoom,
+  });
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+    setPromptState(data.prompt);
+  }, [data.prompt]);
+
+  useEffect(
+    () => () => {
+      if (abortRef.current) {
+        updateImageGeneratorElement(excalidrawApi, elementId, {
+          status: "idle",
+        });
+      }
+    },
+    [abortRef, excalidrawApi, elementId],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -101,6 +127,18 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   }, [panelRef]);
 
   const currentModel = models.find((candidate) => candidate.id === model);
+  const setPrompt = useCallback(
+    (nextPrompt: string) => {
+      setPromptState(nextPrompt);
+      updateImageGeneratorElement(
+        excalidrawApi,
+        elementId,
+        { prompt: nextPrompt },
+        "EVENTUALLY",
+      );
+    },
+    [excalidrawApi, elementId],
+  );
   const handleAspectRatioChange = useCallback(
     (ratio: string) => {
       setAspectRatio(ratio);
@@ -133,7 +171,16 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     [excalidrawApi, elementId],
   );
   const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || loading) return;
+    if (!prompt.trim() || loading || abortRef.current || !mountedRef.current)
+      return;
+    if (
+      !excalidrawApi
+        .getSceneElements()
+        .some((element) => element.id === elementId && !element.isDeleted)
+    )
+      return;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError(null);
     updateImageGeneratorElement(excalidrawApi, elementId, {
@@ -145,6 +192,21 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     });
 
     try {
+      const references = [
+        ...new Set([
+          ...(data.inputImages ?? []),
+          ...(additionalInputImages ?? []),
+          ...getConnectedImageInputs(excalidrawApi, elementId, connections),
+        ]),
+      ];
+      const resolvedInputImages = await Promise.all(
+        references.map((value) =>
+          value.startsWith("data:")
+            ? value
+            : fetchAsDataURL(value, controller.signal),
+        ),
+      );
+      controller.signal.throwIfAborted();
       const connectionId = models.find(
         (candidate) => candidate.id === model,
       )?.connectionId;
@@ -156,20 +218,28 @@ export function useImageGeneratorPanel(options: PanelOptions) {
           ...(connectionId ? { connectionId } : {}),
           aspectRatio,
           quality,
+          signal: controller.signal,
+          ...(resolvedInputImages.length
+            ? { inputImages: resolvedInputImages }
+            : {}),
         },
       );
+      controller.signal.throwIfAborted();
       let dataURL: string;
       try {
-        dataURL = await fetchAsDataURL(result.url);
+        dataURL = await fetchAsDataURL(result.url, controller.signal);
       } catch (initialError) {
+        controller.signal.throwIfAborted();
         if (!result.assetId) throw initialError;
         const refreshed = await getAssetUrl(
           accessTokenRef.current,
           result.assetId,
+          controller.signal,
         );
-        dataURL = await fetchAsDataURL(refreshed.url);
+        controller.signal.throwIfAborted();
+        dataURL = await fetchAsDataURL(refreshed.url, controller.signal);
       }
-      // Closing the panel must not discard an image already paid for upstream.
+      controller.signal.throwIfAborted();
       if (
         !excalidrawApi
           .getSceneElements()
@@ -188,17 +258,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         title: prompt.trim().slice(0, 60),
         storageUrl: result.url,
       });
-      const elements = excalidrawApi
-        .getSceneElements()
-        .map((element) =>
-          element.id === elementId ? { ...element, isDeleted: true } : element,
-        );
-      excalidrawApi.updateScene({
-        elements: [...elements, imageElement],
-        captureUpdate: "IMMEDIATELY",
-      });
+      replaceGeneratorWithMedia(excalidrawApi, elementId, imageElement);
       if (mountedRef.current) onClose();
     } catch (err) {
+      if (controller.signal.aborted) return;
       console.error("[image-gen] Generation error:", err);
       const message = sanitizeErrorMessage(
         err,
@@ -212,9 +275,16 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         status: "error",
         errorMessage: message,
       });
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        if (mountedRef.current) setLoading(false);
+      }
     }
   }, [
     prompt,
+    data.inputImages,
+    additionalInputImages,
     loading,
     model,
     aspectRatio,
@@ -226,6 +296,9 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     onClose,
     handleGenerationError,
     accessTokenRef,
+    abortRef,
+    mountedRef,
+    connections,
   ]);
 
   return {

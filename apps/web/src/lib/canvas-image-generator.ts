@@ -1,3 +1,4 @@
+import { type ConnectionCustomData, mediaConnectionData } from "@loomic/shared";
 import { getViewportCenter } from "./canvas-elements";
 import type { ExcalidrawApi, ExcalidrawElement } from "./excalidraw-types";
 
@@ -17,7 +18,7 @@ export type ImageGeneratorStatus =
   | "completed"
   | "error";
 
-export type ImageGeneratorData = {
+export type ImageGeneratorData = ConnectionCustomData & {
   type: "image-generator";
   status: ImageGeneratorStatus;
   prompt: string;
@@ -85,6 +86,7 @@ export function createImageGeneratorElement(
   const center = getViewportCenter(api.getAppState());
 
   const customData: ImageGeneratorData = {
+    ...mediaConnectionData("image"),
     type: "image-generator",
     status: "idle",
     prompt: "",
@@ -165,6 +167,7 @@ export function updateImageGeneratorElement(
   },
   elementId: string,
   updates: Partial<ImageGeneratorData>,
+  captureUpdate: "IMMEDIATELY" | "EVENTUALLY" = "IMMEDIATELY",
 ): void {
   const elements = api.getSceneElements().map((el) => {
     if (el.id !== elementId || !isImageGeneratorElement(el)) return el;
@@ -176,7 +179,7 @@ export function updateImageGeneratorElement(
       updated: Date.now(),
     };
   });
-  api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
+  api.updateScene({ elements, captureUpdate });
 }
 
 /**

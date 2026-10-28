@@ -2,6 +2,7 @@ import type {
   AssetSignedUrlResponse,
   CanvasDetail,
   ChatMessageCreateRequest,
+  ElementConnection,
   JobResponse,
   MarketplaceDetail,
   MarketplaceSearchResponse,
@@ -198,6 +199,7 @@ export async function saveCanvas(
     elements: Record<string, unknown>[];
     appState: Record<string, unknown>;
     files: Record<string, Record<string, unknown>>;
+    connections?: ElementConnection[];
   },
   expectedVersion?: number,
 ): Promise<{ version: number }> {
@@ -398,10 +400,14 @@ export async function uploadFile(
 export async function getAssetUrl(
   accessToken: string,
   assetId: string,
+  signal?: AbortSignal,
 ): Promise<AssetSignedUrlResponse> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/uploads/${assetId}/url`,
-    { headers: authHeaders(accessToken) },
+    {
+      headers: authHeaders(accessToken),
+      ...(signal ? { signal } : {}),
+    },
   );
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as AssetSignedUrlResponse;
@@ -502,12 +508,15 @@ export async function generateImageDirect(
     connectionId?: string;
     aspectRatio?: string;
     quality?: string;
+    inputImages?: string[];
+    signal?: AbortSignal;
   },
 ): Promise<GenerateImageResponse> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/agent/generate-image`,
     {
       method: "POST",
+      ...(options?.signal ? { signal: options.signal } : {}),
       headers: authJsonHeaders(accessToken),
       body: JSON.stringify({
         prompt,
@@ -517,6 +526,9 @@ export async function generateImageDirect(
           : {}),
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.quality ? { quality: options.quality } : {}),
+        ...(options?.inputImages?.length
+          ? { inputImages: options.inputImages }
+          : {}),
       }),
     },
   );
@@ -543,12 +555,14 @@ export async function generateVideoDirect(
     resolution?: string;
     aspectRatio?: string;
     inputImages?: string[];
+    signal?: AbortSignal;
   },
 ): Promise<GenerateVideoResponse> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/agent/generate-video`,
     {
       method: "POST",
+      ...(options?.signal ? { signal: options.signal } : {}),
       headers: authJsonHeaders(accessToken),
       body: JSON.stringify({
         prompt,

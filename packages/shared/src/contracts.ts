@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  elementConnectionSchema,
+  getCanvasConnectionsError,
+} from "./canvas-connections.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
@@ -129,11 +133,18 @@ export const projectSummarySchema = z.object({
   updatedAt: timestampSchema,
 });
 
-export const canvasContentSchema = z.object({
-  elements: z.array(z.record(z.unknown())).default([]),
-  appState: z.record(z.unknown()).default({}),
-  files: z.record(z.record(z.unknown())).default({}),
-});
+export const canvasContentSchema = z
+  .object({
+    elements: z.array(z.record(z.unknown())).default([]),
+    appState: z.record(z.unknown()).default({}),
+    files: z.record(z.record(z.unknown())).default({}),
+    connections: z.array(elementConnectionSchema).optional(),
+  })
+  .refine(
+    (content) =>
+      !getCanvasConnectionsError(content.elements, content.connections ?? []),
+    { message: "Invalid canvas connections" },
+  );
 
 export const canvasDetailSchema = z.object({
   id: canvasIdSchema,
@@ -207,7 +218,7 @@ export const imageBlockSchema = z.object({
   assetId: z.string().min(1),
   url: z.string().url(),
   mimeType: z.string().min(1),
-  source: z.enum(["upload", "canvas-ref"]),
+  source: z.enum(["upload", "canvas-ref", "generated"]),
   name: z.string().min(1).optional(),
 });
 
@@ -313,4 +324,10 @@ export type WorkspaceMembership = z.infer<typeof workspaceMembershipSchema>;
 export type CanvasSummary = z.infer<typeof canvasSummarySchema>;
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
 export type CanvasContent = z.infer<typeof canvasContentSchema>;
+export type {
+  CanvasConnection,
+  ConnectionPort,
+  ElementConnection,
+  ConnectionCustomData,
+} from "./canvas-connections.js";
 export type CanvasDetail = z.infer<typeof canvasDetailSchema>;

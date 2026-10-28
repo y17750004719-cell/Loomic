@@ -18,7 +18,7 @@ export function restoreInlineBlocks(
           assetId: block.assetId,
           url: block.url,
           mimeType: block.mimeType,
-          source: block.source,
+          source: block.source === "generated" ? "canvas-ref" : block.source,
           ...(block.name ? { name: block.name } : {}),
         }),
       );

@@ -145,9 +145,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           messageQueue.enqueue({
             text: trimmed,
             contentBlocks,
-            attachments: contentBlocks.flatMap((block) =>
-              block.type === "image" ? [block] : [],
-            ),
+            attachments: contentBlocks.flatMap((block) => {
+              if (block.type !== "image") return [];
+              const { type: _type, source, ...attachment } = block;
+              return [
+                {
+                  ...attachment,
+                  source: source === "generated" ? "canvas-ref" : source,
+                },
+              ];
+            }),
             mentions: richTextInputRef.current?.getMentions() ?? [],
           });
         } catch (error) {

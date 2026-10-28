@@ -99,6 +99,82 @@ function setup(localStorageRoot?: string) {
 }
 
 describe("canvas storage", () => {
+  it("preserves native element connections through storage and reload", async () => {
+    const { service, canvas } = setup();
+    const elements = [
+      { id: "first", type: "image" },
+      {
+        id: "second",
+        type: "rectangle",
+        customData: { type: "image-generator" },
+      },
+    ];
+    const connections = [
+      {
+        id: "edge",
+        fromElementId: "first",
+        toElementId: "second",
+        dataType: "image" as const,
+      },
+    ];
+    await service.saveCanvasContent(user, canvasId, {
+      ...content,
+      elements,
+      connections,
+    });
+    const saved = canvas.update.mock.calls[0]?.[0].content;
+    expect(saved).toMatchObject({ elements, connections });
+    canvas.single.mockReset().mockResolvedValue({
+      data: {
+        id: canvasId,
+        name: "Canvas",
+        project_id: "project-1",
+        content: saved,
+        version: 2,
+        files_recovered: true,
+      },
+      error: null,
+    });
+    expect(
+      (await service.getCanvas(user, canvasId)).content.connections,
+    ).toEqual(connections);
+  });
+
+  it("rejects malformed, mismatched, and dangling connections before file uploads", async () => {
+    const { service, upload } = setup();
+    for (const connections of [
+      [
+        {
+          id: "edge",
+          fromElementId: "first",
+          toElementId: "missing",
+          dataType: "image",
+        },
+      ],
+      [
+        {
+          id: "edge",
+          fromElementId: "first",
+          toElementId: "second",
+          dataType: "video",
+        },
+      ],
+      [{ id: "edge", fromElementId: "first" }],
+    ]) {
+      await expect(
+        service.saveCanvasContent(user, canvasId, {
+          ...content,
+          elements: [
+            { id: "first", type: "image" },
+            { id: "second", type: "image" },
+          ],
+          connections,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_content", statusCode: 400 });
+    }
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it("rejects stale versions before uploading files", async () => {
     const { service, canvas, upload, project } = setup();
     canvas.single.mockReset().mockResolvedValue({

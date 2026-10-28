@@ -8,6 +8,7 @@ import {
   type Database,
   errorCodeValues,
   healthResponseSchema,
+  imageBlockSchema,
   normalizeLoomicError,
   normalizeStreamEvent,
   runCancelResponseSchema,
@@ -23,6 +24,29 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("accepts every supported image source and rejects unknown sources", () => {
+    for (const source of ["upload", "canvas-ref", "generated"]) {
+      expect(
+        imageBlockSchema.parse({
+          type: "image",
+          assetId: "asset-1",
+          url: "https://cdn.example/image.png",
+          mimeType: "image/png",
+          source,
+        }).source,
+      ).toBe(source);
+    }
+    expect(
+      imageBlockSchema.safeParse({
+        type: "image",
+        assetId: "asset-1",
+        url: "https://cdn.example/image.png",
+        mimeType: "image/png",
+        source: "unknown",
+      }).success,
+    ).toBe(false);
+  });
+
   it("shares the health response schema for server and web", () => {
     const parsed = healthResponseSchema.parse({
       ok: true,
@@ -256,6 +280,17 @@ describe("@loomic/shared contracts", () => {
     expect(JSON.parse(JSON.stringify(applicationError))).toEqual(
       applicationError,
     );
+    for (const code of [
+      "invalid_request",
+      "provider_not_configured",
+      "service_unavailable",
+    ]) {
+      expect(
+        applicationErrorResponseSchema.parse({
+          error: { code, message: "Request failed." },
+        }).error.code,
+      ).toBe(code);
+    }
   });
 
   it("rejects an empty project name in project create requests", () => {

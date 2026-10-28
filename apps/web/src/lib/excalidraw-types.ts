@@ -31,6 +31,10 @@ export type ExcalidrawAppState = {
   zoom: { value: number };
   activeTool: { type: string };
   selectedElementIds?: Record<string, boolean>;
+  selectionElement?: Pick<
+    ExcalidrawElement,
+    "x" | "y" | "width" | "height"
+  > | null;
   viewBackgroundColor?: string;
   gridModeEnabled?: boolean;
 };

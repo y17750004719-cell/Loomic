@@ -17,6 +17,7 @@ export function useGeneratorPanel(options: {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const accessTokenRef = useRef(options.accessToken);
   const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   accessTokenRef.current = options.accessToken;
 
   useEffect(() => {
@@ -28,7 +29,13 @@ export function useGeneratorPanel(options: {
       : "44px";
   }, [options.prompt]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const { elementBounds, canvasScrollZoom } = options;
   const screenX =
@@ -39,5 +46,13 @@ export function useGeneratorPanel(options: {
       canvasScrollZoom.zoom +
     8;
 
-  return { panelRef, textareaRef, accessTokenRef, abortRef, screenX, screenY };
+  return {
+    panelRef,
+    textareaRef,
+    accessTokenRef,
+    abortRef,
+    mountedRef,
+    screenX,
+    screenY,
+  };
 }

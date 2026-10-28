@@ -21,22 +21,57 @@ import type {
   RequestAuthenticator,
 } from "../supabase/user.js";
 
+const imageDataUrlSchema = z
+  .string()
+  .regex(/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/)
+  .refine(
+    (value) => value.slice(value.indexOf(",") + 1).length % 4 === 0,
+    "Invalid base64 image data",
+  )
+  .refine((value) => {
+    const base64 = value.slice(value.indexOf(",") + 1);
+    const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+    return (base64.length * 3) / 4 - padding <= 10 * 1024 * 1024;
+  }, "Image exceeds 10MB");
+
 const generateImageRequestSchema = z.object({
   prompt: z.string().min(1),
   model: z.string().optional(),
   connectionId: z.string().min(1).optional(),
   aspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]).optional(),
   quality: z.enum(["standard", "hd", "ultra"]).optional(),
+  inputImages: z.array(imageDataUrlSchema).max(14).optional(),
 });
 
-const generateVideoRequestSchema = z.object({
-  prompt: z.string().min(1),
-  model: z.string().optional(),
-  duration: z.number().int().min(3).max(16).optional(),
-  resolution: z.enum(["720p", "1080p", "4k"]).optional(),
-  aspectRatio: z.enum(["16:9", "9:16"]).optional(),
-  inputImages: z.array(z.string()).max(3).optional(),
-});
+const generateVideoRequestSchema = z
+  .object({
+    prompt: z.string().min(1),
+    model: z.string().optional(),
+    duration: z.number().int().min(3).max(16).optional(),
+    resolution: z.enum(["720p", "1080p", "4k"]).optional(),
+    aspectRatio: z.enum(["16:9", "9:16"]).optional(),
+    inputImages: z.array(imageDataUrlSchema).max(3).optional(),
+    keyframes: z
+      .array(
+        z.object({
+          frame: z.number().min(0),
+          image: imageDataUrlSchema,
+        }),
+      )
+      .max(5)
+      .optional(),
+  })
+  .superRefine((payload, context) => {
+    if (
+      (payload.inputImages?.length ?? 0) + (payload.keyframes?.length ?? 0) >
+      3
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "At most three video input images are allowed.",
+      });
+    }
+  });
 
 export async function registerGenerateRoutes(
   app: FastifyInstance,
@@ -47,210 +82,231 @@ export async function registerGenerateRoutes(
     viewerService: ViewerService;
   },
 ) {
-  app.post("/api/agent/generate-image", async (request, reply) => {
-    const user = await options.auth.authenticate(request);
-    if (!user) {
-      return reply.code(401).send(
-        unauthenticatedErrorResponseSchema.parse({
-          error: {
-            code: "unauthorized",
-            message: "Missing or invalid bearer token.",
-          },
-        }),
-      );
-    }
-
-    let payload: z.infer<typeof generateImageRequestSchema>;
-    try {
-      payload = generateImageRequestSchema.parse(request.body);
-    } catch {
-      return reply.code(400).send(
-        applicationErrorResponseSchema.parse({
-          error: {
-            code: "invalid_request",
-            message: "Invalid request body.",
-          },
-        }),
-      );
-    }
-
-    const model =
-      payload.model ??
-      getDefaultImageModelId() ??
-      "black-forest-labs/flux-kontext-pro";
-
-    try {
-      await options.viewerService.ensureViewer(user);
-
-      const providerName = resolveImageProviderName(
-        model,
-        payload.connectionId,
-      );
-      const result = await generateImage(providerName, {
-        prompt: payload.prompt,
-        model,
-        aspectRatio: payload.aspectRatio ?? "1:1",
-        ...(payload.quality ? { quality: payload.quality } : {}),
-      });
-
-      // Download and persist through the configured upload service.
-      const { signedUrl, assetId } = await downloadAndUpload(
-        result.url,
-        result.mimeType,
-        payload.prompt,
-        user,
-        options,
-      );
-
-      return reply.code(200).send({
-        url: signedUrl,
-        assetId,
-        prompt: payload.prompt,
-        mimeType: result.mimeType,
-        width: result.width,
-        height: result.height,
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Image generation failed.";
-
-      if (message.includes("No provider registered")) {
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
+  app.post(
+    "/api/agent/generate-image",
+    { bodyLimit: 50 * 1024 * 1024 },
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) {
+        return reply.code(401).send(
+          unauthenticatedErrorResponseSchema.parse({
             error: {
-              code: "provider_not_configured",
-              message: "Image generation is not available.",
+              code: "unauthorized",
+              message: "Missing or invalid bearer token.",
             },
           }),
         );
       }
 
-      return reply.code(502).send(
-        applicationErrorResponseSchema.parse({
-          error: {
-            code: "generation_failed",
-            message,
-          },
-        }),
-      );
-    }
-  });
+      let payload: z.infer<typeof generateImageRequestSchema>;
+      try {
+        payload = generateImageRequestSchema.parse(request.body);
+      } catch {
+        return reply.code(400).send(
+          applicationErrorResponseSchema.parse({
+            error: {
+              code: "invalid_request",
+              message: "Invalid request body.",
+            },
+          }),
+        );
+      }
 
-  // ── POST /api/agent/generate-video ──────────────────────────
-  app.post("/api/agent/generate-video", async (request, reply) => {
-    const user = await options.auth.authenticate(request);
-    if (!user) {
-      return reply.code(401).send(
-        unauthenticatedErrorResponseSchema.parse({
-          error: {
-            code: "unauthorized",
-            message: "Missing or invalid bearer token.",
-          },
-        }),
-      );
-    }
+      const model =
+        payload.model ??
+        getDefaultImageModelId() ??
+        "black-forest-labs/flux-kontext-pro";
 
-    let payload: z.infer<typeof generateVideoRequestSchema>;
-    try {
-      payload = generateVideoRequestSchema.parse(request.body);
-    } catch {
-      return reply.code(400).send(
-        applicationErrorResponseSchema.parse({
-          error: {
-            code: "invalid_request",
-            message: "Invalid request body.",
-          },
-        }),
-      );
-    }
+      try {
+        await options.viewerService.ensureViewer(user);
 
-    if (!options.jobService) {
-      return reply.code(503).send(
-        applicationErrorResponseSchema.parse({
-          error: {
-            code: "service_unavailable",
-            message:
-              "Video generation is not available (job service not configured).",
-          },
-        }),
-      );
-    }
-
-    const model = payload.model ?? "google-official/veo-3.1-generate-preview";
-
-    try {
-      const viewer = await options.viewerService.ensureViewer(user);
-      const workspaceId = viewer.workspace.id;
-
-      // ── Create job ──
-      const job = await options.jobService.createJob(user, {
-        workspaceId,
-        jobType: "video_generation",
-        payload: {
+        const providerName = resolveImageProviderName(
+          model,
+          payload.connectionId,
+        );
+        const result = await generateImage(providerName, {
           prompt: payload.prompt,
           model,
-          ...(payload.duration != null ? { duration: payload.duration } : {}),
-          ...(payload.resolution ? { resolution: payload.resolution } : {}),
-          ...(payload.aspectRatio ? { aspect_ratio: payload.aspectRatio } : {}),
+          aspectRatio: payload.aspectRatio ?? "1:1",
+          ...(payload.quality ? { quality: payload.quality } : {}),
           ...(payload.inputImages?.length
-            ? { input_images: payload.inputImages }
+            ? { inputImages: payload.inputImages }
             : {}),
-        },
-      });
+        });
 
-      // ── Poll until terminal state ──
-      const POLL_INTERVAL = 3_000;
-      const MAX_WAIT = 300_000; // 5 minutes
+        // Download and persist through the configured upload service.
+        const { signedUrl, assetId } = await downloadAndUpload(
+          result.url,
+          result.mimeType,
+          payload.prompt,
+          user,
+          options,
+        );
 
-      const result = await pollJobUntilDone(
-        options.jobService,
-        job.id,
-        POLL_INTERVAL,
-        MAX_WAIT,
-      );
+        return reply.code(200).send({
+          url: signedUrl,
+          assetId,
+          prompt: payload.prompt,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
+        });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Image generation failed.";
 
-      if ("error" in result) {
+        if (message.includes("No provider registered")) {
+          return reply.code(400).send(
+            applicationErrorResponseSchema.parse({
+              error: {
+                code: "provider_not_configured",
+                message: "Image generation is not available.",
+              },
+            }),
+          );
+        }
+
         return reply.code(502).send(
           applicationErrorResponseSchema.parse({
             error: {
               code: "generation_failed",
-              message: result.error,
+              message,
+            },
+          }),
+        );
+      }
+    },
+  );
+
+  // ── POST /api/agent/generate-video ──────────────────────────
+  app.post(
+    "/api/agent/generate-video",
+    { bodyLimit: 50 * 1024 * 1024 },
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) {
+        return reply.code(401).send(
+          unauthenticatedErrorResponseSchema.parse({
+            error: {
+              code: "unauthorized",
+              message: "Missing or invalid bearer token.",
             },
           }),
         );
       }
 
-      return reply.code(200).send({
-        url: result.signed_url,
-        assetId: result.asset_id,
-        prompt: payload.prompt,
-        mimeType: result.mime_type,
-        width: result.width,
-        height: result.height,
-        durationSeconds: result.duration_seconds,
-      });
-    } catch (error) {
-      if (error instanceof JobServiceError) {
-        return reply.code(error.statusCode).send(
+      let payload: z.infer<typeof generateVideoRequestSchema>;
+      try {
+        payload = generateVideoRequestSchema.parse(request.body);
+      } catch {
+        return reply.code(400).send(
           applicationErrorResponseSchema.parse({
-            error: { code: error.code, message: error.message },
+            error: {
+              code: "invalid_request",
+              message: "Invalid request body.",
+            },
           }),
         );
       }
 
-      const message =
-        error instanceof Error ? error.message : "Video generation failed.";
+      if (!options.jobService) {
+        return reply.code(503).send(
+          applicationErrorResponseSchema.parse({
+            error: {
+              code: "service_unavailable",
+              message:
+                "Video generation is not available (job service not configured).",
+            },
+          }),
+        );
+      }
 
-      return reply.code(502).send(
-        applicationErrorResponseSchema.parse({
-          error: {
-            code: "generation_failed",
-            message,
+      const model = payload.model ?? "google-official/veo-3.1-generate-preview";
+
+      try {
+        const viewer = await options.viewerService.ensureViewer(user);
+        const workspaceId = viewer.workspace.id;
+
+        // ── Create job ──
+        const job = await options.jobService.createJob(user, {
+          workspaceId,
+          jobType: "video_generation",
+          payload: {
+            prompt: payload.prompt,
+            model,
+            ...(payload.duration != null ? { duration: payload.duration } : {}),
+            ...(payload.resolution ? { resolution: payload.resolution } : {}),
+            ...(payload.aspectRatio
+              ? { aspect_ratio: payload.aspectRatio }
+              : {}),
+            ...(payload.inputImages?.length || payload.keyframes?.length
+              ? {
+                  input_images: [
+                    ...(payload.inputImages ?? []),
+                    ...(payload.keyframes ?? [])
+                      .slice()
+                      .sort((a, b) => a.frame - b.frame)
+                      .map((keyframe) => keyframe.image),
+                  ],
+                }
+              : {}),
           },
-        }),
-      );
-    }
-  });
+        });
+
+        // ── Poll until terminal state ──
+        const POLL_INTERVAL = 3_000;
+        const MAX_WAIT = 300_000; // 5 minutes
+
+        const result = await pollJobUntilDone(
+          options.jobService,
+          job.id,
+          POLL_INTERVAL,
+          MAX_WAIT,
+        );
+
+        if ("error" in result) {
+          return reply.code(502).send(
+            applicationErrorResponseSchema.parse({
+              error: {
+                code: "generation_failed",
+                message: result.error,
+              },
+            }),
+          );
+        }
+
+        return reply.code(200).send({
+          url: result.signed_url,
+          assetId: result.asset_id,
+          prompt: payload.prompt,
+          mimeType: result.mime_type,
+          width: result.width,
+          height: result.height,
+          durationSeconds: result.duration_seconds,
+        });
+      } catch (error) {
+        if (error instanceof JobServiceError) {
+          return reply.code(error.statusCode).send(
+            applicationErrorResponseSchema.parse({
+              error: { code: error.code, message: error.message },
+            }),
+          );
+        }
+
+        const message =
+          error instanceof Error ? error.message : "Video generation failed.";
+
+        return reply.code(502).send(
+          applicationErrorResponseSchema.parse({
+            error: {
+              code: "generation_failed",
+              message,
+            },
+          }),
+        );
+      }
+    },
+  );
 }
 
 // ── Job polling helper ──────────────────────────────────────
@@ -327,10 +383,11 @@ async function downloadAndUpload(
   );
 
   const ext = mimeType === "image/webp" ? "webp" : "png";
-  const slug = prompt
-    .slice(0, 40)
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+  const slug =
+    prompt
+      .slice(0, 40)
+      .replace(/[^a-zA-Z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "untitled";
   const fileName = `gen-${slug}-${Date.now()}.${ext}`;
 
   const viewer = await deps.viewerService.ensureViewer(user);

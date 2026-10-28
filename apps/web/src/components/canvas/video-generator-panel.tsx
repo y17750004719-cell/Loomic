@@ -1,5 +1,6 @@
 "use client";
 
+import type { ElementConnection } from "@loomic/shared";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -18,6 +19,7 @@ type VideoGeneratorPanelProps = {
   excalidrawApi: ExcalidrawApi;
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
+  connections?: readonly ElementConnection[];
   onClose: () => void;
 };
 
@@ -30,6 +32,7 @@ export function VideoGeneratorPanel({
   excalidrawApi,
   accessToken,
   canvasScrollZoom,
+  connections,
   onClose,
 }: VideoGeneratorPanelProps) {
   const [firstFrame, setFirstFrame] = useState<VideoFrame | null>(null);
@@ -69,6 +72,7 @@ export function VideoGeneratorPanel({
     excalidrawApi,
     accessToken,
     canvasScrollZoom,
+    connections,
     onClose,
   });
 

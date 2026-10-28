@@ -99,7 +99,12 @@ describe("server API request contracts", () => {
       "p1",
       "c1",
     );
-    await getAssetUrl("token", "asset-1");
+    const assetUrlSignal = new AbortController().signal;
+    await getAssetUrl("token", "asset-1", assetUrlSignal);
+    expect(mockFetch).toHaveBeenCalledWith(
+      "http://localhost:3001/api/uploads/asset-1/url",
+      expect.objectContaining({ signal: assetUrlSignal }),
+    );
     await deleteAsset("token", "asset-1");
     await fetchImageModels();
     await generateImageDirect("token", "A poster", {
@@ -107,6 +112,7 @@ describe("server API request contracts", () => {
       connectionId: "connection-1",
       aspectRatio: "16:9",
       quality: "high",
+      inputImages: ["data:image/png;base64,AQID"],
     });
     await generateVideoDirect("token", "A clip", {
       model: "video:model",
@@ -117,6 +123,12 @@ describe("server API request contracts", () => {
     });
     await fetchJob("token", "job-1");
 
+    const imageRequest = mockFetch.mock.calls.find(([url]) =>
+      String(url).endsWith("/api/agent/generate-image"),
+    );
+    expect(JSON.parse(imageRequest?.[1].body)).toMatchObject({
+      inputImages: ["data:image/png;base64,AQID"],
+    });
     const urls = mockFetch.mock.calls.map(([url]) => String(url));
     expect(urls).toEqual(
       expect.arrayContaining([

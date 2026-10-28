@@ -1,13 +1,20 @@
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
-import type { VideoResolution } from "@loomic/shared";
+import { type VideoResolution, mediaConnectionData } from "@loomic/shared";
+import type { ElementConnection } from "@loomic/shared";
 import { useCallback, useEffect, useState } from "react";
 
+import {
+  fetchAsDataURL,
+  getConnectedImageInputs,
+  replaceGeneratorWithMedia,
+} from "../lib/canvas-elements";
 import {
   type VideoGeneratorData,
   resizeVideoGeneratorElement,
   updateVideoGeneratorElement,
 } from "../lib/canvas-video-generator";
-import type { ExcalidrawApi } from "../lib/excalidraw-types";
+import { sanitizeErrorMessage } from "../lib/error-message";
+import type { ExcalidrawApi, ExcalidrawElement } from "../lib/excalidraw-types";
 import type { VideoModelInfo } from "../lib/server-api";
 import { fetchVideoModels, generateVideoDirect } from "../lib/server-api";
 import { useGenerationErrorHandler } from "./use-generation-error-handler";
@@ -32,6 +39,7 @@ type PanelOptions = {
   excalidrawApi: ExcalidrawApi;
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
+  connections?: readonly ElementConnection[] | undefined;
   onClose: () => void;
 };
 
@@ -43,6 +51,7 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
     excalidrawApi,
     accessToken,
     canvasScrollZoom,
+    connections,
     onClose,
   } = options;
   const [prompt, setPrompt] = useState(data.prompt);
@@ -56,8 +65,31 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showParamsPopover, setShowParamsPopover] = useState(false);
   const { handleGenerationError } = useGenerationErrorHandler();
-  const { panelRef, textareaRef, accessTokenRef, abortRef, screenX, screenY } =
-    useGeneratorPanel({ accessToken, prompt, elementBounds, canvasScrollZoom });
+  const {
+    panelRef,
+    textareaRef,
+    accessTokenRef,
+    abortRef,
+    mountedRef,
+    screenX,
+    screenY,
+  } = useGeneratorPanel({
+    accessToken,
+    prompt,
+    elementBounds,
+    canvasScrollZoom,
+  });
+
+  useEffect(
+    () => () => {
+      if (abortRef.current) {
+        updateVideoGeneratorElement(excalidrawApi, elementId, {
+          status: "idle",
+        });
+      }
+    },
+    [abortRef, excalidrawApi, elementId],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -162,12 +194,18 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
       firstFrame: { dataUrl: string; file: File } | null,
       lastFrame: { dataUrl: string; file: File } | null,
     ) => {
-      if (!prompt.trim() || loading) return;
+      if (!prompt.trim() || loading || abortRef.current || !mountedRef.current)
+        return;
+      if (
+        !excalidrawApi
+          .getSceneElements()
+          .some((element) => element.id === elementId && !element.isDeleted)
+      )
+        return;
       if (!currentModel) {
         setError("尚未配置可用的视频模型，请先配置视频 Provider。");
         return;
       }
-      abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
@@ -181,9 +219,23 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
         resolution,
       });
       try {
-        const inputImages = [firstFrame?.dataUrl, lastFrame?.dataUrl].filter(
-          (value): value is string => Boolean(value),
+        const inputImages = [
+          ...new Set(
+            [
+              firstFrame?.dataUrl,
+              lastFrame?.dataUrl,
+              ...getConnectedImageInputs(excalidrawApi, elementId, connections),
+            ].filter((value): value is string => Boolean(value)),
+          ),
+        ];
+        const resolvedInputImages = await Promise.all(
+          inputImages.map((value) =>
+            value.startsWith("data:")
+              ? value
+              : fetchAsDataURL(value, controller.signal),
+          ),
         );
+        controller.signal.throwIfAborted();
         const result = await generateVideoDirect(
           accessTokenRef.current,
           prompt.trim(),
@@ -192,10 +244,19 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
             duration,
             resolution,
             aspectRatio,
-            ...(inputImages.length ? { inputImages } : {}),
+            ...(resolvedInputImages.length
+              ? { inputImages: resolvedInputImages }
+              : {}),
+            signal: controller.signal,
           },
         );
         if (controller.signal.aborted) return;
+        if (
+          !excalidrawApi
+            .getSceneElements()
+            .some((element) => element.id === elementId && !element.isDeleted)
+        )
+          return;
         const { convertToExcalidrawElements } = await import(
           "@excalidraw/excalidraw"
         );
@@ -226,6 +287,7 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
             updated: Date.now(),
             locked: false,
             customData: {
+              ...mediaConnectionData("video"),
               isVideo: true,
               mimeType: result.mimeType,
               durationSeconds: result.durationSeconds,
@@ -234,28 +296,32 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
             },
           } satisfies ExcalidrawElementSkeleton,
         ]);
-        const elements = excalidrawApi
-          .getSceneElements()
-          .map((element) =>
-            element.id === elementId
-              ? { ...element, isDeleted: true }
-              : element,
+        const media = newElements[0];
+        if (media)
+          replaceGeneratorWithMedia(
+            excalidrawApi,
+            elementId,
+            media as unknown as ExcalidrawElement,
           );
-        excalidrawApi.updateScene({
-          elements: [...elements, ...newElements],
-          captureUpdate: "IMMEDIATELY",
-        });
         onClose();
       } catch (err) {
         if (controller.signal.aborted) return;
         console.error("[video-gen] Generation error:", err);
-        if (!handleGenerationError(err))
-          setError("视频生成失败，请重试或更换模型。");
+        const message = sanitizeErrorMessage(
+          err,
+          "视频生成失败，请重试或更换模型。",
+        );
+        if (!handleGenerationError(err)) setError(message);
         setLoading(false);
         updateVideoGeneratorElement(excalidrawApi, elementId, {
           status: "error",
-          errorMessage: "生成失败",
+          errorMessage: message,
         });
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          if (mountedRef.current) setLoading(false);
+        }
       }
     },
     [
@@ -272,7 +338,9 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
       handleGenerationError,
       currentModel,
       abortRef,
+      mountedRef,
       accessTokenRef,
+      connections,
     ],
   );
 

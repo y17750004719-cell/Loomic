@@ -40,6 +40,7 @@ const apps: Array<ReturnType<typeof Fastify>> = [];
 
 afterEach(async () => {
   vi.clearAllMocks();
+  vi.useRealTimers();
   for (const app of apps.splice(0)) await app.close();
 });
 
@@ -47,7 +48,7 @@ function services(overrides: Record<string, unknown> = {}) {
   const auth = { authenticate: vi.fn(async () => user) };
   const viewerService = { ensureViewer: vi.fn(async () => viewer) };
   const uploadService = {
-    uploadFile: vi.fn(async () => ({
+    uploadFile: vi.fn(async (_user: unknown, _input: unknown) => ({
       url: "https://signed.example/image.png",
       asset: { id: "asset-1" },
     })),
@@ -106,14 +107,57 @@ describe("generation routes", () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/agent/generate-image",
-      payload: { prompt: "sunrise", model: "image-model", quality: "hd" },
+      payload: {
+        prompt: "sunrise",
+        model: "image-model",
+        quality: "hd",
+        inputImages: ["data:image/png;base64,AQID"],
+      },
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       assetId: "asset-1",
       mimeType: "image/png",
     });
+    expect(generateImage).toHaveBeenCalledWith(
+      "test-provider",
+      expect.objectContaining({ inputImages: ["data:image/png;base64,AQID"] }),
+    );
     expect(options.uploadService.uploadFile).toHaveBeenCalled();
+  });
+
+  it("rejects unsafe and malformed reference images before calling providers", async () => {
+    const app = await createApp();
+    for (const inputImages of [
+      ["http://127.0.0.1/private"],
+      [42],
+      ["data:text/html;base64,AQID"],
+      Array(15).fill("data:image/png;base64,AQID"),
+    ]) {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/agent/generate-image",
+        payload: { prompt: "edit", inputImages },
+      });
+      expect(result.statusCode).toBe(400);
+      expect(result.json()).toMatchObject({
+        error: { code: "invalid_request", message: "Invalid request body." },
+      });
+    }
+    expect(generateImage).not.toHaveBeenCalled();
+  });
+
+  it("accepts canvas image references larger than the default request body limit", async () => {
+    const app = await createApp();
+    const inputImages = [
+      `data:image/png;base64,${Buffer.alloc(1024 * 1024, 1).toString("base64")}`,
+    ];
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-video",
+      payload: { prompt: "animate", inputImages },
+    });
+    expect(response.statusCode).toBe(503);
   });
 
   it("maps provider and upstream image failures", async () => {
@@ -163,5 +207,98 @@ describe("generation routes", () => {
         })
       ).statusCode,
     ).toBe(503);
+  });
+});
+
+describe("generation input boundary", () => {
+  it("rejects video references before creating a job", async () => {
+    const jobService = { createJob: vi.fn() };
+    const app = await createApp({ jobService });
+    for (const payload of [
+      { inputImages: ["http://127.0.0.1/private"] },
+      { inputImages: ["file:///etc/passwd"] },
+      { inputImages: ["javascript:alert(1)"] },
+      { inputImages: ["data:text/html;base64,AQID"] },
+      { inputImages: ["data:image/png;base64,???="] },
+      { inputImages: ["data:image/png;base64,AQ="] },
+      { inputImages: [42] },
+      { inputImages: Array(4).fill("data:image/png;base64,AQID") },
+      { keyframes: [{ frame: 0, image: "http://127.0.0.1/private" }] },
+      {
+        keyframes: [
+          { frame: 0, image: "data:image/png;base64,AQID" },
+          { frame: 1, image: "data:image/png;base64,AQID" },
+          { frame: 2, image: "data:image/png;base64,AQID" },
+          { frame: 3, image: "data:image/png;base64,AQID" },
+        ],
+      },
+      {
+        inputImages: [
+          `data:image/png;base64,${Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64")}`,
+        ],
+      },
+    ]) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/agent/generate-video",
+        payload: { prompt: "animate", ...payload },
+      });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(jobService.createJob).not.toHaveBeenCalled();
+  });
+
+  it("accepts the 10MB boundary and passes frames through the existing job contract", async () => {
+    vi.useFakeTimers();
+    const jobService = {
+      createJob: vi.fn(async (_user: unknown, _input: unknown) => ({
+        id: "job",
+      })),
+      getJobAdmin: vi.fn(async () => ({
+        status: "succeeded",
+        result: {
+          signed_url: "https://cdn.example/video.mp4",
+          asset_id: "asset",
+        },
+      })),
+    };
+    const app = await createApp({ jobService });
+    const inputImages = [
+      `data:image/avif;base64,${Buffer.alloc(10 * 1024 * 1024).toString("base64")}`,
+    ];
+    const keyframe = { frame: 1, image: "data:image/jpeg;base64,AQID" };
+    const request = app.inject({
+      method: "POST",
+      url: "/api/agent/generate-video",
+      payload: { prompt: "animate", inputImages, keyframes: [keyframe] },
+    });
+    const responsePromise = request.then((response) => response);
+    await vi.waitFor(() => expect(jobService.createJob).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await responsePromise).statusCode).toBe(200);
+    expect(jobService.createJob.mock.calls[0]?.[1]).toMatchObject({
+      payload: { input_images: [...inputImages, keyframe.image] },
+    });
+  });
+
+  it("uses a nonempty upload filename for non-Latin prompts", async () => {
+    generateImage.mockResolvedValue({
+      url: "https://cdn.example/image.png",
+      mimeType: "image/png",
+      width: 512,
+      height: 512,
+    });
+    downloadImageBuffer.mockResolvedValue(Buffer.from("image"));
+    const options = services();
+    const app = await createApp(options);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload: { prompt: "日出🌅" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(options.uploadService.uploadFile.mock.calls[0]?.[1]).toMatchObject({
+      fileName: expect.stringMatching(/^gen-untitled-/),
+    });
   });
 });
