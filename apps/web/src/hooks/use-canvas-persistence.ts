@@ -183,11 +183,22 @@ export function useCanvasPersistence(options: {
       observedVersionRef.current = { canvasId, version: initialVersion };
       versionRef.current = initialVersion;
     } else if (observedVersionRef.current.version !== initialVersion) {
+      const previousVersion = observedVersionRef.current.version;
       observedVersionRef.current.version = initialVersion;
       versionRef.current = Math.max(
         versionRef.current ?? 0,
         initialVersion ?? 0,
       );
+      if (
+        initialVersion !== undefined &&
+        (previousVersion === undefined || initialVersion > previousVersion)
+      ) {
+        pendingSaveRef.current = null;
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+      }
     }
   }, [canvasId, initialVersion]);
   const uploadingFilesRef = useRef(new Set<string>());
