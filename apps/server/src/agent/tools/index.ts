@@ -1,7 +1,7 @@
 import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
 
-import type { UserSupabaseClient } from "../../supabase/user.js";
+import type { LocalClient } from "../../database/user.js";
 import type { ImageVision } from "../image-vision.js";
 import {
   type PersistImageFn,
@@ -39,8 +39,8 @@ export { createVideoGenerateTool } from "./video-generate.js";
 // rejects writes even when deepagents exposes the built-in write tools.
 //
 // CompositeBackend 路由互不干扰：
-//   /workspace/  → StoreBackend (PostgresStore) — 文件持久化
-//   /memories/   → StoreBackend (PostgresStore) — agent 记忆
+//   /workspace/  → StoreBackend (FileStore) — 文件持久化
+//   /memories/   → StoreBackend (FileStore) — agent 记忆
 //   /skills/     → FilesystemBackend            — 系统 skills
 //   default      → read-only backend wrapper     — read access only
 // ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ export { createVideoGenerateTool } from "./video-generate.js";
 export function createMainAgentTools(
   backend: BackendProtocol | BackendFactory,
   deps: {
-    createUserClient: (accessToken: string) => UserSupabaseClient;
+    createUserClient: (accessToken: string) => LocalClient;
     imageVision: ImageVision;
     localStorageRoot?: string;
     persistImage?: PersistImageFn;

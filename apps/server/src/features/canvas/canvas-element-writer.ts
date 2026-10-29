@@ -5,7 +5,7 @@ import {
   type Json,
   mediaConnectionData,
 } from "@loomic/shared";
-import type { UserSupabaseClient } from "../../supabase/user.js";
+import type { LocalClient } from "../../database/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { parseCanvasContent } from "./type-guards.js";
 
@@ -202,7 +202,7 @@ const IMAGE_MAX_SIZE = 600;
 const VIDEO_MAX_SIZE = 800;
 
 async function appendCanvasElement(
-  client: UserSupabaseClient,
+  client: LocalClient,
   canvasId: string,
   build: (content: CanvasContent) => {
     element: CanvasElement;
@@ -253,12 +253,12 @@ async function appendCanvasElement(
  * Insert an image element into a canvas. Reads current content, appends element
  * with automatic placement, writes it back.
  *
- * The image file is already in Supabase Storage (uploaded by worker executor).
+ * The image file is already in local storage (uploaded by worker executor).
  * We download it and embed as base64 dataURL in the canvas files map so
  * Excalidraw can render it natively (consistent with frontend-inserted images).
  */
 export async function insertImageElement(
-  client: UserSupabaseClient,
+  client: LocalClient,
   opts: ImageInsertOpts,
 ): Promise<InsertResult> {
   // 1. Download image from storage and convert to base64 dataURL
@@ -322,7 +322,7 @@ export async function insertImageElement(
  * type with a link URL — no files map entry needed.
  */
 export async function insertVideoElement(
-  client: UserSupabaseClient,
+  client: LocalClient,
   opts: VideoInsertOpts,
 ): Promise<InsertResult> {
   const result = await appendCanvasElement(

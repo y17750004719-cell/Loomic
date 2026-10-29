@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { createClient } from "@supabase/supabase-js";
 import { parse } from "dotenv";
 import ts from "typescript";
 
@@ -35,7 +35,7 @@ export async function loadEnv({
 } = {}) {
   try {
     const values = parse(await readFile(envFile, "utf8"));
-    for (const key of ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]) {
+    for (const key of ["LOOMIC_DATA_ROOT", "LOOMIC_STORAGE_ROOT"]) {
       if (!env[key] && values[key]) env[key] = values[key];
     }
   } catch (error) {
@@ -44,13 +44,6 @@ export async function loadEnv({
         cause: error,
       });
   }
-}
-
-function getRequiredEnv(name) {
-  const value = process.env[name]?.trim();
-  if (!value)
-    throw new Error(`Missing ${name} in .env.local or the environment.`);
-  return value;
 }
 
 export function getHomeAssetPath(value) {
@@ -359,11 +352,31 @@ export async function syncHomeAssets(
 
 async function syncAssets() {
   await loadEnv();
-  const supabaseUrl = getRequiredEnv("SUPABASE_URL");
-  const serviceRoleKey = getRequiredEnv("SUPABASE_SERVICE_ROLE_KEY");
-  const admin = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const dataRoot = path.resolve(
+    ROOT_DIR,
+    (process.env.LOOMIC_DATA_ROOT || "data").replace(/^~\//, `${homedir()}/`),
+  );
+  const storageRoot = path.resolve(
+    ROOT_DIR,
+    process.env.LOOMIC_STORAGE_ROOT?.replace(/^~\//, `${homedir()}/`) ||
+      path.join(dataRoot, "storage"),
+  );
+  const admin = {
+    storage: {
+      from(bucket) {
+        return {
+          async upload(assetPath, body) {
+            const target = path.resolve(storageRoot, bucket, assetPath);
+            if (!target.startsWith(`${path.resolve(storageRoot)}${path.sep}`))
+              throw new Error("Invalid asset path");
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, body);
+            return { error: null };
+          },
+        };
+      },
+    },
+  };
 
   const urls = await collectSourceUrls();
   await syncHomeAssets(admin, [...urls]);

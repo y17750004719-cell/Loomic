@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createLocalRequestAuthenticator } from "../supabase/user.js";
+import { createLocalRequestAuthenticator } from "../database/user.js";
 import { registerAdminCleanupRoutes } from "./admin-cleanup.js";
 
 const cleanup = vi.hoisted(() => vi.fn());

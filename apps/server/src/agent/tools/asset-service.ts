@@ -1,11 +1,11 @@
-import type { UserSupabaseClient } from "../../supabase/user.js";
+import type { LocalClient } from "../../database/user.js";
 
 /**
  * Fetch source asset metadata and URL from the assets table.
  * Used by edit_image tool to retrieve parent image information.
  */
 export async function fetchSourceAsset(
-  userClient: UserSupabaseClient,
+  userClient: LocalClient,
   sourceAssetId: string,
 ): Promise<{
   url: string;
@@ -46,7 +46,7 @@ export async function fetchSourceAsset(
  * Returns the created asset ID.
  */
 export async function createAsset(
-  userClient: UserSupabaseClient,
+  userClient: LocalClient,
   params: {
     workspaceId: string;
     projectId?: string;

@@ -1,10 +1,33 @@
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
 import { readLocalAsset, writeLocalAsset } from "./upload-service.js";
 
-export async function migrateLocalStorage(
-  client: AdminSupabaseClient,
-  root: string,
-) {
+type SourceStorage = {
+  storage: {
+    listBuckets(): Promise<{
+      data: Array<{ id: string }> | null;
+      error: unknown;
+    }>;
+    from(bucket: string): {
+      list(
+        prefix: string,
+        options: {
+          limit: number;
+          offset: number;
+          sortBy: { column: string; order: string };
+        },
+      ): Promise<{
+        data: Array<{
+          id: string | null;
+          name: string;
+          metadata?: { size?: number };
+        }> | null;
+        error: unknown;
+      }>;
+      download(path: string): Promise<{ data: Blob | null; error: unknown }>;
+    };
+  };
+};
+
+export async function migrateLocalStorage(client: SourceStorage, root: string) {
   const counts = { copied: 0, existing: 0 };
   const { data: buckets, error } = await client.storage.listBuckets();
   if (error) throw new Error("Failed to list source storage buckets.");

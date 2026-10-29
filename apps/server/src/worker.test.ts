@@ -26,12 +26,13 @@ function message(message: Record<string, unknown>) {
   } as never;
 }
 
-function context(overrides: Partial<ExecutorContext> = {}) {
-  const pgmq = {
+function context() {
+  const queueClient = {
     archive: vi.fn(async () => true),
     deleteMsg: vi.fn(async () => true),
   };
   const jobService = {
+    getJobAdmin: vi.fn(async () => ({ status: "queued" })),
     incrementAttempt: vi.fn(async () => ({
       attempt_count: 1,
       max_attempts: 3,
@@ -59,29 +60,50 @@ function context(overrides: Partial<ExecutorContext> = {}) {
   };
   return {
     ctx: {
-      pgmq,
+      queueClient,
       jobService,
       getAdminClient: () => admin,
     } as unknown as ExecutorContext,
-    pgmq,
+    queueClient,
     jobService,
     admin,
-    ...overrides,
   };
 }
 
 describe("worker message processing", () => {
   beforeEach(() => getExecutor.mockReset());
 
+  it.each(["canceled", "succeeded", "dead_letter"])(
+    "does not execute a %s job",
+    async (status) => {
+      const { ctx, jobService, queueClient } = context();
+      jobService.getJobAdmin.mockResolvedValue({ status });
+      await processMessage(
+        "image_generation_jobs",
+        message({ job_id: "job-1", job_type: "image_generation" }),
+        ctx,
+        "test",
+      );
+      expect(jobService.incrementAttempt).not.toHaveBeenCalled();
+      expect(queueClient.archive).toHaveBeenCalledWith(
+        "image_generation_jobs",
+        7,
+      );
+    },
+  );
+
   it("archives malformed messages", async () => {
-    const { ctx, pgmq } = context();
+    const { ctx, queueClient } = context();
     await processMessage("image_generation_jobs", message({}), ctx, "test");
-    expect(pgmq.archive).toHaveBeenCalledWith("image_generation_jobs", 7);
+    expect(queueClient.archive).toHaveBeenCalledWith(
+      "image_generation_jobs",
+      7,
+    );
   });
 
   it("marks missing executors as failed and archives the message", async () => {
     getExecutor.mockReturnValueOnce(undefined);
-    const { ctx, pgmq, jobService } = context();
+    const { ctx, queueClient, jobService } = context();
     await processMessage(
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
@@ -93,14 +115,17 @@ describe("worker message processing", () => {
       "no_executor",
       expect.any(String),
     );
-    expect(pgmq.archive).toHaveBeenCalledWith("image_generation_jobs", 7);
+    expect(queueClient.archive).toHaveBeenCalledWith(
+      "image_generation_jobs",
+      7,
+    );
   });
 
   it("runs successful jobs and deletes their queue message", async () => {
     getExecutor.mockReturnValueOnce(
       vi.fn(async () => ({ asset_id: "asset-1" })),
     );
-    const { ctx, pgmq, jobService } = context();
+    const { ctx, queueClient, jobService } = context();
     await processMessage(
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
@@ -111,7 +136,10 @@ describe("worker message processing", () => {
     expect(jobService.markSucceeded).toHaveBeenCalledWith("job-1", {
       asset_id: "asset-1",
     });
-    expect(pgmq.deleteMsg).toHaveBeenCalledWith("image_generation_jobs", 7);
+    expect(queueClient.deleteMsg).toHaveBeenCalledWith(
+      "image_generation_jobs",
+      7,
+    );
   });
 
   it("keeps retryable failures in the queue", async () => {
@@ -120,7 +148,7 @@ describe("worker message processing", () => {
         throw new Error("temporary failure");
       }),
     );
-    const { ctx, pgmq, jobService } = context();
+    const { ctx, queueClient, jobService } = context();
     await processMessage(
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
@@ -132,7 +160,7 @@ describe("worker message processing", () => {
       "executor_error",
       "temporary failure",
     );
-    expect(pgmq.archive).not.toHaveBeenCalled();
+    expect(queueClient.archive).not.toHaveBeenCalled();
   });
 
   it("dead-letters non-retryable failures", async () => {
@@ -143,7 +171,7 @@ describe("worker message processing", () => {
         throw error;
       }),
     );
-    const { ctx, pgmq, jobService } = context();
+    const { ctx, queueClient, jobService } = context();
     await processMessage(
       "image_generation_jobs",
       message({ job_id: "job-1", job_type: "image_generation" }),
@@ -155,6 +183,9 @@ describe("worker message processing", () => {
       "invalid_input",
       "bad input",
     );
-    expect(pgmq.archive).toHaveBeenCalledWith("image_generation_jobs", 7);
+    expect(queueClient.archive).toHaveBeenCalledWith(
+      "image_generation_jobs",
+      7,
+    );
   });
 });

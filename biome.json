@@ -9,6 +9,7 @@
       "**/dist/**",
       "**/out/**",
       "**/coverage/**",
+      "data/**",
       "packages/shared/src/supabase/database.ts"
     ],
     "include": [

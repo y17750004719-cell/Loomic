@@ -1,4 +1,4 @@
-import type { UserSupabaseClient } from "../supabase/user.js";
+import type { LocalClient } from "../database/user.js";
 
 /** Runtime values passed to agent tools through LangChain's configurable map. */
 export type AgentConfigurable = {
@@ -9,7 +9,7 @@ export type AgentConfigurable = {
   workspace_id?: string;
   project_id?: string;
   user_attachment_map?: Record<string, string>;
-  createUserClient?: (accessToken: string) => UserSupabaseClient;
+  createUserClient?: (accessToken: string) => LocalClient;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -51,7 +51,7 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
   if (typeof configurable.createUserClient === "function") {
     result.createUserClient = configurable.createUserClient as (
       accessToken: string,
-    ) => UserSupabaseClient;
+    ) => LocalClient;
   }
   return result;
 }

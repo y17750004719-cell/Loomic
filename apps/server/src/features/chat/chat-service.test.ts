@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthenticatedUser } from "../../supabase/user.js";
+import type { AuthenticatedUser } from "../../database/user.js";
 import { createChatService } from "./chat-service.js";
 
 const user: AuthenticatedUser = {

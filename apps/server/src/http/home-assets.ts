@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
 
+import type { LocalClient } from "../database/admin.js";
 import { readLocalAsset } from "../features/uploads/upload-service.js";
-import type { AdminSupabaseClient } from "../supabase/admin.js";
 
 type HomeAssetRouteOptions = {
-  getAdminClient: () => AdminSupabaseClient;
+  getAdminClient: () => LocalClient;
   localStorageRoot?: string;
 };
 

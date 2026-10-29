@@ -14,7 +14,9 @@
     "migrate:connections": "pnpm --filter @loomic/server migrate:connections",
     "sync:home-assets": "node scripts/sync-home-assets.mjs",
     "probe:providers": "node --env-file=.env.local scripts/probe-provider-models.mjs",
-    "typecheck": "turbo run typecheck"
+    "typecheck": "turbo run typecheck",
+    "migrate:supabase": "pnpm --filter @loomic/server migrate:supabase",
+    "health": "node scripts/health-check.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
@@ -24,7 +26,6 @@
     "vitest": "^3.0.7"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.57.0",
     "dotenv": "17.3.1",
     "global-agent": "^4.1.3"
   }

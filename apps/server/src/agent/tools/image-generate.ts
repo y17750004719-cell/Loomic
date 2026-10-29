@@ -1,6 +1,7 @@
 import { tool } from "langchain";
 import { z } from "zod";
 
+import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
   type AvailableModel,
@@ -8,7 +9,6 @@ import {
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
-import type { UserSupabaseClient } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import type { ImageVision } from "../image-vision.js";
@@ -150,7 +150,7 @@ export async function runImageGenerate(
   const t0 = Date.now();
   let input = initialInput;
   const configurable = getAgentConfigurable(config);
-  let supabaseClient: UserSupabaseClient | undefined;
+  let supabaseClient: LocalClient | undefined;
   if (configurable.createUserClient && configurable.access_token) {
     supabaseClient = configurable.createUserClient(configurable.access_token);
   }
@@ -195,7 +195,7 @@ export async function runImageGenerate(
     });
   }
 
-  // Job mode: submit to PGMQ and wait for worker to complete
+  // Job mode: submit to the local queue and wait for worker to complete
   if (submitImageJob) {
     try {
       lap("job_submit", { model: input.model });

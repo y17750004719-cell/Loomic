@@ -6,10 +6,7 @@ import type {
   Json,
 } from "@loomic/shared";
 
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import type { ThreadService } from "./thread-service.js";
 
 export class ChatServiceError extends Error {
@@ -78,7 +75,7 @@ function synthesizeLegacyBlocks(
 }
 
 export function createChatService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   threadService: Pick<ThreadService, "createThreadId">;
 }): ChatService {
   return {

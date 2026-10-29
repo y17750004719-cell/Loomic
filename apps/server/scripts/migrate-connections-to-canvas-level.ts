@@ -7,10 +7,7 @@ import {
 } from "@loomic/shared";
 
 import { loadServerEnv } from "../src/config/env.js";
-import {
-  type AdminSupabaseClient,
-  createAdminSupabaseClient,
-} from "../src/supabase/admin.js";
+import { type LocalClient, createLocalClient } from "../src/database/admin.js";
 
 type CanvasRow = { id: string; content: unknown; version: number };
 
@@ -88,7 +85,7 @@ export function migrateCanvasContent(content: unknown, rollback = false) {
 }
 
 export async function migrateConnections(
-  client: Pick<AdminSupabaseClient, "from">,
+  client: Pick<LocalClient, "from">,
   options: { canvasId?: string; dryRun?: boolean; rollback?: boolean } = {},
 ): Promise<MigrationCounts> {
   const counts: MigrationCounts = { migrated: 0, skipped: 0, failed: 0 };
@@ -97,7 +94,6 @@ export async function migrateConnections(
     let query = client
       .from("canvases")
       .select("id, content, version")
-      .not("content", "is", null)
       .order("id")
       .range(offset, offset + pageSize - 1);
     if (options.canvasId) query = query.eq("id", options.canvasId);
@@ -144,7 +140,7 @@ export async function migrateConnections(
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const env = loadServerEnv();
-  const client = createAdminSupabaseClient(env);
+  const client = createLocalClient(env);
   const dryRun = process.env.MIGRATE_CONNECTIONS_DRY_RUN === "true";
   const rollback = process.env.MIGRATE_CONNECTIONS_ROLLBACK === "true";
   try {

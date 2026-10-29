@@ -2,14 +2,11 @@ import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { AssetBucket, AssetObject } from "@loomic/shared";
 
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import {
   validateFileSize,
   validateFileType,
 } from "../../lib/file-validation.js";
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
 
 export class UploadServiceError extends Error {
   readonly statusCode: number;
@@ -54,7 +51,7 @@ export type UploadService = {
 const SIGNED_URL_EXPIRY_SECONDS = 3600;
 
 export function createUploadService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   localStorageRoot?: string;
   localBaseUrl?: string;
 }): UploadService {
@@ -373,7 +370,7 @@ async function unlinkLocalAsset(
 }
 
 async function removeStoredAsset(
-  client: UserSupabaseClient,
+  client: LocalClient,
   root: string | undefined,
   bucket: string,
   objectPath: string,
@@ -427,7 +424,7 @@ function buildObjectPath(
 }
 
 async function getAssetUrl(
-  client: UserSupabaseClient,
+  client: LocalClient,
   bucket: string,
   objectPath: string,
 ): Promise<string> {
@@ -437,7 +434,7 @@ async function getAssetUrl(
 }
 
 async function createSignedUrl(
-  client: UserSupabaseClient,
+  client: LocalClient,
   bucket: string,
   objectPath: string,
 ): Promise<string> {

@@ -139,7 +139,7 @@ function detectMimeType(filePath: string): string {
   return EXTENSION_MIME_MAP[ext] ?? "text/plain";
 }
 
-function isBinaryFile(filePath: string): boolean {
+export function isBinaryFile(filePath: string): boolean {
   const ext = filePath.slice(filePath.lastIndexOf(".")).toLowerCase();
   return BINARY_EXTENSIONS.has(ext);
 }

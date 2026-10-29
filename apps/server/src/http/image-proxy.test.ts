@@ -8,13 +8,12 @@ describe("GET /api/proxy-image", () => {
 
   async function createApp() {
     const app = Fastify();
-    vi.stubEnv("SUPABASE_URL", "http://127.0.0.1:54321");
     registerImageProxyRoute(app);
     await app.ready();
     return app;
   }
 
-  it("proxies an allowed private Supabase signed URL", async () => {
+  it("proxies an allowed provider image URL", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(Buffer.from("png-bytes"), {
         status: 200,
@@ -28,7 +27,7 @@ describe("GET /api/proxy-image", () => {
       const response = await app.inject({
         method: "GET",
         url: `/api/proxy-image?url=${encodeURIComponent(
-          "http://127.0.0.1:54321/storage/v1/object/sign/project-assets/workspace/generated.png?token=test",
+          "https://replicate.delivery/generated.png",
         )}`,
       });
 
@@ -41,7 +40,11 @@ describe("GET /api/proxy-image", () => {
     }
   });
 
-  it("rejects hosts outside the allowlist without fetching them", async () => {
+  it.each([
+    "https://evil.example/image.png",
+    "http://127.0.0.1:54321/storage/v1/object/sign/a?token=test",
+    "https://replicate.delivery.evil.example/a",
+  ])("rejects %s without fetching", async (url) => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
     const app = await createApp();
@@ -49,7 +52,7 @@ describe("GET /api/proxy-image", () => {
     try {
       const response = await app.inject({
         method: "GET",
-        url: `/api/proxy-image?url=${encodeURIComponent("https://evil.example/image.png")}`,
+        url: `/api/proxy-image?url=${encodeURIComponent(url)}`,
       });
 
       expect(response.statusCode).toBe(403);
@@ -74,7 +77,7 @@ describe("GET /api/proxy-image", () => {
       const response = await app.inject({
         method: "GET",
         url: `/api/proxy-image?url=${encodeURIComponent(
-          "http://127.0.0.1:54321/storage/v1/object/sign/project-assets/workspace/generated.png?token=test",
+          "https://replicate.delivery/generated.png",
         )}`,
       });
 

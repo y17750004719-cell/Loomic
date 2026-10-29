@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,7 +98,7 @@ function context(admin: unknown, env: Record<string, unknown> = {}) {
     getAdminClient: () => admin,
     jobService: {},
     msgId: 1,
-    pgmq: {},
+    queueClient: {},
     queue: "generation",
     renewVt: vi.fn(async () => undefined),
   } as never;
@@ -203,4 +204,81 @@ describe("generation job executors", () => {
       await rm(root, { force: true, recursive: true });
     }
   });
+});
+
+it("persists a queued image job, its media and result across client restarts", async () => {
+  const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import("@loomic/shared");
+  const { loadServerEnv } = await import("../../config/env.js");
+  const { createLocalClient } = await import("../../database/admin.js");
+  const { createJobService } = await import("./job-service.js");
+  const { createFileQueue } = await import("../../queue/file-queue.js");
+  const { processMessage } = await import("../../worker.js");
+  const { readLocalAsset } = await import("../uploads/upload-service.js");
+  const root = await mkdtemp(join(tmpdir(), "loomic-job-restart-"));
+  const env = loadServerEnv(
+    { dataRoot: root, localStorageRoot: join(root, "storage") },
+    {},
+  );
+  try {
+    const client = createLocalClient(env);
+    await client.operation("bootstrap_local_viewer");
+    const service = createJobService({
+      createUserClient: () => client,
+      getAdminClient: () => client,
+    });
+    const user = {
+      id: LOCAL_USER_ID,
+      accessToken: "local",
+      email: "local@user",
+      userMetadata: {},
+    };
+    const job = await service.createJob(user, {
+      workspaceId: LOCAL_WORKSPACE_ID,
+      jobType: "image_generation",
+      payload: { prompt: "test" },
+    });
+    const queue = createFileQueue(root);
+    const [msg] = await queue.read("image_generation_jobs", 120, 1);
+    assert(msg);
+    await processMessage(
+      "image_generation_jobs",
+      msg,
+      {
+        env,
+        jobService: service,
+        queueClient: queue,
+        getAdminClient: () => client,
+        queue: "image_generation_jobs",
+        msgId: msg.msg_id,
+        renewVt: async () => {},
+      },
+      "test",
+    );
+    const reopened = createLocalClient(env);
+    const result = await reopened
+      .from("background_jobs")
+      .select("*")
+      .eq("id", job.id)
+      .single();
+    expect(result.error).toBeNull();
+    expect(result.data).toMatchObject({
+      status: "succeeded",
+      attempt_count: 1,
+    });
+    assert(result.data);
+    const output = result.data.result as { object_path: string };
+    expect(
+      await readLocalAsset(
+        env.localStorageRoot,
+        "project-assets",
+        output.object_path,
+      ),
+    ).toEqual(Buffer.from("image"));
+    expect(
+      await createFileQueue(root).read("image_generation_jobs", 120, 1),
+    ).toEqual([]);
+    await queue.shutdown();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

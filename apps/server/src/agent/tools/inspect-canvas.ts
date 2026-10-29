@@ -1,7 +1,7 @@
 import type { ToolRuntime } from "@langchain/core/tools";
 import { tool } from "langchain";
 import { z } from "zod";
-import type { UserSupabaseClient } from "../../supabase/user.js";
+import type { LocalClient } from "../../database/user.js";
 
 import { getAgentConfigurable } from "../agent-config.js";
 
@@ -20,10 +20,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function runInspectCanvas(
-  client: UserSupabaseClient,
-  canvasId: string,
-) {
+export async function runInspectCanvas(client: LocalClient, canvasId: string) {
   const { data, error } = await client
     .from("canvases")
     .select("name, content, version")
@@ -60,7 +57,7 @@ export async function runInspectCanvas(
 }
 
 export function createInspectCanvasTool(deps: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
 }) {
   return tool(
     async (_input: Record<string, never>, runtime: ToolRuntime) => {

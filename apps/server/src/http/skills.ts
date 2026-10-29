@@ -17,18 +17,15 @@ import {
   importSkillFromUrl,
 } from "../features/skills/skill-import-service.js";
 
+import { dynamicFrom } from "../database/dynamic.js";
+import type { LocalClient, RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
-import { dynamicFrom } from "../supabase/dynamic.js";
-import type {
-  RequestAuthenticator,
-  UserSupabaseClient,
-} from "../supabase/user.js";
 
 /**
- * Helper to bypass Supabase generated types for tables not yet in the schema
+ * Helper to bypass shared generated types for tables not yet in the schema
  * (skills, workspace_skills). Returns untyped client so PostgREST queries compile.
  */
-const untypedFrom = <T = unknown>(client: UserSupabaseClient, table: string) =>
+const untypedFrom = <T = unknown>(client: LocalClient, table: string) =>
   dynamicFrom<T>(client, table);
 
 type SkillErrorCode =
@@ -47,7 +44,7 @@ export async function registerSkillRoutes(
   app: FastifyInstance,
   options: {
     auth: RequestAuthenticator;
-    createUserClient: (accessToken: string) => UserSupabaseClient;
+    createUserClient: (accessToken: string) => LocalClient;
     viewerService: ViewerService;
   },
 ) {

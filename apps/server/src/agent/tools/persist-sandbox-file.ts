@@ -2,8 +2,8 @@ import { realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { tool } from "@langchain/core/tools";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import type { LocalClient } from "../../database/repositories.js";
 
 import {
   localStorageObjectUrl,
@@ -36,7 +36,7 @@ const persistSandboxFileSchema = z.object({
 });
 
 export type PersistSandboxFileDeps = {
-  createUserClient: (accessToken: string) => SupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   localStorageRoot?: string;
   localBaseUrl?: string;
   sandboxDir?: string;

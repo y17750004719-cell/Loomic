@@ -15,6 +15,7 @@ import type {
   VideoGenerationPreference,
 } from "@loomic/shared";
 import type { ServerEnv } from "../config/env.js";
+import type { AuthenticatedUser, LocalClient } from "../database/user.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import {
@@ -27,10 +28,6 @@ import {
   localStorageObjectUrl,
 } from "../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../generation/utils.js";
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../supabase/user.js";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import type { ConnectionManager } from "../ws/connection-manager.js";
@@ -254,7 +251,7 @@ type CreateAgentRuntimeOptions = {
   agentFactory?: LoomicAgentFactory;
   agentRunMetadataService?: AgentRunMetadataService;
   connectionManager?: ConnectionManager;
-  createUserClient?: (accessToken: string) => UserSupabaseClient;
+  createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   eventDelayMs?: number;
   jobService?: JobService;
@@ -392,20 +389,24 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         const failedEvent = toFailedEvent(
           runId,
           now,
-          new Error("SUPABASE_DB_URL is required for persisted agent threads."),
+          new Error(
+            "Local persistence is required for persisted agent threads.",
+          ),
         );
         run.status = "failed";
         await updatePersistedRunFailure(
           options.agentRunMetadataService,
           run,
           now,
-          new Error("SUPABASE_DB_URL is required for persisted agent threads."),
+          new Error(
+            "Local persistence is required for persisted agent threads.",
+          ),
         );
         yield failedEvent;
         return;
       }
 
-      // Build submitImageJob / submitVideoJob closures for async jobs via PGMQ
+      // Build submitImageJob / submitVideoJob closures for async jobs via the local queue
       let submitImageJob: SubmitImageJobFn | undefined;
       let submitVideoJob: SubmitVideoJobFn | undefined;
       if (
@@ -435,7 +436,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           // Look up personal workspace directly — the viewer is already
           // bootstrapped from the normal auth flow, so we skip ensureViewer
           // to avoid its strict email validation on the profile schema.
-          const client = createClient(accessToken) as UserSupabaseClient;
+          const client = createClient(accessToken) as LocalClient;
           const { data: ws } = await client
             .from("workspaces")
             .select("id")
@@ -507,9 +508,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               let canvasInsertionError: string | undefined;
               if (canvasId && result.object_path) {
                 try {
-                  const writerClient = createClient(
-                    accessToken,
-                  ) as UserSupabaseClient;
+                  const writerClient = createClient(accessToken) as LocalClient;
                   const insertResult = await insertImageElement(writerClient, {
                     canvasId,
                     objectPath: result.object_path,
@@ -607,7 +606,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             });
           };
 
-          const client = createClient(accessToken) as UserSupabaseClient;
+          const client = createClient(accessToken) as LocalClient;
           const { data: ws } = await client
             .from("workspaces")
             .select("id")
@@ -682,9 +681,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               let elementId: string | undefined;
               if (canvasId && result.signed_url) {
                 try {
-                  const writerClient = createClient(
-                    accessToken,
-                  ) as UserSupabaseClient;
+                  const writerClient = createClient(accessToken) as LocalClient;
                   const insertResult = await insertVideoElement(writerClient, {
                     canvasId,
                     signedUrl: result.signed_url,
@@ -770,7 +767,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         try {
           const wsClient = options.createUserClient(
             run.accessToken,
-          ) as UserSupabaseClient;
+          ) as LocalClient;
           workspaceSkills = await loadWorkspaceSkills(wsClient, run.canvasId);
           rlog.lap("workspace_skills_loaded", {
             count: workspaceSkills.length,
@@ -797,10 +794,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               : createDefaultModelSpecifier({ agentModel: run.modelOverride })
             : options.model;
 
-          // Build persistImage closure using the user's Supabase client.
+          // Build persistImage closure using the local data client.
           // Client creation is deferred into the closure so it only runs
           // when an image is actually generated (avoids throwing in tests
-          // that don't configure Supabase env vars).
+          // without persistence configured).
           let persistImage:
             | ((
                 url: string,
@@ -812,7 +809,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             const createClient = options.createUserClient;
             const accessToken = run.accessToken;
             persistImage = async (sourceUrl, mimeType, prompt) => {
-              const client = createClient(accessToken) as UserSupabaseClient;
+              const client = createClient(accessToken) as LocalClient;
               const buffer = await downloadImageBuffer(
                 sourceUrl,
                 "Failed to download generated image",
@@ -1132,7 +1129,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           }
         } catch (streamError) {
           // Catch DB / checkpoint errors that bubble up from the LangGraph stream
-          // (e.g. Supabase circuit-breaker, connection pool exhaustion).
+          // (e.g. unavailable local persistence).
           // Instead of crashing the process, yield a clean failure event.
           structuredLogger.error("agent_runtime_stream_failed", {
             error: streamError,

@@ -188,7 +188,7 @@ export async function runVideoGenerate(
     ? input.enableAudio
     : undefined;
 
-  // Job mode: submit to PGMQ and wait for worker
+  // Job mode: submit to the local queue and wait for worker
   if (submitVideoJob) {
     try {
       lap("job_submit", { model: input.model });

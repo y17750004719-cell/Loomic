@@ -1,7 +1,8 @@
 import { type ViewerResponse, viewerResponseSchema } from "@loomic/shared";
 
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
-import type { AuthenticatedUser } from "../../supabase/user.js";
+import type { LocalClient } from "../../database/admin.js";
+import type { AuthenticatedUser } from "../../database/user.js";
+import { seedSystemSkills } from "./seed-system-skills.js";
 
 export type ViewerService = {
   ensureViewer(user: AuthenticatedUser): Promise<ViewerResponse>;
@@ -13,20 +14,32 @@ export class BootstrapError extends Error {
 
   constructor() {
     super(
-      "Unable to prepare local workspace. Apply the local-mode database migration first.",
+      "Unable to prepare local workspace. Check the local data directory and permissions.",
     );
   }
 }
 
 export function createViewerService(options: {
-  getAdminClient: () => AdminSupabaseClient;
+  getAdminClient: () => LocalClient;
+  skillsRoot?: string | undefined;
 }): ViewerService {
+  let seeding: Promise<void> | undefined;
   return {
     async ensureViewer() {
       const { data, error } = await options
         .getAdminClient()
-        .rpc("bootstrap_local_viewer");
+        .operation("bootstrap_local_viewer");
       if (error) throw new BootstrapError();
+      if (options.skillsRoot) {
+        seeding ??= seedSystemSkills(
+          options.getAdminClient().database,
+          options.skillsRoot,
+        ).catch((error) => {
+          seeding = undefined;
+          throw error;
+        });
+        await seeding;
+      }
       return viewerResponseSchema.parse(data);
     },
   };

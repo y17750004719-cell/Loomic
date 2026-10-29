@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthenticatedUser } from "../supabase/user.js";
+import type { AuthenticatedUser } from "../database/user.js";
 import { registerUploadRoutes } from "./uploads.js";
 
 const user: AuthenticatedUser = {

@@ -6,11 +6,12 @@ import {
   CompositeBackend,
   StoreBackend,
 } from "deepagents";
+import { PROJECT_ROOT, resolveDataRoot } from "../../config/data-root.js";
 import { ReadOnlyBackend } from "./readonly-backend.js";
 import { ReadOnlyFilesystem } from "./readonly-filesystem.js";
 
-const DEFAULT_SANDBOX_ROOT = "/tmp/loomic-sandbox";
-const DEFAULT_SKILLS_ROOT = "/opt/loomic/skills";
+const DEFAULT_SANDBOX_ROOT = join(resolveDataRoot(), "sandbox");
+const DEFAULT_SKILLS_ROOT = join(PROJECT_ROOT, "skills");
 
 /**
  * Create a production backend with per-run filesystem access.
@@ -18,12 +19,12 @@ const DEFAULT_SKILLS_ROOT = "/opt/loomic/skills";
  * The default backend has no command execution capability.
  * 每个 canvasId 对应一个独立的工作目录，用完由 runtime.ts 清理。
  *
- * 文件持久化（/workspace/、/memories/）走 StoreBackend (PostgresStore)，
+ * 文件持久化（/workspace/、/memories/）走 StoreBackend (FileStore)，
  * The agent wraps the complete route tree in a read-only backend.
  *
  * Routes:
- *   /workspace/        → StoreBackend (PostgresStore, per-project)
- *   /memories/         → StoreBackend (PostgresStore, per-project)
+ *   /workspace/        → StoreBackend (FileStore, per-project)
+ *   /memories/         → StoreBackend (FileStore, per-project)
  *   /skills/           → FilesystemBackend (shared, read-only system skills)
  *   /workspace-skills/ → StoreBackend (user-installed workspace skills, optional)
  *   default            → FilesystemBackend (per-run temporary root)

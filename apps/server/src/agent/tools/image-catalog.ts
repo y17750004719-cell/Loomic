@@ -1,6 +1,6 @@
+import type { LocalClient } from "../../database/user.js";
 import { readLocalAsset } from "../../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../../generation/utils.js";
-import type { UserSupabaseClient } from "../../supabase/user.js";
 import type { AgentConfigurable } from "../agent-config.js";
 
 export type CatalogImage = {
@@ -34,9 +34,9 @@ function dimensions(value: Record<string, unknown>) {
   };
 }
 
-/** Check ownership explicitly: the local Supabase client bypasses RLS. */
+/** Check ownership explicitly: the local client uses a fixed identity. */
 export async function loadImageScope(
-  client: UserSupabaseClient,
+  client: LocalClient,
   config: AgentConfigurable,
 ) {
   if (!config.session_id || !config.canvas_id || !config.user_id) {
@@ -81,7 +81,7 @@ export async function loadImageScope(
 }
 
 export async function collectImages(
-  client: UserSupabaseClient,
+  client: LocalClient,
   scope: Awaited<ReturnType<typeof loadImageScope>>,
 ): Promise<CatalogImage[]> {
   const images: CatalogImage[] = [];
@@ -192,7 +192,7 @@ export async function collectImages(
 
 /** Only resolve server-verified catalog entries, never a tool-supplied URL/path. */
 export async function readCatalogImage(
-  client: UserSupabaseClient,
+  client: LocalClient,
   image: CatalogImage,
   workspaceId: string,
   localStorageRoot?: string,

@@ -1,15 +1,12 @@
 import type { CanvasDetail, Json } from "@loomic/shared";
 import type { FastifyBaseLogger } from "fastify";
 
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import {
   validateFileSize,
   validateFileType,
 } from "../../lib/file-validation.js";
 import { buildSafeStoragePath } from "../../lib/path-utils.js";
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import {
   listLocalAssetNames,
@@ -54,7 +51,7 @@ export type CanvasService = {
 };
 
 /**
- * Marker prefix for files that have been extracted to Supabase Storage.
+ * Marker prefix for files that have been extracted to local storage.
  * Format: `oss://bucket/objectPath`
  */
 const OSS_MARKER_PREFIX = "oss://";
@@ -74,7 +71,7 @@ const recoveryCache = new Map<
 const RECOVERY_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function createCanvasService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   localStorageRoot?: string;
   localBaseUrl?: string;
   logger?: Pick<FastifyBaseLogger, "error">;
@@ -301,7 +298,7 @@ export function createCanvasService(options: {
 // ---------------------------------------------------------------------------
 
 async function extractFilesToStorage(
-  client: UserSupabaseClient,
+  client: LocalClient,
   workspaceId: string,
   canvasId: string,
   content: CanvasContent,
@@ -431,7 +428,7 @@ async function extractFilesToStorage(
 // ---------------------------------------------------------------------------
 
 async function resolveFilesFromStorage(
-  client: UserSupabaseClient,
+  client: LocalClient,
   content: CanvasContent,
   canvas?: {
     workspaceId: string;

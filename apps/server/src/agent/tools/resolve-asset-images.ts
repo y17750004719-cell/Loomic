@@ -1,5 +1,5 @@
+import type { LocalClient } from "../../database/user.js";
 import { readLocalAsset } from "../../features/uploads/upload-service.js";
-import type { UserSupabaseClient } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 
 /**
@@ -12,13 +12,13 @@ import { structuredLogger } from "../../utils/structured-logger.js";
  *
  * @param assetIds - Array of asset references (assetIds, URLs, or data URIs)
  * @param attachmentMap - Map of assetId → data URI for current request attachments
- * @param supabaseClient - Supabase client for querying database (required for UUID resolution)
+ * @param client - Local data client for querying database (required for UUID resolution)
  * @returns Object with resolved data URIs and any errors encountered
  */
 export async function resolveAssetImages(
   assetIds: string[],
   attachmentMap: Record<string, string> | undefined,
-  supabaseClient: UserSupabaseClient | undefined,
+  client: LocalClient | undefined,
   localStorageRoot?: string,
 ): Promise<{
   resolved: string[];
@@ -56,11 +56,11 @@ export async function resolveAssetImages(
 
     // 3. Check if UUID format (assetId from conversation history)
     if (uuidRegex.test(ref)) {
-      if (!supabaseClient) {
+      if (!client) {
         errors.push({
           assetId: ref,
           error:
-            "Cannot resolve assetId from conversation history: Supabase client not available",
+            "Cannot resolve assetId from conversation history: Local data client not available",
         });
         structuredLogger.warn("asset_resolution_missing_client", {
           assetId: ref,
@@ -74,7 +74,7 @@ export async function resolveAssetImages(
         });
 
         // Query asset_objects table for object_path
-        const { data: asset, error: dbError } = await supabaseClient
+        const { data: asset, error: dbError } = await client
           .from("asset_objects")
           .select("bucket, object_path, mime_type")
           .eq("id", ref)
@@ -97,7 +97,7 @@ export async function resolveAssetImages(
           objectPath: asset.object_path,
         });
 
-        // Download from Supabase Storage
+        // Download from local storage
         let buffer: Buffer;
         if (localStorageRoot) {
           buffer = await readLocalAsset(
@@ -106,10 +106,9 @@ export async function resolveAssetImages(
             asset.object_path,
           );
         } else {
-          const { data: blob, error: storageError } =
-            await supabaseClient.storage
-              .from(asset.bucket)
-              .download(asset.object_path);
+          const { data: blob, error: storageError } = await client.storage
+            .from(asset.bucket)
+            .download(asset.object_path);
           if (storageError || !blob) {
             errors.push({
               assetId: ref,

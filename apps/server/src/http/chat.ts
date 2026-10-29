@@ -10,11 +10,11 @@ import {
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
+import type { RequestAuthenticator } from "../database/user.js";
 import {
   type ChatService,
   ChatServiceError,
 } from "../features/chat/chat-service.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
 
 export async function registerChatRoutes(
   app: FastifyInstance,

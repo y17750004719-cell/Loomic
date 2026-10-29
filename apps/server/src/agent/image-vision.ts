@@ -3,7 +3,7 @@ import { HumanMessage } from "@langchain/core/messages";
 import { createMiddleware, tool } from "langchain";
 import sharp from "sharp";
 import { z } from "zod";
-import type { UserSupabaseClient } from "../supabase/user.js";
+import type { LocalClient } from "../database/user.js";
 import { getAgentConfigurable } from "./agent-config.js";
 import {
   type CatalogImage,
@@ -34,7 +34,7 @@ function executionKey(runtime: unknown) {
 }
 
 export function createImageVision(deps: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   localStorageRoot?: string;
 }) {
   const previews = new Map<string, Map<string, Preview>>();

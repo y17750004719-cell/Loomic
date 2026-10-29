@@ -6,6 +6,10 @@ import {
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
+import type {
+  AuthenticatedUser,
+  RequestAuthenticator,
+} from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import type { JobService } from "../features/jobs/job-service.js";
 import { JobServiceError } from "../features/jobs/job-service.js";
@@ -16,10 +20,6 @@ import {
   resolveImageProviderName,
 } from "../generation/providers/registry.js";
 import { downloadImageBuffer } from "../generation/utils.js";
-import type {
-  AuthenticatedUser,
-  RequestAuthenticator,
-} from "../supabase/user.js";
 
 const imageDataUrlSchema = z
   .string()

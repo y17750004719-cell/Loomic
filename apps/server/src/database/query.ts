@@ -1,0 +1,243 @@
+import { tableRows } from "./file-store.js";
+import {
+  type FileDatabase,
+  type FileState,
+  PUBLIC_TABLES,
+  type RecordData,
+} from "./file-store.js";
+import {
+  dataError,
+  deleteRecords,
+  insertRecord,
+  recordTables,
+  validateRecord,
+} from "./records.js";
+
+export type QueryResult<T> =
+  | { data: T; error: null; count: number | null }
+  | { data: null; error: { message: string; code: string }; count: null };
+type Join<S extends string> = S extends `${string}project:projects(${string}`
+  ? { project: { workspace_id: string } | null }
+  : unknown;
+
+/** The existing services share this small, local repository query interface. */
+export class FileQuery<Row extends object, Result = Row[]>
+  implements PromiseLike<QueryResult<Result>>
+{
+  private filters: Array<(row: RecordData) => boolean> = [];
+  private sorts: Array<{ column: string; ascending: boolean }> = [];
+  private start = 0;
+  private end = Number.POSITIVE_INFINITY;
+  private cardinality: "many" | "one" | "maybe" = "many";
+  private columns = "*";
+  private action: "read" | "insert" | "upsert" | "update" | "delete" = "read";
+  private values: RecordData[] = [];
+  private conflict = ["id"];
+  private ignoreDuplicates = false;
+  private returning = false;
+  private pending?: Promise<QueryResult<Result>>;
+
+  constructor(
+    private db: FileDatabase,
+    private table: string,
+    private operation?: (state: FileState) => unknown,
+    private operationTables?: string[],
+  ) {}
+
+  select<S extends string = "*">(columns?: S, _options?: { count?: "exact" }) {
+    this.columns = columns ?? "*";
+    this.returning = true;
+    return this as unknown as FileQuery<Row & Join<S>, Result>;
+  }
+  eq(column: string, value: unknown) {
+    this.filters.push((row) => row[column] === value);
+    return this;
+  }
+  is(column: string, value: unknown) {
+    this.filters.push((row) => (row[column] ?? null) === value);
+    return this;
+  }
+  in(column: string, values: unknown[]) {
+    this.filters.push((row) => values.includes(row[column]));
+    return this;
+  }
+  order(column: string, options?: { ascending?: boolean }) {
+    this.sorts.push({ column, ascending: options?.ascending !== false });
+    return this;
+  }
+  limit(count: number) {
+    this.end = this.start + count;
+    return this;
+  }
+  range(from: number, to: number) {
+    this.start = from;
+    this.end = to + 1;
+    return this;
+  }
+  single() {
+    this.cardinality = "one";
+    return this as unknown as FileQuery<Row, Row>;
+  }
+  maybeSingle() {
+    this.cardinality = "maybe";
+    return this as unknown as FileQuery<Row, Row | null>;
+  }
+  insert(values: RecordData | RecordData[]) {
+    this.action = "insert";
+    this.values = Array.isArray(values) ? values : [values];
+    return this;
+  }
+  update(values: RecordData) {
+    this.action = "update";
+    this.values = [values];
+    return this;
+  }
+  delete(_options?: { count?: "exact" }) {
+    this.action = "delete";
+    return this;
+  }
+  upsert(
+    values: RecordData | RecordData[],
+    options?: { onConflict?: string; ignoreDuplicates?: boolean },
+  ) {
+    this.insert(values);
+    this.action = "upsert";
+    this.conflict = (options?.onConflict ?? "id")
+      .split(",")
+      .map((key) => key.trim());
+    this.ignoreDuplicates = options?.ignoreDuplicates ?? false;
+    return this;
+  }
+
+  // biome-ignore lint/suspicious/noThenProperty: implements the PromiseLike query contract
+  then<T = QueryResult<Result>, U = never>(
+    fulfilled?: ((value: QueryResult<Result>) => T | PromiseLike<T>) | null,
+    rejected?: ((reason: unknown) => U | PromiseLike<U>) | null,
+  ): PromiseLike<T | U> {
+    this.pending ??= this.execute();
+    return this.pending.then(fulfilled, rejected);
+  }
+
+  private async execute(): Promise<QueryResult<Result>> {
+    try {
+      return await this.db.transaction(
+        (state) => {
+          const raw = this.operation?.(state);
+          if (this.operation && !Array.isArray(raw))
+            return { data: raw as Result, count: null, error: null };
+          if (!this.operation && !state[this.table])
+            throw dataError(`Unknown table: ${this.table}`);
+          let rows = (
+            this.operation
+              ? (raw as RecordData[])
+              : tableRows(state, this.table)
+          ).filter((row) => this.filters.every((test) => test(row)));
+          if (this.action === "insert" || this.action === "upsert") {
+            rows = this.values.map((input) => {
+              const previous =
+                this.action === "upsert"
+                  ? tableRows(state, this.table).find((row) =>
+                      this.conflict.every(
+                        (key) => input[key] != null && row[key] === input[key],
+                      ),
+                    )
+                  : undefined;
+              if (!previous) return insertRecord(state, this.table, input);
+              if (!this.ignoreDuplicates) {
+                const patch = {
+                  ...previous,
+                  ...input,
+                  updated_at: new Date().toISOString(),
+                };
+                validateRecord(state, this.table, patch, previous);
+                Object.assign(previous, patch);
+              }
+              return previous;
+            });
+          } else if (this.action === "update") {
+            for (const row of rows) {
+              const patch = {
+                ...row,
+                ...this.values[0],
+                updated_at: new Date().toISOString(),
+              };
+              validateRecord(state, this.table, patch, row);
+              Object.assign(row, patch);
+            }
+          } else if (this.action === "delete")
+            deleteRecords(state, this.table, rows);
+          const count = rows.length;
+          rows = [...rows]
+            .sort((a, b) => {
+              for (const sort of this.sorts) {
+                const left = a[sort.column] as string | number | boolean;
+                const right = b[sort.column] as string | number | boolean;
+                const comparison =
+                  left === right
+                    ? 0
+                    : left == null
+                      ? 1
+                      : right == null
+                        ? -1
+                        : left < right
+                          ? -1
+                          : 1;
+                if (comparison)
+                  return sort.ascending ? comparison : -comparison;
+              }
+              return 0;
+            })
+            .slice(this.start, this.end)
+            .map((row) => this.join(state, row));
+          if (
+            this.cardinality !== "many" &&
+            (rows.length > 1 ||
+              (this.cardinality === "one" && rows.length !== 1))
+          ) {
+            throw dataError("Expected exactly one matching record", "PGRST116");
+          }
+          const data = this.cardinality === "many" ? rows : (rows[0] ?? null);
+          return {
+            data: (this.returning || this.action === "read"
+              ? data
+              : null) as Result,
+            count,
+            error: null,
+          };
+        },
+        this.action === "read" && !this.operation
+          ? [
+              this.table,
+              ...(this.columns.includes("projects(") ? ["projects"] : []),
+              ...(this.columns.includes("skills(") ? ["skills"] : []),
+            ]
+          : this.operation
+            ? (this.operationTables ?? PUBLIC_TABLES)
+            : recordTables(this.table, this.action === "delete"),
+      );
+    } catch (error) {
+      return {
+        data: null,
+        count: null,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          code: (error as { code?: string }).code ?? "local_storage_error",
+        },
+      };
+    }
+  }
+
+  private join(state: FileState, row: RecordData): RecordData {
+    const result = { ...row };
+    if (this.columns.includes("projects("))
+      result.project =
+        tableRows(state, "projects").find((p) => p.id === row.project_id) ??
+        null;
+    if (this.columns.includes("skills(")) {
+      const key = this.columns.includes("skill:skills(") ? "skill" : "skills";
+      result[key] =
+        tableRows(state, "skills").find((s) => s.id === row.skill_id) ?? null;
+    }
+    return result;
+  }
+}

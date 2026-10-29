@@ -82,7 +82,10 @@ function clientFor(
   result: Record<string, unknown> = { data: [], error: null },
 ) {
   const query = chain(result);
-  return { from: vi.fn(() => query), rpc: vi.fn(async () => result) } as never;
+  return {
+    from: vi.fn(() => query),
+    operation: vi.fn(async () => result),
+  } as never;
 }
 
 const session = { id: "session-1", title: "Canvas chat", updatedAt: iso };
