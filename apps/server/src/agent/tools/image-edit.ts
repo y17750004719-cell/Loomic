@@ -1,6 +1,7 @@
 import { tool } from "langchain";
 import { z } from "zod";
 
+import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
   type AvailableModel,
@@ -8,7 +9,6 @@ import {
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
 import type { ImageQuality, OutputFormat } from "../../generation/types.js";
-import type { UserSupabaseClient } from "../../supabase/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import { fetchSourceAsset } from "./asset-service.js";
@@ -158,7 +158,7 @@ export async function runImageEdit(
   initialInput: ImageEditInput,
   persistImage?: PersistImageFn,
   submitImageJob?: SubmitImageJobFn,
-  userClient?: UserSupabaseClient,
+  userClient?: LocalClient,
   attachmentMap?: Record<string, string>,
 ): Promise<ImageEditResult> {
   const t0 = Date.now();
@@ -232,7 +232,7 @@ export async function runImageEdit(
       ? `${sourceAsset.width}:${sourceAsset.height}`
       : "1:1");
 
-  // Job mode: submit to PGMQ
+  // Job mode: submit to the local queue
   if (submitImageJob) {
     try {
       lap("job_submit", { model: initialInput.model });
@@ -381,7 +381,7 @@ export async function runImageEdit(
 }
 
 export function createImageEditTool(deps?: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   persistImage?: PersistImageFn;
   submitImageJob?: SubmitImageJobFn;
   availableModels?: AvailableModel[];

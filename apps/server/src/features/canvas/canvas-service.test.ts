@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { CanvasContent } from "@loomic/shared";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthenticatedUser } from "../../supabase/user.js";
+import type { AuthenticatedUser } from "../../database/user.js";
 import { createCanvasService } from "./canvas-service.js";
 
 const user: AuthenticatedUser = {

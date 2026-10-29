@@ -35,7 +35,7 @@ function fixture() {
   });
   const order = vi.fn(() => ({ range }));
   const admin = {
-    rpc: vi.fn(() => ({ order })),
+    operation: vi.fn(() => ({ order })),
     storage: { from: vi.fn(() => ({ remove })) },
     from: vi.fn(() => ({ delete: vi.fn(() => ({ eq })) })),
   };
@@ -48,7 +48,7 @@ describe("project asset cleanup", () => {
     await expect(
       deleteUnusedAssetsForProject(admin as never, "project"),
     ).resolves.toEqual({ deleted: 2, skipped: 1, failed: 0 });
-    expect(admin.rpc).toHaveBeenCalledExactlyOnceWith(
+    expect(admin.operation).toHaveBeenCalledExactlyOnceWith(
       "get_project_asset_cleanup_candidates",
       { p_project_id: "project" },
       { count: "exact" },

@@ -7,6 +7,7 @@ import {
   type StateAndStore,
   StoreBackend,
 } from "deepagents";
+import { PROJECT_ROOT, resolveDataRoot } from "../../config/data-root.js";
 
 import type { ServerEnv } from "../../config/env.js";
 import type { AgentBackendResult } from "./index.js";
@@ -15,7 +16,7 @@ import { ReadOnlyFilesystem } from "./readonly-filesystem.js";
 
 type AgentBackendEnv = Pick<ServerEnv, "agentFilesRoot" | "skillsRoot">;
 
-const DEFAULT_DEV_SANDBOX_ROOT = "/tmp/loomic-sandbox-dev";
+const DEFAULT_DEV_SANDBOX_ROOT = join(resolveDataRoot(), "sandbox-dev");
 
 /**
  * Create a development backend with a temporary filesystem root.

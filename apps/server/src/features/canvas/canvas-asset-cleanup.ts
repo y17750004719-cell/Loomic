@@ -1,11 +1,11 @@
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
+import type { LocalClient } from "../../database/admin.js";
 import {
   type CanvasCleanupAsset,
   deleteCanvasAsset,
 } from "./canvas-file-cleanup.js";
 
 export async function deleteUnusedAssetsForProject(
-  admin: AdminSupabaseClient,
+  admin: LocalClient,
   projectId: string,
   localStorageRoot?: string,
 ): Promise<{ deleted: number; skipped: number; failed: number }> {
@@ -14,7 +14,7 @@ export async function deleteUnusedAssetsForProject(
   // Collect every page before deleting; mutations must not shift later pages.
   do {
     const { data, error, count } = await admin
-      .rpc(
+      .operation(
         "get_project_asset_cleanup_candidates",
         { p_project_id: projectId },
         { count: "exact" },

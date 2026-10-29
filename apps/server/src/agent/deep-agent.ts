@@ -13,7 +13,7 @@ import {
   DEFAULT_GOOGLE_AGENT_MODEL,
   type ServerEnv,
 } from "../config/env.js";
-import type { UserSupabaseClient } from "../supabase/user.js";
+import type { LocalClient } from "../database/user.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import {
   type AgentBackendResult,
@@ -42,7 +42,7 @@ export type LoomicAgentFactory = (options: {
   backendResult?: AgentBackendResult;
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
-  createUserClient?: (accessToken: string) => UserSupabaseClient;
+  createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
   persistImage?: PersistImageFn;
@@ -57,7 +57,7 @@ export function createLoomicDeepAgent(options: {
   backendResult?: AgentBackendResult;
   canvasId?: string;
   checkpointer?: BaseCheckpointSaver;
-  createUserClient?: (accessToken: string) => UserSupabaseClient;
+  createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
   persistImage?: PersistImageFn;

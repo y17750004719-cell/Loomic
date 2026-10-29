@@ -14,14 +14,14 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
 import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
+import { createLocalClient } from "./database/admin.js";
+import { createLocalClientFactory } from "./database/user.js";
 import {
   type ExecutorContext,
   getExecutor,
 } from "./features/jobs/job-executor.js";
 import { createJobService } from "./features/jobs/job-service.js";
-import { type PgmqMessage, createPgmqClient } from "./queue/pgmq-client.js";
-import { createAdminSupabaseClient } from "./supabase/admin.js";
-import { createUserSupabaseClientFactory } from "./supabase/user.js";
+import { type FileQueueMessage, createFileQueue } from "./queue/file-queue.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 // Import executors to trigger registration via side effects
@@ -34,7 +34,7 @@ import type { BackgroundJobType } from "@loomic/shared";
 import { registerAllProviders } from "./generation/providers/register-all.js";
 import { clearProviders } from "./generation/providers/registry.js";
 
-// 代码执行由 LocalShellBackend 的内置 execute 工具直接处理，不走 PGMQ。
+// 代码执行由 LocalShellBackend 的内置 execute 工具直接处理，不走 local queue。
 const QUEUES = ["image_generation_jobs", "video_generation_jobs"] as const;
 
 const QUEUE_TO_TYPE: Record<string, BackgroundJobType> = {
@@ -49,26 +49,23 @@ const VT_BY_QUEUE: Record<string, number> = {
 
 async function main() {
   const initialEnv = loadServerEnv();
-  const providerSettingsStore = createRuntimeProviderConfigStore();
+  const providerSettingsStore = createRuntimeProviderConfigStore(
+    initialEnv.dataRoot,
+  );
   await providerSettingsStore.initialize(initialEnv.providerConnections);
   const env = loadServerEnv({
     providerConnections: providerSettingsStore.getActiveConnections(),
   });
 
-  if (!env.supabaseDbUrl) {
-    structuredLogger.error("worker_missing_database_url");
-    process.exit(1);
-  }
-
   // Register all generation providers (shared with app.ts)
   registerAllProviders(env);
 
-  const pgmq = createPgmqClient(env.supabaseDbUrl);
-  const createUserClient = createUserSupabaseClientFactory(env);
+  const queueClient = createFileQueue(env.dataRoot);
+  const createUserClient = createLocalClientFactory(env);
 
-  let adminClient: ReturnType<typeof createAdminSupabaseClient> | undefined;
+  let adminClient: ReturnType<typeof createLocalClient> | undefined;
   const getAdminClient = () => {
-    adminClient ??= createAdminSupabaseClient(env);
+    adminClient ??= createLocalClient(env);
     return adminClient;
   };
 
@@ -87,7 +84,7 @@ async function main() {
   // Base context — per-message fields (queue, msgId, renewVt) are added in processMessage
   const baseCtx = {
     jobService,
-    pgmq,
+    queueClient,
     getAdminClient,
     env,
   };
@@ -101,9 +98,7 @@ async function main() {
     QUEUES.map((q) => [q, new Set()]),
   );
 
-  // Server-side long poll: wait up to N seconds inside Postgres for messages,
-  // checking every 500ms. This replaces the old client-side sleep(2000) + read()
-  // pattern that generated ~340K idle queries per monitoring period.
+  // Poll durable messages while respecting each queue’s visibility lease.
   const pollTimeoutSeconds = Math.max(
     1,
     Math.floor((env.workerPollIntervalMs ?? 5000) / 1000),
@@ -126,7 +121,7 @@ async function main() {
     if (allTasks.length > 0) {
       await Promise.allSettled(allTasks);
     }
-    await pgmq.shutdown();
+    await queueClient.shutdown();
     structuredLogger.info("worker_shutdown_complete", { tag });
     process.exit(0);
   };
@@ -152,7 +147,7 @@ async function main() {
         if (available <= 0) continue;
 
         const vt = VT_BY_QUEUE[queue] ?? 120;
-        const messages = await pgmq.readWithPoll(
+        const messages = await queueClient.readWithPoll(
           queue,
           vt,
           available,
@@ -182,7 +177,7 @@ async function main() {
             msgId: msg.msg_id,
             renewVt: async (vtSeconds: number) => {
               try {
-                await pgmq.setVt(queue, msg.msg_id, vtSeconds);
+                await queueClient.setVt(queue, msg.msg_id, vtSeconds);
               } catch (e) {
                 structuredLogger.warn(
                   "worker_visibility_timeout_renew_failed",
@@ -195,9 +190,15 @@ async function main() {
               }
             },
           };
-          const task = processMessage(queue, msg, ctx, tag).finally(() =>
-            inFlight.delete(task),
-          );
+          const task = processMessage(queue, msg, ctx, tag)
+            .catch((error) =>
+              structuredLogger.error("worker_job_processing_failed", {
+                tag,
+                jobId: msg.message.job_id,
+                error,
+              }),
+            )
+            .finally(() => inFlight.delete(task));
           inFlight.add(task);
         }
       } catch (err) {
@@ -213,7 +214,7 @@ async function main() {
 
 export async function processMessage(
   queue: string,
-  msg: PgmqMessage,
+  msg: FileQueueMessage,
   ctx: ExecutorContext,
   tag: string,
 ) {
@@ -227,11 +228,17 @@ export async function processMessage(
       queue,
       message: msg.message,
     });
-    await ctx.pgmq.archive(queue, msg.msg_id);
+    await ctx.queueClient.archive(queue, msg.msg_id);
     return;
   }
 
-  // Extract traceability context from PGMQ message (if present)
+  const job = await ctx.jobService.getJobAdmin(jobId);
+  if (["canceled", "succeeded", "dead_letter"].includes(job.status)) {
+    await ctx.queueClient.archive(queue, msg.msg_id);
+    return;
+  }
+
+  // Extract traceability context from local queue message (if present)
   const sessionShort =
     typeof msg.message.session_id === "string"
       ? msg.message.session_id.slice(0, 8)
@@ -252,7 +259,7 @@ export async function processMessage(
       "no_executor",
       `No executor registered for ${jobType}`,
     );
-    await ctx.pgmq.archive(queue, msg.msg_id);
+    await ctx.queueClient.archive(queue, msg.msg_id);
     return;
   }
 
@@ -270,7 +277,7 @@ export async function processMessage(
       ctx,
     );
     await ctx.jobService.markSucceeded(jobId, result);
-    await ctx.pgmq.deleteMsg(queue, msg.msg_id);
+    await ctx.queueClient.deleteMsg(queue, msg.msg_id);
     structuredLogger.info("worker_job_succeeded", {
       tag,
       jobId,
@@ -293,7 +300,7 @@ export async function processMessage(
 
     if (shouldDeadLetter) {
       await ctx.jobService.markDeadLetter(jobId, errorCode, errorMessage);
-      await ctx.pgmq.archive(queue, msg.msg_id);
+      await ctx.queueClient.archive(queue, msg.msg_id);
 
       structuredLogger.error("worker_job_dead_lettered", {
         tag,

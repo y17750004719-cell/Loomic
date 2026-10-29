@@ -5,8 +5,8 @@ setlocal enabledelayedexpansion
 :: ============================================================
 :: Loomic Windows 启动脚本
 :: ============================================================
-:: 功能：检查环境、启动 Supabase、清理端口、启动开发服务器
-:: 要求：Node.js >= 20, pnpm >= 10, Docker Desktop, Supabase CLI
+:: 功能：检查环境、准备本地数据、启动开发服务器
+:: 要求：Node.js >= 22, pnpm >= 10
 :: ============================================================
 
 echo.
@@ -41,10 +41,9 @@ if errorlevel 1 (
 for /f "tokens=1" %%v in ('pnpm --version') do set PNPM_VERSION=%%v
 echo     已安装: %PNPM_VERSION%
 
-:: 跳过 Docker 和 Supabase CLI 检查（使用远程数据库）
-echo [3/8] 数据库模式...
-echo     使用远程 Supabase 数据库
-echo     请确保 .env.local 中配置了正确的远程数据库连接
+cd /d "%~dp0"
+if not exist "data\storage\project-assets" mkdir "data\storage\project-assets"
+echo     数据保存在项目 data/ 目录
 
 :: 检查环境配置
 echo [4/6] 检查环境配置...

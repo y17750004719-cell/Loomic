@@ -10,15 +10,15 @@ import {
 } from "@loomic/shared";
 import type { ContentBlock, ToolBlock } from "@loomic/shared";
 import type { AgentRunService } from "../agent/runtime.js";
+import type {
+  AuthenticatedUser,
+  RequestAuthenticator,
+} from "../database/user.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import type { ChatService } from "../features/chat/chat-service.js";
 import type { ThreadService } from "../features/chat/thread-service.js";
 import type { SettingsService } from "../features/settings/settings-service.js";
-import type {
-  AuthenticatedUser,
-  RequestAuthenticator,
-} from "../supabase/user.js";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import type { ConnectionManager } from "./connection-manager.js";
 import type { CanvasEventBuffer } from "./event-buffer.js";
@@ -54,7 +54,7 @@ export async function registerWsRoute(
         return;
       }
 
-      // Supabase token validation is asynchronous. Install a tiny buffer before
+      // Request authentication is asynchronous. Install a tiny buffer before
       // starting it so commands sent immediately after the browser's `open`
       // event are not lost while the authenticated message handler is attaching.
       const pendingMessages: Array<Buffer | string> = [];

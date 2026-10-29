@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 
 export class ThreadServiceError extends Error {
   readonly statusCode: number;
@@ -30,7 +27,7 @@ export type ThreadService = {
 };
 
 export function createThreadService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   threadIdFactory?: () => string;
 }): ThreadService {
   const threadIdFactory =

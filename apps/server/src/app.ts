@@ -11,6 +11,12 @@ import {
 import { createAgentRunService } from "./agent/runtime.js";
 import { type ServerEnv, loadServerEnv } from "./config/env.js";
 import type { RuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
+import { createLocalClient } from "./database/admin.js";
+import {
+  type RequestAuthenticator,
+  createLocalClientFactory,
+  createLocalRequestAuthenticator,
+} from "./database/user.js";
 import {
   type AgentRunMetadataService,
   createAgentRunMetadataService,
@@ -69,12 +75,6 @@ import { registerSkillRoutes } from "./http/skills.js";
 import { registerUploadRoutes } from "./http/uploads.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
 import { registerViewerRoutes } from "./http/viewer.js";
-import { createAdminSupabaseClient } from "./supabase/admin.js";
-import {
-  type RequestAuthenticator,
-  createLocalRequestAuthenticator,
-  createUserSupabaseClientFactory,
-} from "./supabase/user.js";
 import { ConnectionManager } from "./ws/connection-manager.js";
 import { CanvasEventBuffer } from "./ws/event-buffer.js";
 import { registerWsRoute } from "./ws/handler.js";
@@ -127,16 +127,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     });
   });
   const auth = options.auth ?? createLocalRequestAuthenticator();
-  const createUserClient = createUserSupabaseClientFactory(env);
-  let adminClient: ReturnType<typeof createAdminSupabaseClient> | undefined;
+  const createUserClient = createLocalClientFactory(env);
+  let adminClient: ReturnType<typeof createLocalClient> | undefined;
   const getAdminClient = () => {
-    adminClient ??= createAdminSupabaseClient(env);
+    adminClient ??= createLocalClient(env);
     return adminClient;
   };
   const viewerService =
     options.viewerService ??
     createViewerService({
       getAdminClient,
+      skillsRoot: env.skillsRoot,
     });
   const projectService =
     options.projectService ??

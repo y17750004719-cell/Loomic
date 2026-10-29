@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderConnection } from "../config/env.js";
 import { createRuntimeProviderConfigStore } from "../config/runtime-provider-config.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
+import type { RequestAuthenticator } from "../database/user.js";
 import { registerProviderSettingsRoutes } from "./provider-settings.js";
 
 describe("provider settings routes", () => {

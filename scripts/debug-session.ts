@@ -11,21 +11,13 @@
  *   tsx scripts/debug-session.ts "http://localhost:3000/canvas?id=xxx&session=yyy"
  */
 
-const SUPABASE_URL = process.env.SUPABASE_URL ?? "http://127.0.0.1:54321";
-const SERVICE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ??
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU";
-const ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WO_o0BQXhz7IftHg_H3a5HDNY95MpVsXBTXc";
+const SERVER_URL = `http://127.0.0.1:${process.env.LOOMIC_SERVER_PORT ?? "3001"}`;
 
-async function query(table: string, params: string) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${params}`, {
-    headers: {
-      Authorization: `Bearer ${SERVICE_KEY}`,
-      apikey: ANON_KEY,
-    },
-  });
-  return res.json();
+async function query(path: string, key: string) {
+  const response = await fetch(`${SERVER_URL}${path}`);
+  if (!response.ok)
+    throw new Error(`Local API returned HTTP ${response.status}`);
+  return (await response.json())[key];
 }
 
 function parseSessionId(input: string): {
@@ -81,8 +73,8 @@ async function main() {
 
   // Fetch messages
   const msgs = await query(
-    "chat_messages",
-    `session_id=eq.${sessionId}&order=created_at.asc&select=role,content,content_blocks,created_at`,
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
+    "messages",
   );
 
   if (!Array.isArray(msgs) || msgs.length === 0) {
@@ -198,10 +190,9 @@ async function main() {
   // Canvas element summary
   if (canvasId) {
     console.log(`${C.bold}━━━ CANVAS STATE ━━━${C.reset}`);
-    const canvases = await query(
-      "canvases",
-      `id=eq.${canvasId}&select=content`,
-    );
+    const canvases = [
+      await query(`/api/canvases/${encodeURIComponent(canvasId)}`, "canvas"),
+    ];
     if (canvases?.[0]?.content) {
       const elements = canvases[0].content.elements ?? [];
       console.log(`Elements: ${elements.length}\n`);

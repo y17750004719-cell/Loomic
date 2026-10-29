@@ -24,7 +24,7 @@ describe("canvas file cleanup", () => {
       }),
     };
     const admin = {
-      rpc: vi.fn(() => query),
+      operation: vi.fn(() => query),
       storage: { from: vi.fn(() => ({ remove })) },
       from: vi.fn(() => deleteQuery),
     };
@@ -52,7 +52,7 @@ describe("canvas file cleanup", () => {
       return { error: new Error("Storage unavailable") };
     });
     const admin = {
-      rpc: vi.fn(() => ({ order: () => ({ range }) })),
+      operation: vi.fn(() => ({ order: () => ({ range }) })),
       storage: { from: () => ({ remove }) },
       from: vi.fn(),
     };
@@ -89,7 +89,7 @@ describe("canvas file cleanup", () => {
       });
     const from = vi.fn();
     const admin = {
-      rpc: () => ({ order: () => ({ range }) }),
+      operation: () => ({ order: () => ({ range }) }),
       storage: { from },
     };
     await expect(cleanupOrphanedCanvasFiles(admin as never)).rejects.toThrow(

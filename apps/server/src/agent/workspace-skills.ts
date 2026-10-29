@@ -1,5 +1,5 @@
-import { dynamicFrom } from "../supabase/dynamic.js";
-import type { UserSupabaseClient } from "../supabase/user.js";
+import { dynamicFrom } from "../database/dynamic.js";
+import type { LocalClient } from "../database/user.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 
 /**
@@ -54,7 +54,7 @@ type SkillFileRow = {
  * non-empty `skill_content` are returned.
  */
 export async function loadWorkspaceSkills(
-  userClient: UserSupabaseClient,
+  userClient: LocalClient,
   canvasId: string,
 ): Promise<WorkspaceSkillEntry[]> {
   // Step 1: Resolve canvas → project → workspace
@@ -62,7 +62,7 @@ export async function loadWorkspaceSkills(
   if (!workspaceId) return [];
 
   // Step 2: Query enabled workspace skills with full skill data
-  // These tables are newer than the generated Supabase schema. Keep the
+  // These tables are newer than the generated data schema. Keep the
   // dynamic query isolated and validate its result before mapping it.
   const { data: rawRows, error } = await dynamicFrom<WorkspaceSkillRow[]>(
     userClient,
@@ -161,7 +161,7 @@ function isSkillFileRow(value: unknown): value is SkillFileRow {
  * Resolve canvas ID → workspace ID via the canvas → project join.
  */
 async function resolveWorkspaceId(
-  client: UserSupabaseClient,
+  client: LocalClient,
   canvasId: string,
 ): Promise<string | null> {
   // Try joined query first (single round-trip)

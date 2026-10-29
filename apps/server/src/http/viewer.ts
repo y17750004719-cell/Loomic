@@ -8,20 +8,17 @@ import {
   viewerResponseSchema,
 } from "@loomic/shared";
 
+import type { LocalClient, RequestAuthenticator } from "../database/user.js";
 import {
   BootstrapError,
   type ViewerService,
 } from "../features/bootstrap/ensure-user-foundation.js";
-import type {
-  RequestAuthenticator,
-  UserSupabaseClient,
-} from "../supabase/user.js";
 
 export async function registerViewerRoutes(
   app: FastifyInstance,
   options: {
     auth: RequestAuthenticator;
-    createUserClient: (accessToken: string) => UserSupabaseClient;
+    createUserClient: (accessToken: string) => LocalClient;
     viewerService: ViewerService;
   },
 ) {

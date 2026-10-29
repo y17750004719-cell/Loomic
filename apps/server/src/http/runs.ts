@@ -9,6 +9,7 @@ import {
 } from "@loomic/shared";
 
 import type { AgentRunService } from "../agent/runtime.js";
+import type { RequestAuthenticator } from "../database/user.js";
 import {
   type AgentRunMetadataService,
   AgentRunPersistenceError,
@@ -19,7 +20,6 @@ import {
   ThreadServiceError,
 } from "../features/chat/thread-service.js";
 import type { SettingsService } from "../features/settings/settings-service.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
 
 export async function registerRunRoutes(
   app: FastifyInstance,

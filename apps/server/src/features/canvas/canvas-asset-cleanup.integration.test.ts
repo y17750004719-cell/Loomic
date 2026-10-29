@@ -6,33 +6,33 @@ import { LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
-import { createAdminSupabaseClient } from "../../supabase/admin.js";
+import { createLocalClient } from "../../database/admin.js";
 import {
+  createLocalClientFactory,
   createLocalRequestAuthenticator,
-  createUserSupabaseClientFactory,
-} from "../../supabase/user.js";
+} from "../../database/user.js";
 import { createViewerService } from "../bootstrap/ensure-user-foundation.js";
 import { createProjectService } from "../projects/project-service.js";
 import { writeLocalAsset } from "../uploads/upload-service.js";
 
-const enabled = process.env.LOOMIC_TEST_ASSET_CLEANUP === "1";
+const enabled = true;
 
 it.skipIf(!enabled).each(["local", "storage"] as const)(
   "archives a project and preserves shared and chat assets using %s files",
   async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "loomic-cleanup-integration-"));
-    const env = loadServerEnv({ localStorageRoot: root });
-    expect(["127.0.0.1", "localhost"]).toContain(
-      new URL(env.supabaseUrl as string).hostname,
-    );
-    const admin = createAdminSupabaseClient(env);
+    const env = loadServerEnv({
+      dataRoot: join(root, "database"),
+      localStorageRoot: root,
+    });
+    const admin = createLocalClient(env);
     const user = await createLocalRequestAuthenticator().authenticate({
       headers: {},
     });
     if (!user) throw new Error("Local user unavailable");
     const viewerService = createViewerService({ getAdminClient: () => admin });
     const service = createProjectService({
-      createUserClient: createUserSupabaseClientFactory(env),
+      createUserClient: createLocalClientFactory(env),
       getAdminClient: () => admin,
       viewerService,
       ...(mode === "local" ? { localStorageRoot: root } : {}),
@@ -200,17 +200,17 @@ it.skipIf(!enabled)(
   "cleans 500 assets across 100 canvases in under 30 seconds",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "loomic-cleanup-performance-"));
-    const env = loadServerEnv({ localStorageRoot: root });
-    expect(["127.0.0.1", "localhost"]).toContain(
-      new URL(env.supabaseUrl as string).hostname,
-    );
-    const admin = createAdminSupabaseClient(env);
+    const env = loadServerEnv({
+      dataRoot: join(root, "database"),
+      localStorageRoot: root,
+    });
+    const admin = createLocalClient(env);
     const user = await createLocalRequestAuthenticator().authenticate({
       headers: {},
     });
     if (!user) throw new Error("Local user unavailable");
     const service = createProjectService({
-      createUserClient: createUserSupabaseClientFactory(env),
+      createUserClient: createLocalClientFactory(env),
       getAdminClient: () => admin,
       viewerService: createViewerService({ getAdminClient: () => admin }),
       localStorageRoot: root,

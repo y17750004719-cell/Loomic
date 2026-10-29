@@ -54,28 +54,28 @@ async function envFixture(t, content) {
 test("loads quoted values and comments, preserves environment and ignores other keys", async (t) => {
   const { envFile } = await envFixture(
     t,
-    "# Config\nSUPABASE_URL=\"http://127.0.0.1:54321\" # local\nSUPABASE_SERVICE_ROLE_KEY='key#with-hash'\nIGNORED_SECRET=unused\n",
+    "# Config\nLOOMIC_DATA_ROOT=\"http://127.0.0.1:54321\" # local\nLOOMIC_STORAGE_ROOT='key#with-hash'\nIGNORED_SECRET=unused\n",
   );
   const env = {};
   await loadEnv({ envFile, env });
   assert.deepEqual(env, {
-    SUPABASE_URL: "http://127.0.0.1:54321",
-    SUPABASE_SERVICE_ROLE_KEY: "key#with-hash",
+    LOOMIC_DATA_ROOT: "http://127.0.0.1:54321",
+    LOOMIC_STORAGE_ROOT: "key#with-hash",
   });
 
-  const existing = { SUPABASE_URL: "https://configured.example.com" };
+  const existing = { LOOMIC_DATA_ROOT: "https://configured.example.com" };
   await loadEnv({ envFile, env: existing });
   assert.deepEqual(existing, {
-    SUPABASE_URL: "https://configured.example.com",
-    SUPABASE_SERVICE_ROLE_KEY: "key#with-hash",
+    LOOMIC_DATA_ROOT: "https://configured.example.com",
+    LOOMIC_STORAGE_ROOT: "key#with-hash",
   });
 });
 
 test("keeps supplied environment when the env file is missing", async (t) => {
   const { envFile } = await envFixture(t);
-  const env = { SUPABASE_SERVICE_ROLE_KEY: "existing" };
+  const env = { LOOMIC_STORAGE_ROOT: "existing" };
   await loadEnv({ envFile, env });
-  assert.deepEqual(env, { SUPABASE_SERVICE_ROLE_KEY: "existing" });
+  assert.deepEqual(env, { LOOMIC_STORAGE_ROOT: "existing" });
 });
 
 test("reports env file read failures other than a missing file", async (t) => {

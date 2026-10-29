@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthenticatedUser } from "../../supabase/user.js";
+import type { AuthenticatedUser } from "../../database/user.js";
 import { createProjectService } from "./project-service.js";
 
 const user: AuthenticatedUser = {
@@ -172,12 +172,12 @@ function fluent(result: unknown) {
 describe("project lifecycle", () => {
   it("runs cleanup only after archiving and keeps archival successful if cleanup fails", async () => {
     const archived = fluent({ error: null });
-    const rpc = vi
+    const operation = vi
       .fn()
       .mockReturnValue(
         fluent({ data: null, error: { message: "unavailable" } }),
       );
-    const admin = { rpc };
+    const admin = { operation };
     const client = {
       from: vi
         .fn()
@@ -192,14 +192,14 @@ describe("project lifecycle", () => {
     await expect(
       service.archiveProject(user, "project-1"),
     ).resolves.toBeUndefined();
-    expect(rpc).toHaveBeenCalledWith(
+    expect(operation).toHaveBeenCalledWith(
       "get_project_asset_cleanup_candidates",
       { p_project_id: "project-1" },
       { count: "exact" },
     );
     expect(
       (archived.update as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0],
-    ).toBeLessThan(rpc.mock.invocationCallOrder[0] as number);
+    ).toBeLessThan(operation.mock.invocationCallOrder[0] as number);
   });
 
   it.each([
@@ -272,7 +272,7 @@ describe("project lifecycle", () => {
       error: null,
       count: 1,
     });
-    const rpc = vi
+    const operation = vi
       .fn()
       .mockReturnValue(fluent({ data: [], error: null, count: 0 }))
       .mockResolvedValueOnce({
@@ -283,7 +283,7 @@ describe("project lifecycle", () => {
         error: null,
       });
     const client = {
-      rpc,
+      operation,
       from: vi
         .fn()
         .mockReturnValueOnce(workspaceQuery)
@@ -314,7 +314,7 @@ describe("project lifecycle", () => {
     await service.updateProject(user, project.id, { name: "Renamed" });
     await service.archiveProject(user, project.id);
     await expect(service.listProjects(user)).resolves.toHaveLength(1);
-    expect(rpc).toHaveBeenCalledWith(
+    expect(operation).toHaveBeenCalledWith(
       "create_project_with_canvas_local",
       expect.objectContaining({
         p_name: "New Project",
@@ -332,7 +332,7 @@ describe("project lifecycle", () => {
       type: "personal",
     };
     const workspaceQuery = fluent({ data: workspace, error: null });
-    const rpc = vi.fn().mockResolvedValue({
+    const operation = vi.fn().mockResolvedValue({
       data: {
         project: {
           id: "project-1",
@@ -347,7 +347,7 @@ describe("project lifecycle", () => {
       },
       error: null,
     });
-    const client = { from: vi.fn(() => workspaceQuery), rpc };
+    const client = { from: vi.fn(() => workspaceQuery), operation };
     const service = createProjectService({
       createUserClient: () => client as never,
       getAdminClient: () => client as never,
@@ -362,7 +362,7 @@ describe("project lifecycle", () => {
     await expect(
       service.createProject(user, { name: " Local Project " }),
     ).resolves.toMatchObject({ id: "project-1" });
-    expect(rpc).toHaveBeenCalledWith(
+    expect(operation).toHaveBeenCalledWith(
       "create_project_with_canvas_local",
       expect.objectContaining({
         p_user_id: "resolved-local-user",

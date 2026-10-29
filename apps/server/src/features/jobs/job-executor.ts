@@ -1,18 +1,18 @@
 import type { BackgroundJobType } from "@loomic/shared";
 
 import type { ServerEnv } from "../../config/env.js";
-import type { PgmqClient } from "../../queue/pgmq-client.js";
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
+import type { LocalClient } from "../../database/admin.js";
+import type { FileQueue } from "../../queue/file-queue.js";
 import type { JobService } from "./job-service.js";
 
 export type ExecutorContext = {
   jobService: JobService;
-  pgmq: PgmqClient;
-  getAdminClient: () => AdminSupabaseClient;
+  queueClient: FileQueue;
+  getAdminClient: () => LocalClient;
   env: ServerEnv;
-  /** PGMQ queue name for the current job (set per-message by the worker). */
+  /** Local queue name for the current job (set per-message by the worker). */
   queue: string;
-  /** PGMQ message id for the current job (set per-message by the worker). */
+  /** Local queue message id for the current job (set per-message by the worker). */
   msgId: number;
   /**
    * Best-effort VT renewal — extends visibility timeout so the message

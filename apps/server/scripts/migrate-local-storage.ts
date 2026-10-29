@@ -1,11 +1,14 @@
 import { loadServerEnv } from "../src/config/env.js";
 import { migrateLocalStorage } from "../src/features/uploads/migrate-local-storage.js";
-import { createAdminSupabaseClient } from "../src/supabase/admin.js";
+import { createLegacyStorage } from "./legacy-storage.js";
 
 const env = loadServerEnv();
 try {
   const counts = await migrateLocalStorage(
-    createAdminSupabaseClient(env),
+    createLegacyStorage(
+      process.env.SUPABASE_URL,
+      process.env.SUPABASE_SERVICE_ROLE_KEY,
+    ),
     env.localStorageRoot,
   );
   console.log(JSON.stringify({ status: "complete", ...counts }));

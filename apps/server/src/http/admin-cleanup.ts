@@ -1,16 +1,16 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 
+import type { LocalClient } from "../database/admin.js";
+import type { RequestAuthenticator } from "../database/user.js";
 import { cleanupOrphanedCanvasFiles } from "../features/canvas/canvas-file-cleanup.js";
-import type { AdminSupabaseClient } from "../supabase/admin.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 
 export function registerAdminCleanupRoutes(
   app: FastifyInstance,
   options: {
     auth: RequestAuthenticator;
-    getAdminClient: () => AdminSupabaseClient;
+    getAdminClient: () => LocalClient;
     adminToken?: string;
     localStorageRoot?: string;
   },

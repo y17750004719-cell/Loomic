@@ -8,7 +8,7 @@ import {
   type RuntimeProviderConfigStore,
   isHttpUrl,
 } from "../config/runtime-provider-config.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
+import type { RequestAuthenticator } from "../database/user.js";
 
 const updateSchema = z.object({
   providers: z.array(

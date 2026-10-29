@@ -21,7 +21,7 @@ registerExecutor(
     const t0 = Date.now();
 
     // Read the full job row including payload from the database.
-    // The PGMQ message only contains { job_id, job_type, workspace_id },
+    // The queue message only contains { job_id, job_type, workspace_id },
     // so we must fetch prompt/model/aspect_ratio from background_jobs.payload.
     const admin = ctx.getAdminClient();
     const { data: jobRow } = await admin
@@ -125,7 +125,7 @@ registerExecutor(
 
       const localMode = ctx.env.authMode === "local";
 
-      // Persist to the configured local store or Supabase Storage.
+      // Persist to the configured local file store.
       const timestamp = Date.now();
       const objectPath = `${workspaceId}/generated/${timestamp}-${jobId}.png`;
 

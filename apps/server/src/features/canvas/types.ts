@@ -10,7 +10,7 @@ export interface CanvasFile {
   /** Base64 编码的 dataURL */
   dataURL?: string | undefined;
 
-  /** Supabase Storage 的公共 URL */
+  /** 本地文件接口 URL */
   storageUrl?: string | undefined;
 
   /** MIME 类型 */

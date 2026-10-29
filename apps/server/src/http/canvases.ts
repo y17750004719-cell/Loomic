@@ -8,11 +8,11 @@ import {
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
+import type { RequestAuthenticator } from "../database/user.js";
 import {
   type CanvasService,
   CanvasServiceError,
 } from "../features/canvas/canvas-service.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
 
 export async function registerCanvasRoutes(
   app: FastifyInstance,

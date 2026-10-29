@@ -8,6 +8,7 @@ import {
   uploadResponseSchema,
 } from "@loomic/shared";
 
+import type { RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import {
   type UploadService,
@@ -15,7 +16,6 @@ import {
   readLocalAsset,
 } from "../features/uploads/upload-service.js";
 import { ALLOWED_IMAGE_TYPES } from "../lib/file-validation.js";
-import type { RequestAuthenticator } from "../supabase/user.js";
 
 const ALLOWED_MIME_TYPES = new Set<string>(ALLOWED_IMAGE_TYPES);
 

@@ -4,11 +4,7 @@ import type {
   ProjectUpdateRequest,
 } from "@loomic/shared";
 
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import {
   BootstrapError,
@@ -90,8 +86,8 @@ export class ProjectServiceError extends Error {
 }
 
 export function createProjectService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
-  getAdminClient: () => AdminSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
+  getAdminClient: () => LocalClient;
   localStorageRoot?: string;
   localBaseUrl?: string;
   viewerService: ViewerService;
@@ -205,7 +201,7 @@ export function createProjectService(options: {
           "") as string,
         p_canvas_name: "Main Canvas",
       };
-      const { data, error } = await client.rpc(
+      const { data, error } = await client.operation(
         "create_project_with_canvas_local",
         {
           ...rpcInput,
@@ -463,7 +459,7 @@ async function ensureFoundation(
 }
 
 async function resolvePersonalWorkspace(
-  client: UserSupabaseClient,
+  client: LocalClient,
   userId: string,
   errorCode: "project_create_failed" | "project_query_failed",
 ) {
@@ -571,7 +567,7 @@ function slugify(value: string) {
 }
 
 async function generateThumbnailUrls(
-  client: UserSupabaseClient,
+  client: LocalClient,
   projects: Array<{ id: string; thumbnail_path: string | null }>,
   options: { localStorageRoot?: string; localBaseUrl?: string },
 ): Promise<Map<string, string>> {
@@ -613,7 +609,7 @@ async function generateThumbnailUrls(
 }
 
 async function createThumbnailUrl(
-  client: UserSupabaseClient,
+  client: LocalClient,
   objectPath: string,
 ): Promise<string | null> {
   const { data, error } = await client.storage

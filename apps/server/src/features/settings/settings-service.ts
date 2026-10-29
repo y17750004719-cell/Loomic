@@ -1,9 +1,6 @@
 import type { WorkspaceSettings } from "@loomic/shared";
 
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 
 const FALLBACK_MODEL = "change2pro/responses:gpt-6-sol";
 const LEGACY_DEFAULT_MODEL = "change2pro/responses:gpt-6-astra";
@@ -50,7 +47,7 @@ export type SettingsService = {
 };
 
 export function createSettingsService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
   /** Override the fallback model when no workspace setting exists. */
   defaultModel?: string;
 }): SettingsService {

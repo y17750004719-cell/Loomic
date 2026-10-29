@@ -53,6 +53,9 @@ supabase/supabase/
 tmp/
 temp/.claude/worktrees/
 
+# Local database, provider credentials, media and agent state
+/data/
+
 # internal dev docs & operational secrets (keep locally, exclude from repo)
 .claude/skills/production-debugger/
 docs/superpowers/

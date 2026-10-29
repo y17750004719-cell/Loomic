@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
  * Used by the frontend to load generated images into Excalidraw canvas.
  */
 export function registerImageProxyRoute(app: FastifyInstance) {
-  const allowedOrigins = buildAllowedOrigins(process.env.SUPABASE_URL);
+  const allowedOrigins = buildAllowedOrigins();
 
   app.get<{
     Querystring: { url: string };
@@ -84,59 +84,26 @@ type AllowedOrigin = {
   host: string;
   protocol: "http:" | "https:";
   port: string;
-  kind: "supabase" | "replicate";
 };
 
-function buildAllowedOrigins(supabaseUrl: string | undefined): AllowedOrigin[] {
+function buildAllowedOrigins(): AllowedOrigin[] {
   const origins: AllowedOrigin[] = [
     {
       protocol: "https:",
       host: "replicate.delivery",
       port: "443",
-      kind: "replicate",
     },
     {
       protocol: "https:",
       host: "replicate.com",
       port: "443",
-      kind: "replicate",
     },
     {
       protocol: "https:",
       host: "pbxt.replicate.delivery",
       port: "443",
-      kind: "replicate",
     },
   ];
-
-  if (supabaseUrl) {
-    try {
-      const configured = new URL(supabaseUrl);
-      const port =
-        configured.port || (configured.protocol === "https:" ? "443" : "80");
-      origins.push({
-        protocol: configured.protocol as "http:" | "https:",
-        host: normalizeHost(configured.hostname),
-        port,
-        kind: "supabase",
-      });
-
-      // Local Supabase may be configured with any loopback spelling. Keep the
-      // configured port, so the proxy cannot be used to scan other local ports.
-      if (isLoopbackHost(configured.hostname)) {
-        for (const host of ["localhost", "127.0.0.1", "::1"]) {
-          origins.push({
-            protocol: configured.protocol as "http:" | "https:",
-            host,
-            port,
-            kind: "supabase",
-          });
-        }
-      }
-    } catch {
-      // Invalid optional configuration is handled by the normal Supabase checks.
-    }
-  }
 
   return origins;
 }
@@ -147,23 +114,10 @@ function isAllowedImageUrl(url: URL, origins: AllowedOrigin[]): boolean {
 
   return origins.some((origin) => {
     if (origin.protocol !== url.protocol || origin.port !== port) return false;
-    if (origin.kind === "supabase") {
-      if (host !== origin.host) return false;
-      // Only signed Storage URLs are accepted for private project assets.
-      return (
-        url.pathname.includes("/storage/v1/object/sign/") &&
-        url.searchParams.has("token")
-      );
-    }
     return host === origin.host || host.endsWith(`.${origin.host}`);
   });
 }
 
 function normalizeHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[|\]$/g, "");
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const host = normalizeHost(hostname);
-  return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }

@@ -8,8 +8,8 @@ import { WebSocket } from "ws";
 import type { LoomicAgent } from "../agent/deep-agent.js";
 import { createAgentRunService } from "../agent/runtime.js";
 import { loadServerEnv } from "../config/env.js";
+import { createLocalRequestAuthenticator } from "../database/user.js";
 import type { ChatService } from "../features/chat/chat-service.js";
-import { createLocalRequestAuthenticator } from "../supabase/user.js";
 import { ConnectionManager } from "./connection-manager.js";
 import { registerWsRoute } from "./handler.js";
 

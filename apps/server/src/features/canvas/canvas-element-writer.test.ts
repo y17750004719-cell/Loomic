@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { UserSupabaseClient } from "../../supabase/user.js";
+import type { LocalClient } from "../../database/user.js";
 
 import {
   insertImageElement,
@@ -68,7 +68,7 @@ function clientFor({
     },
     updates,
   };
-  return client as unknown as typeof client & UserSupabaseClient;
+  return client as unknown as typeof client & LocalClient;
 }
 
 describe("canvas element writer", () => {

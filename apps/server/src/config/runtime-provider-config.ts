@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveDataRoot } from "./data-root.js";
 
 import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
@@ -54,7 +54,7 @@ export function isHttpUrl(value: string): boolean {
 }
 
 export function createRuntimeProviderConfigStore(
-  directory = join(homedir(), "Loomic"),
+  directory = resolveDataRoot(),
 ) {
   const configFile = join(directory, "provider_connections.json");
   const envFile = join(directory, ".env");

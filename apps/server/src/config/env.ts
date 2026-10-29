@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  DEFAULT_DATA_ROOT,
+  PROJECT_ROOT,
+  resolveDataRoot,
+} from "./data-root.js";
 
 export const DEFAULT_AGENT_BACKEND_MODE = "state";
 export const DEFAULT_AGENT_MODEL = "change2pro/responses:gpt-6-sol";
 export const DEFAULT_GOOGLE_AGENT_MODEL = "gemini-2.5-flash";
 export const DEFAULT_SERVER_PORT = 3001;
 export const DEFAULT_WEB_ORIGIN = "http://localhost:3000";
-export const DEFAULT_LOCAL_STORAGE_ROOT = join(homedir(), ".loomic", "storage");
+export const DEFAULT_LOCAL_STORAGE_ROOT = join(DEFAULT_DATA_ROOT, "storage");
 
 /**
  * Resolve the default agent model based on available chat provider configuration.
@@ -59,6 +64,7 @@ export type ProviderConnection = {
 };
 
 export type ServerEnv = {
+  dataRoot: string;
   adminCleanupToken?: string;
   authMode: AuthMode;
   agentBackendMode: AgentBackendMode;
@@ -76,9 +82,6 @@ export type ServerEnv = {
   metasoApiKey?: string;
   port: number;
   replicateApiToken?: string;
-  supabaseDbUrl?: string;
-  supabaseServiceRoleKey?: string;
-  supabaseUrl?: string;
   version: string;
   volcesApiKey?: string;
   volcesBaseUrl?: string;
@@ -96,25 +99,26 @@ export function loadServerEnv(
   overrides: Partial<ServerEnv> = {},
   source: NodeJS.ProcessEnv = process.env,
 ): ServerEnv {
+  const dataRoot = resolveDataRoot(
+    overrides.dataRoot ?? source.LOOMIC_DATA_ROOT,
+  );
   const adminCleanupToken =
     overrides.adminCleanupToken ??
     normalizeOptionalString(source.LOOMIC_ADMIN_CLEANUP_TOKEN);
   const localStorageRoot =
     overrides.localStorageRoot ??
-    expandHome(normalizeOptionalString(source.LOOMIC_STORAGE_ROOT)) ??
-    DEFAULT_LOCAL_STORAGE_ROOT;
+    resolveDataRoot(
+      expandHome(normalizeOptionalString(source.LOOMIC_STORAGE_ROOT)) ??
+        join(dataRoot, "storage"),
+    );
   const agentFilesRoot =
     overrides.agentFilesRoot ??
-    parseAgentFilesRoot(source.LOOMIC_AGENT_FILES_ROOT);
+    resolveDataRoot(
+      parseAgentFilesRoot(source.LOOMIC_AGENT_FILES_ROOT) ??
+        join(dataRoot, "workspace"),
+    );
   const providerConnections =
     overrides.providerConnections ?? parseProviderConnections(source);
-  const supabaseUrl =
-    overrides.supabaseUrl ?? normalizeOptionalString(source.SUPABASE_URL);
-  const supabaseDbUrl =
-    overrides.supabaseDbUrl ?? normalizeOptionalString(source.SUPABASE_DB_URL);
-  const supabaseServiceRoleKey =
-    overrides.supabaseServiceRoleKey ??
-    normalizeOptionalString(source.SUPABASE_SERVICE_ROLE_KEY);
   const googleApiKey =
     overrides.googleApiKey ?? normalizeOptionalString(source.GOOGLE_API_KEY);
   const googleApplicationCredentials =
@@ -144,7 +148,11 @@ export function loadServerEnv(
   const volcesBaseUrl =
     overrides.volcesBaseUrl ?? normalizeOptionalString(source.VOLCES_BASE_URL);
   const skillsRoot =
-    overrides.skillsRoot ?? normalizeOptionalString(source.LOOMIC_SKILLS_ROOT);
+    overrides.skillsRoot ??
+    resolveDataRoot(
+      normalizeOptionalString(source.LOOMIC_SKILLS_ROOT) ??
+        join(PROJECT_ROOT, "skills"),
+    );
   const workerConcurrency =
     overrides.workerConcurrency ??
     (source.WORKER_CONCURRENCY
@@ -186,6 +194,7 @@ export function loadServerEnv(
     });
 
   return {
+    dataRoot,
     ...(adminCleanupToken ? { adminCleanupToken } : {}),
     authMode: "local",
     agentBackendMode:
@@ -200,9 +209,6 @@ export function loadServerEnv(
     ...(agentFilesRoot ? { agentFilesRoot } : {}),
     ...(googleApiKey ? { googleApiKey } : {}),
     ...(googleApplicationCredentials ? { googleApplicationCredentials } : {}),
-    ...(supabaseUrl ? { supabaseUrl } : {}),
-    ...(supabaseDbUrl ? { supabaseDbUrl } : {}),
-    ...(supabaseServiceRoleKey ? { supabaseServiceRoleKey } : {}),
     ...(googleFontsApiKey ? { googleFontsApiKey } : {}),
     ...(googleVertexProject ? { googleVertexProject } : {}),
     ...(googleVertexLocation ? { googleVertexLocation } : {}),

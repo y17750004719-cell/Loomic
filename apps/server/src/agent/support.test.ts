@@ -167,7 +167,9 @@ describe("asset reference resolution", () => {
     const resolved = await resolveAssetImages([id], undefined, client);
     expect(resolved.resolved[0]).toBe("data:image/png;base64,b2s=");
     const missing = await resolveAssetImages([id], undefined, undefined);
-    expect(missing.errors[0]?.error).toContain("Supabase client not available");
+    expect(missing.errors[0]?.error).toContain(
+      "Local data client not available",
+    );
   });
 });
 

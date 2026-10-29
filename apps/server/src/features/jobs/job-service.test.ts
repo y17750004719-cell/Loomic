@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthenticatedUser } from "../../supabase/user.js";
+import type { AuthenticatedUser } from "../../database/user.js";
 import { createJobService } from "./job-service.js";
 
 const user: AuthenticatedUser = {
@@ -36,19 +36,72 @@ const job = {
 };
 
 function setup(rpcResult: { data: unknown; error: unknown }) {
-  const rpc = vi.fn().mockResolvedValue(rpcResult);
-  const client = { rpc };
-  const pgmq = { send: vi.fn() };
+  const operation = vi.fn().mockResolvedValue(rpcResult);
+  const client = { operation };
+  const queueClient = { send: vi.fn() };
   const service = createJobService({
     createUserClient: () => client as never,
     getAdminClient: () => ({}) as never,
   });
-  return { service, rpc, pgmq };
+  return { service, operation, queueClient };
 }
 
 describe("job service atomic creation", () => {
+  it("surfaces failed durable attempt updates instead of returning fabricated counts", async () => {
+    const service = createJobService({
+      createUserClient: () => ({}) as never,
+      getAdminClient: () =>
+        ({
+          operation: vi.fn(async () => ({
+            data: null,
+            error: { message: "disk unavailable" },
+          })),
+        }) as never,
+    });
+    await expect(service.incrementAttempt("job-1")).rejects.toMatchObject({
+      code: "job_query_failed",
+    });
+  });
+
+  it("starts retries and preserves cancellation when a late result arrives", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import(
+      "@loomic/shared"
+    );
+    const { loadServerEnv } = await import("../../config/env.js");
+    const { createLocalClient } = await import("../../database/admin.js");
+    const root = await mkdtemp(join(tmpdir(), "loomic-job-state-"));
+    try {
+      const client = createLocalClient(loadServerEnv({ dataRoot: root }, {}));
+      await client.operation("bootstrap_local_viewer");
+      const service = createJobService({
+        createUserClient: () => client,
+        getAdminClient: () => client,
+      });
+      const localUser = { ...user, id: LOCAL_USER_ID };
+      const created = await service.createJob(localUser, {
+        workspaceId: LOCAL_WORKSPACE_ID,
+        jobType: "image_generation",
+        payload: {},
+      });
+      await service.markFailed(created.id, "retry", "temporary failure");
+      await service.markRunning(created.id);
+      expect((await service.getJobAdmin(created.id)).status).toBe("running");
+      await service.cancelJob(localUser, created.id);
+      await service.markSucceeded(created.id, { ignored: true });
+      expect((await service.getJobAdmin(created.id)).status).toBe("canceled");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("delegates record creation and queueing to one RPC", async () => {
-    const { service, rpc, pgmq } = setup({ data: [job], error: null });
+    const { service, operation, queueClient } = setup({
+      data: [job],
+      error: null,
+    });
 
     await expect(
       service.createJob(user, {
@@ -58,7 +111,7 @@ describe("job service atomic creation", () => {
       }),
     ).resolves.toMatchObject({ id: "job-1", status: "queued" });
 
-    expect(rpc).toHaveBeenCalledWith("create_job_and_enqueue", {
+    expect(operation).toHaveBeenCalledWith("create_job_and_enqueue", {
       p_workspace_id: "workspace-1",
       p_project_id: null,
       p_canvas_id: null,
@@ -69,11 +122,11 @@ describe("job service atomic creation", () => {
       p_payload: { prompt: "test" },
       p_created_by: "user-1",
     });
-    expect(pgmq.send).not.toHaveBeenCalled();
+    expect(queueClient.send).not.toHaveBeenCalled();
   });
 
   it("maps an RPC failure without attempting a compensating delete", async () => {
-    const { service, rpc, pgmq } = setup({
+    const { service, operation, queueClient } = setup({
       data: null,
       error: { message: "queue unavailable" },
     });
@@ -85,7 +138,7 @@ describe("job service atomic creation", () => {
         payload: {},
       }),
     ).rejects.toMatchObject({ code: "job_create_failed", statusCode: 500 });
-    expect(rpc).toHaveBeenCalledTimes(1);
-    expect(pgmq.send).not.toHaveBeenCalled();
+    expect(operation).toHaveBeenCalledTimes(1);
+    expect(queueClient.send).not.toHaveBeenCalled();
   });
 });

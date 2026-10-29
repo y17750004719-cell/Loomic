@@ -1,4 +1,4 @@
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
+import type { LocalClient } from "../../database/admin.js";
 import type {
   CreateAcceptedAgentRunInput,
   UpdateAgentRunInput,
@@ -21,7 +21,7 @@ export type AgentRunMetadataService = {
 };
 
 export function createAgentRunMetadataService(options: {
-  getAdminClient: () => AdminSupabaseClient;
+  getAdminClient: () => LocalClient;
 }): AgentRunMetadataService {
   return {
     async createAcceptedRun(input) {

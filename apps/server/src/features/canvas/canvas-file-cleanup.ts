@@ -1,4 +1,4 @@
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
+import type { LocalClient } from "../../database/admin.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { removeLocalAsset } from "../uploads/upload-service.js";
 
@@ -9,7 +9,7 @@ export type CanvasCleanupAsset = {
 };
 
 export async function cleanupOrphanedCanvasFiles(
-  admin: AdminSupabaseClient,
+  admin: LocalClient,
   localStorageRoot?: string,
 ): Promise<{ markedForDeletion: number; deleted: number }> {
   const assets: CanvasCleanupAsset[] = [];
@@ -17,7 +17,7 @@ export async function cleanupOrphanedCanvasFiles(
   // Read all pages before deleting so removals cannot shift later results.
   do {
     const { data, error, count } = await admin
-      .rpc("cleanup_orphaned_canvas_assets", {}, { count: "exact" })
+      .operation("cleanup_orphaned_canvas_assets", {}, { count: "exact" })
       .order("object_path")
       .range(assets.length, assets.length + 999);
     if (error) throw new Error(`Canvas cleanup query failed: ${error.message}`);
@@ -35,7 +35,7 @@ export async function cleanupOrphanedCanvasFiles(
 }
 
 export async function deleteCanvasAsset(
-  admin: AdminSupabaseClient,
+  admin: LocalClient,
   asset: CanvasCleanupAsset,
   localStorageRoot?: string,
 ): Promise<boolean> {

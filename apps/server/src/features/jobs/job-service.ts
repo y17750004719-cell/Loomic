@@ -5,12 +5,7 @@ import type {
   Json,
 } from "@loomic/shared";
 
-import type { AdminSupabaseClient } from "../../supabase/admin.js";
-import type {
-  AuthenticatedUser,
-  UserSupabaseClient,
-} from "../../supabase/user.js";
-import { structuredLogger } from "../../utils/structured-logger.js";
+import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 
 // Queue name mapping
 const QUEUE_MAP: Record<BackgroundJobType, string> = {
@@ -80,8 +75,8 @@ export type JobService = {
 };
 
 export function createJobService(options: {
-  createUserClient: (accessToken: string) => UserSupabaseClient;
-  getAdminClient: () => AdminSupabaseClient;
+  createUserClient: (accessToken: string) => LocalClient;
+  getAdminClient: () => LocalClient;
 }): JobService {
   function mapJobRow(row: Record<string, unknown>): BackgroundJob {
     return {
@@ -118,7 +113,7 @@ export function createJobService(options: {
       const client = options.createUserClient(user.accessToken);
       const queueName = QUEUE_MAP[input.jobType];
 
-      const { data, error } = await client.rpc("create_job_and_enqueue", {
+      const { data, error } = await client.operation("create_job_and_enqueue", {
         p_workspace_id: input.workspaceId,
         p_project_id: input.projectId ?? null,
         p_canvas_id: input.canvasId ?? null,
@@ -240,28 +235,33 @@ export function createJobService(options: {
 
     async markRunning(jobId) {
       const admin = options.getAdminClient();
-      await admin
+      const { error } = await admin
         .from("background_jobs")
         .update({ status: "running", started_at: new Date().toISOString() })
         .eq("id", jobId)
-        .eq("status", "queued");
+        .in("status", ["queued", "failed", "running"]);
+      if (error)
+        throw new JobServiceError("job_query_failed", error.message, 500);
     },
 
     async markSucceeded(jobId, result) {
       const admin = options.getAdminClient();
-      await admin
+      const { error } = await admin
         .from("background_jobs")
         .update({
           status: "succeeded",
           result: result as Json,
           completed_at: new Date().toISOString(),
         })
-        .eq("id", jobId);
+        .eq("id", jobId)
+        .in("status", ["queued", "running", "failed"]);
+      if (error)
+        throw new JobServiceError("job_query_failed", error.message, 500);
     },
 
     async markFailed(jobId, errorCode, errorMessage) {
       const admin = options.getAdminClient();
-      await admin
+      const { error } = await admin
         .from("background_jobs")
         .update({
           status: "failed",
@@ -269,12 +269,15 @@ export function createJobService(options: {
           error_message: errorMessage,
           failed_at: new Date().toISOString(),
         })
-        .eq("id", jobId);
+        .eq("id", jobId)
+        .in("status", ["queued", "running", "failed"]);
+      if (error)
+        throw new JobServiceError("job_query_failed", error.message, 500);
     },
 
     async markDeadLetter(jobId, errorCode, errorMessage) {
       const admin = options.getAdminClient();
-      await admin
+      const { error } = await admin
         .from("background_jobs")
         .update({
           status: "dead_letter",
@@ -282,24 +285,23 @@ export function createJobService(options: {
           error_message: errorMessage,
           failed_at: new Date().toISOString(),
         })
-        .eq("id", jobId);
+        .eq("id", jobId)
+        .in("status", ["queued", "running", "failed"]);
+      if (error)
+        throw new JobServiceError("job_query_failed", error.message, 500);
     },
 
     async incrementAttempt(jobId) {
       const admin = options.getAdminClient();
-      const { data, error } = await admin.rpc(
+      const { data, error } = await admin.operation(
         "increment_job_attempt" as never,
         {
           p_job_id: jobId,
         } as never,
       );
 
-      if (error) {
-        structuredLogger.error("job_attempt_increment_failed", {
-          error: error.message,
-        });
-        return { attempt_count: 1, max_attempts: 3 };
-      }
+      if (error)
+        throw new JobServiceError("job_query_failed", error.message, 500);
 
       const row: unknown = Array.isArray(data) ? data[0] : data;
       if (isAttemptRow(row)) {
@@ -308,8 +310,7 @@ export function createJobService(options: {
           max_attempts: row.max_attempts ?? 3,
         };
       }
-      // Job not found — return safe defaults
-      return { attempt_count: 1, max_attempts: 3 };
+      throw new JobServiceError("job_not_found", "Job not found.", 404);
     },
   };
 }

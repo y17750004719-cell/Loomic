@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
   <img src="https://img.shields.io/badge/Fastify-5-000000?logo=fastify" alt="Fastify" />
   <img src="https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langchain&logoColor=white" alt="LangGraph" />
-  <img src="https://img.shields.io/badge/Supabase-PostgreSQL-3FCF8E?logo=supabase&logoColor=white" alt="Supabase" />
+  <img src="https://img.shields.io/badge/Storage-Local_JSON-3FCF8E" alt="Local JSON Storage" />
   <img src="https://img.shields.io/badge/Excalidraw-Canvas-6965DB?logo=excalidraw&logoColor=white" alt="Excalidraw" />
   <img src="https://img.shields.io/badge/Turborepo-Monorepo-EF4444?logo=turborepo&logoColor=white" alt="Turborepo" />
   <img src="https://img.shields.io/badge/pnpm-10-F69220?logo=pnpm&logoColor=white" alt="pnpm" />
@@ -44,7 +44,7 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 
 开源，可以自己部署，数据全在你手里。
 
-本仓库的本地发行版默认启用单用户模式：启动后自动使用固定用户，项目和 Agent 数据仍写入现有 PostgreSQL，上传文件写入 `~/.loomic/storage`。支付、订阅、Brand Kit、内部积分和营销页面的应用代码已移除，旧数据库的商业功能和多用户表通过本地迁移清理，核心项目、画布、聊天及历史消息格式保留。Skills、Canvas、Agent 和生成接口保留；真实生成、工具调用及供应商余额是否可用，取决于配置的 Provider 权限和接口。
+本仓库是纯本地单用户发行版：无需 Docker、Supabase 或 PostgreSQL。用户、项目、画布、聊天、任务、技能、Agent 状态、Provider 设置及媒体默认保存在项目 `data/` 中。启动后自动使用固定用户；生成图片、视频及模型对话仍需要自行配置外部 AI Provider。
 
 <p align="center">
   <img width="900" src="docs/images/canvas-image.png" alt="Loomic Canvas" />
@@ -88,36 +88,22 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 
 ## 🏗️ Architecture
 
-```
-┌─────────────┐     WebSocket / REST      ┌─────────────────┐
-│   Next.js   │ ◄──────────────────────►  │  Fastify API    │
-│   Frontend  │                           │  + LangGraph    │
-│  (Vercel)   │                           │  Agent (Railway) │
-└─────────────┘                           └────────┬────────┘
-                                                   │ PGMQ
-                                          ┌────────▼────────┐
-                                          │    Worker(s)     │
-                                          │  Image / Video   │
-                                          │  Generation      │
-                                          │  (Railway)       │
-                                          └────────┬────────┘
-                                                   │
-                                          ┌────────▼────────┐
-                                          │    Supabase      │
-                                          │  PostgreSQL      │
-                                          │  Data / PGMQ     │
-                                          └─────────────────┘
+```text
+Next.js Web (127.0.0.1:3000)
+          ↕ REST / WebSocket
+Fastify API (127.0.0.1:3001) + LangGraph
+          ↕                     ↕
+     JSON 文件与媒体 ←→ Image / Video Worker
+          data/（项目内，跨进程锁 + 原子写入 + 事务恢复）
 ```
 
 | Component | Tech | Role |
 |-----------|------|------|
-| **Frontend** | Next.js 15 + React 19 + Tailwind CSS 4 | Canvas UI, chat panel, workspace |
-| **API Server** | Fastify 5 + LangGraph | Agent runtime, WebSocket, REST API |
-| **Worker** | Node.js poll-based consumer | Async image/video generation jobs |
-| **Database** | Supabase (PostgreSQL) | Projects, agent state, job queue (PGMQ) |
-| **Canvas** | Excalidraw 0.18 | Infinite canvas rendering |
-| **AI** | LangChain + LangGraph | Agent orchestration, tool calling |
-| **Queue** | PGMQ | Reliable async job processing |
+| Frontend | Next.js 15 + React 19 + Excalidraw | 画布、聊天、工作区 |
+| API | Fastify 5 + LangGraph | Agent、WebSocket、REST |
+| Worker | Node.js + 本地持久化队列 | 图片/视频异步任务 |
+| Persistence | conf + JSON + proper-lockfile | 项目、聊天、技能、任务及 Agent 状态 |
+| Media | 项目内文件系统 | 上传和生成的图片/视频 |
 
 ---
 
@@ -133,11 +119,11 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 | LLM Providers | OpenAI, Google Gemini, Google Vertex AI |
 | Image Generation | Imagen, DALL-E, Replicate (13+ models) |
 | Video Generation | Google Veo 3.x, Replicate (Kling, Sora, Seedance, etc.), Metaso MiniMax H3 |
-| Database | PostgreSQL (Supabase) |
+| Data | conf + JSON files |
 | Identity | Fixed local user and workspace; no login |
 | Storage | Local filesystem |
-| Queue | PGMQ (PostgreSQL native) |
-| Payments | Removed; backup precedes database cleanup |
+| Queue | Persistent local JSON queue with visibility leases |
+| Payments | Removed |
 | Linting | Biome |
 | Testing | Vitest |
 
@@ -145,280 +131,63 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 
 ## 🚀 Getting Started
 
-### Prerequisites
+### 准备与启动
 
-- **Node.js** >= 20
-- **pnpm** >= 10 (`npm install -g pnpm`)
-- **Docker Desktop** (for Supabase local development)
-- **Supabase CLI** (`brew install supabase/tap/supabase`)
-- At least one AI API key (Google or OpenAI)
-
-### Quick Start (macOS)
-
-**最快捷方式**：双击项目根目录的 `start.command` 文件，自动完成所有步骤。
-
-或者按照以下步骤手动启动：
-
-### 1. Clone & Install
-
-```bash
-git clone https://github.com/fancyboi999/Loomic.git
-cd Loomic
-pnpm install
-```
-
-### 2. Set Up Docker & Supabase
-
-```bash
-# 启动 Docker Desktop（如果未运行）
-open -a Docker
-
-# 启动 Supabase 本地数据库
-supabase start
-supabase migration up --local
-```
-
-Supabase 会在 Docker 中创建本地 PostgreSQL 实例（端口 54322）。
-
-For an existing database, back it up and migrate Storage before applying
-`20261018000003_cleanup_local_mode.sql`. This migration merges projects into one
-workspace, keeps the previous local workspace's model and skill settings when
-settings conflict, and removes billing, membership, Brand Kit and home seed tables.
-It also closes direct database access for browser roles. Do not apply it to a shared
-or hosted multi-user deployment.
-
-**注意**：数据保存在 Docker 中。如果关闭 Docker，下次启动 `supabase start` 会自动恢复数据。
-
-### 3. Configure Environment
-
-```bash
-cp .env.example .env.local
-nano .env.local  # 填写 Supabase 和 AI Provider 配置
-```
-
-关键配置项（使用 Supabase 本地开发）：
-
-```bash
-# Supabase 本地开发配置（supabase start 后显示）
-SUPABASE_URL=http://127.0.0.1:54321
-SUPABASE_SERVICE_ROLE_KEY=<从 supabase status 获取>
-SUPABASE_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
-
-# 本地存储
-LOOMIC_STORAGE_ROOT=~/.loomic/storage
-
-# AI Provider（至少配置一个）
-GOOGLE_API_KEY=your-google-api-key
-# 或 OpenAI
-OPENAI_API_KEY=your-openai-api-key
-```
-
-### 4. Start Development
-
-```bash
-# 方式 1：一键启动（推荐）
-./start.command
-
-# 方式 2：命令行启动
-pnpm dev
-```
-
-访问 http://localhost:3000
-
-### 便捷脚本
-
-| 脚本 | 功能 |
-|------|------|
-| `./start.command` | 🚀 一键启动（自动检测 Docker/Supabase） |
-| `./stop.command` | ⏹️ 停止所有服务（保留数据） |
-| `./health-check.command` | 🏥 环境健康检查 |
-
-**提示**：
-- 启动脚本会自动启动 Docker 和 Supabase
-- 停止脚本只停止服务，数据保留在 Docker 中
-- 下次启动会自动恢复数据
-
-The local distribution uses the single-user mode below. It keeps the existing
-PostgreSQL/Supabase database for projects and agent state, while removing login,
-billing, workspace membership, and Brand Kit from the running application.
-
-```bash
-LOOMIC_STORAGE_ROOT=~/.loomic/storage
-# Optional: use the valid balance endpoint supplied by your provider
-LOOMIC_CHANGE2PRO_BALANCE_URL=
-```
-
-固定用户 UUID 为 `00000000-0000-0000-0000-000000000001`，工作区 UUID 为 `00000000-0000-0000-0000-000000000002`。无需浏览器端 Supabase 配置、token 或用户 JSON 文件。API 默认仅监听 `127.0.0.1`；此发行版用于受信任的本机环境。
-
-从旧 Storage 迁移文件时，保持 `SUPABASE_URL` 和服务端密钥指向源数据库对应的存储，然后执行：
-
-```bash
-pnpm --filter @loomic/server migrate:storage
-```
-
-命令把所有 bucket 的对象复制到 `LOOMIC_STORAGE_ROOT`，保持 bucket 和路径不变。重复执行会逐字节校验已有文件；发生冲突、下载失败或大小不符时停止，不覆盖本地文件，也不删除源对象或改写数据库记录。迁移完成后，本地运行时不需要访问 Supabase Storage。迁移另一套数据库前，应先备份该数据库及本地文件目录。
-
-```bash
-# ── Required: Supabase ──────────────────────────────────────
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-SUPABASE_DB_URL=postgresql://postgres:pw@db.your-project.supabase.co:5432/postgres
-
-# ── Required: At least one AI provider ──────────────────────
-LOOMIC_AGENT_MODEL=change2pro/responses:gpt-6-sol
-# change2pro routes use independent keys and model lists.
-# A per-connection URL overrides the shared URL when non-empty;
-# an empty per-connection URL inherits the shared URL.
-LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL=https://api.change2pro.com
-
-# GPT chat: OpenAI Responses protocol
-LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY=your-chat-key
-# OpenAI-compatible Responses endpoint; /v1 is required by change2pro.
-LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_BASE_URL=https://api.change2pro.com/v1
-LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS=codex-auto-review,gpt-5.2,gpt-5.3-codex-spark,gpt-5.4,gpt-5.5,gpt-5.6,gpt-5.6-luna,gpt-5.6-sol,gpt-5.6-terra,gpt-6-astra,gpt-6-sol
-
-# GPT image: OpenAI Image protocol
-LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_API_KEY=your-image-key
-# OpenAI-compatible Images endpoint; /v1 is required by change2pro.
-LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_BASE_URL=https://api.change2pro.com/v1
-LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_OPENAI_MODELS=gpt-image-2,gpt-image-2.5-flare,gpt-image-2.5-sunburst
-
-# Gemini chat: native Gemini protocol
-LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY=your-gemini-chat-key
-LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_BASE_URL=https://api.change2pro.com
-LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_MODELS=
-
-# Gemini image: native Gemini protocol
-LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_API_KEY=your-gemini-image-key
-LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_BASE_URL=https://api.change2pro.com
-LOOMIC_PROVIDER_CHANGE2PRO_IMAGE_GEMINI_MODELS=gemini-3-pro-image-preview,gemini-3.1-flash-image-preview
-
-# Official Google remains supported separately:
-GOOGLE_API_KEY=your-google-api-key
-
-# ── Optional: More generation providers ─────────────────────
-# REPLICATE_API_TOKEN=                          # 13+ image/video models
-# METASO_API_KEY=                               # MiniMax H3 video
-# METASO_API_BASE=https://metaso.cn/api/minimax/
-# GOOGLE_VERTEX_PROJECT=                        # Vertex AI (service account)
-# GOOGLE_VERTEX_LOCATION=global                 # global for image/LLM
-# GOOGLE_VERTEX_VIDEO_LOCATION=us-central1      # us-central1 for video
-# GOOGLE_APPLICATION_CREDENTIALS=               # path to SA JSON
-```
-
-> **Note**: See [Environment Variables Reference](#environment-variables-reference) for the full list.
-
-### 4. Local Assets
-
-首页封面、头像和示例素材已打包在 `apps/web/public/home-seeds/`，无需种子账号或示例数据库。API 启动时会确保固定用户和工作区存在。
-
-从旧版本升级时，先运行 `pnpm --filter @loomic/server migrate:storage`，再应用数据库清理迁移。脚本会校验已有文件且保留源对象。
-
-### 5. Start Development
-
-```bash
-pnpm dev
-```
-
-This starts Web, API, and Worker simultaneously:
-
-| Service | URL | Description |
-|---------|-----|-------------|
-| Web | http://localhost:3000 | Next.js frontend |
-| API Server | http://localhost:3001 | Fastify API + WebSocket |
-| Worker | — | Background job processor |
-
-Open http://localhost:3000 and start creating!
-
-When starting the API manually, open a second terminal and run:
-
-```bash
-pnpm dev:worker
-```
-
-Confirm the terminal contains `[worker:<id>] Started` before testing image or video generation. The API process does not start an extra Worker automatically.
-
-模型选择器会从 API 服务端读取已启用且有 Key 的模型，不会向浏览器返回任何 API Key。修改 `.env.local` 后需要重启服务。填写供应商 Key 后，可以先查看模型：
-
-```bash
-pnpm probe:providers
-```
-
-确认结果后使用 `pnpm probe:providers -- --write` 将供应商返回的模型 ID 写回 `.env.local`。
-
-### macOS 一键启动
-
-项目根目录提供了 `start.command`，可以在 Finder 中双击启动完整开发环境。
-
-首次使用前，请先完成依赖和环境配置：
+需要 Node.js **22+** 和 pnpm（项目声明 `10.26.2`）。在项目根目录执行：
 
 ```bash
 pnpm install
 cp .env.example .env.local
+# 在 .env.local 中填写自己的 Provider 配置和 API Key
+pnpm dev
 ```
 
-然后编辑 `.env.local`，填写 Supabase 配置以及至少一个 AI Provider 的 API Key。配置完成后双击 `start.command`，它会依次检查依赖和环境变量，自动清理 3000/3001 端口，然后启动 Web、API 和 Worker，并在 Web 就绪后自动打开 `http://localhost:3000`。
-
-启动日志会显示在同一个 Terminal 窗口中。按 `Ctrl+C` 或关闭该窗口可以停止本次启动的全部服务。
-
-启动文件不会自动安装依赖或创建环境文件。它只会清理 Loomic 要使用的 3000（Web）和 3001（API）端口，不会处理其他端口；清理失败时会显示 PID 和命令并停止启动。如果提示环境变量缺失，请根据错误信息补充 `.env.local`。
-
-不使用一键启动文件时，也可以分别执行：
+macOS 可双击 `start.command`；Windows 可双击 `start.bat`。启动器检查依赖与 Provider 配置并启动 Web、API 和 Worker。打开 `http://localhost:3000`，无需登录。macOS 启动脚本会处理 3000/3001 端口占用，运行前请确认端口属于本项目。
 
 ```bash
-pnpm --filter @loomic/web dev       # 仅前端
-pnpm --filter @loomic/server dev:server # 仅 API
-pnpm dev:worker                       # 独立 Worker
+pnpm health          # 检查环境、JSON 文件和服务状态
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
----
+停止使用 Ctrl+C、`stop.command` 或 `stop.bat`。停止不会删除数据，Worker 会等待正在执行的任务；强制结束后未确认的任务在可见性租约到期后重新领取。
 
-## ☁️ Deployment
+### 数据与备份
 
-### Frontend → Vercel
+默认 `LOOMIC_DATA_ROOT=./data`，相对路径始终以项目根目录为基准：
+
+```text
+data/
+├── profiles.json / workspaces.json       # 固定用户、工作区与设置
+├── projects.json / canvases.json         # 项目与带版本号的画布
+├── chats.json / jobs.json / assets.json  # 聊天、运行、任务、队列与资源索引
+├── skills.json                          # 技能、关联文件和安装状态
+├── agent-store.json / agent-threads/     # Agent 记忆与逐检查点状态
+├── provider_connections.json / .env      # Provider 设置与密钥
+├── storage/project-assets/              # 上传和生成媒体
+└── workspace/                           # Agent 本地工作文件
+```
+
+首次启动自动创建用户/工作区并安装仓库内置技能，后续启动保留已有编辑和禁用状态。API 与 Worker 在同一跨进程锁内读写 JSON，事务日志用于恢复中断的多文件提交；画布保持版本冲突检查。
+
+**备份前先停止 Web、API 和 Worker，再复制整个 `data/` 目录**，恢复时也先停止服务。此目录包含密钥、聊天和媒体，已被 Git 忽略，请妥善保管。不要在服务运行时手工编辑 JSON，也不要只恢复一个有关联的文件。
+
+### 从旧版本导入（仅迁移时需要数据库）
+
+正常启动不读取 `SUPABASE_*`。可选命令 `pnpm migrate:supabase` 只用于一次性导入；需要旧版的 `SUPABASE_DB_URL`、`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 和旧媒体路径 `LOOMIC_STORAGE_ROOT`。先停止旧版所有写入者，将旧配置保存在私有环境文件中，然后从 `apps/server/` 执行：
 
 ```bash
-# Connect your repo to Vercel, then set:
-# Build Command:   pnpm --filter @loomic/shared build && pnpm --filter @loomic/web build
-# Output Directory: apps/web/out
-# Environment Variables: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, NEXT_PUBLIC_SERVER_BASE_URL
+LOOMIC_DATA_ROOT=/absolute/path/Loomic/data-import node --env-file=/absolute/path/legacy.env --import tsx scripts/migrate-supabase-data.ts
 ```
 
-### Backend → Railway
-
-The backend runs as two services from a single Docker image, differentiated by `SERVICE_MODE`:
-
-**API Service:**
-```bash
-SERVICE_MODE=api
-LOOMIC_SERVER_PORT=3001
-```
-
-**Worker Service:**
-```bash
-SERVICE_MODE=worker
-WORKER_ID=railway-w1
-```
-
-Both services share the same environment variables (Supabase, AI keys, etc.).
-
-The `Dockerfile` at `apps/server/Dockerfile` handles the multi-stage build.
-
-### Database → Supabase
-
-```bash
-# Apply all migrations
-supabase db push
-
-# Generate TypeScript types from the local migrated database
-supabase gen types typescript --local --schema public,langgraph > packages/shared/src/supabase/database.ts
-```
+`LOOMIC_DATA_ROOT` 相对项目根目录解析，建议直接使用绝对目标路径。导入目标必须为空，命令拒绝覆盖已有记录或内容不同的媒体。导入会保存源快照、复制媒体，并保留旧数据库和原文件。确认迁移后将根目录 `.env.local` 的 `LOOMIC_DATA_ROOT` 指向目标，移除 `SUPABASE_*` 再启动。PostgreSQL 相关包仅为这个显式迁移命令保留在开发依赖中。
 
 ---
 
 ## ⚡ Worker Scaling
 
-Each worker polls PGMQ and processes jobs concurrently. PGMQ guarantees exactly-once delivery.
+每个 Worker 从项目内队列领取任务，并发数由环境变量控制。文件锁防止重复领取同一有效租约；宕机后可重领，属于至少一次处理。外部生成服务可能在崩溃/重试时重复调用。所有 Worker 必须使用同一个 `LOOMIC_DATA_ROOT`。
 
 ```bash
 # Local: start multiple workers
@@ -431,10 +200,10 @@ pnpm --filter @loomic/server dev:workers:3   # 3 workers (9 concurrent jobs)
 | `WORKER_CONCURRENCY` | `3` | Jobs per worker instance |
 | `WORKER_IMAGE_CONCURRENCY` | `3` | Image generation slots |
 | `WORKER_VIDEO_CONCURRENCY` | `2` | Video generation slots |
-| `WORKER_POLL_INTERVAL_MS` | `2000` | Queue poll interval (ms) |
+| `WORKER_POLL_INTERVAL_MS` | `5000` | Queue poll interval (ms) |
 | `WORKER_ID` | random | Worker instance identifier |
 
-On Railway, scale by adding more worker service replicas.
+本发行版面向单机使用；通常一个 Worker 已足够。
 
 ---
 
@@ -457,15 +226,15 @@ Loomic/
 │       │   ├── generation/     #   Image & video generation providers
 │       │   │   └── providers/  #     Google, OpenAI, Replicate, Vertex AI, Volces
 │       │   ├── features/       #   Domain services
-│       │   │   ├── jobs/       #     PGMQ job queue & executors
+│       │   │   ├── jobs/       #     Local job queue & executors
 │       │   │   ├── canvas/     #     Canvas CRUD
 │       │   │   ├── chat/       #     Chat threads & messages
 │       │   │   └── uploads/    #     Local files and Storage migration
 │       │   ├── http/           #   REST route handlers
 │       │   ├── ws/             #   WebSocket handlers
 │       │   ├── config/         #   Environment config loader
-│       │   └── queue/          #   PGMQ client
-│       └── Dockerfile          #   Multi-stage Docker build
+│       │   └── queue/          #   File queue client
+│       └── scripts/            #   Explicit legacy import utilities
 │
 ├── packages/
 │   ├── shared/                 # Shared types and contracts
@@ -476,8 +245,7 @@ Loomic/
 │   ├── canvas-design/          #   Canvas design guidance
 │   └── json-image-prompt/      #   Image prompt templates
 │
-├── supabase/
-│   └── migrations/             # Database migrations (18 files)
+├── data/                       # Local JSON, checkpoints and media (gitignored)
 │
 ├── .env.example                # Environment template
 ├── turbo.json                  # Turborepo config
@@ -489,15 +257,15 @@ Loomic/
 
 ## 🔐 Environment Variables Reference
 
-### Required
+### 本地路径（可选）
 
-| Variable | Description |
-|----------|-------------|
-| `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key (server-only) |
-| `SUPABASE_DB_URL` | PostgreSQL connection string (for PGMQ) |
-| `LOOMIC_STORAGE_ROOT` | Local asset directory (default `~/.loomic/storage`) |
-| `LOOMIC_CHANGE2PRO_BALANCE_URL` | Optional change2pro balance endpoint |
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LOOMIC_DATA_ROOT` | `./data` | 项目数据目录 |
+| `LOOMIC_STORAGE_ROOT` | `<dataRoot>/storage` | 媒体目录；通常无需覆盖 |
+| `LOOMIC_AGENT_FILES_ROOT` | `<dataRoot>/workspace` | Agent 工作目录 |
+| `LOOMIC_SKILLS_ROOT` | `./skills` | 仓库内置技能 |
+| `LOOMIC_CHANGE2PRO_BALANCE_URL` | — | 可选 Provider 余额接口 |
 
 ### AI Providers (at least one required)
 
@@ -526,7 +294,7 @@ Loomic/
 | `LOOMIC_SERVER_PORT` | `3001` | API server port |
 | `LOOMIC_WEB_ORIGIN` | `http://localhost:3000` | Frontend origin (CORS) |
 | `LOOMIC_AGENT_BACKEND_MODE` | `state` | Agent persistence (`state` or `filesystem`) |
-| `LOOMIC_SKILLS_ROOT` | `../../skills` | Path to skills directory |
+| `LOOMIC_SKILLS_ROOT` | `./skills` | Path to skills directory |
 | `WORKER_CONCURRENCY` | `3` | Jobs per worker |
 | `WORKER_IMAGE_CONCURRENCY` | `3` | Image generation slots |
 | `WORKER_VIDEO_CONCURRENCY` | `2` | Video generation slots |
