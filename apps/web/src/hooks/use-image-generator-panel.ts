@@ -85,7 +85,16 @@ export function useImageGeneratorPanel(options: PanelOptions) {
 
   useEffect(
     () => () => {
-      if (abortRef.current) {
+      if (
+        abortRef.current &&
+        excalidrawApi
+          .getSceneElements()
+          .some(
+            (element) =>
+              element.id === elementId &&
+              element.customData?.status === "generating",
+          )
+      ) {
         updateImageGeneratorElement(excalidrawApi, elementId, {
           status: "idle",
         });

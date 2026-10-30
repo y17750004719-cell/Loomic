@@ -71,3 +71,8 @@ docs/tech/replicate-models-pricing.md
 *_VERIFICATION_*.md
 ACTION_ITEMS.md
 CODE_REVIEW_*.md
+
+# Local task plans and generated verification output
+/*_PLAN.md
+/.claude/plans/
+/output/

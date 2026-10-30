@@ -50,7 +50,8 @@ export function registerAdminCleanupRoutes(
       const response = {
         success: true,
         ...result,
-        failed: result.markedForDeletion - result.deleted,
+        pending: result.markedForDeletion - result.deleted,
+        failed: 0,
         duration: Date.now() - startedAt,
       };
       structuredLogger.info("admin_cleanup_completed", {

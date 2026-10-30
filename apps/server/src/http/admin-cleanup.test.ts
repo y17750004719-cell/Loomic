@@ -73,7 +73,7 @@ describe("manual storage cleanup", () => {
     },
   );
 
-  it("returns actual deletion and failure counts and forwards the storage root", async () => {
+  it("reports retention-delayed cleanup without treating it as a failure", async () => {
     cleanup.mockResolvedValueOnce({ markedForDeletion: 3, deleted: 2 });
     const { app, admin } = setup();
     const response = await app.inject({
@@ -86,7 +86,8 @@ describe("manual storage cleanup", () => {
       success: true,
       markedForDeletion: 3,
       deleted: 2,
-      failed: 1,
+      pending: 1,
+      failed: 0,
       duration: expect.any(Number),
     });
     expect(cleanup).toHaveBeenCalledExactlyOnceWith(admin, "/tmp/test-storage");

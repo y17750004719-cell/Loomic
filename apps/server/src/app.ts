@@ -72,6 +72,7 @@ import { registerRunRoutes } from "./http/runs.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerMarketplaceRoutes } from "./http/skills-marketplace.js";
 import { registerSkillRoutes } from "./http/skills.js";
+import { registerTrashRoutes } from "./http/trash.js";
 import { registerUploadRoutes } from "./http/uploads.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
 import { registerViewerRoutes } from "./http/viewer.js";
@@ -143,7 +144,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.projectService ??
     createProjectService({
       createUserClient,
-      getAdminClient,
       viewerService,
       ...(localMode
         ? {
@@ -204,6 +204,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const eventBuffer = new CanvasEventBuffer();
   const cleanupTimer = setInterval(() => eventBuffer.cleanup(), 5 * 60 * 1000);
   app.addHook("onClose", async () => clearInterval(cleanupTimer));
+  registerTrashRoutes(app, { auth, getAdminClient });
   const agentRuns = createAgentRunService({
     agentPersistenceService,
     ...(options.agentFactory ? { agentFactory: options.agentFactory } : {}),

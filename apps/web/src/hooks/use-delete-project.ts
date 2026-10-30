@@ -23,22 +23,27 @@ export function useDeleteProject(opts?: {
   }, []);
 
   /** Step 2: user confirms */
-  const confirmDelete = useCallback(async () => {
-    const token = session?.access_token;
-    if (!token || !pendingId) return;
+  const confirmDelete = useCallback(
+    async (permanent = false) => {
+      const token = session?.access_token;
+      if (!token || !pendingId) return;
 
-    setDeleting(true);
-    try {
-      await deleteProject(token, pendingId);
-      toastSuccess("项目已删除");
-      opts?.onDeleted?.(pendingId);
-    } catch (err) {
-      toastError("项目删除失败");
-    } finally {
-      setDeleting(false);
-      setPendingId(null);
-    }
-  }, [session?.access_token, pendingId, toastSuccess, toastError, opts]);
+      setDeleting(true);
+      try {
+        await deleteProject(token, pendingId, permanent);
+        toastSuccess(
+          permanent ? "项目已立即删除" : "项目已移入回收站，7 天后清除",
+        );
+        opts?.onDeleted?.(pendingId);
+      } catch (err) {
+        toastError(err instanceof Error ? err.message : "项目删除失败");
+      } finally {
+        setDeleting(false);
+        setPendingId(null);
+      }
+    },
+    [session?.access_token, pendingId, toastSuccess, toastError, opts],
+  );
 
   /** Step 3: user cancels */
   const cancelDelete = useCallback(() => {

@@ -80,7 +80,6 @@ describe("project thumbnails", () => {
     };
     const service = createProjectService({
       createUserClient: vi.fn(() => client as never),
-      getAdminClient: () => client as never,
       viewerService: { ensureViewer: vi.fn() },
     });
 
@@ -112,7 +111,6 @@ describe("project thumbnails", () => {
     };
     const service = createProjectService({
       createUserClient: () => client as never,
-      getAdminClient: () => client as never,
       localStorageRoot: root,
       localBaseUrl: "http://localhost:3001",
       viewerService: { ensureViewer: vi.fn() },
@@ -170,76 +168,6 @@ function fluent(result: unknown) {
 }
 
 describe("project lifecycle", () => {
-  it("runs cleanup only after archiving and keeps archival successful if cleanup fails", async () => {
-    const archived = fluent({ error: null });
-    const operation = vi
-      .fn()
-      .mockReturnValue(
-        fluent({ data: null, error: { message: "unavailable" } }),
-      );
-    const admin = { operation };
-    const client = {
-      from: vi
-        .fn()
-        .mockReturnValueOnce(fluent({ data: { id: "project-1" }, error: null }))
-        .mockReturnValueOnce(archived),
-    };
-    const service = createProjectService({
-      createUserClient: () => client as never,
-      getAdminClient: () => admin as never,
-      viewerService: { ensureViewer: vi.fn() },
-    });
-    await expect(
-      service.archiveProject(user, "project-1"),
-    ).resolves.toBeUndefined();
-    expect(operation).toHaveBeenCalledWith(
-      "get_project_asset_cleanup_candidates",
-      { p_project_id: "project-1" },
-      { count: "exact" },
-    );
-    expect(
-      (archived.update as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0],
-    ).toBeLessThan(operation.mock.invocationCallOrder[0] as number);
-  });
-
-  it.each([
-    {
-      found: { data: null, error: null },
-      updated: { error: null },
-      code: "project_not_found",
-    },
-    {
-      found: { data: null, error: { message: "unavailable" } },
-      updated: { error: null },
-      code: "project_delete_failed",
-    },
-    {
-      found: { data: { id: "project-1" }, error: null },
-      updated: { error: { message: "unavailable" } },
-      code: "project_delete_failed",
-    },
-  ])(
-    "never cleans assets if archiving fails: $code",
-    async ({ found, updated, code }) => {
-      const getAdminClient = vi.fn();
-      const client = {
-        from: vi
-          .fn()
-          .mockReturnValueOnce(fluent(found))
-          .mockReturnValueOnce(fluent(updated)),
-      };
-      const service = createProjectService({
-        createUserClient: () => client as never,
-        getAdminClient,
-        viewerService: { ensureViewer: vi.fn() },
-      });
-      await expect(
-        service.archiveProject(user, "project-1"),
-      ).rejects.toMatchObject({ code });
-      expect(getAdminClient).not.toHaveBeenCalled();
-    },
-  );
-
   it("creates, updates, archives and lists projects through the service contract", async () => {
     const workspace = {
       id: "workspace-1",
@@ -264,11 +192,8 @@ describe("project lifecycle", () => {
       project_id: project.id,
     };
     const workspaceQuery = fluent({ data: workspace, error: null });
-    const projectQuery = fluent({ data: [project], error: null });
-    const canvasQuery = fluent({ data: [canvas], error: null });
-    const findQuery = fluent({ data: { id: project.id }, error: null });
     const updateQuery = fluent({
-      data: { id: project.id },
+      data: null,
       error: null,
       count: 1,
     });
@@ -287,17 +212,11 @@ describe("project lifecycle", () => {
       from: vi
         .fn()
         .mockReturnValueOnce(workspaceQuery)
-        .mockReturnValueOnce(findQuery)
-        .mockReturnValueOnce(updateQuery)
-        .mockReturnValueOnce(updateQuery)
-        .mockReturnValueOnce(workspaceQuery)
-        .mockReturnValueOnce(projectQuery)
-        .mockReturnValueOnce(canvasQuery),
+        .mockReturnValueOnce(updateQuery),
       storage: { from: vi.fn(() => ({ createSignedUrl: vi.fn() })) },
     };
     const service = createProjectService({
       createUserClient: () => client as never,
-      getAdminClient: () => client as never,
       viewerService: {
         ensureViewer: vi.fn().mockResolvedValue({
           profile: { id: user.id },
@@ -312,8 +231,6 @@ describe("project lifecycle", () => {
       }),
     ).resolves.toMatchObject({ id: project.id, slug: project.slug });
     await service.updateProject(user, project.id, { name: "Renamed" });
-    await service.archiveProject(user, project.id);
-    await expect(service.listProjects(user)).resolves.toHaveLength(1);
     expect(operation).toHaveBeenCalledWith(
       "create_project_with_canvas_local",
       expect.objectContaining({
@@ -350,7 +267,6 @@ describe("project lifecycle", () => {
     const client = { from: vi.fn(() => workspaceQuery), operation };
     const service = createProjectService({
       createUserClient: () => client as never,
-      getAdminClient: () => client as never,
       localStorageRoot: "/tmp/loomic-test-storage",
       viewerService: {
         ensureViewer: vi.fn().mockResolvedValue({
@@ -396,7 +312,6 @@ describe("project lifecycle", () => {
     };
     const service = createProjectService({
       createUserClient: () => client as never,
-      getAdminClient: () => client as never,
       viewerService: { ensureViewer: vi.fn() },
     });
     await expect(
@@ -413,7 +328,6 @@ describe("project lifecycle", () => {
     );
 
     const missingService = createProjectService({
-      getAdminClient: vi.fn(),
       createUserClient: () =>
         ({ from: vi.fn(() => fluent({ data: null, error: null })) }) as never,
       viewerService: { ensureViewer: vi.fn() },

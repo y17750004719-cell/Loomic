@@ -10,7 +10,7 @@ import {
   BootstrapError,
   type ViewerService,
 } from "../bootstrap/ensure-user-foundation.js";
-import { deleteUnusedAssetsForProject } from "../canvas/canvas-asset-cleanup.js";
+import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 import {
   localStorageObjectUrl,
   writeLocalAsset,
@@ -27,7 +27,11 @@ const PROJECT_SLUG_TAKEN_MESSAGE =
   "Project slug is already taken in this workspace.";
 
 export type ProjectService = {
-  archiveProject(user: AuthenticatedUser, projectId: string): Promise<void>;
+  archiveProject(
+    user: AuthenticatedUser,
+    projectId: string,
+    permanent?: boolean,
+  ): Promise<void>;
   createProject(
     user: AuthenticatedUser,
     input: ProjectCreateRequest,
@@ -87,69 +91,29 @@ export class ProjectServiceError extends Error {
 
 export function createProjectService(options: {
   createUserClient: (accessToken: string) => LocalClient;
-  getAdminClient: () => LocalClient;
   localStorageRoot?: string;
   localBaseUrl?: string;
   viewerService: ViewerService;
 }): ProjectService {
   return {
-    async archiveProject(user, projectId) {
+    async archiveProject(user, projectId, permanent = false) {
       const client = options.createUserClient(user.accessToken);
-
-      const { data: existing, error: findError } = await client
-        .from("projects")
-        .select("id")
-        .eq("id", projectId)
-        .is("archived_at", null)
-        .maybeSingle();
-
-      if (findError) {
-        throw new ProjectServiceError(
-          "project_delete_failed",
-          PROJECT_DELETE_FAILED_MESSAGE,
-          500,
-        );
-      }
-
-      if (!existing) {
-        throw new ProjectServiceError(
-          "project_not_found",
-          PROJECT_NOT_FOUND_MESSAGE,
-          404,
-        );
-      }
-
-      const { error: updateError } = await client
-        .from("projects")
-        .update({ archived_at: new Date().toISOString() })
-        .eq("id", projectId);
-
-      if (updateError) {
-        throw new ProjectServiceError(
-          "project_delete_failed",
-          PROJECT_DELETE_FAILED_MESSAGE,
-          500,
-        );
-      }
-
-      const startedAt = Date.now();
       try {
-        const result = await deleteUnusedAssetsForProject(
-          options.getAdminClient(),
+        await createTrashService(client).delete(
+          "projects",
           projectId,
-          options.localStorageRoot,
+          permanent,
         );
-        structuredLogger.info("project_archived_with_cleanup", {
-          projectId,
-          ...result,
-          duration: Date.now() - startedAt,
-        });
       } catch (error) {
-        // Archiving already succeeded; preserve assets if reference checks fail.
-        structuredLogger.error("project_asset_cleanup_failed", {
-          projectId,
-          error,
-        });
+        throw new ProjectServiceError(
+          error instanceof DeletionError && error.statusCode === 404
+            ? "project_not_found"
+            : "project_delete_failed",
+          error instanceof DeletionError
+            ? error.message
+            : PROJECT_DELETE_FAILED_MESSAGE,
+          error instanceof DeletionError ? error.statusCode : 500,
+        );
       }
     },
     async getProject(user, projectId) {

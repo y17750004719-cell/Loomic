@@ -97,6 +97,7 @@ describe("useCanvasToolMenuState", () => {
         screenW: 200,
         screenH: 100,
         angle: 0,
+        isImage: true,
         model: "provider/model",
       },
     ]);
@@ -303,7 +304,13 @@ describe("useCanvasToolMenuState", () => {
           },
         ]),
       );
-      expect(overlay.textContent).toContain("Next Model");
+      if (kind === "image") {
+        expect(overlay.textContent).toBe("");
+        expect(overlay.querySelector(".animate-spin")).toBeTruthy();
+        expect(overlay.querySelector(".animate-shimmer-scan")).toBeNull();
+      } else {
+        expect(overlay.textContent).toContain("Next Model");
+      }
 
       act(() => emitChange([{ ...moved, isDeleted: true }]));
       expect(screen.queryByRole("status")).toBeNull();

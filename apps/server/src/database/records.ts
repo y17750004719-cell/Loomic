@@ -6,12 +6,16 @@ const DEFAULTS: Record<string, RecordData> = {
   profiles: { email: null, display_name: null, avatar_url: null },
   workspaces: { type: "personal" },
   projects: {
+    deleted_at: null,
+    delete_scheduled_at: null,
     description: null,
     archived_at: null,
     thumbnail_path: null,
     created_by: null,
   },
   canvases: {
+    deleted_at: null,
+    delete_scheduled_at: null,
     name: "Main Canvas",
     is_primary: false,
     content: {},
@@ -20,8 +24,20 @@ const DEFAULTS: Record<string, RecordData> = {
     recovered_files: {},
     created_by: null,
   },
-  chat_sessions: { title: "New Chat", thread_id: null, created_by: null },
-  chat_messages: { content: "", content_blocks: null, tool_activities: null },
+  chat_sessions: {
+    title: "New Chat",
+    thread_id: null,
+    created_by: null,
+    deleted_at: null,
+    delete_scheduled_at: null,
+  },
+  chat_messages: {
+    content: "",
+    content_blocks: null,
+    tool_activities: null,
+    deleted_at: null,
+    delete_scheduled_at: null,
+  },
   agent_runs: {
     completed_at: null,
     model: null,
@@ -29,6 +45,8 @@ const DEFAULTS: Record<string, RecordData> = {
     error_message: null,
   },
   asset_objects: {
+    deleted_at: null,
+    delete_scheduled_at: null,
     created_by: null,
     project_id: null,
     mime_type: null,
@@ -88,6 +106,7 @@ export const UNIQUE_KEYS: Record<string, string[][]> = {
   projects: [["workspace_id", "slug"]],
   canvases: [],
   asset_objects: [["bucket", "object_path"]],
+  asset_references: [["asset_id", "reference_type", "reference_id"]],
   skills: [["slug"]],
   skill_files: [["skill_id", "file_path"]],
   workspace_settings: [["workspace_id"]],
@@ -103,6 +122,7 @@ const REQUIRED: Record<string, string[]> = {
   chat_messages: ["session_id", "role", "content"],
   agent_runs: ["session_id", "thread_id", "status"],
   asset_objects: ["workspace_id", "bucket", "object_path"],
+  asset_references: ["asset_id", "reference_type", "reference_id"],
   assets: ["workspace_id", "url"],
   background_jobs: ["workspace_id", "created_by", "queue_name", "job_type"],
   skills: ["name", "slug"],
@@ -119,6 +139,7 @@ const REFERENCES: Record<string, Record<string, string>> = {
   chat_messages: { session_id: "chat_sessions" },
   agent_runs: { session_id: "chat_sessions" },
   asset_objects: { workspace_id: "workspaces", project_id: "projects" },
+  asset_references: { asset_id: "asset_objects" },
   assets: {
     workspace_id: "workspaces",
     project_id: "projects",
@@ -134,6 +155,42 @@ const REFERENCES: Record<string, Record<string, string>> = {
   workspace_settings: { workspace_id: "workspaces" },
   workspace_skills: { workspace_id: "workspaces", skill_id: "skills" },
 };
+
+export function visibilityTables(table: string): string[] {
+  if (
+    [
+      "canvases",
+      "chat_sessions",
+      "chat_messages",
+      "agent_runs",
+      "background_jobs",
+      "asset_objects",
+      "assets",
+    ].includes(table)
+  )
+    return ["projects", "canvases", "chat_sessions"];
+  return [];
+}
+
+export function isVisibleRecord(
+  state: FileState,
+  table: string,
+  row: RecordData,
+): boolean {
+  if (row.deleted_at || (table === "projects" && row.archived_at)) return false;
+  for (const [column, parent] of Object.entries(REFERENCES[table] ?? {})) {
+    if (
+      !["projects", "canvases", "chat_sessions"].includes(parent) ||
+      row[column] == null
+    )
+      continue;
+    const owner = state[parent]?.find(
+      (candidate) => candidate.id === row[column],
+    );
+    if (owner && !isVisibleRecord(state, parent, owner)) return false;
+  }
+  return true;
+}
 
 export function recordTables(table: string, deleting = false): string[] {
   const tables = new Set([
@@ -185,6 +242,9 @@ export function validateRecord(
     ) {
       throw dataError(`Missing ${table}.${column} reference`, "23503");
     }
+    const owner = state[parent]?.find((item) => item.id === row[column]);
+    if (owner && !isVisibleRecord(state, parent, owner))
+      throw dataError(`Deleted ${table}.${column} reference`, "23503");
   }
 }
 

@@ -134,6 +134,7 @@ export function useChatSessions({
   messagesRef.current = messages;
   const onSessionChangeRef = useRef(onSessionChange);
   onSessionChangeRef.current = onSessionChange;
+  const initializedCanvasIdRef = useRef<string | null>(null);
 
   // LRU message cache (replaces unbounded Record)
   const msgCacheRef = useRef<LRUMessageCache>(createLRUMessageCache());
@@ -154,6 +155,12 @@ export function useChatSessions({
 
   // ── Load sessions on mount ──
   useEffect(() => {
+    // Reflecting the selected session in the URL must not replace a live reply.
+    if (
+      initializedCanvasIdRef.current === canvasId &&
+      initialSessionId === activeSessionIdRef.current
+    )
+      return;
     let cancelled = false;
 
     async function init() {
@@ -172,19 +179,21 @@ export function useChatSessions({
             : res.sessions[0];
           if (!target) return;
           setActiveSessionId(target.id);
-          onSessionChangeRef.current?.(target.id);
           const msgRes = await fetchMessages(token, target.id);
           if (cancelled) return;
           const mapped = mapServerMessages(msgRes.messages);
           msgCacheRef.current.set(target.id, mapped);
           setMessages(mapped);
+          initializedCanvasIdRef.current = canvasId;
+          onSessionChangeRef.current?.(target.id);
         } else {
           const created = await createSession(token, canvasId);
           if (cancelled) return;
           setSessions([created.session]);
           setActiveSessionId(created.session.id);
-          onSessionChangeRef.current?.(created.session.id);
           setMessages([]);
+          initializedCanvasIdRef.current = canvasId;
+          onSessionChangeRef.current?.(created.session.id);
         }
       } catch {
         // Session loading failed — remain in empty state

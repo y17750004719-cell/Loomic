@@ -22,6 +22,7 @@ type ImageGeneratorPanelProps = {
   data: ImageGeneratorData;
   excalidrawApi: ExcalidrawApi;
   accessToken: string;
+  hidden?: boolean;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
   connections?: readonly ElementConnection[];
   onClose: () => void;
@@ -40,6 +41,7 @@ export function ImageGeneratorPanel({
   data,
   excalidrawApi,
   accessToken,
+  hidden = false,
   canvasScrollZoom,
   connections,
   onClose,
@@ -155,7 +157,7 @@ export function ImageGeneratorPanel({
     };
   }, [elementId]);
 
-  if (!portalContainer) return null;
+  if (!portalContainer || hidden) return null;
 
   return createPortal(
     <div

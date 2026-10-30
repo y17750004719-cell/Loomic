@@ -7,6 +7,7 @@ import {
   validateFileSize,
   validateFileType,
 } from "../../lib/file-validation.js";
+import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 
 export class UploadServiceError extends Error {
   readonly statusCode: number;
@@ -219,59 +220,17 @@ export function createUploadService(options: {
 
     async deleteAsset(user, assetId) {
       const client = options.createUserClient(user.accessToken);
-
-      const { data: assetRow, error: fetchError } = await client
-        .from("asset_objects")
-        .select("bucket, object_path")
-        .eq("id", assetId)
-        .single();
-
-      if (fetchError || !assetRow) {
+      try {
+        await createTrashService(client).deleteAsset(assetId);
+      } catch (error) {
         throw new UploadServiceError(
-          "asset_not_found",
-          "Asset not found.",
-          404,
-        );
-      }
-
-      let storageError: { message: string } | null = null;
-      if (localStorageRoot) {
-        try {
-          await unlinkLocalAsset(
-            localStorageRoot,
-            assetRow.bucket,
-            assetRow.object_path,
-          );
-        } catch (error) {
-          storageError = {
-            message: error instanceof Error ? error.message : "delete failed",
-          };
-        }
-      } else {
-        storageError = (
-          await client.storage
-            .from(assetRow.bucket)
-            .remove([assetRow.object_path])
-        ).error;
-      }
-      if (storageError) {
-        throw new UploadServiceError(
-          "upload_failed",
-          "Failed to delete asset file.",
-          500,
-        );
-      }
-
-      const { error: deleteError } = await client
-        .from("asset_objects")
-        .delete()
-        .eq("id", assetId);
-
-      if (deleteError) {
-        throw new UploadServiceError(
-          "upload_failed",
-          "Failed to delete asset record.",
-          500,
+          error instanceof DeletionError && error.statusCode === 404
+            ? "asset_not_found"
+            : "upload_failed",
+          error instanceof DeletionError
+            ? error.message
+            : "Failed to delete asset.",
+          error instanceof DeletionError ? error.statusCode : 500,
         );
       }
     },

@@ -6,6 +6,7 @@ import {
   Circle,
   Hand,
   ImageUp,
+  Loader2,
   Minus,
   MousePointer2,
   Pencil,
@@ -17,6 +18,7 @@ import {
 import { memo } from "react";
 
 import { useCanvasToolMenuState } from "../hooks/use-canvas-tool-menu-state";
+import { getImageGeneratorData } from "../lib/canvas-image-generator";
 import type { ExcalidrawApi } from "../lib/excalidraw-types";
 import { ImageGeneratorPanel } from "./canvas/image-generator-panel";
 import { VideoGeneratorPanel } from "./canvas/video-generator-panel";
@@ -89,6 +91,7 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
   screenW,
   screenH,
   angle,
+  isImage,
   model,
 }: {
   id: string;
@@ -97,6 +100,7 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
   screenW: number;
   screenH: number;
   angle: number;
+  isImage: boolean;
   model?: string;
 }) {
   return (
@@ -111,34 +115,45 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
         transform: `rotate(${angle}rad)`,
       }}
     >
-      <span className="absolute inset-0 flex flex-col items-center justify-center bg-muted">
-        <ImageUp
-          aria-hidden="true"
-          className="size-12 text-muted-foreground/40"
-        />
-        {model && (
-          <span className="mt-2 rounded-full bg-foreground/5 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {model
-              .split("/")
-              .pop()
-              ?.split("-")
-              .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-              .join(" ")}
-          </span>
-        )}
-        <span className="mt-1 text-[11px] text-muted-foreground">
-          Generating...
+      {isImage ? (
+        <span className="absolute inset-0 flex items-center justify-center bg-muted">
+          <Loader2
+            aria-hidden="true"
+            className="size-6 animate-spin text-muted-foreground"
+          />
         </span>
-      </span>
-      <span className="absolute inset-0 animate-shimmer-scan">
-        <span
-          className="block h-full w-1/2"
-          style={{
-            background:
-              "linear-gradient(110deg, transparent 0%, rgba(255,255,255,0.5) 50%, transparent 100%)",
-          }}
-        />
-      </span>
+      ) : (
+        <>
+          <span className="absolute inset-0 flex flex-col items-center justify-center bg-muted">
+            <ImageUp
+              aria-hidden="true"
+              className="size-12 text-muted-foreground/40"
+            />
+            {model && (
+              <span className="mt-2 rounded-full bg-foreground/5 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {model
+                  .split("/")
+                  .pop()
+                  ?.split("-")
+                  .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+                  .join(" ")}
+              </span>
+            )}
+            <span className="mt-1 text-[11px] text-muted-foreground">
+              Generating...
+            </span>
+          </span>
+          <span className="absolute inset-0 animate-shimmer-scan">
+            <span
+              className="block h-full w-1/2"
+              style={{
+                background:
+                  "linear-gradient(110deg, transparent 0%, rgba(255,255,255,0.5) 50%, transparent 100%)",
+              }}
+            />
+          </span>
+        </>
+      )}
     </output>
   );
 });
@@ -152,6 +167,13 @@ export function CanvasToolMenu({
   connections = [],
 }: CanvasToolMenuProps) {
   const state = useCanvasToolMenuState(excalidrawApi, connections);
+  // Keep running requests mounted when their settings panel is deselected.
+  const imagePanelIds = new Set([
+    ...state.generatingElements
+      .filter((element) => element.isImage)
+      .map((element) => element.id),
+    ...(state.activeGeneratorId ? [state.activeGeneratorId] : []),
+  ]);
 
   return (
     <>
@@ -206,21 +228,27 @@ export function CanvasToolMenu({
         </button>
       </div>
 
-      {state.activeGeneratorId &&
-        state.generatorData &&
-        state.generatorBounds && (
+      {[...imagePanelIds].map((elementId) => {
+        const element = excalidrawApi
+          .getSceneElements()
+          .find((element) => element.id === elementId && !element.isDeleted);
+        const data = element && getImageGeneratorData(element);
+        if (!element || !data) return null;
+        return (
           <ImageGeneratorPanel
-            key={state.activeGeneratorId}
-            elementId={state.activeGeneratorId}
-            elementBounds={state.generatorBounds}
-            data={state.generatorData}
+            key={elementId}
+            elementId={elementId}
+            elementBounds={element}
+            data={data}
+            hidden={state.activeGeneratorId !== elementId}
             excalidrawApi={excalidrawApi}
             accessToken={accessToken}
             canvasScrollZoom={state.canvasScrollZoom}
             connections={connections}
-            onClose={state.closeImageGenerator}
+            onClose={() => state.closeImageGenerator(elementId)}
           />
-        )}
+        );
+      })}
       {state.activeVideoGenId && state.videoGenData && state.videoGenBounds && (
         <VideoGeneratorPanel
           elementId={state.activeVideoGenId}

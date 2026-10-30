@@ -62,6 +62,7 @@ export function useCanvasToolMenuState(
       screenW: number;
       screenH: number;
       angle: number;
+      isImage: boolean;
       model?: string;
     }>
   >([]);
@@ -194,6 +195,7 @@ export function useCanvasToolMenuState(
           screenW: element.width * zoom,
           screenH: element.height * zoom,
           angle: typeof element.angle === "number" ? element.angle : 0,
+          isImage: isImageGeneratorElement(element),
           ...(typeof element.customData?.model === "string"
             ? { model: element.customData.model }
             : {}),
@@ -222,7 +224,8 @@ export function useCanvasToolMenuState(
   const handleCreateVideoGenerator = useCallback(() => {
     createVideoGeneratorElement(excalidrawApi, { aspectRatio: "16:9" });
   }, [excalidrawApi]);
-  const closeImageGenerator = useCallback(() => {
+  const closeImageGenerator = useCallback((elementId?: string) => {
+    if (elementId && activeGeneratorIdRef.current !== elementId) return;
     activeGeneratorIdRef.current = null;
     setActiveGeneratorId(null);
     setGeneratorData(null);

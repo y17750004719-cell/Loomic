@@ -1,0 +1,490 @@
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
+import { afterEach, expect, it } from "vitest";
+import { tableRows } from "../../database/file-store.js";
+import { insertRecord } from "../../database/records.js";
+import { createLocalClient } from "../../database/repositories.js";
+import { synchronizeAssetReferences } from "../uploads/asset-reference-service.js";
+import { writeLocalAsset } from "../uploads/upload-service.js";
+import { createTrashService } from "./trash-service.js";
+
+const DAY = 86400_000;
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
+});
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "loomic-trash-"));
+  roots.push(root);
+  const client = createLocalClient({
+    dataRoot: join(root, "database"),
+    localStorageRoot: join(root, "storage"),
+    port: 3001,
+  });
+  await client.operation("bootstrap_local_viewer");
+  const project = async (
+    name = "Delete test",
+  ): Promise<{ project: { id: string }; canvas: { id: string } }> => {
+    const result = await client.operation("create_project_with_canvas_local", {
+      p_user_id: LOCAL_USER_ID,
+      p_workspace_id: LOCAL_WORKSPACE_ID,
+      p_name: name,
+      p_slug: `${name}-${Math.random()}`,
+      p_description: "",
+      p_canvas_name: "Main Canvas",
+    });
+    if (result.error || !result.data)
+      throw new Error(result.error?.message ?? "Missing project");
+    return result.data as { project: { id: string }; canvas: { id: string } };
+  };
+  const media = async (projectId: string, name = "image.png") => {
+    const path = `${LOCAL_WORKSPACE_ID}/${projectId}/${name}`;
+    const result = await client
+      .from("asset_objects")
+      .insert({
+        workspace_id: LOCAL_WORKSPACE_ID,
+        project_id: projectId,
+        bucket: "project-assets",
+        object_path: path,
+      })
+      .select()
+      .single();
+    if (result.error) throw new Error(result.error.message);
+    await writeLocalAsset(
+      client.localStorageRoot,
+      "project-assets",
+      path,
+      Buffer.from(name),
+    );
+    return {
+      ...result.data,
+      file: join(client.localStorageRoot, "project-assets", path),
+      marker: `oss://project-assets/${path}`,
+    };
+  };
+  const scene = async (
+    canvasId: string,
+    marker: string,
+    elements = [{ id: "element", type: "image", fileId: "image" }],
+  ) => {
+    const result = await client
+      .from("canvases")
+      .update({ content: { elements, files: { image: { dataURL: marker } } } })
+      .eq("id", canvasId);
+    expect(result.error).toBeNull();
+  };
+  return {
+    root,
+    client,
+    project,
+    media,
+    scene,
+    trash: createTrashService(client),
+    now: Date.now(),
+  };
+}
+
+it("backs up all project records and bytes, hides descendants, and restores within seven days", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const asset = await f.media(project.id);
+  await f.scene(canvas.id, asset.marker);
+  const session = await f.client
+    .from("chat_sessions")
+    .insert({ canvas_id: canvas.id, title: "Chat", thread_id: "saved-thread" })
+    .select()
+    .single();
+  if (session.error) throw new Error(session.error.message);
+  const message = await f.client
+    .from("chat_messages")
+    .insert({
+      session_id: session.data.id,
+      role: "user",
+      content: asset.marker,
+    })
+    .select()
+    .single();
+  expect(message.error).toBeNull();
+  const threadPath = join(
+    f.client.database.root,
+    "agent-threads",
+    createHash("sha256").update("saved-thread").digest("hex"),
+    "checkpoint.json",
+  );
+  await mkdir(dirname(threadPath), { recursive: true });
+  await writeFile(threadPath, "checkpoint");
+  await f.trash.delete("projects", project.id, false, f.now);
+  expect((await f.client.from("projects").select()).data).toEqual([]);
+  expect((await f.client.from("canvases").select()).data).toEqual([]);
+  expect((await f.client.from("chat_messages").select()).data).toEqual([]);
+  expect(
+    (
+      await f.client.from("chat_messages").insert({
+        session_id: session.data.id,
+        role: "user",
+        content: "late write",
+      })
+    ).error,
+  ).toMatchObject({ code: "23503" });
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+  const [backup] = await readdir(
+    join(f.client.database.root, "trash", "projects"),
+  );
+  const folder = join(
+    f.client.database.root,
+    "trash",
+    "projects",
+    backup as string,
+  );
+  const metadata = JSON.parse(
+    await readFile(join(folder, "metadata.json"), "utf8"),
+  );
+  expect(metadata.records.chat_messages).toHaveLength(1);
+  expect(metadata.records.canvases).toHaveLength(1);
+  expect(
+    await readFile(
+      join(folder, "assets", "project-assets", asset.object_path),
+      "utf8",
+    ),
+  ).toBe("image.png");
+  await f.trash.cleanup(f.now + 6 * DAY);
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+  await f.trash.restore("projects", project.id, f.now + 6 * DAY);
+  expect((await f.client.from("chat_messages").select()).data).toHaveLength(1);
+  expect((await f.client.from("projects").select()).data).toHaveLength(1);
+  expect(await readFile(threadPath, "utf8")).toBe("checkpoint");
+});
+
+it("purges due project data, queues and checkpoints while retaining cross-project media", async () => {
+  const f = await fixture();
+  const a = await f.project("A");
+  const b = await f.project("B");
+  const own = await f.media(a.project.id, "own.png");
+  const shared = await f.media(a.project.id, "shared.png");
+  await f.scene(a.canvas.id, own.marker);
+  await f.scene(b.canvas.id, shared.marker);
+  await f.client.database.transaction((state) => {
+    const session = insertRecord(state, "chat_sessions", {
+      canvas_id: a.canvas.id,
+      title: "Chat",
+      thread_id: "thread",
+    });
+    insertRecord(state, "chat_messages", {
+      session_id: session.id,
+      role: "assistant",
+      content: own.marker,
+    });
+    insertRecord(state, "agent_runs", {
+      session_id: session.id,
+      thread_id: "thread",
+      status: "completed",
+    });
+    const job = insertRecord(state, "background_jobs", {
+      workspace_id: LOCAL_WORKSPACE_ID,
+      project_id: a.project.id,
+      canvas_id: a.canvas.id,
+      session_id: session.id,
+      created_by: LOCAL_USER_ID,
+      queue_name: "image_generation_jobs",
+      job_type: "image_generation",
+      status: "succeeded",
+      result: { object_path: own.object_path },
+    });
+    tableRows(state, "queue_messages").push({
+      msg_id: 1,
+      message: { job_id: job.id },
+    });
+  });
+  const thread = join(
+    f.client.database.root,
+    "agent-threads",
+    createHash("sha256").update("thread").digest("hex"),
+  );
+  await mkdir(thread, { recursive: true });
+  await writeFile(join(thread, "state.json"), "state");
+  await f.trash.delete("projects", a.project.id, false, f.now);
+  await expect(
+    f.trash.restore("projects", a.project.id, f.now + 7 * DAY),
+  ).rejects.toMatchObject({ statusCode: 410 });
+  await f.trash.cleanup(f.now + 7 * DAY);
+  await expect(readFile(own.file)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(readdir(thread)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(shared.file, "utf8")).toBe("shared.png");
+  const state = await f.client.database.transaction((state) => state);
+  expect(state.projects).toHaveLength(1);
+  for (const table of [
+    "chat_sessions",
+    "chat_messages",
+    "agent_runs",
+    "background_jobs",
+    "queue_messages",
+  ])
+    expect(state[table]).toEqual([]);
+  expect(state.asset_objects).toMatchObject([
+    { id: shared.id, project_id: null },
+  ]);
+});
+
+it("releases a file only after the last element reference, and cancels deletion on undo", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const asset = await f.media(project.id);
+  const elements = ["a", "b"].map((id) => ({
+    id,
+    type: "image",
+    fileId: "image",
+  }));
+  await f.scene(canvas.id, asset.marker, elements);
+  await f.scene(canvas.id, asset.marker, elements.slice(1));
+  expect(
+    (await f.client.from("asset_references").select().eq("asset_id", asset.id))
+      .data,
+  ).toHaveLength(1);
+  await f.scene(canvas.id, asset.marker, []);
+  let stored = await f.client.database.transaction(
+    (state) => tableRows(state, "asset_objects")[0],
+  );
+  expect(stored?.deleted_at).toBeTruthy();
+  expect(
+    (await f.client.from("canvases").select().single()).data?.content,
+  ).toMatchObject({ files: {} });
+  await f.scene(canvas.id, asset.marker, elements);
+  stored = await f.client.database.transaction(
+    (state) => tableRows(state, "asset_objects")[0],
+  );
+  expect(stored?.deleted_at).toBeNull();
+  await f.trash.cleanup(f.now + 8 * DAY);
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+});
+
+it("ignores tombstoned elements and stale recovered files", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const asset = await f.media(project.id);
+  await f.scene(canvas.id, asset.marker);
+  await f.client
+    .from("canvases")
+    .update({ recovered_files: { image: { dataURL: asset.marker } } })
+    .eq("id", canvas.id);
+  await f.client
+    .from("canvases")
+    .update({
+      content: {
+        elements: [
+          { id: "element", type: "image", fileId: "image", isDeleted: true },
+        ],
+        files: { image: { dataURL: asset.marker } },
+      },
+    })
+    .eq("id", canvas.id);
+  expect(
+    (await f.client.from("asset_references").select().eq("asset_id", asset.id))
+      .data,
+  ).toEqual([]);
+  await f.trash.cleanup(f.now + 8 * DAY);
+  await expect(readFile(asset.file)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("backs up and deletes unregistered canvas files and preserves the project primary canvas", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const path = `${LOCAL_WORKSPACE_ID}/canvas-files/${canvas.id}/legacy.png`;
+  await writeLocalAsset(
+    f.client.localStorageRoot,
+    "project-assets",
+    path,
+    Buffer.from("legacy"),
+  );
+  await f.trash.delete("canvases", canvas.id, false, f.now);
+  const replacement = await f.client.from("canvases").select();
+  expect(replacement.data).toHaveLength(1);
+  expect(replacement.data?.[0]).toMatchObject({
+    project_id: project.id,
+    is_primary: true,
+  });
+  await f.trash.restore("canvases", canvas.id, f.now + DAY);
+  expect(
+    (await f.client.from("canvases").select().eq("is_primary", true)).data,
+  ).toHaveLength(1);
+  expect(
+    (await f.client.from("canvases").select().eq("is_primary", true)).data?.[0]
+      ?.id,
+  ).toBe(canvas.id);
+  await f.trash.delete("canvases", canvas.id, true, f.now + DAY);
+  await expect(
+    readFile(join(f.client.localStorageRoot, "project-assets", path)),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await f.client.from("projects").select()).data).toHaveLength(1);
+});
+
+it("retains chat attachments through the grace period and preserves files used by another message", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const asset = await f.media(project.id);
+  const session = await f.client
+    .from("chat_sessions")
+    .insert({ canvas_id: canvas.id, title: "Chat" })
+    .select()
+    .single();
+  if (session.error) throw new Error(session.error.message);
+  const messages = await f.client
+    .from("chat_messages")
+    .insert(
+      [1, 2].map(() => ({
+        session_id: session.data.id,
+        role: "user",
+        content: `http://localhost:3001/api/uploads/${asset.id}/file`,
+      })),
+    )
+    .select();
+  if (messages.error) throw new Error(messages.error.message);
+  await f.trash.delete(
+    "chat_messages",
+    messages.data[0]?.id as string,
+    false,
+    f.now,
+  );
+  await f.trash.cleanup(f.now + 7 * DAY);
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+  await f.trash.delete("chat_sessions", session.data.id, true, f.now + 8 * DAY);
+  await expect(readFile(asset.file)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("protects Agent run, checkpoint and agent store references", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const asset = await f.media(project.id);
+  await f.client.database.transaction((state) => {
+    const session = insertRecord(state, "chat_sessions", {
+      canvas_id: canvas.id,
+      title: "Chat",
+      thread_id: "thread",
+    });
+    insertRecord(state, "agent_runs", {
+      session_id: session.id,
+      thread_id: "thread",
+      status: "completed",
+      result: asset.marker,
+    });
+    tableRows(state, "agent_store").push({
+      namespace: ["thread"],
+      key: "image",
+      value: { assetId: asset.id },
+    });
+    tableRows(state, "checkpoint_assets").push({
+      id: "thread:thread",
+      thread_id: "thread",
+      values: [asset.marker],
+    });
+    synchronizeAssetReferences(state);
+  });
+  await expect(f.trash.deleteAsset(asset.id)).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  const refs = await f.client
+    .from("asset_references")
+    .select()
+    .eq("asset_id", asset.id);
+  expect(refs.data?.map((r) => r.reference_type)).toEqual(
+    expect.arrayContaining(["agent_run", "agent_store"]),
+  );
+  await f.trash.delete("projects", project.id, true, f.now);
+  await expect(readFile(asset.file)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("marks old orphaned uploads, waits seven days, and expires backups after thirty days", async () => {
+  const f = await fixture();
+  const { project } = await f.project();
+  const asset = await f.media(project.id);
+  await f.client
+    .from("asset_objects")
+    .update({ created_at: new Date(f.now - 2 * DAY).toISOString() })
+    .eq("id", asset.id);
+  await f.trash.cleanup(f.now);
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+  await f.trash.cleanup(f.now + 7 * DAY);
+  await expect(readFile(asset.file)).rejects.toMatchObject({ code: "ENOENT" });
+  const folder = join(f.client.database.root, "trash", "asset_objects");
+  expect(await readdir(folder)).toHaveLength(1);
+  await f.trash.cleanup(f.now + 38 * DAY);
+  expect(await readdir(folder)).toEqual([]);
+});
+
+it("reports backup failure without hiding a project or deleting any bytes", async () => {
+  const f = await fixture();
+  const { project } = await f.project();
+  const asset = await f.media(project.id);
+  await writeFile(join(f.client.database.root, "trash"), "not a directory");
+  await expect(f.trash.delete("projects", project.id, true)).rejects.toThrow();
+  expect((await f.client.from("projects").select()).data).toHaveLength(1);
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+});
+
+it("blocks deletion during active generation and Agent runs", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  await f.client.database.transaction((state) => {
+    const session = insertRecord(state, "chat_sessions", {
+      canvas_id: canvas.id,
+      title: "Chat",
+    });
+    insertRecord(state, "agent_runs", {
+      session_id: session.id,
+      thread_id: "thread",
+      status: "running",
+    });
+  });
+  await expect(f.trash.delete("projects", project.id)).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  expect((await f.client.from("projects").select()).data).toHaveLength(1);
+});
+
+it("fails closed on symlinks and unsafe media paths", async () => {
+  const f = await fixture();
+  const { project } = await f.project();
+  const asset = await f.media(project.id);
+  await rm(asset.file);
+  const outside = join(f.root, "outside");
+  await writeFile(outside, "keep");
+  await symlink(outside, asset.file);
+  await expect(f.trash.delete("projects", project.id, true)).rejects.toThrow(
+    "symbolic",
+  );
+  expect(await readFile(outside, "utf8")).toBe("keep");
+  expect((await f.client.from("projects").select()).data).toHaveLength(1);
+  await rm(asset.file);
+  await f.client.database.transaction((state) => {
+    const row = tableRows(state, "asset_objects")[0];
+    if (row) row.object_path = "../outside";
+  });
+  await expect(f.trash.delete("projects", project.id, true)).rejects.toThrow(
+    "Invalid deletion path",
+  );
+  expect(await readFile(outside, "utf8")).toBe("keep");
+});
+
+it("requires restoring parents before restoring a deleted child", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  await f.trash.delete("canvases", canvas.id, false, f.now);
+  await f.trash.delete("projects", project.id, false, f.now);
+  await expect(
+    f.trash.restore("canvases", canvas.id, f.now + DAY),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  await f.trash.restore("projects", project.id, f.now + DAY);
+  await f.trash.restore("canvases", canvas.id, f.now + DAY);
+});

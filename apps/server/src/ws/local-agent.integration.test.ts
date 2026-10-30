@@ -43,7 +43,6 @@ it("streams a local DeepAgent response and reloads local JSON messages and check
   const createUserClient = createLocalClientFactory(env);
   const projectService = createProjectService({
     createUserClient,
-    getAdminClient: () => admin,
     viewerService,
     localStorageRoot: env.localStorageRoot,
   });

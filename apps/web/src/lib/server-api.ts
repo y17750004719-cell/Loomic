@@ -135,9 +135,10 @@ export async function createProject(
 export async function deleteProject(
   accessToken: string,
   projectId: string,
+  permanent = false,
 ): Promise<void> {
   const response = await fetch(
-    `${getServerBaseUrl()}/api/projects/${projectId}`,
+    `${getServerBaseUrl()}/api/projects/${projectId}${permanent ? "?permanent=true" : ""}`,
     {
       method: "DELETE",
       headers: authHeaders(accessToken),
