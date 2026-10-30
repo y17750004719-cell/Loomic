@@ -256,6 +256,7 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         fileId,
         ...elementBounds,
         title: prompt.trim().slice(0, 60),
+        assetId: result.assetId,
         storageUrl: result.url,
       });
       replaceGeneratorWithMedia(excalidrawApi, elementId, imageElement);

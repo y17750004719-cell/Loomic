@@ -23,10 +23,7 @@ import {
   insertVideoElement,
 } from "../features/canvas/canvas-element-writer.js";
 import type { JobService } from "../features/jobs/job-service.js";
-import {
-  type UploadService,
-  localStorageObjectUrl,
-} from "../features/uploads/upload-service.js";
+import type { UploadService } from "../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
@@ -512,15 +509,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   const insertResult = await insertImageElement(writerClient, {
                     canvasId,
                     objectPath: result.object_path,
-                    ...(options.env.authMode === "local"
-                      ? {
-                          sourceUrl: localStorageObjectUrl(
-                            `http://localhost:${options.env.port}`,
-                            "project-assets",
-                            result.object_path,
-                          ),
-                        }
-                      : {}),
+                    ...(result.asset_id ? { assetId: result.asset_id } : {}),
                     width: result.width ?? 1024,
                     height: result.height ?? 1024,
                     mimeType: result.mime_type ?? "image/png",

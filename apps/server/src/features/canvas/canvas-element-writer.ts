@@ -18,7 +18,7 @@ type CanvasElement = Record<string, unknown>;
 type ImageInsertOpts = {
   canvasId: string;
   objectPath: string; // Storage path for oss:// marker (already uploaded by worker)
-  sourceUrl?: string;
+  assetId?: string;
   width: number;
   height: number;
   mimeType: string;
@@ -144,6 +144,7 @@ function buildImageElement(
     customData: {
       ...mediaConnectionData("image"),
       ...(opts.title ? { title: opts.title } : {}),
+      ...(opts.assetId ? { assetId: opts.assetId } : {}),
       source: "generated" as const,
     },
   };
@@ -254,35 +255,13 @@ async function appendCanvasElement(
  * with automatic placement, writes it back.
  *
  * The image file is already in local storage (uploaded by worker executor).
- * We download it and embed as base64 dataURL in the canvas files map so
- * Excalidraw can render it natively (consistent with frontend-inserted images).
+ * Keep its storage reference; canvas loading resolves it for Excalidraw.
  */
 export async function insertImageElement(
   client: LocalClient,
   opts: ImageInsertOpts,
 ): Promise<InsertResult> {
-  // 1. Download image from storage and convert to base64 dataURL
-  let buffer: Buffer;
-  if (opts.sourceUrl) {
-    const response = await fetch(opts.sourceUrl);
-    if (!response.ok) {
-      throw new Error(`Failed to download image: ${response.status}`);
-    }
-    buffer = Buffer.from(await response.arrayBuffer());
-  } else {
-    const { data: blob, error: dlError } = await client.storage
-      .from(CANVAS_FILES_BUCKET)
-      .download(opts.objectPath);
-    if (dlError || !blob) {
-      throw new Error(
-        `Failed to download image from storage: ${dlError?.message ?? "no data"}`,
-      );
-    }
-    buffer = Buffer.from(await blob.arrayBuffer());
-  }
-  const base64 = buffer.toString("base64");
-  const dataURL = `data:${opts.mimeType};base64,${base64}`;
-
+  const dataURL = `oss://${CANVAS_FILES_BUCKET}/${opts.objectPath}`;
   const fileId = generateId();
   const result = await appendCanvasElement(
     client,

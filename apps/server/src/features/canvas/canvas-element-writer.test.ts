@@ -10,15 +10,11 @@ const canvasId = "canvas-1";
 
 function clientFor({
   content = { elements: [], appState: {} },
-  download = new Uint8Array([1, 2, 3]),
-  downloadError = null,
   readError = null,
   writeError = null,
   conflict = false,
 }: {
   content?: Record<string, unknown>;
-  download?: Uint8Array;
-  downloadError?: { message: string } | null;
   readError?: { message: string } | null;
   writeError?: { message: string } | null;
   conflict?: boolean;
@@ -59,12 +55,7 @@ function clientFor({
       return query;
     }),
     storage: {
-      from: vi.fn(() => ({
-        download: vi.fn(async () => ({
-          data: download ? new Blob([download], { type: "image/png" }) : null,
-          error: downloadError,
-        })),
-      })),
+      from: vi.fn(),
     },
     updates,
   };
@@ -177,13 +168,14 @@ describe("canvas element writer", () => {
     expect(failed.updates).toHaveLength(1);
   });
 
-  it("inserts an image with a data URL centered on an empty canvas", async () => {
+  it("references an already stored image without downloading or embedding it", async () => {
     const client = clientFor();
     const result = await insertImageElement(client, {
       canvasId,
       height: 1200,
       mimeType: "image/png",
       objectPath: "workspace/image.png",
+      assetId: "asset-1",
       title: "Generated",
       width: 1200,
     });
@@ -204,11 +196,13 @@ describe("canvas element writer", () => {
         connectionEnabled: true,
         inputPort: { type: "input", dataType: "image" },
         outputPort: { type: "output", dataType: "image" },
+        assetId: "asset-1",
       },
     });
     const file = Object.values(updated.content.files)[0];
     if (!file) throw new Error("canvas file was not recorded");
-    expect(file.dataURL).toBe("data:image/png;base64,AQID");
+    expect(file.dataURL).toBe("oss://project-assets/workspace/image.png");
+    expect(client.storage.from).not.toHaveBeenCalled();
   });
 
   it("places new image and video elements after visible content", async () => {
@@ -266,20 +260,7 @@ describe("canvas element writer", () => {
     });
   });
 
-  it("reports Storage, canvas lookup, and write failures", async () => {
-    await expect(
-      insertImageElement(
-        clientFor({ downloadError: { message: "storage down" } }),
-        {
-          canvasId,
-          height: 1,
-          mimeType: "image/png",
-          objectPath: "missing.png",
-          width: 1,
-        },
-      ),
-    ).rejects.toThrow("storage down");
-
+  it("reports canvas lookup and write failures", async () => {
     await expect(
       insertVideoElement(
         clientFor({ readError: { message: "canvas missing" } }),

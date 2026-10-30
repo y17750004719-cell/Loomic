@@ -58,8 +58,26 @@ function logCanvasSaveError(canvasId: string, error: unknown) {
   );
 }
 
+function storedFileMarker(
+  fileId: string,
+  elements: readonly ExcalidrawElement[],
+  initialFiles: Record<string, Record<string, unknown>>,
+): string | undefined {
+  const marker = initialFiles[fileId]?.dataURL;
+  if (typeof marker === "string" && marker.startsWith("oss://")) return marker;
+  const assetId = elements.find(
+    (element) =>
+      element.type === "image" &&
+      !element.isDeleted &&
+      element.fileId === fileId &&
+      typeof element.customData?.assetId === "string",
+  )?.customData?.assetId;
+  return typeof assetId === "string" ? `oss://${assetId}` : undefined;
+}
+
 function serializeCanvasFiles(
   rawFiles: Record<string, ExcalidrawFile>,
+  elements: readonly ExcalidrawElement[],
   initialFiles: Record<string, Record<string, unknown>>,
   accessToken: string,
   projectId: string,
@@ -69,14 +87,11 @@ function serializeCanvasFiles(
   const files: Record<string, Record<string, unknown>> = {};
   const uploads: Promise<void>[] = [];
   for (const [id, file] of Object.entries(rawFiles)) {
-    const storedDataURL = initialFiles[id]?.dataURL;
-    if (
-      typeof storedDataURL === "string" &&
-      storedDataURL.startsWith("oss://")
-    ) {
+    const marker = storedFileMarker(id, elements, initialFiles);
+    if (marker) {
       files[id] = {
         id: file.id,
-        dataURL: storedDataURL,
+        dataURL: marker,
         mimeType: file.mimeType,
         created: file.created,
       };
@@ -335,6 +350,7 @@ export function useCanvasPersistence(options: {
           ...initialFilesRef.current,
           ...(await serializeCanvasFiles(
             excalidrawApi.getFiles(),
+            excalidrawApi.getSceneElements(),
             initialFilesRef.current,
             accessTokenRef.current,
             projectId,
@@ -544,8 +560,12 @@ export function useCanvasPersistence(options: {
           ...initialFilesRef.current,
           ...Object.fromEntries(
             Object.entries(excalidrawApi.getFiles()).map(([fileId, file]) => {
-              const marker = initialFilesRef.current[fileId]?.dataURL;
-              return typeof marker === "string" && marker.startsWith("oss://")
+              const marker = storedFileMarker(
+                fileId,
+                sceneElements,
+                initialFilesRef.current,
+              );
+              return marker
                 ? [
                     fileId,
                     {

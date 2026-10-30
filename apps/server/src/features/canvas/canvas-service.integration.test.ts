@@ -7,6 +7,8 @@ import { expect, it } from "vitest";
 import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
 import { createLocalClient } from "../../database/admin.js";
+import { writeLocalAsset } from "../uploads/upload-service.js";
+import { insertImageElement } from "./canvas-element-writer.js";
 
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -90,6 +92,76 @@ it("creates a project without login, saves and reloads local canvas media and se
         .eq("id", projectId);
       expect(error, "test project cleanup").toBeNull();
     }
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+it("saves and reopens a backend-inserted image larger than the upload limit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-generated-canvas-"));
+  const env = loadServerEnv({
+    dataRoot: join(root, "database"),
+    localStorageRoot: root,
+  });
+  const admin = createLocalClient(env);
+  const app = buildApp({ env });
+  try {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { name: "Generated image persistence" },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const canvasId = created.json().project.primaryCanvas.id;
+    const objectPath = `${LOCAL_WORKSPACE_ID}/generated/large.png`;
+    const bytes = Buffer.concat([
+      Buffer.from(PNG, "base64"),
+      Buffer.alloc(10 * 1024 * 1024),
+    ]);
+    await writeLocalAsset(root, "project-assets", objectPath, bytes);
+    const inserted = await insertImageElement(admin, {
+      canvasId,
+      objectPath,
+      width: 2432,
+      height: 3264,
+      mimeType: "image/png",
+    });
+
+    for (let cycle = 0; cycle < 2; cycle++) {
+      const loaded = await app.inject({
+        method: "GET",
+        url: `/api/canvases/${canvasId}`,
+      });
+      expect(loaded.statusCode, loaded.body).toBe(200);
+      const canvas = loaded.json().canvas;
+      expect(canvas.content.elements).toEqual([
+        expect.objectContaining({ id: inserted.elementId }),
+      ]);
+      const file = Object.values(canvas.content.files)[0] as {
+        dataURL: string;
+        storageUrl: string;
+      };
+      expect(file.dataURL).toBe(`oss://project-assets/${objectPath}`);
+      const image = await app.inject({
+        method: "GET",
+        url: new URL(file.storageUrl).pathname,
+      });
+      expect(image.statusCode).toBe(200);
+      expect(image.rawPayload.equals(bytes)).toBe(true);
+      const saved = await app.inject({
+        method: "PUT",
+        url: `/api/canvases/${canvasId}`,
+        payload: { content: canvas.content, expectedVersion: canvas.version },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      const persisted = await admin
+        .from("canvases")
+        .select("content")
+        .eq("id", canvasId)
+        .single();
+      expect(JSON.stringify(persisted.data)).not.toContain("base64");
+    }
+  } finally {
+    await app.close();
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
