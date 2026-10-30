@@ -6,10 +6,12 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StreamEvent } from "@loomic/shared";
@@ -18,6 +20,7 @@ import type { CanvasImageItem } from "../src/components/canvas-image-picker";
 import { ChatSidebar } from "../src/components/chat-sidebar";
 
 import { ToastProvider } from "../src/components/toast";
+import { useChatSessions } from "../src/hooks/use-chat-sessions";
 import { INITIAL_ATTACHMENTS_KEY } from "../src/hooks/use-create-project";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
 
@@ -643,6 +646,98 @@ describe("ChatSidebar", () => {
       { type: "text", text: "initial prompt" },
       { type: "image", ...attachment },
     ]);
+  });
+
+  it("keeps the homepage reply when the selected session is reflected in the URL", async () => {
+    const session = {
+      id: "session-created",
+      title: "New Chat",
+      updatedAt: "2026-03-24T00:00:00.000Z",
+    };
+    fetchSessionsMock
+      .mockResolvedValueOnce({ sessions: [] })
+      .mockResolvedValue({ sessions: [session] });
+    const listeners = new Set<(event: StreamEvent) => void>();
+    vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+    let reflectSessionInUrl!: () => void;
+    function NewProjectChat() {
+      const [sessionId, setSessionId] = useState<string>();
+      return (
+        <ChatSidebar
+          accessToken="token"
+          canvasId="new-canvas"
+          initialPrompt="哈咯"
+          initialSessionId={sessionId}
+          onSessionChange={(id) => {
+            reflectSessionInUrl = () => setSessionId(id);
+          }}
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      );
+    }
+    render(
+      <ToastProvider>
+        <NewProjectChat />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    await act(async () => reflectSessionInUrl());
+    act(() => {
+      for (const listener of listeners) {
+        listener({
+          type: "message.delta",
+          runId: "run_123",
+          messageId: "reply",
+          delta: "你好，已收到首页消息。",
+          timestamp: new Date().toISOString(),
+        });
+        listener({
+          type: "run.completed",
+          runId: "run_123",
+          timestamp: new Date().toISOString(),
+        });
+      }
+    });
+    expect(await screen.findByText("你好，已收到首页消息。")).toBeVisible();
+    expect(fetchSessionsMock).toHaveBeenCalledOnce();
+    expect(saveMessageMock).toHaveBeenCalledOnce();
+  });
+
+  it("loads another requested session and reloads when the canvas changes", async () => {
+    fetchSessionsMock.mockResolvedValue({
+      sessions: ["first", "second"].map((id) => ({
+        id,
+        title: id,
+        updatedAt: "2026-03-24T00:00:00.000Z",
+      })),
+    });
+    fetchMessagesMock.mockImplementation(async (_token, id) => ({
+      messages: [{ id: `message-${id}`, role: "assistant", content: id }],
+    }));
+    const { result, rerender } = renderHook(
+      ({ canvasId, initialSessionId }) =>
+        useChatSessions({ accessToken: "token", canvasId, initialSessionId }),
+      { initialProps: { canvasId: "canvas-1", initialSessionId: "first" } },
+    );
+    await waitFor(() => expect(result.current.sessionsLoading).toBe(false));
+    expect(result.current.activeSessionId).toBe("first");
+    rerender({ canvasId: "canvas-1", initialSessionId: "second" });
+    await waitFor(() => expect(result.current.sessionsLoading).toBe(false));
+    expect(result.current.activeSessionId).toBe("second");
+    expect(result.current.messages[0]?.contentBlocks).toEqual([
+      { type: "text", text: "second" },
+    ]);
+    rerender({ canvasId: "canvas-2", initialSessionId: "second" });
+    await waitFor(() => expect(result.current.sessionsLoading).toBe(false));
+    expect(fetchSessionsMock).toHaveBeenLastCalledWith("token", "canvas-2");
+    expect(fetchMessagesMock).toHaveBeenCalledTimes(3);
   });
 
   it("clears images before a delayed ack and keeps a newly typed draft when the ack arrives", async () => {

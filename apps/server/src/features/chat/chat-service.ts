@@ -7,6 +7,7 @@ import type {
 } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
+import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 import type { ThreadService } from "./thread-service.js";
 
 export class ChatServiceError extends Error {
@@ -148,16 +149,17 @@ export function createChatService(options: {
 
     async deleteSession(user, sessionId) {
       const client = options.createUserClient(user.accessToken);
-      const { error } = await client
-        .from("chat_sessions")
-        .delete()
-        .eq("id", sessionId);
-
-      if (error) {
+      try {
+        await createTrashService(client).delete("chat_sessions", sessionId);
+      } catch (error) {
         throw new ChatServiceError(
-          "session_not_found",
-          "Session not found.",
-          404,
+          error instanceof DeletionError && error.statusCode === 404
+            ? "session_not_found"
+            : "chat_error",
+          error instanceof DeletionError
+            ? error.message
+            : "Failed to delete session.",
+          error instanceof DeletionError ? error.statusCode : 500,
         );
       }
     },

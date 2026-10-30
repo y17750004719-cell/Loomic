@@ -54,6 +54,7 @@
     "worker": "node --env-file=../../.env.local --import tsx ./src/worker.ts",
     "benchmark:canvas": "tsx scripts/canvas-recovery-benchmark.ts",
     "migrate:storage": "node --env-file=../../.env.local --import tsx scripts/migrate-local-storage.ts",
+    "migrate:canvas-images": "node --env-file=../../.env.local --import tsx scripts/extract-canvas-images.ts",
     "migrate:connections": "node --env-file=../../.env.local --import tsx scripts/migrate-connections-to-canvas-level.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",

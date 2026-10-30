@@ -83,6 +83,54 @@ it("creates a project without login, saves and reloads local canvas media and se
     expect(settings.statusCode, settings.body).toBe(200);
     const skills = await app.inject({ method: "GET", url: "/api/skills" });
     expect(skills.statusCode, skills.body).toBe(200);
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/api/projects/${projectId}`,
+    });
+    expect(deleted.statusCode, deleted.body).toBe(204);
+    expect(
+      (await app.inject({ method: "GET", url: "/api/projects" })).json()
+        .projects,
+    ).toEqual([]);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: new URL(file.storageUrl).pathname,
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: "GET", url: "/api/trash" })).json().items,
+    ).toContainEqual(
+      expect.objectContaining({ table: "projects", id: projectId }),
+    );
+
+    const restored = await app.inject({
+      method: "POST",
+      url: `/api/trash/projects/${projectId}/restore`,
+    });
+    expect(restored.statusCode, restored.body).toBe(204);
+    expect(
+      (await app.inject({ method: "GET", url: "/api/projects" })).json()
+        .projects,
+    ).toHaveLength(1);
+
+    const purged = await app.inject({
+      method: "DELETE",
+      url: `/api/projects/${projectId}?permanent=true`,
+    });
+    expect(purged.statusCode, purged.body).toBe(204);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: new URL(file.storageUrl).pathname,
+        })
+      ).statusCode,
+    ).toBe(404);
+    projectId = undefined;
   } finally {
     await app.close();
     if (projectId) {

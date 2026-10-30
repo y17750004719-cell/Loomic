@@ -18,7 +18,7 @@ import { writeLocalAsset } from "../uploads/upload-service.js";
 const enabled = true;
 
 it.skipIf(!enabled).each(["local", "storage"] as const)(
-  "archives a project and preserves shared and chat assets using %s files",
+  "moves a project into the seven-day recovery period using %s files",
   async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "loomic-cleanup-integration-"));
     const env = loadServerEnv({
@@ -33,7 +33,6 @@ it.skipIf(!enabled).each(["local", "storage"] as const)(
     const viewerService = createViewerService({ getAdminClient: () => admin });
     const service = createProjectService({
       createUserClient: createLocalClientFactory(env),
-      getAdminClient: () => admin,
       viewerService,
       ...(mode === "local" ? { localStorageRoot: root } : {}),
     });
@@ -140,18 +139,18 @@ it.skipIf(!enabled).each(["local", "storage"] as const)(
         );
       expect(remaining.error).toBeNull();
       expect(remaining.data?.map((asset) => asset.id).sort()).toEqual(
-        [shared.id, chat.id, recovered.id].sort(),
+        assets.map((asset) => asset.id).sort(),
       );
       for (const objectPath of [own.object_path, pathOnly]) {
         if (mode === "local")
           await expect(
-            readFile(join(root, "project-assets", objectPath)),
-          ).rejects.toMatchObject({ code: "ENOENT" });
+            readFile(join(root, "project-assets", objectPath), "utf8"),
+          ).resolves.toBe("test");
         else
           expect(
             (await admin.storage.from("project-assets").download(objectPath))
               .error,
-          ).not.toBeNull();
+          ).toBeNull();
       }
       for (const asset of [shared, chat, recovered]) {
         if (mode === "local")
@@ -211,7 +210,6 @@ it.skipIf(!enabled)(
     if (!user) throw new Error("Local user unavailable");
     const service = createProjectService({
       createUserClient: createLocalClientFactory(env),
-      getAdminClient: () => admin,
       viewerService: createViewerService({ getAdminClient: () => admin }),
       localStorageRoot: root,
     });
@@ -250,7 +248,7 @@ it.skipIf(!enabled)(
         ),
       );
       const started = performance.now();
-      await service.archiveProject(user, project.id);
+      await service.archiveProject(user, project.id, true);
       const duration = performance.now() - started;
       console.info(
         `Asset cleanup benchmark: 100 canvases, 500 files, ${Math.round(duration)}ms`,

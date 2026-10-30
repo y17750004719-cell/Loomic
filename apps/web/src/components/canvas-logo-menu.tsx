@@ -33,6 +33,7 @@ import {
 } from "@/lib/canvas-elements";
 import type { ExcalidrawApi, ExcalidrawElement } from "@/lib/excalidraw-types";
 import { deleteProject } from "@/lib/server-api";
+import { DeleteProjectDialog } from "./delete-project-dialog";
 
 interface CanvasLogoMenuProps {
   accessToken: string;
@@ -77,6 +78,7 @@ export function CanvasLogoMenu({
   const { create: createNewProject } = useCreateProject();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const handleDuplicateElements = useCallback(() => {
     if (!excalidrawApi) return;
@@ -105,21 +107,22 @@ export function CanvasLogoMenu({
     });
   }, [excalidrawApi]);
 
-  const handleDeleteProject = useCallback(async () => {
-    if (!confirmingDelete) {
-      setConfirmingDelete(true);
-      return;
-    }
-    try {
-      await deleteProject(accessToken, projectId);
-      router.push("/projects");
-    } catch (err) {
-      console.warn("Failed to delete project:", err);
-      toastError("项目删除失败");
-    } finally {
-      setConfirmingDelete(false);
-    }
-  }, [accessToken, projectId, router, confirmingDelete, toastError]);
+  const handleDeleteProject = useCallback(
+    async (permanent: boolean) => {
+      setDeleting(true);
+      try {
+        await deleteProject(accessToken, projectId, permanent);
+        router.push("/projects");
+      } catch (err) {
+        console.warn("Failed to delete project:", err);
+        toastError(err instanceof Error ? err.message : "项目删除失败");
+      } finally {
+        setConfirmingDelete(false);
+        setDeleting(false);
+      }
+    },
+    [accessToken, projectId, router, toastError],
+  );
 
   const handleFileImport = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -173,11 +176,7 @@ export function CanvasLogoMenu({
 
   return (
     <>
-      <DropdownMenu
-        onOpenChange={(open) => {
-          if (!open) setConfirmingDelete(false);
-        }}
-      >
+      <DropdownMenu>
         <DropdownMenuTrigger
           className="flex items-center justify-center size-8 rounded-xl bg-card/80 backdrop-blur-sm shadow-sm border border-border hover:bg-card transition-colors cursor-pointer outline-none"
           aria-label="菜单"
@@ -208,10 +207,10 @@ export function CanvasLogoMenu({
             </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
-              onClick={handleDeleteProject}
+              onClick={() => setConfirmingDelete(true)}
             >
               <Trash2 className="size-4" />
-              {confirmingDelete ? "确认删除?" : "删除当前项目"}
+              删除当前项目
             </DropdownMenuItem>
           </DropdownMenuGroup>
 
@@ -266,6 +265,12 @@ export function CanvasLogoMenu({
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      <DeleteProjectDialog
+        open={confirmingDelete}
+        deleting={deleting}
+        onConfirm={handleDeleteProject}
+        onCancel={() => setConfirmingDelete(false)}
+      />
 
       <input
         ref={fileInputRef}

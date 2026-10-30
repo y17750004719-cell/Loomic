@@ -13,6 +13,10 @@ import {
 } from "@langchain/langgraph-checkpoint";
 import { tableRows } from "../../database/file-store.js";
 import { FileDatabase } from "../../database/file-store.js";
+import {
+  REFERENCE_TABLES,
+  synchronizeAssetReferences,
+} from "../../features/uploads/asset-reference-service.js";
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -43,32 +47,82 @@ export class FileCheckpointer extends BaseCheckpointSaver {
     db: FileDatabase,
     write: boolean,
     operation: (saver: MemorySaver) => Promise<T>,
+    threadId?: string,
   ): Promise<T> {
-    return db.transaction(
-      async (state) => {
-        const row = tableRows(state, "agent_checkpoints")[0];
-        const saver = new MemorySaver(this.serde);
-        if (row) {
-          const saved = deserialize(
-            Buffer.from(String(row.snapshot), "base64"),
-          ) as Pick<MemorySaver, "storage" | "writes">;
-          saver.storage = saved.storage;
-          saver.writes = saved.writes;
-        }
-        const result = await operation(saver);
-        if (write)
-          state.agent_checkpoints = [
-            {
-              snapshot: serialize({
-                storage: saver.storage,
-                writes: saver.writes,
-              }).toString("base64"),
-            },
-          ];
-        return result;
-      },
-      ["agent_checkpoints"],
-    );
+    const access = () =>
+      db.transaction(
+        async (state) => {
+          const row = tableRows(state, "agent_checkpoints")[0];
+          const saver = new MemorySaver(this.serde);
+          if (row) {
+            const saved = deserialize(
+              Buffer.from(String(row.snapshot), "base64"),
+            ) as Pick<MemorySaver, "storage" | "writes">;
+            saver.storage = saved.storage;
+            saver.writes = saved.writes;
+          }
+          const result = await operation(saver);
+          if (write)
+            state.agent_checkpoints = [
+              {
+                snapshot: serialize({
+                  storage: saver.storage,
+                  writes: saver.writes,
+                }).toString("base64"),
+              },
+            ];
+          if (write)
+            snapshotValues = checkpointStrings([saver.storage, saver.writes]);
+          return result;
+        },
+        ["agent_checkpoints"],
+      );
+    let snapshotValues: string[] = [];
+    if (!write) return access();
+    // Use the root deletion lock before checkpoint locks so purge cannot race a write.
+    return this.db.transaction(async (state) => {
+      const result = await access();
+      const threads =
+        threadId &&
+        tableRows(state, "chat_sessions").some(
+          (session) => session.thread_id === threadId,
+        )
+          ? [threadId]
+          : [];
+      for (const thread of threads) {
+        const id = `thread:${thread}`;
+        const previous = tableRows(state, "checkpoint_assets").find(
+          (row) => row.id === id,
+        );
+        const values = [
+          ...new Set([
+            ...(Array.isArray(previous?.values)
+              ? (previous.values as string[])
+              : []),
+            ...snapshotValues.filter(
+              (value) =>
+                value.includes("oss://") ||
+                value.includes("/api/uploads/") ||
+                value.includes("/api/local-files/") ||
+                tableRows(state, "asset_objects").some(
+                  (asset) =>
+                    value.includes(String(asset.id)) ||
+                    value.includes(`${asset.bucket}/${asset.object_path}`),
+                ),
+            ),
+          ]),
+        ];
+        if (previous) previous.values = values;
+        else
+          tableRows(state, "checkpoint_assets").push({
+            id,
+            thread_id: thread,
+            values,
+          });
+      }
+      synchronizeAssetReferences(state);
+      return result;
+    }, REFERENCE_TABLES);
   }
 
   async getTuple(config: RunnableConfig) {
@@ -126,8 +180,11 @@ export class FileCheckpointer extends BaseCheckpointSaver {
     checkpoint: Checkpoint,
     metadata: CheckpointMetadata,
   ) {
-    return this.access(this.location(config, checkpoint.id), true, (saver) =>
-      saver.put(config, checkpoint, metadata),
+    return this.access(
+      this.location(config, checkpoint.id),
+      true,
+      (saver) => saver.put(config, checkpoint, metadata),
+      String(config.configurable?.thread_id ?? ""),
     );
   }
   putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string) {
@@ -135,6 +192,7 @@ export class FileCheckpointer extends BaseCheckpointSaver {
       this.location(config, String(config.configurable?.checkpoint_id ?? "")),
       true,
       (saver) => saver.putWrites(config, writes, taskId),
+      String(config.configurable?.thread_id ?? ""),
     );
   }
   async deleteThread(threadId: string) {
@@ -148,8 +206,20 @@ export class FileCheckpointer extends BaseCheckpointSaver {
         this.location(config, String(config.configurable?.checkpoint_id)),
         true,
         (saver) => saver.deleteThread(threadId),
+        threadId,
       );
   }
+}
+
+function checkpointStrings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value instanceof Uint8Array) return [Buffer.from(value).toString("utf8")];
+  if (Array.isArray(value)) return value.flatMap(checkpointStrings);
+  if (value instanceof Map)
+    return [...value.entries()].flatMap(checkpointStrings);
+  if (value && typeof value === "object")
+    return Object.entries(value).flatMap(checkpointStrings);
+  return [];
 }
 
 async function directories(path: string): Promise<string[]> {

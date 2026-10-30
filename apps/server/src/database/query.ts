@@ -1,3 +1,8 @@
+import {
+  REFERENCE_TABLES,
+  pruneDeletedCanvasFiles,
+  synchronizeAssetReferences,
+} from "../features/uploads/asset-reference-service.js";
 import { tableRows } from "./file-store.js";
 import {
   type FileDatabase,
@@ -9,8 +14,10 @@ import {
   dataError,
   deleteRecords,
   insertRecord,
+  isVisibleRecord,
   recordTables,
   validateRecord,
+  visibilityTables,
 } from "./records.js";
 
 export type QueryResult<T> =
@@ -123,15 +130,26 @@ export class FileQuery<Row extends object, Result = Row[]>
       return await this.db.transaction(
         (state) => {
           const raw = this.operation?.(state);
-          if (this.operation && !Array.isArray(raw))
+          if (this.operation && !Array.isArray(raw)) {
+            if (
+              this.operationTables?.some((table) =>
+                REFERENCE_TABLES.includes(table),
+              )
+            )
+              synchronizeAssetReferences(state);
             return { data: raw as Result, count: null, error: null };
+          }
           if (!this.operation && !state[this.table])
             throw dataError(`Unknown table: ${this.table}`);
           let rows = (
             this.operation
               ? (raw as RecordData[])
               : tableRows(state, this.table)
-          ).filter((row) => this.filters.every((test) => test(row)));
+          ).filter(
+            (row) =>
+              (this.operation || isVisibleRecord(state, this.table, row)) &&
+              this.filters.every((test) => test(row)),
+          );
           if (this.action === "insert" || this.action === "upsert") {
             rows = this.values.map((input) => {
               const previous =
@@ -161,11 +179,27 @@ export class FileQuery<Row extends object, Result = Row[]>
                 ...this.values[0],
                 updated_at: new Date().toISOString(),
               };
+              if (
+                this.table === "canvases" &&
+                "content" in (this.values[0] ?? {})
+              )
+                pruneDeletedCanvasFiles(patch, row);
               validateRecord(state, this.table, patch, row);
               Object.assign(row, patch);
             }
           } else if (this.action === "delete")
             deleteRecords(state, this.table, rows);
+          if (
+            REFERENCE_TABLES.every((table) => state[table]) &&
+            ((this.operation &&
+              this.operationTables?.some((table) =>
+                REFERENCE_TABLES.includes(table),
+              )) ||
+              (!this.operation &&
+                this.action !== "read" &&
+                REFERENCE_TABLES.includes(this.table)))
+          )
+            synchronizeAssetReferences(state);
           const count = rows.length;
           rows = [...rows]
             .sort((a, b) => {
@@ -208,12 +242,26 @@ export class FileQuery<Row extends object, Result = Row[]>
         this.action === "read" && !this.operation
           ? [
               this.table,
+              ...visibilityTables(this.table),
               ...(this.columns.includes("projects(") ? ["projects"] : []),
               ...(this.columns.includes("skills(") ? ["skills"] : []),
             ]
           : this.operation
-            ? (this.operationTables ?? PUBLIC_TABLES)
-            : recordTables(this.table, this.action === "delete"),
+            ? [
+                ...(this.operationTables ?? PUBLIC_TABLES),
+                ...(this.operationTables?.some((table) =>
+                  REFERENCE_TABLES.includes(table),
+                )
+                  ? REFERENCE_TABLES
+                  : []),
+              ]
+            : [
+                ...recordTables(this.table, this.action === "delete"),
+                ...visibilityTables(this.table),
+                ...(REFERENCE_TABLES.includes(this.table)
+                  ? REFERENCE_TABLES
+                  : []),
+              ],
       );
     } catch (error) {
       return {

@@ -8,6 +8,7 @@ import {
   projectUpdateRequestSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
+import { z } from "zod";
 
 import type { RequestAuthenticator } from "../database/user.js";
 import {
@@ -94,7 +95,14 @@ export async function registerProjectRoutes(
       }
 
       const { projectId } = request.params as { projectId: string };
-      await options.projectService.archiveProject(user, projectId);
+      const { permanent } = z
+        .object({ permanent: z.enum(["true", "false"]).optional() })
+        .parse(request.query);
+      await options.projectService.archiveProject(
+        user,
+        projectId,
+        permanent === "true",
+      );
       return reply.code(204).send();
     } catch (error) {
       return sendProjectError(error, reply, "application_error");
@@ -225,6 +233,10 @@ function sendProjectError(
     | "project_query_failed"
     | "project_update_failed",
 ) {
+  if (isZodError(error))
+    return reply
+      .code(400)
+      .send({ message: "Invalid request", issues: error.issues });
   if (error instanceof ProjectServiceError) {
     return reply.code(error.statusCode).send(
       applicationErrorResponseSchema.parse({

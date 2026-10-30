@@ -5,7 +5,9 @@ import { runOperation } from "./operations.js";
 import { FileQuery } from "./query.js";
 import { createFileStorage } from "./storage.js";
 
-type Tables = Database["public"]["Tables"];
+type Tables = Database["public"]["Tables"] & {
+  asset_references: { Row: Record<string, unknown> };
+};
 type Operations = Database["public"]["Functions"];
 type ResultRow<T> = T extends Array<infer Row extends object>
   ? Row
@@ -17,6 +19,7 @@ export function createLocalClient(
   const database = new FileDatabase(env.dataRoot);
   return {
     database,
+    localStorageRoot: env.localStorageRoot,
     from<T extends keyof Tables>(table: T) {
       return new FileQuery<Tables[T]["Row"]>(database, table);
     },

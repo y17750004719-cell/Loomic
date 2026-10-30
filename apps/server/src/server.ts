@@ -15,6 +15,7 @@ import { createRuntimeProviderConfigStore } from "./config/runtime-provider-conf
 import { createLocalClient } from "./database/admin.js";
 import { createLocalRequestAuthenticator } from "./database/user.js";
 import { createViewerService } from "./features/bootstrap/ensure-user-foundation.js";
+import { startCleanupJobs } from "./features/cleanup/scheduled-cleanup.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 const initialEnv = loadServerEnv();
@@ -42,6 +43,8 @@ try {
     skillsRoot: env.skillsRoot,
   }).ensureViewer(user);
 
+  const stopCleanup = startCleanupJobs(createLocalClient(env));
+  app.addHook("onClose", stopCleanup);
   await app.listen({
     host,
     port: env.port,

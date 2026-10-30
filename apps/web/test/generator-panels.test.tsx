@@ -94,7 +94,10 @@ import {
   supportedResolutions,
   useVideoGeneratorPanel,
 } from "../src/hooks/use-video-generator-panel";
-import type { ExcalidrawApi } from "../src/lib/excalidraw-types";
+import type {
+  ExcalidrawApi,
+  ExcalidrawElement,
+} from "../src/lib/excalidraw-types";
 
 const imageData = {
   aspectRatio: "1:1",
@@ -456,6 +459,9 @@ describe("generator hooks", () => {
           }
         : element,
     );
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue(
+      elementsWithFirstDraft as never,
+    );
     const fileInput = document.querySelector('input[type="file"]');
     if (!fileInput) throw new Error("missing reference image input");
     fireEvent.change(fileInput, {
@@ -502,6 +508,111 @@ describe("generator hooks", () => {
     expect(view.getByRole("textbox")).toHaveValue("edited sun");
     expect(view.queryAllByAltText("ref")).toHaveLength(0);
     expect(generateImageDirect).not.toHaveBeenCalled();
+  });
+
+  it("keeps image requests running after deselection and inserts results without closing another panel", async () => {
+    const actual = await vi.importActual<
+      typeof import("../src/lib/canvas-image-generator")
+    >("../src/lib/canvas-image-generator");
+    updateImageGeneratorElement.mockImplementation(
+      actual.updateImageGeneratorElement,
+    );
+    const excalidrawApi = api();
+    let elements: readonly ExcalidrawElement[] = ["first", "second"].map(
+      (id, index) => ({
+        id,
+        type: "rectangle",
+        x: index * 250,
+        y: 0,
+        width: 200,
+        height: 200,
+        customData: {
+          ...imageData,
+          model: "image-model",
+          prompt: `draw ${id}`,
+        },
+      }),
+    );
+    let appState = {
+      ...excalidrawApi.getAppState(),
+      selectedElementIds: { first: true } as Record<string, boolean>,
+    };
+    const listeners = new Set<Parameters<ExcalidrawApi["onChange"]>[0]>();
+    vi.mocked(excalidrawApi.getSceneElements).mockImplementation(
+      () => elements,
+    );
+    vi.mocked(excalidrawApi.getAppState).mockImplementation(() => appState);
+    vi.mocked(excalidrawApi.onChange).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    });
+    vi.mocked(excalidrawApi.updateScene).mockImplementation((scene) => {
+      if (scene.elements) elements = scene.elements;
+      if (scene.appState) appState = { ...appState, ...scene.appState };
+      for (const listener of listeners) listener(elements, appState);
+    });
+    let resolveFirst!: (value: {
+      assetId: string;
+      mimeType: string;
+      url: string;
+    }) => void;
+    generateImageDirect.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const view = render(
+      <CanvasToolMenu accessToken="token" excalidrawApi={excalidrawApi} />,
+    );
+    try {
+      await waitFor(() =>
+        expect(view.getByRole("textbox")).toHaveValue("draw first"),
+      );
+      fireEvent.keyDown(view.getByRole("textbox"), { key: "Enter" });
+      await waitFor(() => expect(generateImageDirect).toHaveBeenCalledOnce());
+      const signal = generateImageDirect.mock.lastCall?.[2]
+        .signal as AbortSignal;
+      act(() =>
+        excalidrawApi.updateScene({ appState: { selectedElementIds: {} } }),
+      );
+      expect(view.queryByRole("textbox")).toBeNull();
+      expect(
+        view.getByRole("status", { name: "生成状态" }),
+      ).toBeInTheDocument();
+      expect(signal.aborted).toBe(false);
+      act(() =>
+        excalidrawApi.updateScene({
+          appState: { selectedElementIds: { first: true } },
+        }),
+      );
+      expect(view.getByRole("textbox")).toBeDisabled();
+      fireEvent.keyDown(view.getByRole("textbox"), { key: "Enter" });
+      expect(generateImageDirect).toHaveBeenCalledOnce();
+      act(() =>
+        excalidrawApi.updateScene({
+          appState: { selectedElementIds: { second: true } },
+        }),
+      );
+      expect(view.getByRole("textbox")).toHaveValue("draw second");
+      await act(async () => {
+        resolveFirst({
+          assetId: "asset-1",
+          mimeType: "image/png",
+          url: "https://cdn.example/image.png",
+        });
+      });
+      await waitFor(() => expect(elements[0]?.type).toBe("image"));
+      expect(elements[0]?.id).toBe("first");
+      expect(elements[0]?.customData?.status).toBeUndefined();
+      expect(excalidrawApi.addFiles).toHaveBeenCalledOnce();
+      expect(view.queryByRole("status", { name: "生成状态" })).toBeNull();
+      expect(view.getByRole("textbox")).toHaveValue("draw second");
+    } finally {
+      view.unmount();
+      updateImageGeneratorElement.mockReset();
+    }
   });
 
   it("only allows deleting manual references and keeps connected inputs until disconnected", async () => {
