@@ -332,6 +332,58 @@ describe("canvas selection media bridge", () => {
     );
   });
 
+  it("references generated assets directly instead of uploading their bytes again", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        blob: async () => new Blob(["image"], { type: "image/png" }),
+      }),
+    );
+    const generatedElement = elements[0];
+    if (!generatedElement) throw new Error("Missing generated image fixture");
+    elements = [
+      {
+        ...generatedElement,
+        customData: { title: "Generated image", assetId: "asset-123" },
+      },
+    ];
+    files.file = {
+      id: "file",
+      dataURL: "data:image/png;base64,new",
+      mimeType: "image/png",
+      created: 1,
+    };
+
+    render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialContent={{ elements, appState: {}, files: {} }}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    emitChange(elements, state);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.save).toHaveBeenCalledWith(
+      "token",
+      "canvas",
+      expect.objectContaining({
+        files: {
+          file: expect.objectContaining({ dataURL: "oss://asset-123" }),
+        },
+      }),
+      undefined,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows save failures and clears the message after a successful retry", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.save.mockRejectedValueOnce(new Error("offline"));
@@ -361,6 +413,46 @@ describe("canvas selection media bridge", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     log.mockRestore();
   });
+
+  it.each(["unmount", "beforeunload"])(
+    "keeps generated asset references when saving on %s before autosave",
+    async (trigger) => {
+      const view = render(
+        <CanvasEditor
+          canvasId="canvas"
+          projectId="project"
+          accessToken="token"
+          initialContent={{ elements: [], appState: {}, files: {} }}
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2);
+      });
+      files.file = {
+        id: "file",
+        dataURL: "data:image/png;base64,new",
+        mimeType: "image/png",
+        created: 1,
+      };
+      elements = elements.map((element) => ({
+        ...element,
+        customData: { assetId: "asset-123" },
+      }));
+      emitChange(elements, state);
+      await act(async () => {
+        if (trigger === "unmount") view.unmount();
+        else window.dispatchEvent(new Event("beforeunload"));
+      });
+
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(mocks.save.mock.lastCall?.[2].files.file.dataURL).toBe(
+        "oss://asset-123",
+      );
+      expect(JSON.stringify(mocks.save.mock.lastCall?.[2])).not.toContain(
+        "base64",
+      );
+    },
+  );
 
   it("serializes saves and advances the optimistic version", async () => {
     let resolveFirst!: (value: { version: number }) => void;

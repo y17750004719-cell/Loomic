@@ -81,6 +81,7 @@ export function createExcalidrawImageElement(opts: {
   height: number;
   title?: string;
   source?: "generated" | "uploaded";
+  assetId?: string;
   storageUrl?: string;
 }): ExcalidrawElement {
   const element: ExcalidrawElement = {
@@ -119,6 +120,7 @@ export function createExcalidrawImageElement(opts: {
     ...mediaConnectionData("image"),
     ...(opts.title ? { title: opts.title } : {}),
     ...(opts.source ? { source: opts.source } : {}),
+    ...(opts.assetId ? { assetId: opts.assetId } : {}),
     ...(opts.storageUrl ? { storageUrl: opts.storageUrl } : {}),
   };
   return element;
@@ -252,6 +254,7 @@ export async function insertImageOnCanvas(
     height,
     ...(artifact.title ? { title: artifact.title } : {}),
     source: "generated",
+    ...(artifact.assetId ? { assetId: artifact.assetId } : {}),
     storageUrl: artifact.url,
   });
 

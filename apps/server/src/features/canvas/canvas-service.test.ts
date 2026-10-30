@@ -49,6 +49,17 @@ function setup(localStorageRoot?: string) {
       .fn()
       .mockResolvedValue({ data: { workspace_id: workspaceId }, error: null }),
   };
+  const assetObject = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    maybeSingle: vi.fn().mockResolvedValue({
+      data: {
+        bucket: "project-assets",
+        object_path: `${workspaceId}/generated/poster.png`,
+      },
+      error: null,
+    }),
+  };
   const upload = vi.fn().mockResolvedValue({ error: null });
   const createSignedUrl = vi.fn().mockImplementation(async (path: string) => ({
     data: { signedUrl: `https://storage.example.test/${path}` },
@@ -66,9 +77,11 @@ function setup(localStorageRoot?: string) {
     from: vi.fn((table) =>
       table === "canvases"
         ? canvas
-        : table === "background_jobs"
-          ? backgroundJobs
-          : project,
+        : table === "asset_objects"
+          ? assetObject
+          : table === "background_jobs"
+            ? backgroundJobs
+            : project,
     ),
     storage: {
       from: vi.fn(() => ({ upload, createSignedUrl, list, remove })),
@@ -88,6 +101,7 @@ function setup(localStorageRoot?: string) {
     client,
     canvas,
     project,
+    assetObject,
     upload,
     createSignedUrl,
     list,
@@ -386,6 +400,46 @@ describe("canvas storage", () => {
         storageUrl: `https://storage.example.test/${path}`,
       });
     }
+    await service.saveCanvasContent(user, canvasId, stored);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("resolves asset ID markers and does not re-upload the referenced asset", async () => {
+    const { service, canvas, assetObject, createSignedUrl, upload } = setup();
+    const objectPath = `${workspaceId}/generated/poster.png`;
+    const stored: CanvasContent = {
+      elements: [],
+      appState: {},
+      files: {
+        image: {
+          id: "image",
+          dataURL: "oss://asset-123",
+          mimeType: "image/png",
+        },
+      },
+    };
+    canvas.single.mockReset().mockResolvedValue({
+      data: {
+        id: canvasId,
+        name: "Canvas",
+        project_id: "project-1",
+        content: stored,
+      },
+      error: null,
+    });
+    assetObject.maybeSingle.mockResolvedValue({
+      data: { bucket: "project-assets", object_path: objectPath },
+      error: null,
+    });
+
+    const result = await service.getCanvas(user, canvasId);
+
+    expect(assetObject.eq).toHaveBeenCalledWith("id", "asset-123");
+    expect(createSignedUrl).toHaveBeenCalledWith(objectPath, 3600);
+    expect(result.content.files?.image).toMatchObject({
+      dataURL: "oss://asset-123",
+      storageUrl: `https://storage.example.test/${objectPath}`,
+    });
     await service.saveCanvasContent(user, canvasId, stored);
     expect(upload).not.toHaveBeenCalled();
   });
