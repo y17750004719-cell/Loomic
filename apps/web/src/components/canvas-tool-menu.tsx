@@ -78,11 +78,16 @@ const TOOL_LABELS: Record<ToolType, string> = {
 
 type CanvasToolMenuProps = {
   accessToken: string;
+  projectId: string;
+  canvasId: string;
   excalidrawApi: ExcalidrawApi;
   leftPanelOpen?: boolean;
   chatOpen?: boolean;
   sidebarWidth?: number;
   connections?: readonly ElementConnection[];
+  imagePickerTargetId?: string | null;
+  onSelectFromCanvas?: ((elementId: string) => void) | undefined;
+  onDeleteConnection?: ((connectionId: string) => void) | undefined;
 };
 
 const GeneratingOverlay = memo(function GeneratingOverlay({
@@ -160,11 +165,16 @@ const GeneratingOverlay = memo(function GeneratingOverlay({
 
 export function CanvasToolMenu({
   accessToken,
+  projectId,
+  canvasId,
   excalidrawApi,
   leftPanelOpen,
   chatOpen,
   sidebarWidth = 400,
   connections = [],
+  imagePickerTargetId,
+  onSelectFromCanvas,
+  onDeleteConnection,
 }: CanvasToolMenuProps) {
   const state = useCanvasToolMenuState(excalidrawApi, connections);
   // Keep running requests mounted when their settings panel is deselected.
@@ -173,6 +183,7 @@ export function CanvasToolMenu({
       .filter((element) => element.isImage)
       .map((element) => element.id),
     ...(state.activeGeneratorId ? [state.activeGeneratorId] : []),
+    ...(imagePickerTargetId ? [imagePickerTargetId] : []),
   ]);
 
   return (
@@ -237,14 +248,22 @@ export function CanvasToolMenu({
         return (
           <ImageGeneratorPanel
             key={elementId}
+            projectId={projectId}
+            canvasId={canvasId}
             elementId={elementId}
             elementBounds={element}
             data={data}
-            hidden={state.activeGeneratorId !== elementId}
+            hidden={
+              state.activeGeneratorId !== elementId &&
+              imagePickerTargetId !== elementId
+            }
             excalidrawApi={excalidrawApi}
             accessToken={accessToken}
             canvasScrollZoom={state.canvasScrollZoom}
             connections={connections}
+            canvasPickerActive={imagePickerTargetId === elementId}
+            onSelectFromCanvas={onSelectFromCanvas}
+            onDeleteConnection={onDeleteConnection}
             onClose={() => state.closeImageGenerator(elementId)}
           />
         );

@@ -12,10 +12,11 @@ import {
 } from "@loomic/shared";
 import { useTheme } from "next-themes";
 import dynamic from "next/dynamic";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useCanvasPersistence } from "../hooks/use-canvas-persistence";
-import { isVideoUrl } from "../lib/canvas-elements";
+import { getConnectedImageInputs, isVideoUrl } from "../lib/canvas-elements";
+import { isImageGeneratorElement } from "../lib/canvas-image-generator";
 import {
   parseCanvasElements,
   toExcalidrawInitialData,
@@ -27,6 +28,7 @@ import type {
 } from "../lib/excalidraw-types";
 import { CanvasConnectionOverlay } from "./canvas-connection-overlay";
 import { CanvasToolMenu } from "./canvas-tool-menu";
+import { CanvasRefImagePicker } from "./canvas/canvas-ref-image-picker";
 import { VideoCanvasElement } from "./canvas/video-canvas-element";
 import { ErrorBoundary } from "./error-boundary";
 
@@ -70,6 +72,10 @@ export function CanvasEditor({
 }: CanvasEditorProps) {
   const { resolvedTheme } = useTheme();
   const editorRef = useRef<HTMLDivElement>(null);
+  const [imagePickerTargetId, setImagePickerTargetId] = useState<string | null>(
+    null,
+  );
+  const cancelImagePicker = useCallback(() => setImagePickerTargetId(null), []);
   const initialConnections = useMemo(() => {
     if (Array.isArray(initialContent.connections)) {
       return initialContent.connections.flatMap((value) => {
@@ -107,6 +113,7 @@ export function CanvasEditor({
       zoom: { value: 1 },
       scrollX: 0,
       scrollY: 0,
+      selectedElementIds: {} as Record<string, boolean>,
       selectionElement: null as Exclude<
         ExcalidrawAppState["selectionElement"],
         undefined
@@ -114,6 +121,19 @@ export function CanvasEditor({
     },
   }));
   const sceneKeyRef = useRef("");
+  useEffect(() => {
+    if (
+      imagePickerTargetId &&
+      !scene.elements.some(
+        (element) =>
+          element.id === imagePickerTargetId &&
+          !element.isDeleted &&
+          !element.locked &&
+          isImageGeneratorElement(element),
+      )
+    )
+      cancelImagePicker();
+  }, [imagePickerTargetId, scene.elements, cancelImagePicker]);
   const {
     excalidrawApi,
     inlineFiles,
@@ -144,6 +164,7 @@ export function CanvasEditor({
         zoom: { value: appState.zoom.value },
         scrollX: appState.scrollX,
         scrollY: appState.scrollY,
+        selectedElementIds: { ...appState.selectedElementIds },
         selectionElement: appState.selectionElement
           ? { ...appState.selectionElement }
           : null,
@@ -179,10 +200,7 @@ export function CanvasEditor({
     [handleExcalidrawApi, handleSceneChange],
   );
   const updateConnections = useCallback(
-    (
-      next: ElementConnection[],
-      captureUpdate: "IMMEDIATELY" | "EVENTUALLY" = "IMMEDIATELY",
-    ) => {
+    (next: ElementConnection[]) => {
       if (!excalidrawApi) return;
       setConnections(next);
       const elements = excalidrawApi.getSceneElements().map((element) => {
@@ -214,7 +232,7 @@ export function CanvasEditor({
           updated: Date.now(),
         } as ExcalidrawElement;
       });
-      excalidrawApi.updateScene({ elements, captureUpdate });
+      excalidrawApi.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
       handleSceneChange(elements, excalidrawApi.getAppState());
     },
     [excalidrawApi, handleSceneChange],
@@ -228,33 +246,66 @@ export function CanvasEditor({
     },
     [connections, excalidrawApi, updateConnections],
   );
+  const selectReferenceImage = useCallback(
+    (elementId: string) => {
+      if (!excalidrawApi || !imagePickerTargetId) return "参考图选择已取消";
+      const elements = excalidrawApi.getSceneElements();
+      const source = elements.find((element) => element.id === elementId);
+      const target = elements.find(
+        (element) => element.id === imagePickerTargetId,
+      );
+      if (
+        source?.type !== "image" ||
+        isImageGeneratorElement(source) ||
+        source.locked ||
+        !target ||
+        target.locked ||
+        !isImageGeneratorElement(target)
+      )
+        return "请选择可用的图片";
+      const connection: ElementConnection = {
+        id: crypto.randomUUID(),
+        fromElementId: elementId,
+        toElementId: imagePickerTargetId,
+        dataType: "image",
+      };
+      const error = getElementConnectionError(
+        connection,
+        elements,
+        connections,
+      );
+      if (error) return error;
+      try {
+        getConnectedImageInputs(excalidrawApi, imagePickerTargetId, [
+          connection,
+        ]);
+      } catch {
+        return "图片尚未加载完成，请稍后重试";
+      }
+      createConnection(connection);
+      excalidrawApi.updateScene({
+        appState: { selectedElementIds: { [imagePickerTargetId]: true } },
+        captureUpdate: "NEVER",
+      });
+      cancelImagePicker();
+      return null;
+    },
+    [
+      excalidrawApi,
+      imagePickerTargetId,
+      connections,
+      createConnection,
+      cancelImagePicker,
+    ],
+  );
   const deleteConnections = useCallback(
     (ids: readonly string[]) => {
-      if (!excalidrawApi) return;
-      const selected = excalidrawApi.getAppState().selectedElementIds ?? {};
-      const nativeEditor =
-        editorRef.current?.querySelector<HTMLElement>(".excalidraw");
-      const deleteNativeSelection =
-        nativeEditor &&
-        excalidrawApi
-          .getSceneElements()
-          .some((element) => selected[element.id] && !element.locked);
       updateConnections(
         connections.filter((connection) => !ids.includes(connection.id)),
-        deleteNativeSelection ? "EVENTUALLY" : "IMMEDIATELY",
       );
-      nativeEditor?.focus();
-      // Let native deletion preserve bindings and capture both changes in one undo step.
-      if (deleteNativeSelection)
-        nativeEditor.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Delete",
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
+      editorRef.current?.querySelector<HTMLElement>(".excalidraw")?.focus();
     },
-    [connections, excalidrawApi, updateConnections],
+    [connections, updateConnections],
   );
   const initialData = useMemo(
     () =>
@@ -321,14 +372,34 @@ export function CanvasEditor({
             {saveError}
           </p>
         )}
+        {imagePickerTargetId && excalidrawApi && (
+          <CanvasRefImagePicker
+            canvasRef={editorRef}
+            excalidrawApi={excalidrawApi}
+            key={imagePickerTargetId}
+            elements={scene.elements}
+            connections={connections}
+            appState={scene.appState}
+            targetId={imagePickerTargetId}
+            onSelect={selectReferenceImage}
+            onCancel={cancelImagePicker}
+          />
+        )}
         {excalidrawApi && (
           <MemoizedCanvasToolMenu
             accessToken={accessToken}
+            projectId={projectId}
+            canvasId={canvasId}
             excalidrawApi={excalidrawApi}
             leftPanelOpen={leftPanelOpen ?? false}
             chatOpen={chatOpen ?? false}
             sidebarWidth={sidebarWidth ?? 400}
             connections={connections}
+            imagePickerTargetId={imagePickerTargetId}
+            onSelectFromCanvas={setImagePickerTargetId}
+            onDeleteConnection={(connectionId) =>
+              deleteConnections([connectionId])
+            }
           />
         )}
       </div>

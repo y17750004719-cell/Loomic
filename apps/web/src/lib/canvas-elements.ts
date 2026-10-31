@@ -343,35 +343,44 @@ export function getConnectedImageInputs(
   elementId: string,
   canvasConnections?: readonly ElementConnection[],
 ): string[] {
+  return [
+    ...new Set(
+      getConnectedImageInputsWithIds(api, elementId, canvasConnections).map(
+        (input) => input.url,
+      ),
+    ),
+  ];
+}
+
+export function getConnectedImageInputsWithIds(
+  api: Pick<ExcalidrawApi, "getSceneElements" | "getFiles">,
+  elementId: string,
+  canvasConnections?: readonly ElementConnection[],
+): Array<{ url: string; connectionId: string }> {
   const elements = api.getSceneElements();
   const byId = new Map(elements.map((element) => [element.id, element]));
   const files = api.getFiles();
   const connections = canvasConnections
     ? filterCanvasConnections(elements, canvasConnections)
     : getCanvasConnections(elements);
-  return [
-    ...new Set(
-      connections
-        .filter(
-          (connection) =>
-            connection.toElementId === elementId &&
-            connection.dataType === "image",
-        )
-        .map((connection) => {
-          const source = byId.get(connection.fromElementId);
-          const file = source?.fileId ? files[source.fileId] : undefined;
-          const url =
-            file?.dataURL && !file.dataURL.startsWith("oss://")
-              ? file.dataURL
-              : source?.customData?.storageUrl;
-          if (typeof url !== "string" || !url)
-            throw new Error(
-              "连接的上游组件尚无可用图片，请先完成上游生成或等待图片加载。",
-            );
-          return url;
-        }),
-    ),
-  ];
+  return connections
+    .filter(
+      (connection) =>
+        connection.toElementId === elementId && connection.dataType === "image",
+    )
+    .map((connection) => {
+      const source = byId.get(connection.fromElementId);
+      const file = source?.fileId ? files[source.fileId] : undefined;
+      const url =
+        file?.dataURL && !file.dataURL.startsWith("oss://")
+          ? file.dataURL
+          : source?.customData?.storageUrl;
+      if (typeof url !== "string" || !url)
+        throw new Error(
+          "连接的上游组件尚无可用图片，请先完成上游生成或等待图片加载。",
+        );
+      return { url, connectionId: connection.id };
+    });
 }
 
 /** Preserve identity and connections when a generator becomes its generated media. */

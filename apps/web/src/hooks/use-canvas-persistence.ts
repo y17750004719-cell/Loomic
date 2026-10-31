@@ -409,6 +409,13 @@ export function useCanvasPersistence(options: {
     }
   }, [canvasId, projectId, excalidrawApi, reportSaveError]);
 
+  const previousConnectionsRef = useRef(connections);
+  useEffect(() => {
+    if (previousConnectionsRef.current === connections) return;
+    previousConnectionsRef.current = connections;
+    void savePending();
+  }, [connections, savePending]);
+
   const handleChange = useCallback(
     (elements: readonly ExcalidrawElement[], appState: ExcalidrawAppState) => {
       if (!hydratedRef.current || !storageFilesReadyRef.current) return;

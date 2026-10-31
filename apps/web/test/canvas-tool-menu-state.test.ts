@@ -245,6 +245,8 @@ describe("useCanvasToolMenuState", () => {
       const { container } = render(
         createElement(CanvasToolMenu, {
           accessToken: "test",
+          projectId: "project",
+          canvasId: "canvas",
           excalidrawApi: api,
         }),
       );

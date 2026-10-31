@@ -5,6 +5,7 @@ import {
   getElementConnectionError,
   getElementPorts,
 } from "@loomic/shared";
+import { Scissors as ScissorsIcon } from "lucide-react";
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   ExcalidrawAppState,
@@ -13,13 +14,15 @@ import type {
 
 type ViewState = Pick<
   ExcalidrawAppState,
-  "zoom" | "scrollX" | "scrollY" | "selectionElement"
+  "zoom" | "scrollX" | "scrollY" | "selectionElement" | "selectedElementIds"
 >;
 type Point = [number, number];
 type Curve = [Point, Point, Point, Point];
 type Box = { left: number; top: number; right: number; bottom: number };
 const NORMAL_COLOR = "text-[#565b63] dark:text-[#9399a3]";
 const SELECTED_COLOR = "text-[#454b53] dark:text-[#a5aab3]";
+const PORT_OFFSET_PX = 20;
+const PORT_REVEAL_DISTANCE_PX = 32;
 
 function curvePoints([x1, y1]: Point, [x2, y2]: Point): Curve {
   const bend = Math.max(40, Math.abs(x2 - x1) / 3);
@@ -74,7 +77,9 @@ export function getPortScreenPosition(
   view: ViewState,
 ): Point {
   const angle = typeof element.angle === "number" ? element.angle : 0;
-  const dx = ((port === "input" ? -1 : 1) * element.width) / 2;
+  const dx =
+    (port === "input" ? -1 : 1) *
+    (element.width / 2 + PORT_OFFSET_PX / view.zoom.value);
   return [
     (element.x + element.width / 2 + dx * Math.cos(angle) + view.scrollX) *
       view.zoom.value,
@@ -86,6 +91,23 @@ export function getPortScreenPosition(
 function curve(from: Point, to: Point) {
   const [a, b, c, d] = curvePoints(from, to);
   return `M ${a.join(" ")} C ${b.join(" ")}, ${c.join(" ")}, ${d.join(" ")}`;
+}
+
+function isNearElement(
+  point: Point,
+  element: ExcalidrawElement,
+  view: ViewState,
+): boolean {
+  const zoom = view.zoom.value;
+  const dx = point[0] - (element.x + element.width / 2 + view.scrollX) * zoom;
+  const dy = point[1] - (element.y + element.height / 2 + view.scrollY) * zoom;
+  const angle = typeof element.angle === "number" ? element.angle : 0;
+  return (
+    Math.abs(dx * Math.cos(angle) + dy * Math.sin(angle)) <=
+      (element.width * zoom) / 2 + PORT_REVEAL_DISTANCE_PX &&
+    Math.abs(-dx * Math.sin(angle) + dy * Math.cos(angle)) <=
+      (element.height * zoom) / 2 + PORT_REVEAL_DISTANCE_PX
+  );
 }
 
 export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
@@ -106,6 +128,13 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
   const instructionsId = useId();
   const svgRef = useRef<SVGSVGElement>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [hoveredConnectionId, setHoveredConnectionId] = useState<string | null>(
+    null,
+  );
+  const hoverPointerRef = useRef<Point | null>(null);
+  const [hoveredElementIds, setHoveredElementIds] = useState<Set<string>>(
+    new Set(),
+  );
   const selectedIdsRef = useRef(selectedIds);
   selectedIdsRef.current = selectedIds;
   const boxBaseRef = useRef<Set<string>>(new Set());
@@ -135,6 +164,62 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
   const pointerId = drag?.pointerId;
   const source = sourceId ? ports.get(sourceId) : undefined;
 
+  useEffect(() => {
+    const svg = svgRef.current;
+    const canvas = svg?.parentElement;
+    if (!svg || !canvas) return;
+    const clear = () => {
+      hoverPointerRef.current = null;
+      setHoveredElementIds((current) => (current.size ? new Set() : current));
+    };
+    if (sourceId) {
+      clear();
+      return;
+    }
+    const refresh = () => {
+      const pointer = hoverPointerRef.current;
+      if (!pointer) return;
+      const rect = svg.getBoundingClientRect();
+      const point: Point = [pointer[0] - rect.left, pointer[1] - rect.top];
+      const next = new Set<string>();
+      for (const [id, port] of ports) {
+        if (
+          !port.element.locked &&
+          (port.inputPort || port.outputPort) &&
+          isNearElement(point, port.element, appState)
+        )
+          next.add(id);
+      }
+      setHoveredElementIds((current) =>
+        current.size === next.size && [...current].every((id) => next.has(id))
+          ? current
+          : next,
+      );
+    };
+    const move = (event: PointerEvent) => {
+      if (
+        event.pointerType === "touch" ||
+        event.buttons !== 0 ||
+        !(event.target instanceof Element) ||
+        (!event.target.closest("canvas") && !svg.contains(event.target))
+      ) {
+        clear();
+        return;
+      }
+      hoverPointerRef.current = [event.clientX, event.clientY];
+      refresh();
+    };
+    refresh();
+    canvas.addEventListener("pointermove", move, true);
+    canvas.addEventListener("pointerleave", clear);
+    window.addEventListener("blur", clear);
+    return () => {
+      canvas.removeEventListener("pointermove", move, true);
+      canvas.removeEventListener("pointerleave", clear);
+      window.removeEventListener("blur", clear);
+    };
+  }, [ports, appState, sourceId]);
+
   const selectConnection = (id: string, additive: boolean) => {
     onConnectionSelect(additive);
     setSelectedIds((current) => {
@@ -144,6 +229,17 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
       else next.add(id);
       return next;
     });
+  };
+
+  const deleteConnection = (id: string) => {
+    setHoveredConnectionId(null);
+    setSelectedIds((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+    onConnectionsDelete([id]);
   };
 
   useEffect(() => {
@@ -365,7 +461,13 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
           const to = ports.get(connection.toElementId);
           if (!from || !to) return null;
           const selected = selectedIds.has(connection.id);
+          const deleteVisible =
+            selected || hoveredConnectionId === connection.id;
           const path = curve(from.output, to.input);
+          const midpoint: Point = [
+            (from.output[0] + to.input[0]) / 2,
+            (from.output[1] + to.input[1]) / 2,
+          ];
           return (
             <g
               key={connection.id}
@@ -377,6 +479,12 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
               aria-keyshortcuts="Delete Backspace"
               aria-pressed={selected}
               className={`cursor-pointer outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 ${selected ? SELECTED_COLOR : NORMAL_COLOR}`}
+              onPointerEnter={() => setHoveredConnectionId(connection.id)}
+              onPointerLeave={() =>
+                setHoveredConnectionId((current) =>
+                  current === connection.id ? null : current,
+                )
+              }
               onPointerDown={(event) => event.stopPropagation()}
               onPointerUp={(event) => event.stopPropagation()}
               onClick={(event) => {
@@ -406,11 +514,84 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
                 stroke="currentColor"
                 strokeWidth={selected ? 4 : 3}
               />
+              {deleteVisible && (
+                <g
+                  // biome-ignore lint/a11y/useSemanticElements: SVG groups provide the keyboard-accessible midpoint control.
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`删除连接 ${connection.id}`}
+                  aria-describedby={instructionsId}
+                  transform={`translate(${midpoint[0]} ${midpoint[1]})`}
+                  className="cursor-pointer text-gray-500 outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 dark:text-gray-400"
+                  style={{ pointerEvents: "all" }}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onPointerUp={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    deleteConnection(connection.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    deleteConnection(connection.id);
+                  }}
+                >
+                  <title>删除连接</title>
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={10}
+                    fill="currentColor"
+                    stroke="currentColor"
+                    strokeWidth={1.5}
+                  />
+                  <ScissorsIcon
+                    aria-hidden="true"
+                    x={-7}
+                    y={-7}
+                    width={14}
+                    height={14}
+                    stroke="white"
+                    strokeWidth={2}
+                    style={{ pointerEvents: "none" }}
+                  />
+                </g>
+              )}
             </g>
           );
         })}
-        {[...ports.values()].flatMap((port) =>
-          (["input", "output"] as const).map((type) => {
+        {[...ports.values()].flatMap((port) => {
+          if (
+            !appState.selectedElementIds?.[port.element.id] &&
+            port.element.id !== sourceId &&
+            (drag || !hoveredElementIds.has(port.element.id))
+          ) {
+            if (!drag || !source?.outputPort || port.element.locked) return [];
+            if (
+              drag.pointerId !== null &&
+              !isNearElement(drag.point, port.element, appState)
+            )
+              return [];
+            if (
+              getElementConnectionError(
+                {
+                  id: instructionsId,
+                  fromElementId: source.element.id,
+                  toElementId: port.element.id,
+                  dataType: source.outputPort.dataType,
+                },
+                elements,
+                connections,
+              )
+            )
+              return [];
+          }
+          return (["input", "output"] as const).map((type) => {
             const data = port[type === "input" ? "inputPort" : "outputPort"];
             if (!data || port.element.locked) return null;
             const [x, y] = port[type];
@@ -457,8 +638,8 @@ export const CanvasConnectionOverlay = memo(function CanvasConnectionOverlay({
                 }}
               />
             );
-          }),
-        )}
+          });
+        })}
         {drag && source && (
           <path
             aria-label="正在连接"

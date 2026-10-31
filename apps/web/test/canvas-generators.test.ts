@@ -5,6 +5,7 @@ import {
   createExcalidrawImageElement,
   fetchAsDataURL,
   getConnectedImageInputs,
+  getConnectedImageInputsWithIds,
   insertImageOnCanvas,
   isVideoUrl,
   replaceGeneratorWithMedia,
@@ -320,6 +321,9 @@ describe("canvas generator and element helpers", () => {
     };
     expect(getConnectedImageInputs(api, "generator")).toEqual([
       "data:image/png;base64,AQID",
+    ]);
+    expect(getConnectedImageInputsWithIds(api, "generator")).toEqual([
+      { url: "data:image/png;base64,AQID", connectionId: "edge" },
     ]);
     elements = [
       {
