@@ -216,4 +216,14 @@ export function synchronizeAssetReferences(state: FileState, now = Date.now()) {
     }
   }
   state.asset_references = references;
+  // Retained checkpoints need their asset IDs, not another copy of their messages.
+  for (const checkpoint of state.checkpoint_assets ?? []) {
+    checkpoint.values = references
+      .filter(
+        (ref) =>
+          ref.reference_type === "agent_run" &&
+          ref.reference_id === checkpoint.id,
+      )
+      .map((ref) => ref.asset_id);
+  }
 }

@@ -1,4 +1,5 @@
 import { AIMessageChunk } from "@langchain/core/messages";
+import { InMemoryStore, MemorySaver } from "@langchain/langgraph-checkpoint";
 import type { RunCreateRequest } from "@loomic/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +10,7 @@ import {
   buildUserMessage,
   createAgentRunService,
 } from "./runtime.js";
+import * as workspaceSkillsModule from "./workspace-skills.js";
 
 vi.mock("./backends/index.js", () => ({
   createAgentBackend: vi.fn(() => ({ factory: vi.fn() })),
@@ -171,6 +173,68 @@ describe("agent runtime", () => {
     };
     expect(failure.type).toBe("run.failed");
     expect(failure.error.message).not.toContain("private upstream credential");
+  });
+
+  it("stores skill documents and supporting files in one batch before starting the agent", async () => {
+    vi.spyOn(
+      workspaceSkillsModule,
+      "loadWorkspaceSkills",
+    ).mockResolvedValueOnce([
+      {
+        name: "demo",
+        description: "Demo",
+        path: "/workspace-skills/demo/SKILL.md",
+        content: "# Demo\nInstructions",
+        files: [{ path: "scripts/run.py", content: "print(1)" }],
+      },
+    ]);
+    const store = new InMemoryStore();
+    const batch = vi.spyOn(store, "batch");
+    const put = vi.spyOn(store, "put");
+    const { service } = createService(() => (async function* () {})(), {
+      createUserClient: vi.fn(),
+      agentPersistenceService: {
+        getPersistence: async () => ({
+          checkpointer: new MemorySaver(),
+          store,
+        }),
+      },
+    });
+    const { runId } = service.createRun(
+      { ...baseInput, canvasId: "canvas-1" },
+      { accessToken: "token", userId: "user-1", threadId: "thread-1" },
+    );
+    const events = await collect(service.streamRun(runId));
+    expect(events.at(-1)).toMatchObject({ type: "run.completed" });
+    expect(put).not.toHaveBeenCalled();
+    expect(batch).toHaveBeenCalledExactlyOnceWith([
+      {
+        namespace: ["projects", "canvas-1", "workspace-skills"],
+        key: "/demo/SKILL.md",
+        value: {
+          content: ["# Demo", "Instructions"],
+          created_at: expect.any(String),
+          modified_at: expect.any(String),
+        },
+      },
+      {
+        namespace: ["projects", "canvas-1", "workspace-skills"],
+        key: "/demo/scripts/run.py",
+        value: {
+          content: ["print(1)"],
+          created_at: expect.any(String),
+          modified_at: expect.any(String),
+        },
+      },
+    ]);
+    expect(
+      (
+        await store.get(
+          ["projects", "canvas-1", "workspace-skills"],
+          "/demo/SKILL.md",
+        )
+      )?.value.content,
+    ).toEqual(["# Demo", "Instructions"]);
   });
 
   it("cancels an active stream and returns null for unknown runs", async () => {

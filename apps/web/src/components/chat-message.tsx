@@ -117,7 +117,9 @@ const UserMessage = React.memo(function UserMessage({
                   key={`image-${block.assetId}-${idx}`}
                   src={block.url}
                   name={block.name ?? `image-${idx + 1}`}
-                  assetId={block.assetId}
+                  {...(block.source !== "canvas-ref"
+                    ? { assetId: block.assetId }
+                    : {})}
                   {...(accessToken ? { accessToken } : {})}
                 />
               );

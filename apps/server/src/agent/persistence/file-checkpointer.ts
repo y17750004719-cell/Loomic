@@ -94,24 +94,18 @@ export class FileCheckpointer extends BaseCheckpointSaver {
         const previous = tableRows(state, "checkpoint_assets").find(
           (row) => row.id === id,
         );
-        const values = [
-          ...new Set([
-            ...(Array.isArray(previous?.values)
-              ? (previous.values as string[])
-              : []),
-            ...snapshotValues.filter(
-              (value) =>
-                value.includes("oss://") ||
-                value.includes("/api/uploads/") ||
-                value.includes("/api/local-files/") ||
-                tableRows(state, "asset_objects").some(
-                  (asset) =>
-                    value.includes(String(asset.id)) ||
-                    value.includes(`${asset.bucket}/${asset.object_path}`),
-                ),
+        // shortcut: Only current snapshot assets are indexed; index older snapshots if they must retain media.
+        const values = snapshotValues.filter(
+          (value) =>
+            value.includes("oss://") ||
+            value.includes("/api/uploads/") ||
+            value.includes("/api/local-files/") ||
+            tableRows(state, "asset_objects").some(
+              (asset) =>
+                value.includes(String(asset.id)) ||
+                value.includes(`${asset.bucket}/${asset.object_path}`),
             ),
-          ]),
-        ];
+        );
         if (previous) previous.values = values;
         else
           tableRows(state, "checkpoint_assets").push({
@@ -213,7 +207,14 @@ export class FileCheckpointer extends BaseCheckpointSaver {
 
 function checkpointStrings(value: unknown): string[] {
   if (typeof value === "string") return [value];
-  if (value instanceof Uint8Array) return [Buffer.from(value).toString("utf8")];
+  if (value instanceof Uint8Array) {
+    const decoded = Buffer.from(value).toString("utf8");
+    try {
+      return checkpointStrings(JSON.parse(decoded));
+    } catch {
+      return [decoded];
+    }
+  }
   if (Array.isArray(value)) return value.flatMap(checkpointStrings);
   if (value instanceof Map)
     return [...value.entries()].flatMap(checkpointStrings);
