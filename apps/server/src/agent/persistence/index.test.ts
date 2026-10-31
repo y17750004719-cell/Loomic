@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AIMessage } from "@langchain/core/messages";
 import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
 import { afterEach, describe, expect, it } from "vitest";
+import { FileDatabase, tableRows } from "../../database/file-store.js";
 import { createAgentPersistenceService } from "./index.js";
 
 const roots: string[] = [];
@@ -93,5 +94,106 @@ describe("file agent persistence", () => {
     ]);
     await restarted.delete(["projects", "one"], "prefs");
     expect(await store.get(["projects", "one"], "prefs")).toBeNull();
+  });
+
+  it("replaces indexed references with the current snapshot instead of accumulating history", async () => {
+    const { dataRoot, checkpointer } = await fixture();
+    const db = new FileDatabase(dataRoot);
+    await db.transaction((state) => {
+      tableRows(state, "chat_sessions").push({
+        id: "chat",
+        thread_id: "thread",
+      });
+      for (const id of ["asset-a", "asset-b"])
+        tableRows(state, "asset_objects").push({
+          id,
+          bucket: "project-assets",
+          object_path: `workspace/${id}.png`,
+        });
+    });
+    const config = { configurable: { thread_id: "thread", checkpoint_ns: "" } };
+    const first = emptyCheckpoint();
+    const content = "large conversation ".repeat(20_000);
+    first.channel_values = {
+      messages: [new AIMessage(content)],
+      media: { assetId: "asset-a" },
+    };
+    const saved = await checkpointer.put(
+      config,
+      first,
+      { source: "input", step: -1, parents: {} },
+      {},
+    );
+    await checkpointer.putWrites(
+      saved,
+      [["output", { assetId: "asset-b" }]],
+      "task-1",
+    );
+    await db.transaction((state) => {
+      expect(tableRows(state, "checkpoint_assets")[0]?.values).toEqual([
+        "asset-a",
+        "asset-b",
+      ]);
+    });
+    let next = saved;
+    for (let step = 0; step < 5; step++) {
+      const checkpoint = emptyCheckpoint();
+      checkpoint.channel_values = {
+        messages: [new AIMessage(content)],
+        media: { assetId: "asset-b" },
+      };
+      next = await checkpointer.put(
+        next,
+        checkpoint,
+        { source: "loop", step, parents: {} },
+        {},
+      );
+    }
+    await db.transaction((state) => {
+      expect(tableRows(state, "checkpoint_assets")).toEqual([
+        {
+          id: "thread:thread",
+          thread_id: "thread",
+          values: ["asset-b"],
+        },
+      ]);
+      expect(tableRows(state, "asset_references")).toHaveLength(1);
+      expect(
+        tableRows(state, "asset_objects").find(
+          (asset) => asset.id === "asset-b",
+        )?.deleted_at,
+      ).toBeNull();
+      expect(
+        tableRows(state, "asset_objects").find(
+          (asset) => asset.id === "asset-a",
+        )?.delete_scheduled_at,
+      ).toEqual(expect.any(String));
+    });
+    next = await checkpointer.put(
+      next,
+      emptyCheckpoint(),
+      { source: "loop", step: 5, parents: {} },
+      {},
+    );
+    await db.transaction((state) => {
+      expect(tableRows(state, "checkpoint_assets")[0]?.values).toEqual([]);
+      expect(tableRows(state, "asset_references")).toEqual([]);
+    });
+    const restarted = await createAgentPersistenceService({
+      dataRoot,
+    }).getPersistence();
+    assert(restarted);
+    const old = await restarted.checkpointer.getTuple(saved);
+    expect(old?.checkpoint.channel_values.messages).toEqual([
+      expect.objectContaining({ content }),
+    ]);
+    expect(old?.pendingWrites).toContainEqual([
+      "task-1",
+      "output",
+      { assetId: "asset-b" },
+    ]);
+    expect((await restarted.checkpointer.getTuple(config))?.config).toEqual(
+      next,
+    );
   });
 });

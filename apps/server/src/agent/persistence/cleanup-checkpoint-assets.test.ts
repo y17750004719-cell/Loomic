@@ -1,0 +1,65 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { cleanupCheckpointAssets } from "../../../../../scripts/cleanup-checkpoint-assets.js";
+import { FileDatabase, tableRows } from "../../database/file-store.js";
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
+});
+
+it("backs up legacy data under the database lock and compacts it without dropping references", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-checkpoint-cleanup-"));
+  roots.push(root);
+  const db = new FileDatabase(root);
+  await db.transaction((state) => {
+    tableRows(state, "asset_objects").push({
+      id: "image",
+      bucket: "project-assets",
+      object_path: "workspace/image.png",
+    });
+    tableRows(state, "checkpoint_assets").push({
+      id: "thread:old",
+      thread_id: "old",
+      values: [`${"old messages ".repeat(100_000)} oss://image`],
+    });
+    tableRows(state, "asset_references").push({
+      id: "ref",
+      asset_id: "image",
+      reference_type: "agent_run",
+      reference_id: "thread:old",
+    });
+  });
+  const checkpointFile = join(root, "checkpoint-do-not-touch");
+  await writeFile(checkpointFile, "checkpoint history");
+  const original = await readFile(join(root, "assets.json"));
+  const result = await cleanupCheckpointAssets(root);
+  expect(await readFile(result.backupPath)).toEqual(original);
+  expect(result.beforeBytes).toBe(original.length);
+  expect(result.afterBytes).toBeLessThan(1024);
+  expect(result.preservedReferences).toBe(1);
+  expect(await readFile(checkpointFile, "utf8")).toBe("checkpoint history");
+  await db.transaction((state) => {
+    expect(tableRows(state, "checkpoint_assets")[0]?.values).toEqual(["image"]);
+    expect(tableRows(state, "asset_references")[0]?.id).toBe("ref");
+    expect(tableRows(state, "asset_objects")[0]?.deleted_at).toBeNull();
+  });
+  const compacted = await readFile(join(root, "assets.json"));
+  const repeated = await cleanupCheckpointAssets(root);
+  expect(await readFile(join(root, "assets.json"))).toEqual(compacted);
+  expect(await readFile(repeated.backupPath)).toEqual(compacted);
+});
+
+it("leaves invalid source data untouched", async () => {
+  const root = await mkdtemp(
+    join(tmpdir(), "loomic-checkpoint-cleanup-invalid-"),
+  );
+  roots.push(root);
+  const path = join(root, "assets.json");
+  await writeFile(path, "invalid JSON");
+  await expect(cleanupCheckpointAssets(root)).rejects.toThrow();
+  expect(await readFile(path, "utf8")).toBe("invalid JSON");
+});

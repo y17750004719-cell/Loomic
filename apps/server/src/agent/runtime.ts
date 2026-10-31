@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import { HumanMessage } from "@langchain/core/messages";
+import type { PutOperation } from "@langchain/langgraph-checkpoint";
 import type {
   ImageAttachment,
   ImageGenerationPreference,
@@ -870,29 +871,33 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             ];
             const now_ = new Date().toISOString();
 
-            const writeOps: Promise<void>[] = [];
+            const writeOps: PutOperation[] = [];
             for (const skill of workspaceSkills) {
               // Write SKILL.md
-              writeOps.push(
-                store.put(storeNamespace, `/${skill.name}/SKILL.md`, {
+              writeOps.push({
+                namespace: storeNamespace,
+                key: `/${skill.name}/SKILL.md`,
+                value: {
                   content: skill.content.split("\n"),
                   created_at: now_,
                   modified_at: now_,
-                }),
-              );
+                },
+              });
               // Write associated files (scripts/, references/, assets/)
               for (const file of skill.files) {
-                writeOps.push(
-                  store.put(storeNamespace, `/${skill.name}/${file.path}`, {
+                writeOps.push({
+                  namespace: storeNamespace,
+                  key: `/${skill.name}/${file.path}`,
+                  value: {
                     content: file.content.split("\n"),
                     created_at: now_,
                     modified_at: now_,
-                  }),
-                );
+                  },
+                });
               }
             }
 
-            await Promise.all(writeOps);
+            await store.batch(writeOps);
             const totalFiles = workspaceSkills.reduce(
               (sum, s) => sum + s.files.length,
               0,
