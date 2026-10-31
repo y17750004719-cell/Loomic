@@ -6,9 +6,11 @@ import {
   fireEvent,
   render,
   renderHook,
+  screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   generateImageDirect: vi.fn(),
   generateVideoDirect: vi.fn(),
   getAssetUrl: vi.fn(),
+  uploadFile: vi.fn(),
   handleGenerationError: vi.fn(() => false),
   resizeImageGeneratorElement: vi.fn(),
   resizeVideoGeneratorElement: vi.fn(),
@@ -38,6 +41,7 @@ const {
   generateImageDirect,
   generateVideoDirect,
   getAssetUrl,
+  uploadFile,
   handleGenerationError,
   resizeImageGeneratorElement,
   resizeVideoGeneratorElement,
@@ -54,6 +58,7 @@ vi.mock("../src/lib/server-api", () => ({
   generateImageDirect: mocks.generateImageDirect,
   generateVideoDirect: mocks.generateVideoDirect,
   getAssetUrl: mocks.getAssetUrl,
+  uploadFile: mocks.uploadFile,
 }));
 vi.mock("../src/lib/canvas-image-generator", async (importOriginal) => ({
   ...(await importOriginal<
@@ -94,6 +99,7 @@ import {
   supportedResolutions,
   useVideoGeneratorPanel,
 } from "../src/hooks/use-video-generator-panel";
+import type { ImageGeneratorData } from "../src/lib/canvas-image-generator";
 import type {
   ExcalidrawApi,
   ExcalidrawElement,
@@ -130,7 +136,10 @@ function api(): ExcalidrawApi {
     })),
     getFiles: vi.fn(() => ({})),
     getSceneElements: vi.fn(
-      () => [{ id: "generator", type: "rectangle" }] as never,
+      () =>
+        [
+          { id: "generator", type: "rectangle", customData: imageData },
+        ] as never,
     ),
     onChange: vi.fn(() => vi.fn()),
     scrollToContent: vi.fn(),
@@ -164,6 +173,13 @@ describe("generator hooks", () => {
       url: "https://cdn.example/image.png",
     });
     fetchAsDataURL.mockResolvedValue("data:image/png;base64,AA==");
+    getAssetUrl.mockImplementation(async (_token, assetId) => ({
+      url: `https://cdn.example/${assetId}`,
+    }));
+    uploadFile.mockImplementation(async (_token, file) => ({
+      asset: { id: file.name },
+      url: `https://cdn.example/${file.name}`,
+    }));
   });
 
   it("calculates panel coordinates, resizes the textarea, and aborts on unmount", () => {
@@ -299,6 +315,65 @@ describe("generator hooks", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("chooses reference sources, keeps local multi-upload, and restores keyboard focus", async () => {
+    const user = userEvent.setup();
+    const onSelectFromCanvas = vi.fn();
+    const props = {
+      accessToken: "token",
+      projectId: "project",
+      canvasId: "canvas",
+      canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+      data: imageData,
+      elementBounds: { height: 200, width: 200, x: 0, y: 0 },
+      elementId: "generator",
+      excalidrawApi: api(),
+      onClose: vi.fn(),
+      onSelectFromCanvas,
+    };
+    const view = render(<ImageGeneratorPanel {...props} />);
+    const addReference = screen.getByRole("button", { name: "上传图片" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("button", { name: "从画布选取" })).toBeNull();
+    await user.click(addReference);
+    expect(await screen.findByRole("menuitem", { name: "上传" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "画布选择" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(addReference).toHaveFocus();
+    await user.click(addReference);
+    await user.click(await screen.findByRole("menuitem", { name: "画布选择" }));
+    expect(onSelectFromCanvas).toHaveBeenCalledExactlyOnceWith("generator");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.rerender(<ImageGeneratorPanel {...props} canvasPickerActive />);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    view.rerender(
+      <ImageGeneratorPanel {...props} canvasPickerActive={false} />,
+    );
+    expect(addReference).toHaveFocus();
+
+    const input =
+      document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error("Missing reference image input");
+    const click = vi.spyOn(input, "click").mockImplementation(() => {});
+    await user.click(addReference);
+    expect(click).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("menuitem", { name: "上传" }));
+    expect(click).toHaveBeenCalledOnce();
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["first"], "first.png", { type: "image/png" }),
+          new File(["second"], "second.png", { type: "image/png" }),
+        ],
+      },
+    });
+    await waitFor(() => expect(screen.getAllByAltText("ref")).toHaveLength(2));
+    expect(screen.getAllByRole("button", { name: "删除参考图" })).toHaveLength(
+      2,
+    );
+    click.mockRestore();
+  });
+
   it("isolates simultaneous image panels and cleans up their portals in Strict Mode", async () => {
     fetchImageModels.mockReturnValue(new Promise(() => {}));
     const excalidrawApi = api();
@@ -311,12 +386,21 @@ describe("generator hooks", () => {
       id,
       data: { ...imageData, prompt: `draw ${id}` },
     }));
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue(
+      [first, second, ...others].map(({ id, data }) => ({
+        id,
+        type: "rectangle",
+        customData: data,
+      })) as never,
+    );
     const panels = (items: Array<typeof first>) => (
       <StrictMode>
         {items.map(({ id, data }) => (
           <ImageGeneratorPanel
             key={id}
             accessToken="token"
+            projectId="project"
+            canvasId="canvas"
             canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
             data={data}
             elementBounds={{ height: 200, width: 200, x: 0, y: 0 }}
@@ -437,7 +521,12 @@ describe("generator hooks", () => {
       selectedElementIds: { generator: true },
     });
     const view = render(
-      <CanvasToolMenu accessToken="token" excalidrawApi={excalidrawApi} />,
+      <CanvasToolMenu
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        excalidrawApi={excalidrawApi}
+      />,
     );
     await waitFor(() =>
       expect(view.getByRole("textbox")).toHaveValue("draw a sun"),
@@ -564,7 +653,12 @@ describe("generator hooks", () => {
       }),
     );
     const view = render(
-      <CanvasToolMenu accessToken="token" excalidrawApi={excalidrawApi} />,
+      <CanvasToolMenu
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        excalidrawApi={excalidrawApi}
+      />,
     );
     try {
       await waitFor(() =>
@@ -615,8 +709,9 @@ describe("generator hooks", () => {
     }
   });
 
-  it("only allows deleting manual references and keeps connected inputs until disconnected", async () => {
+  it("deletes local references, removes connected references by edge, and generates in drag order", async () => {
     const excalidrawApi = api();
+    const onDeleteConnection = vi.fn();
     const connection = {
       dataType: "image" as const,
       fromElementId: "source",
@@ -648,31 +743,38 @@ describe("generator hooks", () => {
       },
     });
 
-    const view = render(
-      <ImageGeneratorPanel
-        accessToken="token"
-        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
-        data={imageData}
-        elementBounds={{ height: 200, width: 200, x: 0, y: 0 }}
-        elementId="generator"
-        excalidrawApi={excalidrawApi}
-        connections={[connection, secondConnection]}
-        onClose={vi.fn()}
-      />,
-    );
+    const props = {
+      accessToken: "token",
+      projectId: "project",
+      canvasId: "canvas",
+      canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+      data: imageData,
+      elementBounds: { height: 200, width: 200, x: 0, y: 0 },
+      elementId: "generator",
+      excalidrawApi,
+      connections: [connection, secondConnection],
+      onDeleteConnection,
+      onClose: vi.fn(),
+    };
+    const view = render(<ImageGeneratorPanel {...props} />);
 
     const upload = new File(["manual"], "manual.png", { type: "image/png" });
+    const secondUpload = new File(["third"], "third.png", {
+      type: "image/png",
+    });
     const fileInput =
       document.querySelector<HTMLInputElement>('input[type="file"]');
     if (!fileInput) throw new Error("reference image input was not rendered");
     fireEvent.change(fileInput, {
-      target: { files: [upload] },
+      target: { files: [upload, secondUpload] },
     });
-    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(3));
+    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(4));
+    expect(view.getAllByLabelText("来自画布连线")).toHaveLength(2);
     const promptAndImages = Array.from(
       view.baseElement.querySelectorAll("img[alt='ref'], textarea"),
     );
     expect(promptAndImages.map((element) => element.tagName)).toEqual([
+      "IMG",
       "IMG",
       "IMG",
       "IMG",
@@ -682,17 +784,70 @@ describe("generator hooks", () => {
       name: "删除参考图",
       hidden: true,
     });
-    expect(deleteButtons).toHaveLength(1);
-    expect(
-      deleteButtons[0]?.parentElement?.querySelector("img"),
-    ).toHaveAttribute("src", "data:image/png;base64,bWFudWFs");
-    fireEvent.click(deleteButtons[0] as HTMLButtonElement);
+    expect(deleteButtons).toHaveLength(4);
+    const firstConnectionDelete = deleteButtons.find(
+      (button) =>
+        button.parentElement?.querySelector("img")?.getAttribute("src") ===
+        "data:image/png;base64,AQID",
+    );
+    if (!firstConnectionDelete)
+      throw new Error("Missing connection delete button");
+    fireEvent.click(firstConnectionDelete);
+    expect(onDeleteConnection).toHaveBeenCalledWith("connection");
+    expect(view.getAllByAltText("ref")).toHaveLength(4);
+
+    const localDelete = deleteButtons.find(
+      (button) =>
+        button.parentElement?.querySelector("img")?.getAttribute("src") ===
+        "data:image/png;base64,bWFudWFs",
+    );
+    if (!localDelete) throw new Error("Missing local reference delete button");
+    fireEvent.click(localDelete);
+    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(3));
+    const tiles = Array.from(
+      view.baseElement.querySelectorAll<HTMLImageElement>("img[alt='ref']"),
+    ).map((img) => img.parentElement);
+    const firstTile = tiles[0];
+    const lastTile = tiles[2];
+    if (!firstTile || !lastTile) throw new Error("Missing reference tiles");
+    const dataTransfer = {
+      effectAllowed: "",
+      dropEffect: "",
+      setData: vi.fn(),
+    };
+    fireEvent.dragStart(lastTile, { dataTransfer });
+    fireEvent.dragOver(firstTile, { dataTransfer });
+    fireEvent.drop(firstTile, { dataTransfer });
+    fireEvent.dragEnd(lastTile, { dataTransfer });
     expect(
       view.getAllByAltText("ref").map((img) => img.getAttribute("src")),
-    ).toEqual(["data:image/png;base64,AQID", "data:image/png;base64,BAUG"]);
+    ).toEqual([
+      "data:image/png;base64,dGhpcmQ=",
+      "data:image/png;base64,AQID",
+      "data:image/png;base64,BAUG",
+    ]);
+    fireEvent.dragStart(firstTile, { dataTransfer });
+    expect(firstTile).toHaveClass("opacity-50");
+    fireEvent.dragEnd(firstTile, { dataTransfer });
+    expect(firstTile).not.toHaveClass("opacity-50");
+    view.rerender(
+      <ImageGeneratorPanel {...props} connections={[...props.connections]} />,
+    );
+    await act(async () => {});
     expect(
-      view.queryAllByRole("button", { name: "删除参考图", hidden: true }),
-    ).toHaveLength(0);
+      view.getAllByAltText("ref").map((img) => img.getAttribute("src")),
+    ).toEqual([
+      "data:image/png;base64,dGhpcmQ=",
+      "data:image/png;base64,AQID",
+      "data:image/png;base64,BAUG",
+    ]);
+    // Generation resolves the current upstream output, even if its preview is older.
+    const currentFiles = excalidrawApi.getFiles();
+    if (!currentFiles.ref) throw new Error("Missing upstream image file");
+    vi.mocked(excalidrawApi.getFiles).mockReturnValue({
+      ...currentFiles,
+      ref: { ...currentFiles.ref, dataURL: "data:image/png;base64,TkVX" },
+    });
     fireEvent.keyDown(view.getByPlaceholderText("今天我们要创作什么"), {
       key: "Enter",
     });
@@ -702,25 +857,346 @@ describe("generator hooks", () => {
         "draw a sun",
         expect.objectContaining({
           inputImages: [
-            "data:image/png;base64,AQID",
+            "data:image/png;base64,dGhpcmQ=",
+            "data:image/png;base64,TkVX",
             "data:image/png;base64,BAUG",
           ],
         }),
       ),
     );
-    view.rerender(
+    view.rerender(<ImageGeneratorPanel {...props} connections={[]} />);
+    await waitFor(() => expect(view.queryAllByAltText("ref")).toHaveLength(1));
+    const remainingDelete = view.getByRole("button", {
+      name: "删除参考图",
+      hidden: true,
+    });
+    fireEvent.click(remainingDelete);
+    expect(view.queryAllByAltText("ref")).toHaveLength(0);
+    view.rerender(<ImageGeneratorPanel {...props} />);
+    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(2));
+  });
+
+  it("restores uploaded references and mixed ordering from serialized canvas data", async () => {
+    const real = await vi.importActual<
+      typeof import("../src/lib/canvas-image-generator")
+    >("../src/lib/canvas-image-generator");
+    updateImageGeneratorElement.mockImplementation(
+      real.updateImageGeneratorElement,
+    );
+    const excalidrawApi = api();
+    let elements = [
+      { id: "source", type: "image", fileId: "source-file" },
+      { id: "generator", type: "rectangle", customData: imageData },
+    ] as unknown as readonly ExcalidrawElement[];
+    vi.mocked(excalidrawApi.getSceneElements).mockImplementation(
+      () => elements,
+    );
+    vi.mocked(excalidrawApi.updateScene).mockImplementation((scene) => {
+      if (scene.elements) elements = scene.elements;
+    });
+    vi.mocked(excalidrawApi.getFiles).mockReturnValue({
+      "source-file": {
+        id: "source-file",
+        created: 0,
+        mimeType: "image/png",
+        dataURL: "data:image/png;base64,AQID",
+      },
+    });
+    const props = {
+      accessToken: "token",
+      projectId: "project",
+      canvasId: "canvas",
+      canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+      data: imageData,
+      elementBounds: { height: 200, width: 200, x: 0, y: 0 },
+      elementId: "generator",
+      excalidrawApi,
+      onClose: vi.fn(),
+      connections: [
+        {
+          id: "edge",
+          fromElementId: "source",
+          toElementId: "generator",
+          dataType: "image" as const,
+        },
+      ],
+    };
+    let view = render(<ImageGeneratorPanel {...props} />);
+    try {
+      const fileInput = document.querySelector('input[type="file"]');
+      if (!fileInput) throw new Error("Missing reference input");
+      fireEvent.change(fileInput, {
+        target: {
+          files: [
+            new File(["first"], "first.png", { type: "image/png" }),
+            new File(["second"], "second.png", { type: "image/png" }),
+          ],
+        },
+      });
+      await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(3));
+      expect(uploadFile).toHaveBeenCalledWith(
+        "token",
+        expect.any(File),
+        "project",
+        "canvas",
+      );
+      const images = view.getAllByAltText("ref");
+      const first = images[0]?.parentElement;
+      const last = images[2]?.parentElement;
+      if (!first || !last) throw new Error("Missing reference tiles");
+      const dataTransfer = { setData: vi.fn() };
+      fireEvent.dragStart(last, { dataTransfer });
+      fireEvent.drop(first, { dataTransfer });
+      fireEvent.dragEnd(last, { dataTransfer });
+      const savedData = JSON.parse(
+        JSON.stringify(elements[1]?.customData),
+      ) as ImageGeneratorData;
+      expect(savedData.referenceImages).toEqual([
+        { id: "asset:second.png", assetId: "second.png" },
+        { id: "connection:edge", connectionId: "edge" },
+        { id: "asset:first.png", assetId: "first.png" },
+      ]);
+      expect(JSON.stringify(savedData)).not.toContain("data:image");
+      view.unmount();
+      fetchAsDataURL.mockImplementation(async (url: string) =>
+        url.endsWith("second.png")
+          ? "data:image/png;base64,c2Vjb25k"
+          : "data:image/png;base64,Zmlyc3Q=",
+      );
+      view = render(<ImageGeneratorPanel {...props} data={savedData} />);
+      await waitFor(() =>
+        expect(
+          view.getAllByAltText("ref").map((image) => image.getAttribute("src")),
+        ).toEqual([
+          "data:image/png;base64,c2Vjb25k",
+          "data:image/png;base64,AQID",
+          "data:image/png;base64,Zmlyc3Q=",
+        ]),
+      );
+      expect(getAssetUrl).toHaveBeenCalledWith("token", "second.png");
+      fireEvent.click(
+        view.getAllByRole("button", { name: "删除参考图" })[2] as HTMLElement,
+      );
+      expect(elements[1]?.customData?.referenceImages).toEqual(
+        savedData.referenceImages?.slice(0, 2),
+      );
+      const currentData = elements[1]?.customData as ImageGeneratorData;
+      view.rerender(
+        <ImageGeneratorPanel {...props} data={currentData} connections={[]} />,
+      );
+      expect(elements[1]?.customData?.referenceImages).toEqual([
+        { id: "asset:second.png", assetId: "second.png" },
+      ]);
+      fireEvent.keyDown(view.getByRole("textbox"), { key: "Enter" });
+      await waitFor(() =>
+        expect(generateImageDirect).toHaveBeenCalledWith(
+          "token",
+          "draw a sun",
+          expect.objectContaining({
+            inputImages: ["data:image/png;base64,c2Vjb25k"],
+          }),
+        ),
+      );
+    } finally {
+      view.unmount();
+      updateImageGeneratorElement.mockReset();
+    }
+  });
+
+  it("keeps edits made while saved reference previews are loading", async () => {
+    let finishLoading!: (value: string) => void;
+    fetchAsDataURL.mockImplementation((url: string) =>
+      url.endsWith("first")
+        ? new Promise((resolve) => {
+            finishLoading = resolve;
+          })
+        : Promise.resolve(
+            `data:image/png;base64,${url.endsWith("second") ? "Ag==" : "Aw=="}`,
+          ),
+    );
+    const excalidrawApi = api();
+    const view = render(
       <ImageGeneratorPanel
         accessToken="token"
-        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
-        data={imageData}
-        elementBounds={{ height: 200, width: 200, x: 0, y: 0 }}
+        projectId="project"
+        canvasId="canvas"
         elementId="generator"
         excalidrawApi={excalidrawApi}
-        connections={[]}
+        data={{
+          ...imageData,
+          referenceImages: ["first", "second", "third"].map((assetId) => ({
+            id: assetId,
+            assetId,
+          })),
+        }}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
         onClose={vi.fn()}
       />,
     );
-    await waitFor(() => expect(view.queryAllByAltText("ref")).toHaveLength(0));
+    await waitFor(() => expect(finishLoading).toBeDefined());
+    const images = view.getAllByAltText("ref");
+    const first = images[0]?.parentElement;
+    const last = images[2]?.parentElement;
+    if (!first || !last) throw new Error("Missing reference tiles");
+    const dataTransfer = { setData: vi.fn() };
+    fireEvent.dragStart(last, { dataTransfer });
+    fireEvent.drop(first, { dataTransfer });
+    fireEvent.dragEnd(last, { dataTransfer });
+    fireEvent.click(
+      view.getAllByRole("button", { name: "删除参考图" })[1] as HTMLElement,
+    );
+    await act(async () => finishLoading("data:image/png;base64,AQ=="));
+    expect(
+      view.getAllByAltText("ref").map((image) => image.getAttribute("src")),
+    ).toEqual(["data:image/png;base64,Aw==", "data:image/png;base64,Ag=="]);
+    expect(updateImageGeneratorElement).toHaveBeenLastCalledWith(
+      excalidrawApi,
+      "generator",
+      {
+        referenceImages: [
+          { id: "third", assetId: "third" },
+          { id: "second", assetId: "second" },
+        ],
+      },
+    );
+  });
+
+  it("merges a late upload into the latest saved list after closing the panel", async () => {
+    let finishUploading!: (value: { asset: { id: string } }) => void;
+    uploadFile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishUploading = resolve;
+      }),
+    );
+    const excalidrawApi = api();
+    const view = render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        elementId="generator"
+        excalidrawApi={excalidrawApi}
+        data={imageData}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        onClose={vi.fn()}
+      />,
+    );
+    const input = document.querySelector('input[type="file"]');
+    if (!input) throw new Error("Missing reference input");
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["first"], "first.png", { type: "image/png" })],
+      },
+    });
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledOnce());
+    expect(view.getByRole("status")).toHaveTextContent("正在上传参考图");
+    view.unmount();
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
+      {
+        id: "generator",
+        type: "rectangle",
+        customData: {
+          ...imageData,
+          referenceImages: [{ id: "second", assetId: "second" }],
+        },
+      },
+    ] as never);
+    await act(async () => finishUploading({ asset: { id: "first" } }));
+    expect(updateImageGeneratorElement).toHaveBeenLastCalledWith(
+      excalidrawApi,
+      "generator",
+      {
+        referenceImages: [
+          { id: "second", assetId: "second" },
+          { id: "asset:first", assetId: "first" },
+        ],
+      },
+    );
+  });
+
+  it("keeps uploads that succeed when another file fails", async () => {
+    uploadFile.mockRejectedValueOnce(new Error("upload failed"));
+    const excalidrawApi = api();
+    const view = render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        elementId="generator"
+        excalidrawApi={excalidrawApi}
+        data={imageData}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        onClose={vi.fn()}
+      />,
+    );
+    const input = document.querySelector('input[type="file"]');
+    if (!input) throw new Error("Missing reference input");
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["first"], "first.png", { type: "image/png" }),
+          new File(["second"], "second.png", { type: "image/png" }),
+        ],
+      },
+    });
+    await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(1));
+    expect(view.getByText("部分参考图上传失败，请重试。")).toBeVisible();
+    expect(updateImageGeneratorElement).toHaveBeenCalledWith(
+      excalidrawApi,
+      "generator",
+      {
+        referenceImages: [{ id: "asset:second.png", assetId: "second.png" }],
+      },
+    );
+  });
+
+  it("does not restore a disconnected reference when its preview finishes loading late", async () => {
+    const excalidrawApi = api();
+    vi.mocked(excalidrawApi.getSceneElements).mockReturnValue([
+      {
+        id: "source",
+        type: "image",
+        customData: { storageUrl: "https://cdn.test/ref.png" },
+      },
+      { id: "generator", type: "rectangle", customData: imageData },
+    ] as never);
+    let finishLoading!: (dataUrl: string) => void;
+    fetchAsDataURL.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishLoading = resolve;
+      }),
+    );
+    const props = {
+      accessToken: "token",
+      projectId: "project",
+      canvasId: "canvas",
+      canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+      data: imageData,
+      elementBounds: { height: 200, width: 200, x: 0, y: 0 },
+      elementId: "generator",
+      excalidrawApi,
+      onClose: vi.fn(),
+    };
+    const view = render(
+      <ImageGeneratorPanel
+        {...props}
+        connections={[
+          {
+            id: "edge",
+            fromElementId: "source",
+            toElementId: "generator",
+            dataType: "image",
+          },
+        ]}
+      />,
+    );
+    expect(fetchAsDataURL).toHaveBeenCalledWith("https://cdn.test/ref.png");
+    view.rerender(<ImageGeneratorPanel {...props} connections={[]} />);
+    await act(async () => finishLoading("data:image/png;base64,AQID"));
+    expect(view.queryAllByAltText("ref")).toHaveLength(0);
   });
 
   it.each([false, true])(

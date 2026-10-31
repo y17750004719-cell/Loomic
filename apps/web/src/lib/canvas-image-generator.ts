@@ -18,6 +18,16 @@ export type ImageGeneratorStatus =
   | "completed"
   | "error";
 
+export type ImageGeneratorReferenceInput =
+  | string
+  | { connectionId: string }
+  | { assetId: string; dataUrl?: string };
+
+export type PersistedImageGeneratorReference = { id: string } & (
+  | { assetId: string; connectionId?: never }
+  | { connectionId: string; assetId?: never }
+);
+
 export type ImageGeneratorData = ConnectionCustomData & {
   type: "image-generator";
   status: ImageGeneratorStatus;
@@ -26,6 +36,7 @@ export type ImageGeneratorData = ConnectionCustomData & {
   aspectRatio: string;
   quality: string;
   inputImages?: string[];
+  referenceImages?: PersistedImageGeneratorReference[];
   errorMessage?: string;
 };
 

@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import {
   createExcalidrawImageElement,
   fetchAsDataURL,
-  getConnectedImageInputs,
+  getConnectedImageInputsWithIds,
   replaceGeneratorWithMedia,
 } from "../lib/canvas-elements";
 import {
   type ImageGeneratorData,
+  type ImageGeneratorReferenceInput,
   resizeImageGeneratorElement,
   updateImageGeneratorElement,
 } from "../lib/canvas-image-generator";
@@ -31,7 +32,7 @@ type PanelOptions = {
   accessToken: string;
   canvasScrollZoom: { scrollX: number; scrollY: number; zoom: number };
   connections?: readonly ElementConnection[] | undefined;
-  additionalInputImages?: readonly string[] | undefined;
+  additionalInputImages?: readonly ImageGeneratorReferenceInput[] | undefined;
   onClose: () => void;
 };
 
@@ -201,15 +202,47 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     });
 
     try {
+      const connectedInputs = getConnectedImageInputsWithIds(
+        excalidrawApi,
+        elementId,
+        connections,
+      );
+      const connectedUrls = new Map(
+        connectedInputs.map((input) => [input.connectionId, input.url]),
+      );
+      const orderedInputs: readonly ImageGeneratorReferenceInput[] =
+        additionalInputImages ?? data.referenceImages ?? [];
+      const orderedConnectionIds = new Set(
+        orderedInputs.flatMap((input) =>
+          typeof input !== "string" && "connectionId" in input
+            ? [input.connectionId]
+            : [],
+        ),
+      );
       const references = [
-        ...new Set([
-          ...(data.inputImages ?? []),
-          ...(additionalInputImages ?? []),
-          ...getConnectedImageInputs(excalidrawApi, elementId, connections),
-        ]),
+        ...(data.inputImages ?? []),
+        ...(await Promise.all(
+          orderedInputs.map(async (input) => {
+            if (typeof input === "string") return input;
+            if ("connectionId" in input)
+              return connectedUrls.get(input.connectionId);
+            if (input.dataUrl) return input.dataUrl;
+            const asset = await getAssetUrl(
+              accessTokenRef.current,
+              input.assetId,
+              controller.signal,
+            );
+            return asset.url;
+          }),
+        )),
+        ...connectedInputs
+          .filter((input) => !orderedConnectionIds.has(input.connectionId))
+          .map((input) => input.url),
       ];
       const resolvedInputImages = await Promise.all(
-        references.map((value) =>
+        [
+          ...new Set(references.filter((value): value is string => !!value)),
+        ].map((value) =>
           value.startsWith("data:")
             ? value
             : fetchAsDataURL(value, controller.signal),
@@ -294,6 +327,7 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   }, [
     prompt,
     data.inputImages,
+    data.referenceImages,
     additionalInputImages,
     loading,
     model,
