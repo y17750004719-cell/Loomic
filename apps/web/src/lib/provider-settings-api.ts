@@ -5,7 +5,8 @@ export type ProviderSettingsConnection = {
   connectionId: string;
   protocol: "responses" | "openai-image" | "gemini";
   baseUrl: string;
-  capabilities: Array<"chat" | "image">;
+  /** API capabilities; model categories are inferred separately. */
+  capabilities: Array<"chat" | "image" | "video">;
   models: string[];
   enabled: boolean;
   hasKey: boolean;

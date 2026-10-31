@@ -25,7 +25,7 @@ const updateSchema = z.object({
           .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
           .optional(),
         protocol: z.enum(["responses", "openai-image", "gemini"]).optional(),
-        capabilities: z.array(z.enum(["chat", "image"])).optional(),
+        capabilities: z.array(z.enum(["chat", "image", "video"])).optional(),
         models: z.array(z.string().trim().min(1)).optional(),
         enabled: z.boolean().optional(),
         apiKey: z.string().trim().min(1).max(4096).optional(),

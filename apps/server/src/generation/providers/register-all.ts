@@ -5,6 +5,7 @@
  * same set of image/video generation providers. This module is the single
  * source of truth so that adding a new provider only requires a change here.
  */
+import { classifyModel } from "@loomic/shared";
 import type { ServerEnv } from "../../config/env.js";
 import { GoogleImageProvider } from "./google-image.js";
 import { GoogleVertexImageProvider } from "./google-vertex-image.js";
@@ -12,6 +13,7 @@ import { GoogleVertexVideoProvider } from "./google-vertex-video.js";
 import { GoogleVideoProvider } from "./google-video.js";
 import { MetasoVideoProvider } from "./metaso-video.js";
 import { OpenAIImageProvider } from "./openai-image.js";
+import { OpenAIVideoProvider } from "./openai-video.js";
 import { registerImageProvider, registerVideoProvider } from "./registry.js";
 import { ReplicateImageProvider } from "./replicate-image.js";
 import { ReplicateVideoProvider } from "./replicate-video.js";
@@ -64,20 +66,40 @@ export function registerAllProviders(env: ServerEnv): void {
     );
   }
 
-  // Configured change2pro image connections. Chat connections are resolved by
-  // the agent model factory and are intentionally not registered here.
+  // Chat models use the agent model factory; categorize media models individually.
   for (const connection of env.providerConnections) {
-    if (
-      !connection.enabled ||
-      !connection.apiKey ||
-      !connection.capabilities.includes("image")
-    )
-      continue;
+    if (!connection.enabled || !connection.apiKey) continue;
     const providerName = `${connection.providerId}/${connection.connectionId}`;
-    const modelMap = Object.fromEntries(
-      connection.models.map((model) => [`${providerName}:${model}`, model]),
+    const videoModels = [...new Set(connection.models)].filter(
+      (model) => classifyModel(model) === "video",
     );
-    const models = connection.models.map((model) => ({
+    if (videoModels.length > 0) {
+      const modelMap = Object.fromEntries(
+        videoModels.map((model) => [`${providerName}:${model}`, model]),
+      );
+      registerVideoProvider(
+        connection.protocol === "gemini"
+          ? new GoogleVideoProvider(connection.apiKey, {
+              name: providerName,
+              baseUrl: connection.baseUrl,
+              modelMap,
+            })
+          : new OpenAIVideoProvider(
+              connection.apiKey,
+              connection.baseUrl,
+              providerName,
+              modelMap,
+            ),
+      );
+    }
+    const imageModels = [...new Set(connection.models)].filter(
+      (model) => classifyModel(model) === "image",
+    );
+    if (imageModels.length === 0) continue;
+    const modelMap = Object.fromEntries(
+      imageModels.map((model) => [`${providerName}:${model}`, model]),
+    );
+    const models = imageModels.map((model) => ({
       id: `${providerName}:${model}`,
       model,
       displayName: model,
@@ -89,7 +111,10 @@ export function registerAllProviders(env: ServerEnv): void {
     // Keep the route prefix in the public model ID so identical model names
     // from different image connections cannot resolve to the wrong key.
 
-    if (connection.protocol === "openai-image") {
+    if (
+      connection.protocol === "openai-image" ||
+      connection.protocol === "responses"
+    ) {
       registerImageProvider(
         new OpenAIImageProvider(connection.apiKey, connection.baseUrl, {
           name: providerName,

@@ -73,4 +73,37 @@ describe("ModelsList", () => {
       screen.getByRole("list", { name: "Image Models" }),
     ).toHaveTextContent("sd3-medium");
   });
+
+  it("keeps mixed API models in unique categories with the expanded shared rules", () => {
+    render(
+      <ModelsList
+        models={[
+          "gpt-4",
+          "dall-e-3",
+          "seedream-4",
+          "hailuo-02",
+          "gpt-4",
+          "dall-e-3",
+          "hailuo-02",
+        ]}
+      />,
+    );
+    expect(
+      within(screen.getByRole("list", { name: "Chat Models" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(1);
+    expect(
+      within(screen.getByRole("list", { name: "Image Models" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(2);
+    expect(
+      within(screen.getByRole("list", { name: "Video Models" })).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(1);
+    expect(screen.getAllByText("gpt-4")).toHaveLength(1);
+    expect(screen.getAllByText("dall-e-3")).toHaveLength(1);
+  });
 });

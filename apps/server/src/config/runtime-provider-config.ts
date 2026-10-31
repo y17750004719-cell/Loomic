@@ -19,7 +19,9 @@ const providerConnectionSchema = z.object({
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   protocol: z.enum(["responses", "openai-image", "gemini"]),
   baseUrl: z.string().url().refine(isHttpUrl),
-  capabilities: z.array(z.enum(["chat", "image"])),
+  capabilities: z
+    .array(z.enum(["chat", "image", "video"]))
+    .describe("API capabilities, not the category of each configured model"),
   models: z.array(z.string().min(1)),
   enabled: z.boolean(),
 });
@@ -350,8 +352,8 @@ function isValidPatch(patch: ProviderSettingsPatch) {
       ["responses", "openai-image", "gemini"].includes(patch.protocol)) &&
     (!patch.capabilities ||
       (patch.capabilities.length > 0 &&
-        patch.capabilities.every(
-          (capability) => capability === "chat" || capability === "image",
+        patch.capabilities.every((capability) =>
+          ["chat", "image", "video"].includes(capability),
         ))) &&
     (!patch.models || patch.models.every((model) => model.trim().length > 0)) &&
     !(patch.clearApiKey && patch.apiKey !== undefined) &&

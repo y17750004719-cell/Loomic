@@ -435,6 +435,38 @@ function productionModel() {
     productionEnv(),
   ) as ChatOpenAIResponses;
 }
+
+describe("configured chat model categories", () => {
+  it.each(["responses", "openai-image", "gemini"] as const)(
+    "routes chat models independently of API capability on %s",
+    (protocol) => {
+      const env = loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "mixed",
+              connectionId: "all",
+              protocol,
+              baseUrl: "https://provider.test/v1",
+              apiKey: "key",
+              capabilities: ["image"],
+              models: ["gpt-4", "dall-e-3"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      );
+      expect(() =>
+        createStreamingChatModel("mixed/all:gpt-4", env),
+      ).not.toThrow();
+      expect(() =>
+        createStreamingChatModel("mixed/all:dall-e-3", env),
+      ).toThrow();
+    },
+  );
+});
+
 describe("LangChain Responses integration", () => {
   it.each([undefined, []])(
     "parses streaming text and tool arguments with annotations %j",

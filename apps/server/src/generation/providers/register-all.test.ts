@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
 import { registerAllProviders } from "./register-all.js";
-import { clearProviders, getAvailableImageModels } from "./registry.js";
+import {
+  clearProviders,
+  getAvailableImageModels,
+  getAvailableVideoModels,
+  resolveVideoProviderName,
+} from "./registry.js";
 
 describe("registerAllProviders OpenAI connections", () => {
   afterEach(() => clearProviders());
@@ -71,4 +76,94 @@ describe("registerAllProviders OpenAI connections", () => {
       },
     ]);
   });
+
+  it.each(["responses", "openai-image", "gemini"] as const)(
+    "registers only unique image models from a mixed %s connection",
+    (protocol) => {
+      registerAllProviders(
+        loadServerEnv(
+          {
+            providerConnections: [
+              {
+                providerId: "mixed",
+                connectionId: "all",
+                protocol,
+                apiKey: "key",
+                baseUrl: "https://api.example.test/v1",
+                capabilities: ["chat"],
+                models: ["gpt-4", "dall-e-3", "dall-e-3", "sora-2"],
+                enabled: true,
+              },
+            ],
+          },
+          {},
+        ),
+      );
+      expect(getAvailableImageModels().map((model) => model.id)).toEqual([
+        "mixed/all:dall-e-3",
+      ]);
+    },
+  );
+
+  it("does not register media for disabled, keyless or chat-only model lists", () => {
+    const base = {
+      providerId: "mixed",
+      connectionId: "all",
+      protocol: "responses" as const,
+      apiKey: "key",
+      baseUrl: "https://api.example.test/v1",
+      capabilities: ["image" as const],
+      models: ["dall-e-3"],
+      enabled: true,
+    };
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            { ...base, enabled: false },
+            { ...base, apiKey: "" },
+            { ...base, models: ["gpt-4"] },
+          ],
+        },
+        {},
+      ),
+    );
+    expect(getAvailableImageModels()).toEqual([]);
+    expect(getAvailableVideoModels()).toEqual([]);
+  });
+
+  it.each(["responses", "openai-image", "gemini"] as const)(
+    "registers classified video models on %s without changing legacy providers",
+    (protocol) => {
+      const model = protocol === "gemini" ? "veo-2.0-generate-001" : "sora-2";
+      registerAllProviders(
+        loadServerEnv(
+          {
+            metasoApiKey: "legacy-key",
+            providerConnections: [
+              {
+                providerId: "mixed",
+                connectionId: "all",
+                protocol,
+                apiKey: "key",
+                baseUrl: "https://api.example.test",
+                capabilities: ["chat"],
+                models: ["gpt-4", "dall-e-3", model, model],
+                enabled: true,
+              },
+            ],
+          },
+          {},
+        ),
+      );
+      expect(getAvailableVideoModels().map((item) => item.id)).toEqual([
+        "metaso/minimax-h3",
+        `mixed/all:${model}`,
+      ]);
+      expect(resolveVideoProviderName(`mixed/all:${model}`)).toBe("mixed/all");
+      expect(getAvailableImageModels().map((item) => item.id)).toEqual([
+        "mixed/all:dall-e-3",
+      ]);
+    },
+  );
 });

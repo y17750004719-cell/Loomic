@@ -1,8 +1,12 @@
 import Fastify from "fastify";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { loadServerEnv } from "../config/env.js";
+import { type ProviderCapability, loadServerEnv } from "../config/env.js";
+import { registerAllProviders } from "../generation/providers/register-all.js";
+import { clearProviders } from "../generation/providers/registry.js";
+import { registerImageModelRoutes } from "./image-models.js";
 import { registerModelRoutes } from "./models.js";
+import { registerVideoModelRoutes } from "./video-models.js";
 
 async function getModels(source: NodeJS.ProcessEnv) {
   const app = Fastify();
@@ -16,6 +20,63 @@ async function getModels(source: NodeJS.ProcessEnv) {
 }
 
 describe("GET /api/models", () => {
+  afterEach(clearProviders);
+
+  it.each(
+    [["chat"], ["image"], ["chat", "image", "video"]].map((capabilities) => ({
+      capabilities: capabilities as ProviderCapability[],
+    })),
+  )(
+    "categorizes mixed OpenAI models independently of API capabilities $capabilities",
+    async ({ capabilities }) => {
+      const env = loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "openai",
+              connectionId: "openai-all",
+              protocol: "responses",
+              baseUrl: "https://api.openai.example/v1",
+              apiKey: "test-key",
+              capabilities,
+              models: ["dall-e-3", "gpt-4", "sora-2", "gpt-4", "dall-e-3"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      );
+      registerAllProviders(env);
+      const app = Fastify();
+      await registerModelRoutes(app, env);
+      await registerImageModelRoutes(app);
+      await registerVideoModelRoutes(app);
+      try {
+        const chat = (
+          await app.inject({ method: "GET", url: "/api/models" })
+        ).json().models;
+        const image = (
+          await app.inject({ method: "GET", url: "/api/image-models" })
+        ).json().models;
+        const video = (
+          await app.inject({ method: "GET", url: "/api/video-models" })
+        ).json().models;
+        expect(chat.map((model: { id: string }) => model.id)).toEqual([
+          "openai/openai-all:gpt-4",
+        ]);
+        expect(image.map((model: { id: string }) => model.id)).toEqual([
+          "openai/openai-all:dall-e-3",
+        ]);
+        expect(video.map((model: { id: string }) => model.id)).toEqual([
+          "openai/openai-all:sora-2",
+        ]);
+        expect(JSON.stringify({ chat, image })).not.toContain("test-key");
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it("does not expose legacy OpenAI models from the retired variables", async () => {
     const models = await getModels({
       OPENAI_API_KEY: "legacy-key",

@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
 
-import { type ModelInfo, modelListResponseSchema } from "@loomic/shared";
+import {
+  type ModelInfo,
+  classifyModel,
+  modelListResponseSchema,
+} from "@loomic/shared";
 import { type ServerEnv, providerConnectionRoute } from "../config/env.js";
 
 const GOOGLE_MODELS: ModelInfo[] = [
@@ -43,26 +47,27 @@ export async function registerModelRoutes(
     if (env.googleApiKey || env.googleVertexProject)
       models.push(...GOOGLE_MODELS);
     for (const connection of env.providerConnections) {
-      if (
-        !connection.enabled ||
-        !connection.apiKey ||
-        !connection.capabilities.includes("chat")
-      )
-        continue;
+      if (!connection.enabled || !connection.apiKey) continue;
       models.push(
-        ...connection.models.map((model) => ({
-          id: `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`,
-          name: model,
-          displayName: model,
-          model,
-          provider: connection.providerId,
-          providerId: connection.providerId,
-          connectionId: connection.connectionId,
-          protocol: connection.protocol,
-          capabilities: connection.capabilities,
-        })),
+        ...connection.models
+          .filter((model) => classifyModel(model) === "chat")
+          .map((model) => ({
+            id: `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`,
+            name: model,
+            displayName: model,
+            model,
+            provider: connection.providerId,
+            providerId: connection.providerId,
+            connectionId: connection.connectionId,
+            protocol: connection.protocol,
+            capabilities: connection.capabilities,
+          })),
       );
     }
-    return reply.code(200).send(modelListResponseSchema.parse({ models }));
+    return reply.code(200).send(
+      modelListResponseSchema.parse({
+        models: [...new Map(models.map((model) => [model.id, model])).values()],
+      }),
+    );
   });
 }

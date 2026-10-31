@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { classifyModel } from "@loomic/shared";
 import {
   DEFAULT_DATA_ROOT,
   PROJECT_ROOT,
@@ -23,14 +24,12 @@ export function resolveDefaultAgentModel(env: {
   googleVertexProject?: string | undefined;
   providerConnections?: ProviderConnection[] | undefined;
 }): string {
-  const route = env.providerConnections?.find(
-    (connection) =>
-      connection.enabled &&
-      connection.capabilities.includes("chat") &&
-      connection.apiKey,
-  );
-  if (route)
-    return `${route.providerId}/${providerConnectionRoute(route)}:${route.models[0]}`;
+  for (const connection of env.providerConnections ?? []) {
+    if (!connection.enabled || !connection.apiKey) continue;
+    const model = connection.models.find((id) => classifyModel(id) === "chat");
+    if (model)
+      return `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`;
+  }
   const hasGoogle = !!(env.googleApiKey || env.googleVertexProject);
 
   if (hasGoogle) return DEFAULT_GOOGLE_AGENT_MODEL;
@@ -50,7 +49,7 @@ export type AgentBackendMode = "filesystem" | "state";
 export type AuthMode = "local";
 
 export type ProviderProtocol = "responses" | "openai-image" | "gemini";
-export type ProviderCapability = "chat" | "image";
+export type ProviderCapability = "chat" | "image" | "video";
 
 export type ProviderConnection = {
   providerId: string;
@@ -58,6 +57,7 @@ export type ProviderConnection = {
   protocol: ProviderProtocol;
   apiKey?: string;
   baseUrl: string;
+  /** API capabilities; each configured model is categorized by its own ID. */
   capabilities: ProviderCapability[];
   models: string[];
   enabled: boolean;
