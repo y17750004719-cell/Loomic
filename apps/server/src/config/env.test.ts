@@ -1,8 +1,55 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_AGENT_MODEL, loadServerEnv } from "./env.js";
+import {
+  DEFAULT_AGENT_MODEL,
+  loadServerEnv,
+  resolveDefaultAgentModel,
+} from "./env.js";
 
 describe("loadServerEnv AI routes", () => {
+  it("chooses the first chat model rather than the first model or API capability", () => {
+    expect(
+      resolveDefaultAgentModel({
+        providerConnections: [
+          {
+            providerId: "openai",
+            connectionId: "mixed",
+            protocol: "responses",
+            baseUrl: "https://api.example.test/v1",
+            apiKey: "key",
+            capabilities: ["image"],
+            models: ["dall-e-3", "sora-2", "gpt-4"],
+            enabled: true,
+          },
+        ],
+      }),
+    ).toBe("openai/mixed:gpt-4");
+  });
+
+  it("does not select disabled, keyless or media-only connections for chat", () => {
+    const base = {
+      providerId: "openai",
+      connectionId: "mixed",
+      protocol: "responses" as const,
+      baseUrl: "https://api.example.test/v1",
+      apiKey: "key",
+      capabilities: ["chat" as const],
+      models: ["gpt-4"],
+      enabled: true,
+    };
+    expect(
+      resolveDefaultAgentModel({
+        googleApiKey: "google-key",
+        providerConnections: [
+          { ...base, enabled: false },
+          { ...base, apiKey: "" },
+          { ...base, models: ["dall-e-3", "sora-2"] },
+          { ...base, models: [] },
+        ],
+      }),
+    ).toBe("gemini-2.5-flash");
+  });
+
   it("keeps manual cleanup disabled unless a server-only token is configured", () => {
     expect(loadServerEnv({}, {}).adminCleanupToken).toBeUndefined();
     expect(

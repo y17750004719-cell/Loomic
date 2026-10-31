@@ -6,6 +6,7 @@ import type {
   BaseStore,
 } from "@langchain/langgraph-checkpoint";
 import { ChatOpenAIResponses } from "@langchain/openai";
+import { classifyModel } from "@loomic/shared";
 import { createDeepAgent } from "deepagents";
 
 import {
@@ -178,7 +179,7 @@ export function createStreamingChatModel(
       (candidate) =>
         candidate.providerId === providerId &&
         candidate.enabled &&
-        candidate.capabilities.includes("chat") &&
+        classifyModel(modelName) === "chat" &&
         candidate.models.includes(modelName) &&
         (candidate.connectionId === route || candidate.protocol === route),
     );
@@ -228,6 +229,7 @@ export function createStreamingChatModel(
           thinkingBudget: -1, // dynamic — let the model decide
         },
       });
+    case "openai-image":
     case "responses":
       if (!connection?.apiKey) {
         throw new Error(

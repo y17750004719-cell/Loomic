@@ -95,6 +95,26 @@ describe("ProviderSection", () => {
     );
   });
 
+  it("lets a connection declare chat, image and video API capabilities", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: "Edit chat-responses" }),
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Capabilities"),
+      "chat,image,video",
+    );
+    expect(screen.getByLabelText("Capabilities")).toHaveValue(
+      "chat,image,video",
+    );
+    expect(
+      screen.getByText(
+        "API capabilities. Each model is categorized automatically by name.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   afterEach(cleanup);
 
   it("groups connections by provider and shows the selected provider's connections", async () => {

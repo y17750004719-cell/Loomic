@@ -217,19 +217,46 @@ function sleep(ms: number): Promise<void> {
 // ── Provider ─────────────────────────────────────────────────────────────
 
 export class GoogleVideoProvider implements VideoProvider {
-  readonly name = PROVIDER_NAME;
-  readonly models = GOOGLE_VIDEO_MODELS;
+  readonly name: string;
+  readonly models: readonly VideoModelInfo[];
 
   private client: GoogleGenAI;
   private apiKey: string;
+  private modelMap: Record<string, string>;
 
-  constructor(apiKey: string) {
+  constructor(
+    apiKey: string,
+    options: {
+      name?: string;
+      baseUrl?: string;
+      modelMap?: Record<string, string>;
+    } = {},
+  ) {
+    this.name = options.name ?? PROVIDER_NAME;
+    this.modelMap = options.modelMap ?? MODEL_MAP;
+    this.models = options.modelMap
+      ? Object.entries(options.modelMap)
+          .filter(([, model]) => MODEL_CAPABILITIES[model])
+          .map(([id, model]) =>
+            buildVideoModelInfo(
+              id,
+              model,
+              "Configured Gemini video model",
+              model,
+            ),
+          )
+      : GOOGLE_VIDEO_MODELS;
     this.apiKey = apiKey;
-    this.client = new GoogleGenAI({ apiKey });
+    this.client = new GoogleGenAI({
+      apiKey,
+      ...(options.baseUrl
+        ? { httpOptions: { baseUrl: options.baseUrl, apiVersion: "v1beta" } }
+        : {}),
+    });
   }
 
   async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
-    const apiModel = MODEL_MAP[params.model];
+    const apiModel = this.modelMap[params.model];
     if (!apiModel) {
       throw new GenerationError(
         PROVIDER_NAME,

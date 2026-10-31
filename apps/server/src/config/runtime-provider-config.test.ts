@@ -13,6 +13,42 @@ describe("runtime provider config store", () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
+  it("round-trips mixed models and API capabilities including video", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-mixed-provider-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([]);
+    await store.upsert([
+      {
+        providerId: "openai",
+        connectionId: "openai-all",
+        protocol: "responses",
+        baseUrl: "https://api.example.test/v1",
+        apiKey: "mixed-secret",
+        capabilities: ["chat", "image", "video"],
+        models: ["gpt-4", "dall-e-3", "sora-2"],
+      },
+    ]);
+    const reloaded = await store.reload();
+    expect(reloaded[0]).toMatchObject({
+      capabilities: ["chat", "image", "video"],
+      models: ["gpt-4", "dall-e-3", "sora-2"],
+      apiKey: "mixed-secret",
+      enabled: true,
+    });
+    expect(
+      await readFile(join(directory, "provider_connections.json"), "utf8"),
+    ).not.toContain("mixed-secret");
+    await expect(
+      store.upsert([
+        {
+          connectionId: "openai-all",
+          baseUrl: "https://api.example.test/v1",
+          capabilities: ["audio"] as never,
+        },
+      ]),
+    ).rejects.toThrow("Invalid provider settings");
+  });
+
   it("keeps API keys out of JSON and reloads them from a private env file", async () => {
     directory = await mkdtemp(join(tmpdir(), "loomic-provider-settings-"));
     const store = createRuntimeProviderConfigStore(directory);

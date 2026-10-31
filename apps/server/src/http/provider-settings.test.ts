@@ -252,6 +252,32 @@ describe("provider model discovery and import", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("accepts and persists API capabilities with a mixed model list", async () => {
+    const models = ["gpt-4", "dall-e-3", "sora-2"];
+    const response = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            providerId: "openai",
+            connectionId: "openai-all",
+            protocol: "responses",
+            baseUrl: "https://api.example.test/v1",
+            apiKey: "new-private-key",
+            capabilities: ["chat", "image", "video"],
+            models,
+          },
+        ],
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).not.toContain("new-private-key");
+    expect(
+      (await store.reload()).find((item) => item.connectionId === "openai-all"),
+    ).toMatchObject({ capabilities: ["chat", "image", "video"], models });
+  });
+
   it("rejects discovery without enabled connections with keys", async () => {
     await store.update([
       {

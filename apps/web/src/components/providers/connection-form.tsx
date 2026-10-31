@@ -240,8 +240,15 @@ export function ConnectionForm({
         >
           <option value="chat">Chat</option>
           <option value="image">Image</option>
+          <option value="video">Video</option>
           <option value="chat,image">Chat and image</option>
+          <option value="chat,video">Chat and video</option>
+          <option value="image,video">Image and video</option>
+          <option value="chat,image,video">Chat, image and video</option>
         </select>
+        <p className="text-xs text-muted-foreground">
+          API capabilities. Each model is categorized automatically by name.
+        </p>
       </div>
       <section aria-labelledby="models-heading" className="space-y-2">
         <div className="flex items-center justify-between gap-2">
