@@ -14,7 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { StreamEvent } from "@loomic/shared";
+import type { BackgroundJob, ImageArtifact, StreamEvent } from "@loomic/shared";
 import type { CanvasSelectedElement } from "../src/components/canvas-editor";
 import type { CanvasImageItem } from "../src/components/canvas-image-picker";
 import { ChatSidebar } from "../src/components/chat-sidebar";
@@ -36,6 +36,7 @@ const {
   saveMessageMock,
   updateSessionTitleMock,
   uploadFileMock,
+  fetchJobMock,
 } = vi.hoisted(() => ({
   createSessionMock: vi.fn(),
   deleteSessionMock: vi.fn(),
@@ -48,6 +49,7 @@ const {
   saveMessageMock: vi.fn(),
   updateSessionTitleMock: vi.fn(),
   uploadFileMock: vi.fn(),
+  fetchJobMock: vi.fn(),
 }));
 
 vi.mock("../src/lib/server-api", () => ({
@@ -62,6 +64,8 @@ vi.mock("../src/lib/server-api", () => ({
   saveMessage: saveMessageMock,
   updateSessionTitle: updateSessionTitleMock,
   uploadFile: uploadFileMock,
+  fetchJob: fetchJobMock,
+  getAssetUrl: vi.fn(),
 }));
 
 function createMockWs(): WebSocketHandle {
@@ -128,6 +132,10 @@ async function typeAtEnd(input: HTMLElement, text: string) {
 
 describe("ChatSidebar", () => {
   let mockWs: WebSocketHandle;
+  const jobPolls = new Map<
+    ReturnType<typeof setInterval>,
+    () => Promise<void>
+  >();
 
   beforeEach(() => {
     Object.defineProperty(window, "matchMedia", {
@@ -145,6 +153,8 @@ describe("ChatSidebar", () => {
       writable: true,
     });
     mockWs = createMockWs();
+    jobPolls.clear();
+    fetchJobMock.mockReset();
     createSessionMock.mockReset();
     createSessionMock.mockResolvedValue({
       session: {
@@ -197,6 +207,236 @@ describe("ChatSidebar", () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     sessionStorage.clear();
+  });
+
+  async function renderTimedOutJobs(
+    count = 1,
+    onImageGenerated?: (artifact: ImageArtifact) => Promise<void>,
+  ) {
+    const listeners = new Set<(event: StreamEvent) => void>();
+    vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    vi.mocked(mockWs.resumeCanvas).mockImplementation((_canvasId, onAck) => {
+      onAck?.({
+        type: "command.ack",
+        action: "canvas.resume",
+        payload: { activeRunId: "run-resumed" },
+      });
+    });
+    render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+          {...(onImageGenerated ? { onImageGenerated } : {})}
+        />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(listeners.size).toBe(1));
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(
+      (handler, delay, ...args) => {
+        if (delay !== 5000) return originalSetInterval(handler, delay, ...args);
+        const id = originalSetInterval(() => {}, 3_600_000);
+        jobPolls.set(id, handler as () => Promise<void>);
+        return id;
+      },
+    );
+    vi.spyOn(globalThis, "clearInterval").mockImplementation((id) => {
+      jobPolls.delete(id as ReturnType<typeof setInterval>);
+      originalClearInterval(id);
+    });
+    const emit = (event: StreamEvent) => {
+      for (const listener of listeners) listener(event);
+    };
+    await act(async () => {
+      for (let n = 1; n <= count; n++) {
+        emit({
+          type: "tool.started",
+          runId: "run-resumed",
+          timestamp: new Date().toISOString(),
+          toolCallId: `call-${n}`,
+          toolName: "generate_image",
+          input: { prompt: `image ${n}` },
+        });
+        emit({
+          type: "tool.completed",
+          runId: "run-resumed",
+          timestamp: new Date().toISOString(),
+          toolCallId: `call-${n}`,
+          toolName: "generate_image",
+          outputSummary: "Job timed out",
+          output: {
+            jobId: `job-${n}`,
+            jobType: "image_generation",
+            error: "Job timed out after 240s",
+          },
+        });
+      }
+    });
+    return emit;
+  }
+
+  function backgroundJob(
+    overrides: Partial<BackgroundJob> = {},
+  ): BackgroundJob {
+    return {
+      id: "job-1",
+      job_type: "image_generation",
+      status: "dead_letter",
+      attempt_count: 3,
+      max_attempts: 3,
+      error_code: "api_error",
+      error_message: "Gemini image API error (HTTP 451)",
+      ...overrides,
+    } as BackgroundJob;
+  }
+
+  async function pollJobs() {
+    await act(async () => {
+      await Promise.all([...jobPolls.values()].map((poll) => poll()));
+    });
+  }
+
+  it("replaces completed timeout cards with retry progress and the final upstream failure", async () => {
+    fetchJobMock
+      .mockResolvedValueOnce({
+        job: backgroundJob({ status: "running", attempt_count: 2 }),
+      })
+      .mockResolvedValue({ job: backgroundJob() });
+    const emit = await renderTimedOutJobs();
+    expect(screen.getByText("Job timed out after 240s")).toBeVisible();
+    await pollJobs();
+    expect(screen.getByText("正在重试 2/3...")).toBeVisible();
+    expect(
+      screen.queryByText("Job timed out after 240s"),
+    ).not.toBeInTheDocument();
+    // Ending the agent run must not terminate a separate background job's progress.
+    await act(async () =>
+      emit({
+        type: "run.failed",
+        runId: "run-resumed",
+        timestamp: new Date().toISOString(),
+        error: { code: "run_failed", message: "Agent disconnected" },
+      }),
+    );
+    expect(screen.getByText("正在重试 2/3...")).toBeVisible();
+    await pollJobs();
+    expect(screen.getByText("图片生成失败")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "上游供应商拒绝了此请求（HTTP 451）",
+    );
+    expect(screen.queryByText("正在重试 2/3...")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("图片生成中")).not.toBeInTheDocument();
+  });
+
+  it("updates the recovered tool only after image insertion succeeds", async () => {
+    fetchJobMock.mockResolvedValue({
+      job: backgroundJob({
+        status: "succeeded",
+        result: {
+          asset_id: "asset-1",
+          signed_url: "https://cdn.example/image.png",
+          width: 640,
+          height: 480,
+        },
+      }),
+    });
+    const insert = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("download failed"))
+      .mockResolvedValue(undefined);
+    await renderTimedOutJobs(1, insert);
+    await pollJobs();
+    expect(screen.getByText("Job timed out after 240s")).toBeVisible();
+    await pollJobs();
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByText("Job timed out after 240s"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "生成图片：image 1，已完成" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("img", { name: "Generated image" }),
+    ).toBeInTheDocument();
+  });
+
+  it("aggregates concurrent failures and still notifies when no matching tool exists", async () => {
+    fetchJobMock.mockImplementation(async (_token, id) => ({
+      job: backgroundJob({ id, error_code: null, error_message: null }),
+    }));
+    const emit = await renderTimedOutJobs(4);
+    // A legacy/missing tool block must not cause another block to be changed.
+    await act(async () =>
+      emit({
+        type: "tool.completed",
+        runId: "run-resumed",
+        timestamp: new Date().toISOString(),
+        toolCallId: "missing-call",
+        toolName: "generate_image",
+        output: {
+          jobId: "job-5",
+          jobType: "image_generation",
+          error: "Job timed out",
+        },
+      }),
+    );
+    await pollJobs();
+    expect(screen.getAllByText("图片生成失败")).toHaveLength(4);
+    expect(screen.getAllByRole("alert")).toHaveLength(3);
+    expect(
+      screen.getByText("5 个任务失败，请查看聊天消息。"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps late failures in their originating session after switching chats", async () => {
+    fetchSessionsMock.mockResolvedValue({
+      sessions: [
+        {
+          id: "session-real",
+          title: "Existing Chat",
+          updatedAt: "2026-03-24T00:00:00.000Z",
+        },
+        {
+          id: "session-other",
+          title: "Other Chat",
+          updatedAt: "2026-03-24T00:00:00.000Z",
+        },
+      ],
+    });
+    fetchMessagesMock.mockImplementation(async (_token, id) => ({
+      messages:
+        id === "session-other"
+          ? [
+              {
+                id: "other-message",
+                role: "assistant",
+                contentBlocks: [{ type: "text", text: "另一段对话" }],
+              },
+            ]
+          : [],
+    }));
+    fetchJobMock.mockResolvedValue({ job: backgroundJob() });
+    await renderTimedOutJobs();
+    fireEvent.click(screen.getByRole("button", { name: "Existing Chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other Chat" }));
+    expect(await screen.findByText("另一段对话")).toBeVisible();
+    await pollJobs();
+    expect(screen.queryByText("图片生成失败")).not.toBeInTheDocument();
+    expect(screen.getByText("另一段对话")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Other Chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Existing Chat" }));
+    expect(screen.getByText("图片生成失败")).toBeVisible();
+    expect(
+      screen.queryByText("Job timed out after 240s"),
+    ).not.toBeInTheDocument();
   });
 
   function renderSelection(

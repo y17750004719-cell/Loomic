@@ -17,7 +17,13 @@ export const MediaShimmer = memo(function MediaShimmer({
   isVideoTool,
   aspectRatio,
   modelName,
-}: { isVideoTool: boolean; aspectRatio: string; modelName?: string }) {
+  statusText,
+}: {
+  isVideoTool: boolean;
+  aspectRatio: string;
+  modelName?: string;
+  statusText?: string;
+}) {
   if (!isVideoTool) {
     return (
       <output
@@ -34,7 +40,7 @@ export const MediaShimmer = memo(function MediaShimmer({
             aria-hidden="true"
             className="h-4 w-4 shrink-0 motion-safe:animate-spin"
           />
-          <span>图片生成中...</span>
+          <span>{statusText ?? "图片生成中..."}</span>
         </span>
       </output>
     );
@@ -51,7 +57,7 @@ export const MediaShimmer = memo(function MediaShimmer({
       </div>
       <div className="px-3 py-2">
         <div className="text-[12px] font-medium text-muted-foreground/70">
-          视频生成中...
+          {statusText ?? "视频生成中..."}
         </div>
         {modelName && (
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">

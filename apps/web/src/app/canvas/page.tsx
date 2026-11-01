@@ -19,7 +19,6 @@ import { CanvasLogoMenu } from "../../components/canvas-logo-menu";
 import { ChatSidebar } from "../../components/chat-sidebar";
 import { EditableProjectName } from "../../components/editable-project-name";
 import { LoadingScreen } from "../../components/loading-screen";
-import { useJobFallbackPolling } from "../../hooks/use-job-fallback-polling";
 import { useWebSocket } from "../../hooks/use-websocket";
 import { useAuth } from "../../lib/auth-context";
 import {
@@ -146,15 +145,6 @@ function CanvasPageContent() {
     );
   }, []);
 
-  const handleImageGenerated = useCallback(
-    (artifact: ImageArtifact) => {
-      void insertImageArtifact(artifact).catch((err) => {
-        console.error("[canvas] image insertion failed:", err);
-      });
-    },
-    [insertImageArtifact],
-  );
-
   const handleVideoGenerated = useCallback((artifact: VideoArtifact) => {
     const api = excalidrawApiRef.current;
     if (!api) return;
@@ -163,7 +153,6 @@ function CanvasPageContent() {
     });
   }, []);
 
-  // Must be defined BEFORE useJobFallbackPolling which references it
   const handleCanvasSync = useCallback(async () => {
     const api = excalidrawApiRef.current;
     const token = accessTokenRef.current;
@@ -259,22 +248,6 @@ function CanvasPageContent() {
       console.warn("Failed to sync canvas:", err);
     }
   }, [canvasData]);
-
-  // Fallback polling returns late image results through the same insertion path
-  // used by successful tool.completed events.
-  const { checkForTimedOutJobs } = useJobFallbackPolling({
-    accessTokenRef,
-    onJobSucceeded: useCallback(
-      async (_jobId, jobType, artifact) => {
-        if (jobType === "image_generation" && artifact) {
-          await insertImageArtifact(artifact);
-          return;
-        }
-        await handleCanvasSync();
-      },
-      [handleCanvasSync, insertImageArtifact],
-    ),
-  });
 
   const handleSessionChange = useCallback(
     (sessionId: string) => {
@@ -443,14 +416,14 @@ function CanvasPageContent() {
         />
       </div>
       <ChatSidebar
+        key={canvasData.id}
         accessToken={accessToken}
         canvasId={canvasData.id}
         open={chatOpen}
         onToggle={handleToggleChat}
-        onImageGenerated={handleImageGenerated}
+        onImageGenerated={insertImageArtifact}
         onVideoGenerated={handleVideoGenerated}
         onCanvasSync={handleCanvasSync}
-        onStreamEvent={checkForTimedOutJobs}
         initialPrompt={initialPrompt}
         initialSessionId={initialSessionId}
         onSessionChange={handleSessionChange}

@@ -6,6 +6,7 @@ import type {
   ImageArtifact,
   ImageGenerationPreference,
   StreamEvent,
+  ToolBlock,
   VideoArtifact,
 } from "@loomic/shared";
 import {
@@ -25,11 +26,13 @@ import {
 } from "../hooks/use-create-project";
 import type { ReadyAttachment } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
+import { useJobFallbackPolling } from "../hooks/use-job-fallback-polling";
 import { useMessageQueue } from "../hooks/use-message-queue";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
 import { buildChatDraft } from "../lib/chat-message-draft";
+import { formatJobError } from "../lib/format-job-error";
 import type { CanvasSelectedElement } from "./canvas-editor";
 import type { CanvasImageItem } from "./canvas-image-picker";
 import { ChatSidebarLayout } from "./chat-sidebar-layout";
@@ -41,10 +44,10 @@ type ChatSidebarProps = {
   canvasId: string;
   open: boolean;
   onToggle: () => void;
-  onImageGenerated?: (artifact: ImageArtifact) => void;
+  onImageGenerated?: (artifact: ImageArtifact) => void | Promise<void>;
   onVideoGenerated?: (artifact: VideoArtifact) => void;
-  onCanvasSync?: () => void;
-  /** Called for every stream event — used by job fallback polling to detect timed-out jobs */
+  onCanvasSync?: () => void | Promise<void>;
+  /** Called for every stream event. */
   onStreamEvent?: (event: StreamEvent) => void;
   initialPrompt?: string | undefined;
   initialSessionId?: string | undefined;
@@ -148,6 +151,136 @@ export function ChatSidebar({
   agentModelRef.current = agentModel;
 
   const { toast: showToast } = useToast();
+  const failureBurstRef = useRef({ count: 0, startedAt: 0 });
+
+  const updateJobTool = useCallback(
+    (
+      sessionId: string,
+      jobId: string,
+      update: (block: ToolBlock) => ToolBlock,
+    ) => {
+      updateSessionMessages(sessionId, (prev) =>
+        prev.map((message) => ({
+          ...message,
+          contentBlocks: message.contentBlocks.map((block) =>
+            block.type === "tool" && block.output?.jobId === jobId
+              ? update(block)
+              : block,
+          ),
+        })),
+      );
+    },
+    [updateSessionMessages],
+  );
+
+  const { checkForTimedOutJobs } = useJobFallbackPolling({
+    accessTokenRef,
+    onJobSucceeded: async (jobId, jobType, artifact, sessionId) => {
+      // Await insertion so a download failure remains recoverable on the next poll.
+      if (jobType === "image_generation" && artifact)
+        await onImageGenerated?.(artifact);
+      else await onCanvasSync?.();
+      updateJobTool(sessionId, jobId, (block) => ({
+        ...block,
+        status: "completed",
+        output: {
+          ...block.output,
+          error: undefined,
+          success: true,
+          jobStatus: "succeeded",
+          jobPending: false,
+        },
+        outputSummary: "生成完成",
+        ...(artifact ? { artifacts: [artifact] } : {}),
+      }));
+    },
+    onJobFailed: (job, sessionId) => {
+      const error =
+        job.status === "canceled"
+          ? "生成任务已取消。"
+          : formatJobError(job.error_code, job.error_message);
+      updateJobTool(sessionId, job.id, (block) => ({
+        ...block,
+        status: "completed",
+        output: {
+          ...block.output,
+          error,
+          errorCode: job.error_code,
+          success: false,
+          jobStatus: job.status,
+          jobPending: false,
+        },
+        outputSummary: `生成失败：${error}`,
+      }));
+      const burst = failureBurstRef.current;
+      if (Date.now() - burst.startedAt >= 5000) {
+        burst.count = 0;
+        burst.startedAt = Date.now();
+      }
+      burst.count += 1;
+      showToast(
+        burst.count <= 3
+          ? `生成失败：${error}`
+          : `${burst.count} 个任务失败，请查看聊天消息。`,
+        "error",
+        {
+          duration: 5000,
+          ...(burst.count > 3 ? { id: `job-failures-${canvasId}` } : {}),
+        },
+      );
+    },
+    onJobProgress: (job, sessionId) => {
+      const summary =
+        job.status === "failed"
+          ? `第 ${job.attempt_count}/${job.max_attempts} 次尝试失败，等待重试...`
+          : job.attempt_count > 1
+            ? `正在重试 ${job.attempt_count}/${job.max_attempts}...`
+            : "后台仍在生成，正在同步结果...";
+      updateJobTool(sessionId, job.id, (block) => ({
+        ...block,
+        status: "completed",
+        output: {
+          ...block.output,
+          error: undefined,
+          success: undefined,
+          jobStatus: job.status,
+          jobPending: true,
+        },
+        outputSummary: summary,
+      }));
+    },
+    onPollingStopped: (jobId, sessionId) => {
+      updateJobTool(sessionId, jobId, (block) => ({
+        ...block,
+        status: "completed",
+        output: {
+          ...block.output,
+          error: undefined,
+          success: undefined,
+          jobStatus: "unconfirmed",
+          jobPending: false,
+        },
+        outputSummary: "暂未确认生成结果，同步已暂停，请刷新画布查看。",
+      }));
+    },
+  });
+  const handleStreamEvent = useCallback(
+    (event: StreamEvent, sessionId: string) => {
+      checkForTimedOutJobs(event, sessionId);
+      onStreamEvent?.(event);
+    },
+    [checkForTimedOutJobs, onStreamEvent],
+  );
+  const handleImageGenerated = useCallback(
+    async (artifact: ImageArtifact) => {
+      try {
+        await onImageGenerated?.(artifact);
+      } catch (error) {
+        console.error("[canvas] image insertion failed:", error);
+      }
+    },
+    [onImageGenerated],
+  );
 
   const {
     sidebarWidth,
@@ -172,8 +305,8 @@ export function ChatSidebar({
       chatInputRef,
       clearComposerAttachments,
       onCanvasSync,
-      onImageGenerated,
-      onStreamEvent,
+      onImageGenerated: handleImageGenerated,
+      onStreamEvent: handleStreamEvent,
       onVideoGenerated,
       setStreaming,
       showToast,
@@ -259,8 +392,8 @@ export function ChatSidebar({
     initialPrompt,
     initialPromptSent,
     onCanvasSync,
-    onImageGenerated,
-    onStreamEvent,
+    onImageGenerated: handleImageGenerated,
+    onStreamEvent: handleStreamEvent,
     onVideoGenerated,
     reloadMessages,
     sessionsLoading,

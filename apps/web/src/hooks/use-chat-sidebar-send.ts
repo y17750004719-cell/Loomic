@@ -83,7 +83,7 @@ export function useChatSidebarSend({
   clearComposerAttachments: () => void;
   onCanvasSync?: (() => void) | undefined;
   onImageGenerated?: ((artifact: ImageArtifact) => void) | undefined;
-  onStreamEvent?: ((event: StreamEvent) => void) | undefined;
+  onStreamEvent?: ((event: StreamEvent, sessionId: string) => void) | undefined;
   onVideoGenerated?: ((artifact: VideoArtifact) => void) | undefined;
   setStreaming: (streaming: boolean) => void;
   showToast: (message: string, variant: "error") => void;
@@ -241,7 +241,7 @@ export function useChatSidebarSend({
               });
             }
             applyStreamEvent(event, assistantId, currentSessionId);
-            onStreamEvent?.(event);
+            onStreamEvent?.(event, currentSessionId);
             const backendInserted =
               event.type === "tool.completed" &&
               event.output &&

@@ -40,7 +40,7 @@ export function useChatSidebarReconnect({
   initialPromptSent: React.RefObject<boolean>;
   onCanvasSync: (() => void) | undefined;
   onImageGenerated: ((artifact: ImageArtifact) => void) | undefined;
-  onStreamEvent: ((event: StreamEvent) => void) | undefined;
+  onStreamEvent: ((event: StreamEvent, sessionId: string) => void) | undefined;
   onVideoGenerated: ((artifact: VideoArtifact) => void) | undefined;
   reloadMessages: (sessionId: string) => Promise<void>;
   sessionsLoading: boolean;
@@ -95,7 +95,7 @@ export function useChatSidebarReconnect({
         const unsub = ws.onEvent((event) => {
           if (event.runId !== activeRunId) return;
           applyStreamEvent(event, assistantId, sessionId);
-          onStreamEvent?.(event);
+          onStreamEvent?.(event, sessionId);
 
           const backendInserted =
             event.type === "tool.completed" &&
