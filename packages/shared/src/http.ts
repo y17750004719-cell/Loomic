@@ -110,6 +110,15 @@ export const applicationErrorCodeSchema = z.enum([
   "variant_not_found",
   "checkout_failed",
   "generation_failed",
+  "provider_generation_failed",
+  "provider_timeout",
+  "provider_submit_failed",
+  "provider_query_failed",
+  "provider_query_unavailable",
+  "provider_query_network_error",
+  "image_download_failed",
+  "image_download_invalid",
+  "storage_upload_failed",
 ]);
 
 export const applicationErrorResponseSchema = z.object({

@@ -12,11 +12,65 @@ import { fetchJob, getAssetUrl } from "../lib/server-api";
 /** Interval between polling attempts (ms) */
 const POLL_INTERVAL_MS = 5_000;
 /** Maximum total polling duration before giving up (ms) */
-const MAX_POLL_DURATION_MS = 10 * 60 * 1_000; // 10 minutes
+const MAX_POLL_DURATION_MS = 31 * 60 * 1_000;
+
+type PersistedJob = { jobId: string; jobType: string; sessionId: string };
+
+function pollingStorageKey(canvasId: string) {
+  return `loomic:pending-jobs:${canvasId}`;
+}
+
+function readPersistedJobs(canvasId: string): PersistedJob[] {
+  try {
+    const value = localStorage.getItem(pollingStorageKey(canvasId));
+    const entries: unknown = value ? JSON.parse(value) : [];
+    return Array.isArray(entries)
+      ? entries.filter(
+          (entry): entry is PersistedJob =>
+            !!entry &&
+            typeof entry.jobId === "string" &&
+            typeof entry.jobType === "string" &&
+            typeof entry.sessionId === "string",
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistJob(canvasId: string, job: PersistedJob) {
+  try {
+    const jobs = readPersistedJobs(canvasId).filter(
+      (entry) => entry.jobId !== job.jobId,
+    );
+    localStorage.setItem(
+      pollingStorageKey(canvasId),
+      JSON.stringify([...jobs, job]),
+    );
+  } catch {
+    // Polling still works in this tab when browser storage is unavailable.
+  }
+}
+
+function forgetJob(canvasId: string, jobId: string) {
+  try {
+    const jobs = readPersistedJobs(canvasId).filter(
+      (entry) => entry.jobId !== jobId,
+    );
+    if (jobs.length) {
+      localStorage.setItem(pollingStorageKey(canvasId), JSON.stringify(jobs));
+    } else {
+      localStorage.removeItem(pollingStorageKey(canvasId));
+    }
+  } catch {
+    // Polling still works in this tab when browser storage is unavailable.
+  }
+}
 
 // --- Types ---
 
 type UseJobFallbackPollingOptions = {
+  canvasId: string;
   /** Receives the image artifact for frontend insertion, or signals other job completion. */
   onJobSucceeded: (
     jobId: string,
@@ -50,6 +104,7 @@ type ActivePoll = {
  *
  */
 export function useJobFallbackPolling({
+  canvasId,
   onJobSucceeded,
   onJobFailed,
   onJobProgress,
@@ -57,7 +112,6 @@ export function useJobFallbackPolling({
   accessTokenRef,
 }: UseJobFallbackPollingOptions) {
   // Track active polls by jobId to avoid duplicates
-  // shortcut: polls live only in this mounted page; restore them from persisted jobs when reload recovery is added.
   const activePollsRef = useRef<Map<string, ActivePoll>>(new Map());
   const settledJobsRef = useRef(new Set<string>());
 
@@ -76,7 +130,9 @@ export function useJobFallbackPolling({
   };
 
   // Cleanup: stop all active polls on unmount
+  // biome-ignore lint/correctness/useExhaustiveDependencies: polling belongs to the current canvas.
   useEffect(() => {
+    settledJobsRef.current.clear();
     return () => {
       for (const [jobId, poll] of activePollsRef.current.entries()) {
         clearInterval(poll.intervalId);
@@ -84,7 +140,7 @@ export function useJobFallbackPolling({
       }
       activePollsRef.current.clear();
     };
-  }, []);
+  }, [canvasId]);
 
   /**
    * Stop polling for a specific job and remove from active polls map.
@@ -111,6 +167,8 @@ export function useJobFallbackPolling({
         return;
       }
 
+      persistJob(canvasId, { jobId, jobType, sessionId });
+
       const startedAt = Date.now();
       let inFlight = false;
       let lastProgress = "";
@@ -134,12 +192,6 @@ export function useJobFallbackPolling({
 
         const token = accessTokenRef.current;
         if (!token) {
-          // Token not available (e.g. user logged out) — stop polling
-          console.warn(
-            `[job-fallback] No access token available, stopping poll for job ${jobId}`,
-          );
-          stopPolling(jobId);
-          callbacksRef.current.onPollingStopped?.(jobId, sessionId);
           return;
         }
 
@@ -196,6 +248,7 @@ export function useJobFallbackPolling({
               sessionId,
             );
             settledJobsRef.current.add(jobId);
+            forgetJob(canvasId, jobId);
             clientLogger.debug("job_fallback_polling_succeeded", {
               jobId,
               elapsedMs: elapsed,
@@ -207,10 +260,13 @@ export function useJobFallbackPolling({
           if (
             job.status === "dead_letter" ||
             job.status === "canceled" ||
-            (job.status === "failed" && job.attempt_count >= job.max_attempts)
+            (job.status === "failed" &&
+              (job.job_type === "image_generation" ||
+                job.attempt_count >= job.max_attempts))
           ) {
             await callbacksRef.current.onJobFailed(job, sessionId);
             settledJobsRef.current.add(jobId);
+            forgetJob(canvasId, jobId);
             clientLogger.debug("job_fallback_polling_failed", {
               jobId,
               status: job.status,
@@ -221,7 +277,7 @@ export function useJobFallbackPolling({
             return;
           }
 
-          const progress = `${job.status}:${job.attempt_count}`;
+          const progress = `${job.status}:${job.attempt_count}:${job.generation_completed_at}:${job.download_completed_at}`;
           if (progress !== lastProgress) {
             callbacksRef.current.onJobProgress?.(job, sessionId);
             lastProgress = progress;
@@ -239,8 +295,14 @@ export function useJobFallbackPolling({
         intervalId,
       });
     },
-    [accessTokenRef, stopPolling],
+    [accessTokenRef, canvasId, stopPolling],
   );
+
+  useEffect(() => {
+    for (const job of readPersistedJobs(canvasId)) {
+      startPolling(job.jobId, job.jobType, job.sessionId);
+    }
+  }, [canvasId, startPolling]);
 
   /**
    * Check a stream event for timed-out generation jobs.
@@ -259,8 +321,9 @@ export function useJobFallbackPolling({
 
       // Only trigger fallback for timeout errors with a valid jobId
       if (
-        typeof error !== "string" ||
-        !error.toLowerCase().includes("timed out") ||
+        (output.jobPending !== true &&
+          (typeof error !== "string" ||
+            !error.toLowerCase().includes("timed out"))) ||
         typeof jobId !== "string" ||
         !jobId
       ) {
@@ -273,5 +336,5 @@ export function useJobFallbackPolling({
     [startPolling],
   );
 
-  return { checkForTimedOutJobs };
+  return { checkForTimedOutJobs, startPolling };
 }

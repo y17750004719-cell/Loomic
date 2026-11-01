@@ -1,16 +1,15 @@
-import { type ConnectionCustomData, mediaConnectionData } from "@loomic/shared";
+import {
+  type ConnectionCustomData,
+  IMAGE_RATIOS,
+  type ImageGenerationOptions,
+  type ImageRatio,
+  type ImageResolution,
+  mediaConnectionData,
+  parseImageRatio,
+  resolveImageOptions,
+} from "@loomic/shared";
 import { getViewportCenter } from "./canvas-elements";
 import type { ExcalidrawApi, ExcalidrawElement } from "./excalidraw-types";
-
-// Aspect ratio to pixel dimensions mapping (at 1K base)
-const RATIO_DIMENSIONS: Record<string, { w: number; h: number }> = {
-  "1:1": { w: 1024, h: 1024 },
-  "16:9": { w: 1024, h: 576 },
-  "9:16": { w: 576, h: 1024 },
-  "4:3": { w: 1024, h: 768 },
-  "3:4": { w: 768, h: 1024 },
-};
-const DEFAULT_RATIO_DIMENSIONS = { w: 1024, h: 1024 };
 
 export type ImageGeneratorStatus =
   | "idle"
@@ -35,6 +34,10 @@ export type ImageGeneratorData = ConnectionCustomData & {
   model: string;
   aspectRatio: string;
   quality: string;
+  ratio?: ImageRatio;
+  resolution?: ImageResolution;
+  customRatio?: string;
+  apiVersion?: "v2";
   inputImages?: string[];
   referenceImages?: PersistedImageGeneratorReference[];
   errorMessage?: string;
@@ -54,7 +57,13 @@ export function getDisplayDimensions(
   aspectRatio: string,
   displayMaxSize = 400,
 ): { width: number; height: number } {
-  const dims = RATIO_DIMENSIONS[aspectRatio] ?? DEFAULT_RATIO_DIMENSIONS;
+  let ratio = 1;
+  try {
+    ratio = parseImageRatio(aspectRatio);
+  } catch {
+    /* Older canvases may contain invalid ratios. */
+  }
+  const dims = { w: ratio, h: 1 };
   const scale = Math.min(displayMaxSize / dims.w, displayMaxSize / dims.h);
   return {
     width: Math.round(dims.w * scale),
@@ -62,19 +71,25 @@ export function getDisplayDimensions(
   };
 }
 
-/**
- * Get the actual generation dimensions for an aspect ratio and quality level.
- */
-export function getGenerationDimensions(
-  aspectRatio: string,
-  quality: string,
-): { width: number; height: number } {
-  const dims = RATIO_DIMENSIONS[aspectRatio] ?? DEFAULT_RATIO_DIMENSIONS;
-  const multiplier = quality === "ultra" ? 4 : quality === "hd" ? 2 : 1;
-  return {
-    width: dims.w * multiplier,
-    height: dims.h * multiplier,
+/** Convert stored canvas settings once; legacy names never cross the API boundary. */
+export function getStoredImageOptions(data: ImageGeneratorData) {
+  const preset = Object.entries(IMAGE_RATIOS).find(
+    ([, value]) => value === data.aspectRatio,
+  )?.[0] as Exclude<ImageRatio, "custom"> | undefined;
+  const legacyResolution: Record<string, ImageResolution> = {
+    standard: "1k",
+    hd: "2k",
+    ultra: "4k",
   };
+  const quality = ["auto", "low", "medium", "high"].includes(data.quality)
+    ? (data.quality as NonNullable<ImageGenerationOptions["quality"]>)
+    : undefined;
+  return resolveImageOptions({
+    ratio: data.ratio ?? preset ?? "custom",
+    resolution: data.resolution ?? legacyResolution[data.quality] ?? "2k",
+    quality,
+    customRatio: data.customRatio ?? data.aspectRatio,
+  });
 }
 
 /**
@@ -86,13 +101,10 @@ export function createImageGeneratorElement(
     getSceneElements: ExcalidrawApi["getSceneElements"];
     updateScene: ExcalidrawApi["updateScene"];
   },
-  options?: {
-    aspectRatio?: string;
-    model?: string;
-    quality?: string;
-  },
+  options?: ImageGenerationOptions & { model?: string },
 ): string {
-  const aspectRatio = options?.aspectRatio ?? "1:1";
+  const resolved = resolveImageOptions(options ?? {});
+  const aspectRatio = resolved.aspectRatio;
   const { width, height } = getDisplayDimensions(aspectRatio);
   const center = getViewportCenter(api.getAppState());
 
@@ -102,8 +114,8 @@ export function createImageGeneratorElement(
     status: "idle",
     prompt: "",
     model: options?.model ?? "change2pro/image-openai:gpt-image-2",
-    aspectRatio,
-    quality: options?.quality ?? "hd",
+    ...resolved,
+    apiVersion: "v2",
   };
 
   const id = generateId();

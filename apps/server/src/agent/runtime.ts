@@ -459,9 +459,13 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               prompt: input.prompt,
               title: input.title,
               model: input.model,
-              aspect_ratio: input.aspectRatio,
               ...(input.inputImages ? { input_images: input.inputImages } : {}),
               quality: input.quality,
+              ratio: input.ratio,
+              resolution: input.resolution,
+              custom_ratio: input.customRatio,
+              api_version: input.apiVersion,
+              output_format: input.outputFormat,
             },
           });
           jobLap("job_created", {
@@ -470,10 +474,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             runId,
           });
 
-          // Poll until terminal state
-          // Worker image VT=120s, but Replicate calls can take 100s+ plus queue delay.
+          // Let the queued worker continue after the chat tool hands control back.
           const POLL_INTERVAL = 2000;
-          const MAX_WAIT = 240_000; // 4 minutes
+          const MAX_WAIT = 60_000;
           const start = Date.now();
           let pollCount = 0;
 
@@ -524,7 +527,8 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             // "failed" with attempts exhausted
             if (
               current.status === "failed" &&
-              current.attempt_count >= current.max_attempts
+              (current.job_type === "image_generation" ||
+                current.attempt_count >= current.max_attempts)
             ) {
               jobLap("job_poll_done", {
                 pollCount,
@@ -537,10 +541,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             }
           }
 
-          jobLap("job_poll_done", { pollCount, status: "timeout" });
+          jobLap("job_poll_done", { pollCount, status: "background" });
           return {
             jobId: job.id,
-            error: `Job timed out after ${MAX_WAIT / 1000}s`,
+            pending: true,
           };
         };
 

@@ -1,5 +1,6 @@
 // Cross-app contract barrel, including Supabase viewer/project HTTP schemas.
 export * from "./contracts.js";
+export * from "./image-generation.js";
 export * from "./canvas-connections.js";
 export * from "./credits.js";
 export * from "./errors.js";

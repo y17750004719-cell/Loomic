@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ImageQuality } from "../types.js";
+import type { ImageResolution } from "../types.js";
 import { GoogleImageProvider } from "./google-image.js";
 import { GoogleVertexImageProvider } from "./google-vertex-image.js";
 import { ReplicateImageProvider } from "./replicate-image.js";
@@ -27,39 +27,50 @@ afterEach(() => {
 });
 
 const resolutionCases: Array<{
-  quality?: ImageQuality;
+  resolution?: ImageResolution;
+  ratio: import("../types.js").ImageRatio;
   aspectRatio: string;
   width: number;
   height: number;
   imageSize: string;
 }> = [
-  { aspectRatio: "1:1", width: 2048, height: 2048, imageSize: "2K" },
   {
-    quality: "standard",
+    ratio: "square",
+    aspectRatio: "1:1",
+    width: 2048,
+    height: 2048,
+    imageSize: "2K",
+  },
+  {
+    resolution: "1k",
+    ratio: "square",
     aspectRatio: "1:1",
     width: 1024,
     height: 1024,
     imageSize: "1K",
   },
   {
-    quality: "hd",
+    resolution: "2k",
+    ratio: "wide",
     aspectRatio: "16:9",
     width: 2048,
     height: 1152,
     imageSize: "2K",
   },
   {
-    quality: "ultra",
+    resolution: "4k",
+    ratio: "square",
     aspectRatio: "1:1",
     width: 4096,
     height: 4096,
     imageSize: "4K",
   },
   {
-    quality: "ultra",
+    resolution: "4k",
+    ratio: "wide",
     aspectRatio: "16:9",
-    width: 4096,
-    height: 2304,
+    width: 3840,
+    height: 2160,
     imageSize: "4K",
   },
 ];
@@ -68,8 +79,8 @@ describe.each(["google-official", "google-vertex"])(
   "%s image resolution",
   (name) => {
     it.each(resolutionCases)(
-      "maps $quality $aspectRatio to $imageSize",
-      async ({ quality, aspectRatio, width, height, imageSize }) => {
+      "maps $resolution $aspectRatio to $imageSize",
+      async ({ resolution, ratio, aspectRatio, width, height, imageSize }) => {
         vi.useFakeTimers();
         generateContent.mockResolvedValue({
           candidates: [
@@ -93,8 +104,8 @@ describe.each(["google-official", "google-vertex"])(
         const result = await provider.generate({
           model: `${name}/gemini-3-pro-image-preview`,
           prompt: "A cat",
-          aspectRatio,
-          ...(quality ? { quality } : {}),
+          ratio,
+          ...(resolution ? { resolution } : {}),
         });
 
         expect(generateContent).toHaveBeenCalledWith(
@@ -112,16 +123,16 @@ describe.each(["google-official", "google-vertex"])(
 
 describe("Volces image resolution", () => {
   it.each(resolutionCases)(
-    "maps $quality $aspectRatio to $width x $height",
-    async ({ quality, aspectRatio, width, height }) => {
+    "maps $resolution $aspectRatio to $width x $height",
+    async ({ resolution, ratio, width, height }) => {
       fetchMock.mockResolvedValue(
         Response.json({ data: [{ url: "https://cdn.example/image.png" }] }),
       );
       const result = await new VolcesImageProvider("test-key").generate({
         model: "seedream",
         prompt: "A cat",
-        aspectRatio,
-        ...(quality ? { quality } : {}),
+        ratio,
+        ...(resolution ? { resolution } : {}),
       });
 
       const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
@@ -132,14 +143,50 @@ describe("Volces image resolution", () => {
 });
 
 describe("Replicate image resolution", () => {
-  it("preserves an explicit standard quality", async () => {
+  it("submits once and reads the prediction by ID without waiting on POST", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({ id: "pred-1", status: "processing" }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          id: "pred-1",
+          status: "succeeded",
+          output: ["https://cdn.example/image.png"],
+        }),
+      );
+    const provider = new ReplicateImageProvider("test-key");
+
+    const submitted = await provider.createPrediction({
+      model: "google/nano-banana-pro",
+      prompt: "A cat",
+    });
+    const completed = await provider.getPrediction(submitted.id);
+
+    expect(submitted).toMatchObject({ id: "pred-1", status: "processing" });
+    expect(completed).toMatchObject({
+      id: "pred-1",
+      status: "succeeded",
+      output: ["https://cdn.example/image.png"],
+    });
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty("Prefer");
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+      "https://api.replicate.com/v1/predictions/pred-1",
+    );
+  });
+
+  it("preserves an explicit 1K resolution", async () => {
     fetchMock.mockResolvedValue(
-      Response.json({ output: "https://cdn.example/image.png" }),
+      Response.json({
+        id: "prediction-1",
+        status: "succeeded",
+        output: "https://cdn.example/image.png",
+      }),
     );
     await new ReplicateImageProvider("test-key").generate({
       model: "google/nano-banana-pro",
       prompt: "A cat",
-      quality: "standard",
+      resolution: "1k",
     });
 
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
@@ -155,10 +202,14 @@ describe("Replicate image resolution", () => {
     ["bytedance/seedream-4.5", { size: "2K" }],
     ["bytedance/seedream-4", { size: "2K" }],
   ])(
-    "defaults %s to hd without an explicit quality",
+    "defaults %s to 2K without an explicit resolution",
     async (model, expected) => {
       fetchMock.mockResolvedValue(
-        Response.json({ output: ["https://cdn.example/image.png"] }),
+        Response.json({
+          id: "prediction-1",
+          status: "succeeded",
+          output: ["https://cdn.example/image.png"],
+        }),
       );
       await new ReplicateImageProvider("test-key").generate({
         model,
@@ -177,12 +228,16 @@ describe("Replicate image resolution", () => {
     ["bytedance/seedream-4", { size: "4K" }],
   ])("preserves the 4K option for %s", async (model, expected) => {
     fetchMock.mockResolvedValue(
-      Response.json({ output: "https://cdn.example/image.png" }),
+      Response.json({
+        id: "prediction-1",
+        status: "succeeded",
+        output: "https://cdn.example/image.png",
+      }),
     );
     await new ReplicateImageProvider("test-key").generate({
       model,
       prompt: "A cat",
-      quality: "ultra",
+      resolution: "4k",
     });
 
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
@@ -196,7 +251,11 @@ describe("Replicate image resolution", () => {
     ["recraft-ai/recraft-v3", { size: "1024x1024" }],
   ])("preserves native output parameters for %s", async (model, expected) => {
     fetchMock.mockResolvedValue(
-      Response.json({ output: "https://cdn.example/image.png" }),
+      Response.json({
+        id: "prediction-1",
+        status: "succeeded",
+        output: "https://cdn.example/image.png",
+      }),
     );
     await new ReplicateImageProvider("test-key").generate({
       model,

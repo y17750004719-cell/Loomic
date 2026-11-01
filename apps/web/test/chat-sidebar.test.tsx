@@ -138,6 +138,7 @@ describe("ChatSidebar", () => {
   >();
 
   beforeEach(() => {
+    localStorage.clear();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: vi.fn((query: string) => ({
@@ -304,7 +305,7 @@ describe("ChatSidebar", () => {
     });
   }
 
-  it("replaces completed timeout cards with retry progress and the final upstream failure", async () => {
+  it("replaces completed timeout cards with resumed progress and the final upstream failure", async () => {
     fetchJobMock
       .mockResolvedValueOnce({
         job: backgroundJob({ status: "running", attempt_count: 2 }),
@@ -313,7 +314,9 @@ describe("ChatSidebar", () => {
     const emit = await renderTimedOutJobs();
     expect(screen.getByText("Job timed out after 240s")).toBeVisible();
     await pollJobs();
-    expect(screen.getByText("正在重试 2/3...")).toBeVisible();
+    expect(
+      screen.getByText("后台任务已恢复，正在继续同步结果..."),
+    ).toBeVisible();
     expect(
       screen.queryByText("Job timed out after 240s"),
     ).not.toBeInTheDocument();
@@ -326,13 +329,17 @@ describe("ChatSidebar", () => {
         error: { code: "run_failed", message: "Agent disconnected" },
       }),
     );
-    expect(screen.getByText("正在重试 2/3...")).toBeVisible();
+    expect(
+      screen.getByText("后台任务已恢复，正在继续同步结果..."),
+    ).toBeVisible();
     await pollJobs();
     expect(screen.getByText("图片生成失败")).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "上游供应商拒绝了此请求（HTTP 451）",
     );
-    expect(screen.queryByText("正在重试 2/3...")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("后台任务已恢复，正在继续同步结果..."),
+    ).not.toBeInTheDocument();
     expect(screen.queryByLabelText("图片生成中")).not.toBeInTheDocument();
   });
 

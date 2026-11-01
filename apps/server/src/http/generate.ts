@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
 import {
+  applicationErrorCodeSchema,
   applicationErrorResponseSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
@@ -15,6 +16,11 @@ import type { JobService } from "../features/jobs/job-service.js";
 import { JobServiceError } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
 import { generateImage } from "../generation/image-generation.js";
+import {
+  imageGenerationFields,
+  imageOptionsSchema,
+  validateImageOptions,
+} from "../generation/image-options.js";
 import {
   getDefaultImageModelId,
   resolveImageProviderName,
@@ -34,14 +40,17 @@ const imageDataUrlSchema = z
     return (base64.length * 3) / 4 - padding <= 10 * 1024 * 1024;
   }, "Image exceeds 10MB");
 
-const generateImageRequestSchema = z.object({
-  prompt: z.string().min(1),
-  model: z.string().optional(),
-  connectionId: z.string().min(1).optional(),
-  aspectRatio: z.enum(["1:1", "16:9", "9:16", "4:3", "3:4"]).optional(),
-  quality: z.enum(["standard", "hd", "ultra"]).optional(),
-  inputImages: z.array(imageDataUrlSchema).max(14).optional(),
-});
+const generateImageRequestSchema = z
+  .object({
+    prompt: z.string().min(1),
+    model: z.string().optional(),
+    connectionId: z.string().min(1).optional(),
+    ...imageGenerationFields,
+    outputFormat: z.enum(["png", "jpg", "webp"]).optional(),
+    inputImages: z.array(imageDataUrlSchema).max(14).optional(),
+  })
+  .strict()
+  .superRefine(validateImageOptions);
 
 const generateVideoRequestSchema = z
   .object({
@@ -126,12 +135,12 @@ export async function registerGenerateRoutes(
         );
         const result = await generateImage(providerName, {
           prompt: payload.prompt,
+          ...imageOptionsSchema.parse(payload),
           model,
-          aspectRatio: payload.aspectRatio ?? "1:1",
-          ...(payload.quality ? { quality: payload.quality } : {}),
-          ...(payload.inputImages?.length
-            ? { inputImages: payload.inputImages }
+          ...(payload.outputFormat
+            ? { outputFormat: payload.outputFormat }
             : {}),
+          ...(payload.inputImages ? { inputImages: payload.inputImages } : {}),
         });
 
         // Download and persist through the configured upload service.
@@ -154,6 +163,9 @@ export async function registerGenerateRoutes(
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Image generation failed.";
+        const errorCode = applicationErrorCodeSchema.safeParse(
+          (error as { code?: unknown })?.code,
+        );
 
         if (message.includes("No provider registered")) {
           return reply.code(400).send(
@@ -169,7 +181,9 @@ export async function registerGenerateRoutes(
         return reply.code(502).send(
           applicationErrorResponseSchema.parse({
             error: {
-              code: "generation_failed",
+              code: errorCode.success
+                ? errorCode.data
+                : "provider_generation_failed",
               message,
             },
           }),
@@ -380,7 +394,14 @@ async function downloadAndUpload(
   const buffer = await downloadImageBuffer(
     sourceUrl,
     "Failed to download generated image",
-  );
+  ).catch((error) => {
+    throw Object.assign(
+      new Error(
+        `图片下载失败：${error instanceof Error ? error.message : String(error)}`,
+      ),
+      { code: "image_download_failed" },
+    );
+  });
 
   const ext = mimeType === "image/webp" ? "webp" : "png";
   const slug =
@@ -392,13 +413,22 @@ async function downloadAndUpload(
 
   const viewer = await deps.viewerService.ensureViewer(user);
 
-  const result = await deps.uploadService.uploadFile(user, {
-    bucket: "project-assets",
-    fileName,
-    fileBuffer: buffer,
-    mimeType,
-    workspaceId: viewer.workspace.id,
-  });
+  const result = await deps.uploadService
+    .uploadFile(user, {
+      bucket: "project-assets",
+      fileName,
+      fileBuffer: buffer,
+      mimeType,
+      workspaceId: viewer.workspace.id,
+    })
+    .catch((error) => {
+      throw Object.assign(
+        new Error(
+          `图片存储失败：${error instanceof Error ? error.message : String(error)}`,
+        ),
+        { code: "storage_upload_failed" },
+      );
+    });
 
   return { signedUrl: result.url, assetId: result.asset.id };
 }

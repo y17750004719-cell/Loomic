@@ -1,11 +1,22 @@
 "use client";
 
+import { Popover } from "@base-ui/react/popover";
 import {
   type ElementConnection,
+  IMAGE_RATIOS,
+  type ImageRatio,
+  type ImageResolution,
   filterCanvasConnections,
   getCanvasConnections,
 } from "@loomic/shared";
-import { ImageUp, Link2, MousePointer2, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ImageUp,
+  Link2,
+  MousePointer2,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -28,6 +39,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { Input } from "../ui/input";
 
 type ImageGeneratorPanelProps = {
   elementId: string;
@@ -46,12 +58,31 @@ type ImageGeneratorPanelProps = {
   onClose: () => void;
 };
 
-const ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4"] as const;
 const QUALITIES = [
-  { value: "standard", label: "1K" },
-  { value: "hd", label: "2K" },
-  { value: "ultra", label: "4K" },
+  { value: "auto", label: "自动" },
+  { value: "high", label: "高" },
+  { value: "medium", label: "中" },
+  { value: "low", label: "低" },
 ] as const;
+
+const SIZE_PRESETS: readonly [
+  Exclude<ImageRatio, "custom">,
+  ImageResolution,
+  string,
+][] = [
+  ["square", "1k", "1:1"],
+  ["landscape", "1k", "3:2"],
+  ["portrait", "1k", "2:3"],
+  ["landscape43", "1k", "4:3"],
+  ["portrait43", "1k", "3:4"],
+  ["story", "1k", "9:16"],
+  ["square", "2k", "1:1(2k)"],
+  ["wide", "2k", "16:9(2k)"],
+  ["story", "2k", "9:16(2k)"],
+  ["wide", "4k", "16:9(4k)"],
+  ["story", "4k", "9:16(4k)"],
+  ["square", "auto", "auto"],
+];
 
 type ReferenceImage = PersistedImageGeneratorReference & { dataUrl: string };
 
@@ -122,23 +153,23 @@ export function ImageGeneratorPanel({
     prompt,
     setPrompt,
     model,
-    aspectRatio,
+    ratio,
+    resolution,
+    customRatio,
+    sizeError,
+    dimensions,
     quality,
     loading,
     error,
     models,
     currentModel,
-    showModelDropdown,
-    setShowModelDropdown,
-    showRatioDropdown,
-    setShowRatioDropdown,
-    showQualityDropdown,
-    setShowQualityDropdown,
     panelRef,
     textareaRef,
     screenX,
     screenY,
     handleAspectRatioChange,
+    handleCustomRatioChange,
+    handleResolutionChange,
     handleQualityChange,
     handleModelChange,
     handleGenerate,
@@ -342,13 +373,36 @@ export function ImageGeneratorPanel({
     };
   }, [elementId]);
 
+  useEffect(() => {
+    if (!portalContainer || hidden) return;
+    const positionPanel = () => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const { width, height } = panel.getBoundingClientRect();
+      panel.style.left = `${Math.max(width / 2 + 12, Math.min(screenX, window.innerWidth - width / 2 - 12))}px`;
+      panel.style.top = `${Math.max(12, Math.min(screenY, window.innerHeight - height - 12))}px`;
+    };
+    positionPanel();
+    const panel = panelRef.current;
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(positionPanel);
+    if (panel) observer?.observe(panel);
+    window.addEventListener("resize", positionPanel);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", positionPanel);
+    };
+  }, [portalContainer, hidden, panelRef, screenX, screenY]);
+
   if (!portalContainer || hidden) return null;
 
   return createPortal(
     <div
       ref={panelRef}
       style={{ left: screenX, top: screenY, transform: "translateX(-50%)" }}
-      className="fixed z-[100] w-[450px] rounded-xl border-[0.5px] border-border bg-card/95 p-2 shadow-card backdrop-blur-lg"
+      className="fixed z-[100] max-h-[calc(100vh-24px)] w-[450px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border-[0.5px] border-border bg-card/95 p-2 shadow-card backdrop-blur-lg"
       onKeyDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
@@ -479,153 +533,250 @@ export function ImageGeneratorPanel({
         </div>
       )}
 
-      {/* Bottom toolbar */}
-      <div className="mt-1 flex items-center justify-between">
-        {/* Left: model */}
-        <div className="flex items-center">
-          {/* Model selector */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowModelDropdown((v) => !v)}
-              className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-muted"
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <Popover.Root>
+          <Popover.Trigger
+            aria-label="图像设置"
+            className="flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <span className="truncate">
+              {QUALITIES.find((option) => option.value === quality)?.label} ·{" "}
+              {resolution === "auto"
+                ? "auto"
+                : `${ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio]} · ${resolution.toUpperCase()}`}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className="h-3 w-3 shrink-0 text-muted-foreground"
+            />
+          </Popover.Trigger>
+          <Popover.Portal container={portalContainer}>
+            <Popover.Positioner
+              side="top"
+              align="start"
+              sideOffset={10}
+              className="z-[110]"
+            >
+              <Popover.Popup className="max-h-[min(600px,var(--available-height))] w-[304px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-card outline-none">
+                <div className="mb-4 flex items-center justify-between">
+                  <Popover.Title className="text-sm font-semibold">
+                    图像设置
+                  </Popover.Title>
+                  <Popover.Close
+                    aria-label="关闭图像设置"
+                    className="rounded p-1 text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <X aria-hidden="true" className="h-3.5 w-3.5" />
+                  </Popover.Close>
+                </div>
+                <fieldset>
+                  <legend className="mb-2 text-xs font-medium">质量</legend>
+                  <div className="grid grid-cols-4 gap-2">
+                    {QUALITIES.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={quality === option.value}
+                        onClick={() => handleQualityChange(option.value)}
+                        className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${quality === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <div className="mt-5">
+                  <p
+                    className="mb-2 text-xs font-medium"
+                    title="尺寸随比例联动，实际输出以模型结果为准"
+                  >
+                    尺寸
+                  </p>
+                  <div className="flex items-center gap-2" aria-live="polite">
+                    <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/60 px-3">
+                      <span
+                        aria-hidden="true"
+                        className="text-xs text-muted-foreground"
+                      >
+                        W
+                      </span>
+                      <input
+                        aria-label="宽度"
+                        readOnly
+                        value={
+                          resolution === "auto"
+                            ? "auto"
+                            : (dimensions?.width ?? "—")
+                        }
+                        className="h-9 w-full min-w-0 bg-transparent text-xs outline-none"
+                      />
+                    </label>
+                    <Link2
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                    />
+                    <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/60 px-3">
+                      <span
+                        aria-hidden="true"
+                        className="text-xs text-muted-foreground"
+                      >
+                        H
+                      </span>
+                      <input
+                        aria-label="高度"
+                        readOnly
+                        value={
+                          resolution === "auto"
+                            ? "auto"
+                            : (dimensions?.height ?? "—")
+                        }
+                        className="h-9 w-full min-w-0 bg-transparent text-xs outline-none"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <fieldset className="mt-5">
+                  <legend className="mb-2 text-xs font-medium">宽高比</legend>
+                  <div className="grid grid-cols-4 gap-2">
+                    {SIZE_PRESETS.map(
+                      ([presetRatio, presetResolution, label]) => {
+                        const selected =
+                          resolution === presetResolution &&
+                          (resolution === "auto" || ratio === presetRatio);
+                        const [w = 1, h = 1] = IMAGE_RATIOS[presetRatio]
+                          .split(":")
+                          .map(Number);
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              handleAspectRatioChange(
+                                presetRatio,
+                                presetResolution,
+                              )
+                            }
+                            className={`flex h-[70px] flex-col items-center justify-center gap-2 rounded-xl border text-[11px] transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${selected ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
+                          >
+                            {presetResolution !== "auto" && (
+                              <span
+                                aria-hidden="true"
+                                className="rounded-[3px] border-[1.5px] border-current"
+                                style={{
+                                  width: 16 * Math.min(w / h, 1),
+                                  height: 16 * Math.min(h / w, 1),
+                                }}
+                              />
+                            )}
+                            {label}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                </fieldset>
+                <details
+                  className="mt-3 text-xs text-muted-foreground"
+                  open={ratio === "custom" || undefined}
+                >
+                  <summary className="w-fit cursor-pointer rounded py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+                    自定义比例
+                  </summary>
+                  <div className="mt-2 flex gap-2">
+                    <Input
+                      aria-label="自定义宽高比"
+                      aria-invalid={!!sizeError}
+                      value={customRatio}
+                      onChange={(event) =>
+                        handleCustomRatioChange(event.target.value)
+                      }
+                      placeholder="16:9 或 1.78"
+                      className="h-8 min-w-0 flex-1 text-xs"
+                    />
+                    <select
+                      aria-label="分辨率"
+                      value={resolution}
+                      onChange={(event) =>
+                        handleResolutionChange(
+                          event.target.value as ImageResolution,
+                        )
+                      }
+                      className="h-8 rounded-md border border-border bg-popover px-2 text-xs text-foreground"
+                    >
+                      <option value="1k">1K</option>
+                      <option value="2k">2K</option>
+                      <option value="4k">4K</option>
+                      <option value="auto">auto</option>
+                    </select>
+                  </div>
+                </details>
+                {sizeError && (
+                  <p role="alert" className="mt-2 text-xs text-destructive">
+                    {sizeError}
+                  </p>
+                )}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+
+        <div className="flex min-w-0 items-center gap-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label="选择图像模型"
+              className="flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
             >
               {currentModel?.iconUrl && (
                 <img
                   src={currentModel.iconUrl}
                   alt=""
-                  className="h-3.5 w-3.5 rounded-full"
+                  className="h-3.5 w-3.5 shrink-0 rounded-full"
                 />
               )}
-              <span className="text-foreground">
+              <span className="truncate">
                 {currentModel?.displayName ??
                   model.split(":").pop()?.split("/").pop()}
               </span>
-              <svg
+              <ChevronDown
                 aria-hidden="true"
-                className="h-3 w-3 text-muted-foreground"
-                viewBox="0 0 12 24"
-                fill="currentColor"
-              >
-                <path d="M8.546 10.33a.4.4 0 0 1 .566 0l.424.424a.4.4 0 0 1 0 .566l-3.041 3.041a.7.7 0 0 1-.99 0l-3.04-3.04a.4.4 0 0 1 0-.567l.423-.424a.4.4 0 0 1 .567 0L6 12.876z" />
-              </svg>
-            </button>
-            {showModelDropdown && (
-              <div className="absolute bottom-full left-0 z-50 mb-1 max-h-[280px] w-[260px] overflow-y-auto rounded-xl border-[0.5px] border-border bg-card py-1 shadow-card">
-                {models.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleModelChange(m.id)}
-                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted ${m.id === model ? "bg-muted" : ""}`}
-                  >
-                    {m.iconUrl && (
-                      <img
-                        src={m.iconUrl}
-                        alt=""
-                        className="h-3.5 w-3.5 rounded-full"
-                      />
-                    )}
-                    <span className="flex-1 text-foreground">
-                      {m.displayName}
-                    </span>
-
-                    {m.id === model && (
-                      <svg
-                        aria-hidden="true"
-                        className="h-3 w-3 text-foreground"
-                        viewBox="0 0 14 14"
-                        fill="currentColor"
-                      >
-                        <path
-                          fillRule="evenodd"
-                          d="M12.08 3.087a.583.583 0 0 1 0 .825L5.661 10.33a.583.583 0 0 1-.824 0L1.92 7.412a.583.583 0 0 1 .825-.825L5.25 9.092l6.004-6.005a.583.583 0 0 1 .825 0"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: quality + ratio + generate */}
-        <div className="flex items-center gap-1">
-          {/* Quality (1K/2K/4K) */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowQualityDropdown((v) => !v)}
-              className="flex h-8 items-center gap-0.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-muted"
+                className="h-3 w-3 shrink-0 text-muted-foreground"
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              side="top"
+              align="end"
+              sideOffset={8}
+              positionerClassName="z-[110]"
+              className="w-[260px] max-w-[calc(100vw-24px)]"
             >
-              <span className="text-foreground">
-                {QUALITIES.find((q) => q.value === quality)?.label ?? "2K"}
-              </span>
-              <svg
-                aria-hidden="true"
-                className="h-3 w-3 text-muted-foreground"
-                viewBox="0 0 12 24"
-                fill="currentColor"
-              >
-                <path d="M8.546 10.33a.4.4 0 0 1 .566 0l.424.424a.4.4 0 0 1 0 .566l-3.041 3.041a.7.7 0 0 1-.99 0l-3.04-3.04a.4.4 0 0 1 0-.567l.423-.424a.4.4 0 0 1 .567 0L6 12.876z" />
-              </svg>
-            </button>
-            {showQualityDropdown && (
-              <div className="absolute bottom-full right-0 z-50 mb-1 rounded-lg border-[0.5px] border-border bg-card py-1 shadow-card">
-                {QUALITIES.map((q) => (
-                  <button
-                    key={q.value}
-                    type="button"
-                    onClick={() => handleQualityChange(q.value)}
-                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-xs transition-colors hover:bg-muted ${q.value === quality ? "bg-muted text-foreground" : "text-muted-foreground"}`}
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Aspect ratio */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowRatioDropdown((v) => !v)}
-              className="flex h-8 items-center gap-0.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-muted"
-            >
-              <span className="text-foreground">{aspectRatio}</span>
-              <svg
-                aria-hidden="true"
-                className="h-3 w-3 text-muted-foreground"
-                viewBox="0 0 12 24"
-                fill="currentColor"
-              >
-                <path d="M8.546 10.33a.4.4 0 0 1 .566 0l.424.424a.4.4 0 0 1 0 .566l-3.041 3.041a.7.7 0 0 1-.99 0l-3.04-3.04a.4.4 0 0 1 0-.567l.423-.424a.4.4 0 0 1 .567 0L6 12.876z" />
-              </svg>
-            </button>
-            {showRatioDropdown && (
-              <div className="absolute bottom-full right-0 z-50 mb-1 rounded-lg border-[0.5px] border-border bg-card py-1 shadow-card">
-                {ASPECT_RATIOS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => handleAspectRatioChange(r)}
-                    className={`flex w-full items-center px-3 py-1.5 text-xs transition-colors hover:bg-muted ${r === aspectRatio ? "bg-muted text-foreground" : "text-muted-foreground"}`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
+              {models.map((m) => (
+                <DropdownMenuItem
+                  key={m.id}
+                  onClick={() => handleModelChange(m.id)}
+                  className="text-xs"
+                >
+                  {m.iconUrl && (
+                    <img
+                      src={m.iconUrl}
+                      alt=""
+                      className="h-3.5 w-3.5 rounded-full"
+                    />
+                  )}
+                  <span className="flex-1">{m.displayName}</span>
+                  {m.id === model && (
+                    <Check aria-hidden="true" className="h-3 w-3" />
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {/* Generate button */}
           <button
             type="button"
+            aria-label="生成图片"
             onClick={() => void handleGenerate()}
-            disabled={!prompt.trim() || loading || uploading}
+            disabled={!prompt.trim() || !!sizeError || loading || uploading}
             className="flex h-8 min-w-12 items-center justify-center gap-1 rounded-full bg-primary p-2 text-primary-foreground transition-colors hover:bg-primary/80 hover:accent-glow disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
           >
             {loading ? (

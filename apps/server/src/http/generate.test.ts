@@ -70,6 +70,25 @@ async function createApp(options: Record<string, unknown> = {}) {
 }
 
 describe("generation routes", () => {
+  it.each([
+    { aspectRatio: "16:9" },
+    { quality: "hd" },
+    { quality: "standard" },
+    { quality: "ultra" },
+    { apiVersion: "v1" },
+    { ratio: "custom", customRatio: "1:0" },
+    { ratio: "custom" },
+  ])("rejects obsolete or invalid image parameters: %j", async (parameters) => {
+    const app = await createApp();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload: { prompt: "A cat", ...parameters },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(generateImage).not.toHaveBeenCalled();
+  });
+
   it("rejects missing auth and invalid image payloads", async () => {
     const options = services({
       auth: { authenticate: vi.fn(async () => null) },
@@ -110,7 +129,8 @@ describe("generation routes", () => {
       payload: {
         prompt: "sunrise",
         model: "image-model",
-        quality: "hd",
+        quality: "high",
+        resolution: "2k",
         inputImages: ["data:image/png;base64,AQID"],
       },
     });
@@ -124,6 +144,34 @@ describe("generation routes", () => {
       expect.objectContaining({ inputImages: ["data:image/png;base64,AQID"] }),
     );
     expect(options.uploadService.uploadFile).toHaveBeenCalled();
+  });
+
+  it("returns a storage failure without generating the image again", async () => {
+    generateImage.mockResolvedValue({
+      url: "https://source.example/image.png",
+      mimeType: "image/png",
+      width: 512,
+      height: 512,
+    });
+    downloadImageBuffer.mockResolvedValue(Buffer.from("image"));
+    const options = services();
+    options.uploadService.uploadFile.mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    const app = await createApp(options);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload: { prompt: "A cat" },
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({
+      error: {
+        code: "storage_upload_failed",
+        message: "图片存储失败：disk full",
+      },
+    });
+    expect(generateImage).toHaveBeenCalledTimes(1);
   });
 
   it("rejects unsafe and malformed reference images before calling providers", async () => {

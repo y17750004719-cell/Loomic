@@ -14,6 +14,7 @@ import { loadServerEnv } from "./config/env.js";
 import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
 import { createLocalClient } from "./database/admin.js";
 import { createLocalRequestAuthenticator } from "./database/user.js";
+import { createAgentRunMetadataService } from "./features/agent-runs/agent-run-service.js";
 import { createViewerService } from "./features/bootstrap/ensure-user-foundation.js";
 import { startCleanupJobs } from "./features/cleanup/scheduled-cleanup.js";
 import { structuredLogger } from "./utils/structured-logger.js";
@@ -26,7 +27,12 @@ await providerSettingsStore.initialize(initialEnv.providerConnections);
 const env = loadServerEnv({
   providerConnections: providerSettingsStore.getActiveConnections(),
 });
+const adminClient = createLocalClient(env);
+const agentRunMetadataService = createAgentRunMetadataService({
+  getAdminClient: () => adminClient,
+});
 const app = buildApp({
+  agentRunMetadataService,
   env,
   providerSettingsStore,
 });
@@ -43,7 +49,15 @@ try {
     skillsRoot: env.skillsRoot,
   }).ensureViewer(user);
 
-  const stopCleanup = startCleanupJobs(createLocalClient(env));
+  if (env.authMode === "local") {
+    const recovered = await agentRunMetadataService.recoverInterruptedRuns();
+    if (recovered > 0)
+      structuredLogger.warn("agent_runs_interrupted_after_restart", {
+        recovered,
+      });
+  }
+
+  const stopCleanup = startCleanupJobs(adminClient);
   app.addHook("onClose", stopCleanup);
   await app.listen({
     host,

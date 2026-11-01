@@ -109,7 +109,7 @@ const imageData = {
   aspectRatio: "1:1",
   model: "missing-model",
   prompt: "draw a sun",
-  quality: "hd",
+  quality: "hd" as const,
   status: "idle" as const,
   type: "image-generator" as const,
 };
@@ -149,6 +149,123 @@ function api(): ExcalidrawApi {
 }
 
 describe("generator hooks", () => {
+  it("opens compact image settings and keeps preset dimensions, quality and requests in sync", async () => {
+    const user = userEvent.setup();
+    const excalidrawApi = api();
+    render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={imageData}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        elementId="generator"
+        excalidrawApi={excalidrawApi}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(fetchImageModels).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "选择图像模型" }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Image" }),
+    ).toBeVisible();
+    await user.keyboard("{Escape}");
+    const settings = screen.getByRole("button", { name: "图像设置" });
+    expect(settings).toHaveTextContent("高 · 1:1 · 2K");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/1张/)).toBeNull();
+    await user.click(settings);
+    const dialog = screen.getByRole("dialog", { name: "图像设置" });
+    expect(within(dialog).getByRole("button", { name: "高" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(dialog).getByRole("textbox", { name: "宽度" })).toHaveValue(
+      "2048",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "低" }));
+    await user.click(within(dialog).getByRole("button", { name: "16:9(4k)" }));
+    expect(within(dialog).getByRole("textbox", { name: "宽度" })).toHaveValue(
+      "3840",
+    );
+    expect(within(dialog).getByRole("textbox", { name: "高度" })).toHaveValue(
+      "2160",
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "16:9(4k)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(updateImageGeneratorElement).toHaveBeenLastCalledWith(
+      excalidrawApi,
+      "generator",
+      expect.objectContaining({
+        ratio: "wide",
+        resolution: "4k",
+        quality: "low",
+      }),
+    );
+    expect(resizeImageGeneratorElement).toHaveBeenLastCalledWith(
+      excalidrawApi,
+      "generator",
+      "16:9",
+    );
+    expect(settings).toHaveTextContent("低 · 16:9 · 4K");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(settings).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "生成图片" }));
+    expect(generateImageDirect).toHaveBeenCalledWith(
+      "token",
+      "draw a sun",
+      expect.objectContaining({
+        ratio: "wide",
+        resolution: "4k",
+        quality: "low",
+      }),
+    );
+  });
+
+  it("shows automatic dimensions and validates custom ratios inside settings", async () => {
+    const user = userEvent.setup();
+    render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={{ ...imageData, quality: "auto" }}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        elementId="generator"
+        excalidrawApi={api()}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    await user.click(screen.getByRole("button", { name: "auto" }));
+    expect(screen.getByRole("textbox", { name: "宽度" })).toHaveValue("auto");
+    expect(screen.getByRole("textbox", { name: "高度" })).toHaveValue("auto");
+    expect(screen.getByRole("button", { name: "自动" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(screen.getByRole("button", { name: "3:2" }));
+    expect(screen.getByRole("textbox", { name: "宽度" })).toHaveValue("1536");
+    expect(screen.getByRole("textbox", { name: "高度" })).toHaveValue("1024");
+    await user.click(screen.getByText("自定义比例"));
+    const custom = screen.getByRole("textbox", { name: "自定义宽高比" });
+    fireEvent.change(custom, { target: { value: "1:0" } });
+    expect(custom).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "生成图片" })).toBeDisabled();
+    fireEvent.change(custom, { target: { value: "21:9" } });
+    expect(custom).toHaveAttribute("aria-invalid", "false");
+    expect(screen.getByRole("button", { name: "生成图片" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "图像设置" })).toHaveTextContent(
+      "自动 · 21:9 · 1K",
+    );
+    await user.click(screen.getByPlaceholderText("今天我们要创作什么"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
@@ -269,8 +386,8 @@ describe("generator hooks", () => {
     );
 
     act(() => {
-      result.current.handleAspectRatioChange("16:9");
-      result.current.handleQualityChange("standard");
+      result.current.handleAspectRatioChange("wide");
+      result.current.handleQualityChange("low");
       result.current.handleModelChange("image-model");
     });
     expect(resizeImageGeneratorElement).toHaveBeenCalledWith(
@@ -281,22 +398,25 @@ describe("generator hooks", () => {
     expect(updateImageGeneratorElement).toHaveBeenCalledWith(
       excalidrawApi,
       "generator",
-      { aspectRatio: "16:9" },
+      expect.objectContaining({ ratio: "wide" }),
     );
     expect(updateImageGeneratorElement).toHaveBeenCalledWith(
       excalidrawApi,
       "generator",
-      { quality: "standard" },
+      expect.objectContaining({ quality: "low" }),
     );
 
     await act(async () => {
       await result.current.handleGenerate();
     });
     expect(generateImageDirect).toHaveBeenCalledWith("token", "draw a sun", {
-      aspectRatio: "16:9",
+      apiVersion: "v2",
+      ratio: "wide",
+      resolution: "2k",
+      customRatio: "1:1",
       connectionId: "connection-1",
       model: "image-model",
-      quality: "standard",
+      quality: "low",
       signal: expect.any(AbortSignal),
       inputImages: [
         "data:image/png;base64,MANUAL",
@@ -444,8 +564,8 @@ describe("generator hooks", () => {
       "draw a moon",
     );
     expect(
-      within(secondPortal).getByRole("button", { name: "16:9" }),
-    ).toBeVisible();
+      within(secondPortal).getByRole("button", { name: "图像设置" }),
+    ).toHaveTextContent("高 · 16:9 · 2K");
     for (const { id, data } of others) {
       const portal = document.querySelector<HTMLElement>(
         `[data-panel-type="image-generator"][data-element-id="${id}"]`,
@@ -559,8 +679,9 @@ describe("generator hooks", () => {
       },
     });
     await waitFor(() => expect(view.getAllByAltText("ref")).toHaveLength(1));
-    fireEvent.click(view.getByRole("button", { name: "2K" }));
-    expect(view.getAllByRole("button", { name: "2K" })).toHaveLength(2);
+    expect(view.getByRole("button", { name: "图像设置" })).toHaveTextContent(
+      "高 · 1:1 · 2K",
+    );
 
     const onChange = vi.mocked(excalidrawApi.onChange).mock.calls[0]?.[0];
     if (!onChange) throw new Error("missing scene subscription");
@@ -573,11 +694,9 @@ describe("generator hooks", () => {
       });
       expect(view.getByRole("textbox")).toHaveValue(element.customData.prompt);
       expect(view.queryAllByAltText("ref")).toHaveLength(0);
-      expect(view.getByRole("button", { name: "1K" })).toBeVisible();
-      expect(view.getByRole("button", { name: "16:9" })).toBeVisible();
-      expect(
-        view.queryByRole("button", { name: "2K" }),
-      ).not.toBeInTheDocument();
+      expect(view.getByRole("button", { name: "图像设置" })).toHaveTextContent(
+        "高 · 16:9 · 1K",
+      );
       expect(
         document.querySelector('[data-element-id="generator"]'),
       ).not.toBeInTheDocument();

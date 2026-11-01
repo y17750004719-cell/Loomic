@@ -1,13 +1,25 @@
-import { generateImage } from "../../../generation/image-generation.js";
+import sharp from "sharp";
+
+import { imageOptionsSchema } from "../../../generation/image-options.js";
 import {
   getDefaultImageModelId,
+  getImageProvider,
   resolveImageProviderName,
 } from "../../../generation/providers/registry.js";
+import { getPredictionOutputUrl } from "../../../generation/providers/replicate-image.js";
 import type {
+  AsyncImagePrediction,
   GeneratedImage,
+  ImageGenerateParams,
   ImageQuality,
+  ImageRatio,
+  ImageResolution,
+  OutputFormat,
 } from "../../../generation/types.js";
-import { downloadImageBuffer } from "../../../generation/utils.js";
+import {
+  downloadImageBuffer,
+  getImageDimensions,
+} from "../../../generation/utils.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import {
   localAssetUrl,
@@ -15,27 +27,69 @@ import {
 } from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 
+const MAX_PROVIDER_WAIT_MS = 30 * 60 * 1000;
+const PROVIDER_POLL_INTERVAL_MS = 5_000;
+const IMAGE_VISIBILITY_TIMEOUT_SECONDS = 120;
+
+type PersistedProviderOutput = {
+  url: string;
+  mime_type: string;
+  width: number;
+  height: number;
+};
+
+class ImageJobError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "ImageJobError";
+  }
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isPersistedOutput(value: unknown): value is PersistedProviderOutput {
+  if (!value || typeof value !== "object") return false;
+  const output = value as Record<string, unknown>;
+  return (
+    typeof output.url === "string" &&
+    typeof output.mime_type === "string" &&
+    typeof output.width === "number" &&
+    typeof output.height === "number"
+  );
+}
+
+function getMimeType(format: string | undefined, fallback: string) {
+  if (format === "jpeg" || format === "jpg") return "image/jpeg";
+  if (format === "webp") return "image/webp";
+  if (format === "png") return "image/png";
+  return fallback;
+}
+
 registerExecutor(
   "image_generation",
   async (jobId, _rawPayload, ctx: ExecutorContext) => {
     const t0 = Date.now();
-
-    // Read the full job row including payload from the database.
-    // The queue message only contains { job_id, job_type, workspace_id },
-    // so we must fetch prompt/model/aspect_ratio from background_jobs.payload.
     const admin = ctx.getAdminClient();
-    const { data: jobRow } = await admin
+    const { data: jobRow, error: readError } = await admin
       .from("background_jobs")
-      .select("created_by, workspace_id, canvas_id, session_id, payload")
+      .select(
+        "created_by, workspace_id, canvas_id, session_id, payload, attempt_count, vendor_prediction_id, vendor_name, vendor_prediction_created_at, generation_started_at, generation_completed_at, vendor_output",
+      )
       .eq("id", jobId)
       .single();
 
-    if (!jobRow) throw new Error(`Job ${jobId} not found in database`);
+    if (readError || !jobRow)
+      throw new ImageJobError(
+        "job_not_found",
+        `Job ${jobId} not found in database`,
+      );
 
-    // Build log tag with traceability context: jobId + sessionId (if available)
-    const sessionShort =
-      (jobRow.session_id as string)?.slice(0, 8) ?? "no-session";
-    const tag = `[image-job:${jobId.slice(0, 8)} session:${sessionShort}]`;
     const lap = (label: string) =>
       structuredLogger.info("image_job_step", {
         jobId,
@@ -48,155 +102,378 @@ registerExecutor(
     const payload = (jobRow.payload ?? {}) as {
       prompt: string;
       model?: string;
-      aspect_ratio?: string;
       title?: string;
       input_images?: string[];
-      quality?: string;
+      quality?: ImageQuality;
+      ratio?: ImageRatio;
+      resolution?: ImageResolution;
+      custom_ratio?: string;
+      api_version?: "v2";
+      output_format?: OutputFormat;
     };
-
     if (!payload.prompt)
-      throw new Error(`Job ${jobId} has no prompt in payload`);
+      throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
 
     const createdBy: string | null = jobRow.created_by ?? null;
     const workspaceId: string = jobRow.workspace_id ?? jobId;
-
-    // Resolve provider dynamically from model ID via registry
     const model =
       payload.model ??
       getDefaultImageModelId() ??
       "black-forest-labs/flux-kontext-pro";
-    const providerName = resolveImageProviderName(model);
+    const providerName =
+      (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
+    const provider = getImageProvider(providerName);
+    const params: ImageGenerateParams = {
+      prompt: payload.prompt,
+      model,
+      ...imageOptionsSchema.parse({
+        ...(payload.quality ? { quality: payload.quality } : {}),
+        ...(payload.ratio ? { ratio: payload.ratio } : {}),
+        ...(payload.resolution ? { resolution: payload.resolution } : {}),
+        ...(payload.custom_ratio ? { customRatio: payload.custom_ratio } : {}),
+        ...(payload.api_version ? { apiVersion: payload.api_version } : {}),
+      }),
+      ...(payload.input_images?.length
+        ? { inputImages: payload.input_images }
+        : {}),
+      ...(payload.output_format ? { outputFormat: payload.output_format } : {}),
+    };
 
-    // Renew VT every 60s (half of the 120s image queue VT) to prevent
-    // the message from becoming visible while we are still processing.
-    const IMAGE_VT_SECONDS = 120;
     const heartbeatTimer = setInterval(() => {
-      ctx.renewVt(IMAGE_VT_SECONDS);
-    }, 60_000);
-
-    // Log input image format for debugging the data-URI-passthrough pipeline
-    if (payload.input_images?.length) {
-      const formats = payload.input_images.map((img) =>
-        img.startsWith("data:") ? "data-uri" : "url",
-      );
-      structuredLogger.info("image_job_input_images", {
-        jobId,
-        formats,
-        count: formats.length,
-      });
-    }
+      void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
+    }, IMAGE_VISIBILITY_TIMEOUT_SECONDS * 500);
 
     try {
-      // Generate image via the registered provider
-      lap(`${providerName}_call_start`);
-      let generated: GeneratedImage;
-      try {
-        generated = await generateImage(providerName, {
-          prompt: payload.prompt,
-          model,
-          ...(payload.aspect_ratio !== undefined
-            ? { aspectRatio: payload.aspect_ratio }
-            : {}),
-          ...(payload.input_images?.length
-            ? { inputImages: payload.input_images }
-            : {}),
-          ...(payload.quality
-            ? { quality: payload.quality as ImageQuality }
-            : { quality: "hd" }),
-        });
-      } catch (genError) {
-        const detail =
-          genError instanceof Error ? genError.message : String(genError);
-        const wrapped = new Error(
-          `Image generation failed for model ${model}: ${detail}`,
-        );
-        (wrapped as Error & { code?: string }).code =
-          (genError as { code?: string })?.code ?? "executor_error";
-        throw wrapped;
-      }
-      lap(`${providerName}_call_done`);
+      let generated = isPersistedOutput(jobRow.vendor_output)
+        ? {
+            url: jobRow.vendor_output.url,
+            mimeType: jobRow.vendor_output.mime_type,
+            width: jobRow.vendor_output.width,
+            height: jobRow.vendor_output.height,
+          }
+        : undefined;
+      let predictionId = (jobRow.vendor_prediction_id as string | null) ?? null;
+      let submittedPrediction: AsyncImagePrediction | undefined;
 
-      // Download the generated image from the provider CDN
-      const buffer = await downloadImageBuffer(
-        generated.url,
-        `Failed to download generated image from ${model}`,
-      );
+      if (!generated && !predictionId) {
+        if (jobRow.generation_started_at || jobRow.attempt_count > 1) {
+          throw new ImageJobError(
+            "provider_recovery_unavailable",
+            "图片生成已中断，但供应商没有返回可恢复的任务编号。为避免重复提交，本任务已停止，请手动重新生成。",
+          );
+        }
+
+        const { error } = await admin
+          .from("background_jobs")
+          .update({
+            generation_started_at: new Date().toISOString(),
+            vendor_name: providerName,
+          })
+          .eq("id", jobId);
+        if (error) {
+          throw new ImageJobError(
+            "job_state_persist_failed",
+            `Failed to record image generation start: ${error.message}`,
+          );
+        }
+
+        if (provider.createPrediction && provider.getPrediction) {
+          let prediction: AsyncImagePrediction;
+          try {
+            prediction = await provider.createPrediction(params);
+          } catch (error) {
+            throw new ImageJobError(
+              "provider_submit_failed",
+              `供应商任务提交失败：${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            );
+          }
+          predictionId = prediction.id;
+          submittedPrediction = prediction;
+          const { error: persistError } = await admin
+            .from("background_jobs")
+            .update({
+              vendor_prediction_id: predictionId,
+              vendor_prediction_created_at: new Date().toISOString(),
+            })
+            .eq("id", jobId);
+          if (persistError) {
+            throw new ImageJobError(
+              "job_state_persist_failed",
+              `Failed to save provider task ID: ${persistError.message}`,
+            );
+          }
+          lap("provider_prediction_created");
+        } else {
+          let result: GeneratedImage;
+          try {
+            result = await provider.generate(params);
+          } catch (error) {
+            throw new ImageJobError(
+              "provider_generation_failed",
+              `供应商生图失败（${model}）：${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            );
+          }
+          generated = result;
+          await persistProviderOutput(admin, jobId, result);
+        }
+      }
+
+      if (!generated && predictionId) {
+        if (!provider.getPrediction) {
+          throw new ImageJobError(
+            "provider_recovery_unavailable",
+            `Provider ${providerName} cannot resume prediction ${predictionId}`,
+          );
+        }
+        const createdAt = Date.parse(
+          (jobRow.vendor_prediction_created_at as string | null) ??
+            (jobRow.generation_started_at as string | null) ??
+            new Date().toISOString(),
+        );
+        const deadline = createdAt + MAX_PROVIDER_WAIT_MS;
+
+        while (Date.now() < deadline) {
+          let prediction: AsyncImagePrediction;
+          try {
+            prediction =
+              submittedPrediction ??
+              (await provider.getPrediction(predictionId));
+            submittedPrediction = undefined;
+          } catch (error) {
+            const code = (error as { code?: string })?.code;
+            if (
+              code !== "provider_query_network_error" &&
+              code !== "provider_query_unavailable"
+            ) {
+              throw new ImageJobError(
+                "provider_query_failed",
+                `供应商任务查询失败：${error instanceof Error ? error.message : String(error)}`,
+                { cause: error },
+              );
+            }
+            structuredLogger.warn("image_job_provider_query_retrying", {
+              jobId,
+              predictionId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            await delay(PROVIDER_POLL_INTERVAL_MS);
+            continue;
+          }
+
+          if (prediction.status === "succeeded") {
+            const url = getPredictionOutputUrl(prediction.output);
+            if (!url) {
+              throw new ImageJobError(
+                "provider_generation_failed",
+                "供应商返回成功状态，但没有返回图片地址。",
+              );
+            }
+            const dimensions = getImageDimensions(params);
+            generated = {
+              url,
+              mimeType:
+                params.outputFormat === "jpg"
+                  ? "image/jpeg"
+                  : params.outputFormat === "webp"
+                    ? "image/webp"
+                    : "image/png",
+              ...dimensions,
+            };
+            await persistProviderOutput(admin, jobId, generated);
+            break;
+          }
+
+          if (
+            prediction.status === "failed" ||
+            prediction.status === "canceled"
+          ) {
+            throw new ImageJobError(
+              prediction.status === "canceled"
+                ? "provider_generation_canceled"
+                : "provider_generation_failed",
+              `供应商生图${prediction.status === "canceled" ? "已取消" : "失败"}：${prediction.error ?? "未提供具体原因"}`,
+            );
+          }
+          await delay(PROVIDER_POLL_INTERVAL_MS);
+        }
+
+        if (!generated) {
+          throw new ImageJobError(
+            "provider_timeout",
+            "供应商在 30 分钟内没有返回生图结果。",
+          );
+        }
+      }
+
+      if (!generated) {
+        throw new ImageJobError(
+          "provider_result_missing",
+          "供应商生图结果无法恢复。为避免重复提交，本任务已停止。",
+        );
+      }
+
+      let buffer: Buffer;
+      try {
+        buffer = await downloadImageBuffer(
+          generated.url,
+          `Failed to download generated image from ${model}`,
+        );
+      } catch (error) {
+        throw new ImageJobError(
+          "image_download_failed",
+          `图片下载失败：${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+
+      let metadata: sharp.Metadata;
+      try {
+        metadata = await sharp(buffer).metadata();
+      } catch (error) {
+        throw new ImageJobError(
+          "image_download_invalid",
+          `下载的图片无法解析：${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+      generated = {
+        ...generated,
+        width: metadata.width ?? generated.width,
+        height: metadata.height ?? generated.height,
+        mimeType: getMimeType(metadata.format, generated.mimeType),
+      };
+
+      const { error: downloadStateError } = await admin
+        .from("background_jobs")
+        .update({ download_completed_at: new Date().toISOString() })
+        .eq("id", jobId);
+      if (downloadStateError) {
+        throw new ImageJobError(
+          "job_state_persist_failed",
+          `Failed to record completed image download: ${downloadStateError.message}`,
+        );
+      }
       lap("image_download_done");
 
       const localMode = ctx.env.authMode === "local";
-
-      // Persist to the configured local file store.
-      const timestamp = Date.now();
-      const objectPath = `${workspaceId}/generated/${timestamp}-${jobId}.png`;
-
-      if (localMode) {
-        await writeLocalAsset(
-          ctx.env.localStorageRoot,
-          "project-assets",
-          objectPath,
-          buffer,
-        );
-      } else {
-        const { error: uploadError } = await admin.storage
-          .from("project-assets")
-          .upload(objectPath, buffer, {
-            contentType: generated.mimeType ?? "image/png",
-            upsert: false,
-          });
-
-        if (uploadError) {
-          throw new Error(`Storage upload failed: ${uploadError.message}`);
+      const objectPath = `${workspaceId}/generated/${jobId}.png`;
+      try {
+        if (localMode) {
+          await writeLocalAsset(
+            ctx.env.localStorageRoot,
+            "project-assets",
+            objectPath,
+            buffer,
+          );
+        } else {
+          const { error: uploadError } = await admin.storage
+            .from("project-assets")
+            .upload(objectPath, buffer, {
+              contentType: generated.mimeType,
+              upsert: true,
+            });
+          if (uploadError) throw uploadError;
         }
+      } catch (error) {
+        throw new ImageJobError(
+          "storage_upload_failed",
+          `图片存储失败：${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
       }
       lap("storage_upload_done");
 
-      // Insert asset_objects record — only include created_by if we have a valid user UUID
-      const { data: assetRow, error: assetError } = await admin
+      let assetId: string | undefined;
+      const { data: existingAsset, error: lookupError } = await admin
         .from("asset_objects")
-        .insert({
-          workspace_id: workspaceId,
-          bucket: "project-assets",
-          object_path: objectPath,
-          mime_type: generated.mimeType ?? "image/png",
-          byte_size: buffer.length,
-          ...(createdBy ? { created_by: createdBy } : {}),
-        })
         .select("id")
-        .single();
-
-      if (assetError || !assetRow) {
-        throw new Error(
-          `Failed to create asset record: ${assetError?.message ?? "unknown error"}`,
+        .eq("bucket", "project-assets")
+        .eq("object_path", objectPath)
+        .maybeSingle();
+      if (lookupError) {
+        throw new ImageJobError(
+          "asset_record_failed",
+          `图片记录查询失败：${lookupError.message}`,
         );
+      }
+      if (typeof existingAsset?.id === "string") {
+        assetId = existingAsset.id;
+      } else {
+        const { data: assetRow, error: assetError } = await admin
+          .from("asset_objects")
+          .insert({
+            workspace_id: workspaceId,
+            bucket: "project-assets",
+            object_path: objectPath,
+            mime_type: generated.mimeType,
+            byte_size: buffer.length,
+            ...(createdBy ? { created_by: createdBy } : {}),
+          })
+          .select("id")
+          .single();
+        if (assetError || !assetRow) {
+          throw new ImageJobError(
+            "asset_record_failed",
+            `图片记录创建失败：${assetError?.message ?? "unknown error"}`,
+          );
+        }
+        assetId = assetRow.id as string;
       }
 
       lap("asset_record_done");
-
       const signedUrl = localMode
-        ? localAssetUrl(
-            `http://localhost:${ctx.env.port}`,
-            (assetRow as { id: string }).id,
-          )
+        ? localAssetUrl(`http://localhost:${ctx.env.port}`, assetId)
         : await createSignedUrl(admin, objectPath);
-
       if (!signedUrl) {
-        throw new Error("Storage signed URL failed: no URL returned");
+        throw new ImageJobError(
+          "storage_signed_url_failed",
+          "图片已存储，但未能创建访问链接。",
+        );
       }
 
       lap("total");
       return {
-        asset_id: (assetRow as { id: string }).id,
+        asset_id: assetId,
         signed_url: signedUrl,
         object_path: objectPath,
         width: generated.width,
         height: generated.height,
-        mime_type: generated.mimeType ?? "image/png",
+        mime_type: generated.mimeType,
       };
     } finally {
       clearInterval(heartbeatTimer);
     }
   },
 );
+
+async function persistProviderOutput(
+  admin: ReturnType<ExecutorContext["getAdminClient"]>,
+  jobId: string,
+  generated: GeneratedImage,
+) {
+  const { error } = await admin
+    .from("background_jobs")
+    .update({
+      generation_completed_at: new Date().toISOString(),
+      vendor_output: generated.url.startsWith("data:")
+        ? null
+        : {
+            url: generated.url,
+            mime_type: generated.mimeType,
+            width: generated.width,
+            height: generated.height,
+          },
+    })
+    .eq("id", jobId);
+  if (error) {
+    throw new ImageJobError(
+      "job_state_persist_failed",
+      `Failed to save generated image result: ${error.message}`,
+    );
+  }
+}
 
 async function createSignedUrl(
   admin: ReturnType<ExecutorContext["getAdminClient"]>,
@@ -206,8 +483,9 @@ async function createSignedUrl(
     .from("project-assets")
     .createSignedUrl(objectPath, 3600);
   if (error || !data?.signedUrl) {
-    throw new Error(
-      `Storage signed URL failed: ${error?.message ?? "no URL returned"}`,
+    throw new ImageJobError(
+      "storage_signed_url_failed",
+      `图片已存储，但访问链接创建失败：${error?.message ?? "no URL returned"}`,
     );
   }
   return data.signedUrl;

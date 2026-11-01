@@ -1,4 +1,11 @@
-import type { ElementConnection } from "@loomic/shared";
+import {
+  type ElementConnection,
+  IMAGE_RATIOS,
+  type ImageQuality,
+  type ImageRatio,
+  type ImageResolution,
+  calculateImageSize,
+} from "@loomic/shared";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -10,6 +17,7 @@ import {
 import {
   type ImageGeneratorData,
   type ImageGeneratorReferenceInput,
+  getStoredImageOptions,
   resizeImageGeneratorElement,
   updateImageGeneratorElement,
 } from "../lib/canvas-image-generator";
@@ -56,14 +64,24 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   } = options;
   const [prompt, setPromptState] = useState(data.prompt);
   const [model, setModel] = useState(data.model);
-  const [aspectRatio, setAspectRatio] = useState(data.aspectRatio);
-  const [quality, setQuality] = useState(data.quality);
+  const [initialOptions] = useState(() => getStoredImageOptions(data));
+  const [ratio, setRatio] = useState(initialOptions.ratio);
+  const [customRatio, setCustomRatio] = useState(
+    initialOptions.customRatio ?? "16:9",
+  );
+  const [resolution, setResolution] = useState(initialOptions.resolution);
+  const [quality, setQuality] = useState(initialOptions.quality);
+  const aspectRatio = ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio];
+  let sizeError: string | null = null;
+  let dimensions: { width: number; height: number } | undefined;
+  try {
+    dimensions = calculateImageSize(ratio, resolution, customRatio);
+  } catch (error) {
+    sizeError = error instanceof Error ? error.message : "宽高比无效";
+  }
   const [loading, setLoading] = useState(data.status === "generating");
   const [error, setError] = useState<string | null>(data.errorMessage ?? null);
   const [models, setModels] = useState<ImageModelInfo[]>([]);
-  const [showModelDropdown, setShowModelDropdown] = useState(false);
-  const [showRatioDropdown, setShowRatioDropdown] = useState(false);
-  const [showQualityDropdown, setShowQualityDropdown] = useState(false);
   const { handleGenerationError } = useGenerationErrorHandler();
   const {
     panelRef,
@@ -125,17 +143,6 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     };
   }, [elementId, excalidrawApi, model]);
 
-  useEffect(() => {
-    const closeDropdowns = (event: MouseEvent) => {
-      if (panelRef.current?.contains(event.target as Node)) return;
-      setShowModelDropdown(false);
-      setShowRatioDropdown(false);
-      setShowQualityDropdown(false);
-    };
-    document.addEventListener("mousedown", closeDropdowns);
-    return () => document.removeEventListener("mousedown", closeDropdowns);
-  }, [panelRef]);
-
   const currentModel = models.find((candidate) => candidate.id === model);
   const setPrompt = useCallback(
     (nextPrompt: string) => {
@@ -150,30 +157,73 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     [excalidrawApi, elementId],
   );
   const handleAspectRatioChange = useCallback(
-    (ratio: string) => {
-      setAspectRatio(ratio);
-      setShowRatioDropdown(false);
-      resizeImageGeneratorElement(excalidrawApi, elementId, ratio);
+    (nextRatio: ImageRatio, nextResolution: ImageResolution = resolution) => {
+      setRatio(nextRatio);
+      setResolution(nextResolution);
+      const nextAspect =
+        nextRatio === "custom" ? customRatio : IMAGE_RATIOS[nextRatio];
+      resizeImageGeneratorElement(excalidrawApi, elementId, nextAspect);
       updateImageGeneratorElement(excalidrawApi, elementId, {
-        aspectRatio: ratio,
+        ratio: nextRatio,
+        aspectRatio: nextAspect,
+        customRatio,
+        resolution: nextResolution,
+        quality,
+        apiVersion: "v2",
       });
     },
-    [excalidrawApi, elementId],
+    [excalidrawApi, elementId, customRatio, resolution, quality],
+  );
+  const handleCustomRatioChange = useCallback(
+    (value: string) => {
+      setRatio("custom");
+      setCustomRatio(value);
+      updateImageGeneratorElement(excalidrawApi, elementId, {
+        ratio: "custom",
+        customRatio: value,
+        aspectRatio: value,
+        resolution,
+        quality,
+        apiVersion: "v2",
+      });
+      try {
+        calculateImageSize("custom", resolution, value);
+        resizeImageGeneratorElement(excalidrawApi, elementId, value);
+      } catch {
+        /* Keep invalid input editable. */
+      }
+    },
+    [excalidrawApi, elementId, resolution, quality],
+  );
+  const handleResolutionChange = useCallback(
+    (value: ImageResolution) => {
+      setResolution(value);
+      updateImageGeneratorElement(excalidrawApi, elementId, {
+        resolution: value,
+        ratio,
+        quality,
+        customRatio,
+        apiVersion: "v2",
+      });
+    },
+    [excalidrawApi, elementId, ratio, quality, customRatio],
   );
   const handleQualityChange = useCallback(
-    (nextQuality: string) => {
+    (nextQuality: ImageQuality) => {
       setQuality(nextQuality);
-      setShowQualityDropdown(false);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         quality: nextQuality,
+        resolution,
+        ratio,
+        customRatio,
+        apiVersion: "v2",
       });
     },
-    [excalidrawApi, elementId],
+    [excalidrawApi, elementId, resolution, ratio, customRatio],
   );
   const handleModelChange = useCallback(
     (nextModel: string) => {
       setModel(nextModel);
-      setShowModelDropdown(false);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         model: nextModel,
       });
@@ -181,7 +231,13 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     [excalidrawApi, elementId],
   );
   const handleGenerate = useCallback(async () => {
-    if (!prompt.trim() || loading || abortRef.current || !mountedRef.current)
+    if (
+      !prompt.trim() ||
+      sizeError ||
+      loading ||
+      abortRef.current ||
+      !mountedRef.current
+    )
       return;
     if (
       !excalidrawApi
@@ -199,6 +255,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
       model,
       aspectRatio,
       quality,
+      ratio,
+      resolution,
+      customRatio,
+      apiVersion: "v2",
     });
 
     try {
@@ -258,7 +318,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         {
           model,
           ...(connectionId ? { connectionId } : {}),
-          aspectRatio,
+          ratio,
+          resolution,
+          customRatio,
+          apiVersion: "v2",
           quality,
           signal: controller.signal,
           ...(resolvedInputImages.length
@@ -332,6 +395,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     loading,
     model,
     aspectRatio,
+    ratio,
+    resolution,
+    customRatio,
+    sizeError,
     quality,
     models,
     excalidrawApi,
@@ -350,22 +417,23 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     setPrompt,
     model,
     aspectRatio,
+    ratio,
+    resolution,
+    customRatio,
+    sizeError,
     quality,
     loading,
     error,
     models,
     currentModel,
-    showModelDropdown,
-    setShowModelDropdown,
-    showRatioDropdown,
-    setShowRatioDropdown,
-    showQualityDropdown,
-    setShowQualityDropdown,
     panelRef,
     textareaRef,
     screenX,
     screenY,
     handleAspectRatioChange,
+    handleCustomRatioChange,
+    handleResolutionChange,
+    dimensions,
     handleQualityChange,
     handleModelChange,
     handleGenerate,

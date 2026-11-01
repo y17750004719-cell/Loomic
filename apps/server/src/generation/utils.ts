@@ -1,11 +1,12 @@
+import { calculateImageSize, resolveImageOptions } from "@loomic/shared";
 import { structuredLogger } from "../utils/structured-logger.js";
-import type { ImageQuality } from "./types.js";
-
-export const QUALITY_TO_BASE_SIZE: Record<ImageQuality, number> = {
-  standard: 1024,
-  hd: 2048,
-  ultra: 4096,
-};
+import type { ImageGenerateParams } from "./types.js";
+export {
+  calculateImageSize,
+  RES_LONG_SIDE,
+  RES_PIXEL_LIMIT,
+  SIZE_MAP,
+} from "@loomic/shared";
 
 const KNOWN_RATIOS: Record<string, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
@@ -58,6 +59,29 @@ export function aspectRatioToDimensions(
     });
   }
 
+  return { width, height };
+}
+
+/** Sampling quality never controls the requested pixel dimensions. */
+export function getImageDimensions(
+  params: ImageGenerateParams,
+  openai = false,
+) {
+  const options = resolveImageOptions(params);
+  let { width, height } = calculateImageSize(
+    options.ratio,
+    options.resolution,
+    options.customRatio,
+  );
+  if (openai) {
+    const scale = Math.min(
+      1,
+      3840 / Math.max(width, height),
+      Math.sqrt(8_294_400 / (width * height)),
+    );
+    width = Math.floor((width * scale) / 16) * 16;
+    height = Math.floor((height * scale) / 16) * 16;
+  }
   return { width, height };
 }
 

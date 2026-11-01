@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   applyWatermark: vi.fn(async (buffer: Buffer) => buffer),
   downloadImageBuffer: vi.fn(async () => Buffer.from("image")),
-  generateImage: vi.fn(async () => ({
+  imageProviderGenerate: vi.fn(async () => ({
     height: 20,
     mimeType: "image/png",
     url: "https://provider/image.png",
@@ -21,14 +21,19 @@ const mocks = vi.hoisted(() => ({
     width: 100,
   })),
 }));
-const { applyWatermark, downloadImageBuffer, generateImage, generateVideo } =
-  mocks;
+const { applyWatermark, downloadImageBuffer, generateVideo } = mocks;
 
 vi.mock("../../generation/image-generation.js", () => ({
-  generateImage: mocks.generateImage,
+  generateImage: vi.fn(),
+}));
+vi.mock("sharp", () => ({
+  default: vi.fn(() => ({
+    metadata: vi.fn(async () => ({ width: 10, height: 20, format: "png" })),
+  })),
 }));
 vi.mock("../../generation/utils.js", () => ({
   downloadImageBuffer: mocks.downloadImageBuffer,
+  getImageDimensions: () => ({ width: 10, height: 20 }),
 }));
 
 vi.mock("../../generation/video-generation.js", () => ({
@@ -36,10 +41,12 @@ vi.mock("../../generation/video-generation.js", () => ({
 }));
 vi.mock("../../generation/providers/registry.js", () => ({
   getDefaultImageModelId: () => "image-model",
+  getImageProvider: vi.fn(() => ({ generate: mocks.imageProviderGenerate })),
   resolveImageProviderName: () => "image-provider",
   resolveVideoProviderName: () => "video-provider",
 }));
 
+import { getImageProvider } from "../../generation/providers/registry.js";
 import { getExecutor } from "./job-executor.js";
 import "./executors/image-generation.js";
 import "./executors/video-generation.js";
@@ -50,11 +57,12 @@ const workspaceId = "00000000-0000-0000-0000-000000000022";
 
 function adminClient(
   jobPayload: Record<string, unknown> = { prompt: "make it" },
+  jobFields: Record<string, unknown> = {},
 ) {
   const tableQuery = (table: string) => {
     // biome-ignore lint/suspicious/noExplicitAny: dynamic Supabase query test double
     const query: Record<string, any> = {};
-    for (const method of ["select", "eq", "insert"])
+    for (const method of ["select", "eq", "insert", "update"])
       query[method] = vi.fn(() => query);
     query.single = vi.fn(async () => {
       if (table === "background_jobs") {
@@ -65,6 +73,7 @@ function adminClient(
             payload: jobPayload,
             session_id: null,
             workspace_id: workspaceId,
+            ...jobFields,
           },
           error: null,
         };
@@ -105,6 +114,134 @@ function context(admin: unknown, env: Record<string, unknown> = {}) {
 }
 
 describe("generation job executors", () => {
+  it("resumes the same provider prediction after a worker restart", async () => {
+    const createPrediction = vi.fn();
+    const getPrediction = vi.fn(async () => ({
+      id: "pred-1",
+      status: "succeeded" as const,
+      output: "https://provider/image.png",
+    }));
+    vi.mocked(getImageProvider).mockReturnValueOnce({
+      name: "image-provider",
+      models: [],
+      generate: vi.fn(),
+      createPrediction,
+      getPrediction,
+    });
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    const result = await executor(
+      jobId,
+      {},
+      context(
+        adminClient(
+          { prompt: "make it" },
+          {
+            attempt_count: 2,
+            generation_started_at: new Date().toISOString(),
+            vendor_prediction_id: "pred-1",
+            vendor_prediction_created_at: new Date().toISOString(),
+          },
+        ),
+      ),
+    );
+    expect(result).toMatchObject({ asset_id: "asset-1" });
+    expect(createPrediction).not.toHaveBeenCalled();
+    expect(getPrediction).toHaveBeenCalledExactlyOnceWith("pred-1");
+  });
+
+  it("reports download failures without calling the provider again", async () => {
+    const generate = vi.fn();
+    vi.mocked(getImageProvider).mockReturnValueOnce({
+      name: "image-provider",
+      models: [],
+      generate,
+    });
+    mocks.downloadImageBuffer.mockRejectedValueOnce(new Error("CDN offline"));
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient(
+            { prompt: "make it" },
+            {
+              vendor_output: {
+                url: "https://provider/image.png",
+                mime_type: "image/png",
+                width: 10,
+                height: 20,
+              },
+            },
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({
+      code: "image_download_failed",
+      message: "图片下载失败：CDN offline",
+    });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("stops an expired prediction after the original 30 minute deadline", async () => {
+    const createPrediction = vi.fn();
+    const getPrediction = vi.fn();
+    vi.mocked(getImageProvider).mockReturnValueOnce({
+      name: "image-provider",
+      models: [],
+      generate: vi.fn(),
+      createPrediction,
+      getPrediction,
+    });
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient(
+            { prompt: "make it" },
+            {
+              vendor_prediction_id: "pred-1",
+              vendor_prediction_created_at: new Date(
+                Date.now() - 31 * 60 * 1000,
+              ).toISOString(),
+            },
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "provider_timeout" });
+    expect(createPrediction).not.toHaveBeenCalled();
+    expect(getPrediction).not.toHaveBeenCalled();
+  });
+
+  it("never resubmits a generation interrupted before its task ID was saved", async () => {
+    const generate = vi.fn();
+    vi.mocked(getImageProvider).mockReturnValueOnce({
+      name: "image-provider",
+      models: [],
+      generate,
+    });
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient(
+            { prompt: "make it" },
+            { generation_started_at: new Date().toISOString() },
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "provider_recovery_unavailable" });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it("persists generated images and applies free-plan watermark rules", async () => {
     const executor = getExecutor("image_generation");
     expect(executor).toBeDefined();
@@ -115,8 +252,7 @@ describe("generation job executors", () => {
       signed_url: "https://signed",
       width: 10,
     });
-    expect(generateImage).toHaveBeenCalledWith(
-      "image-provider",
+    expect(mocks.imageProviderGenerate).toHaveBeenCalledWith(
       expect.objectContaining({ model: "image-model", prompt: "make it" }),
     );
     expect(applyWatermark).not.toHaveBeenCalled();
@@ -142,6 +278,36 @@ describe("generation job executors", () => {
     ).rejects.toThrow("not found in database");
     await expect(executor(jobId, {}, context(adminClient({})))).rejects.toThrow(
       "has no prompt",
+    );
+  });
+
+  it("preserves independent image parameters from the stored queue payload", async () => {
+    const executor = getExecutor("image_generation");
+    if (!executor) throw new Error("image executor was not registered");
+    await executor(
+      jobId,
+      {},
+      context(
+        adminClient({
+          prompt: "A cat",
+          ratio: "custom",
+          custom_ratio: "1.78",
+          resolution: "1k",
+          quality: "high",
+          api_version: "v2",
+          output_format: "webp",
+        }),
+      ),
+    );
+    expect(mocks.imageProviderGenerate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ratio: "custom",
+        customRatio: "1.78",
+        resolution: "1k",
+        quality: "high",
+        apiVersion: "v2",
+        outputFormat: "webp",
+      }),
     );
   });
 

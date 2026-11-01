@@ -10,41 +10,134 @@ const user: AuthenticatedUser = {
   userMetadata: {},
 };
 
+function createClient(messages: unknown[], jobs: unknown[] = []) {
+  const messageQuery = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    order: vi.fn().mockResolvedValue({ data: messages, error: null }),
+  };
+  const jobQuery = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+  };
+  const jobsQuery = Object.assign(
+    Promise.resolve({ data: jobs, error: null }),
+    jobQuery,
+  );
+  jobsQuery.eq.mockReturnValue(jobsQuery);
+  jobsQuery.select.mockReturnValue(jobsQuery);
+  return {
+    from: vi.fn((table: string) =>
+      table === "chat_messages" ? messageQuery : jobsQuery,
+    ),
+  };
+}
+
 describe("chat service", () => {
   it("synthesizes legacy content blocks and removes duplicate messages", async () => {
-    const query = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      order: vi.fn().mockResolvedValue({
-        data: [
-          {
-            id: "m-1",
-            role: "assistant",
-            content: "hello",
-            tool_activities: [],
-            content_blocks: null,
-            created_at: "2026-10-18T00:00:00Z",
-          },
-          {
-            id: "m-2",
-            role: "assistant",
-            content: "hello",
-            tool_activities: [],
-            content_blocks: null,
-            created_at: "2026-10-18T00:00:01Z",
-          },
-        ],
-        error: null,
-      }),
-    };
+    const client = createClient([
+      {
+        id: "m-1",
+        role: "assistant",
+        content: "hello",
+        tool_activities: [],
+        content_blocks: null,
+        created_at: "2026-10-18T00:00:00Z",
+      },
+      {
+        id: "m-2",
+        role: "assistant",
+        content: "hello",
+        tool_activities: [],
+        content_blocks: null,
+        created_at: "2026-10-18T00:00:01Z",
+      },
+    ]);
     const service = createChatService({
-      createUserClient: () => ({ from: () => query }) as never,
+      createUserClient: () => client as never,
       threadService: { createThreadId: () => "thread-1" },
     });
 
     await expect(service.listMessages(user, "session-1")).resolves.toEqual([
       expect.objectContaining({
         contentBlocks: [{ type: "text", text: "hello" }],
+      }),
+    ]);
+  });
+
+  it("reconciles persisted image tool blocks from terminal background jobs", async () => {
+    const client = createClient(
+      [
+        {
+          id: "m-1",
+          role: "assistant",
+          content: "",
+          tool_activities: null,
+          content_blocks: [
+            {
+              type: "tool",
+              toolCallId: "call-success",
+              toolName: "generate_image",
+              status: "completed",
+              output: { jobId: "job-success", error: "Job timed out" },
+            },
+            {
+              type: "tool",
+              toolCallId: "call-failed",
+              toolName: "generate_image",
+              status: "completed",
+              output: { jobId: "job-failed", error: "Job timed out" },
+            },
+          ],
+          created_at: "2026-10-18T00:00:00Z",
+        },
+      ],
+      [
+        {
+          id: "job-success",
+          status: "succeeded",
+          result: {
+            asset_id: "asset-1",
+            signed_url: "https://cdn.example/image.png",
+            mime_type: "image/png",
+            width: 512,
+            height: 512,
+          },
+        },
+        {
+          id: "job-failed",
+          status: "failed",
+          error_code: "image_download_failed",
+          error_message: "Image download failed",
+        },
+      ],
+    );
+    const service = createChatService({
+      createUserClient: () => client as never,
+      threadService: { createThreadId: () => "thread-1" },
+    });
+
+    const [message] = await service.listMessages(user, "session-1");
+    expect(message?.contentBlocks).toEqual([
+      expect.objectContaining({
+        output: expect.objectContaining({
+          jobStatus: "succeeded",
+          jobPending: false,
+          success: true,
+          imageUrl: "https://cdn.example/image.png",
+          assetId: "asset-1",
+        }),
+        outputSummary: "生成完成",
+      }),
+      expect.objectContaining({
+        output: expect.objectContaining({
+          jobStatus: "failed",
+          jobPending: false,
+          success: false,
+          error: "Image download failed",
+          errorCode: "image_download_failed",
+        }),
+        outputSummary: "生成失败：Image download failed",
       }),
     ]);
   });

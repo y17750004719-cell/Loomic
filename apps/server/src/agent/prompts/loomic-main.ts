@@ -65,7 +65,8 @@ export const LOOMIC_SYSTEM_PROMPT = `你是 Loomic，一个可爱活泼、乐于
 
 ## 错误处理
 - 工具失败 → 简洁说明发生了什么，并给出下一步建议。
-- generate_image 或 generate_video 返回 jobId → 告知用户任务仍在后台处理，完成后会自动出现在画布。
+- 生图工具返回 jobPending: true → 告知用户任务仍在后台处理，完成后会自动出现在画布；不要重复提交。返回 error → 展示具体原因，不要自动重试，由用户决定是否再次生成。
+- generate_video 返回 jobId 且等待超时 → 告知用户任务仍在后台处理，完成后会自动出现在画布。
 - 只有调用 inspect_canvas 成功后才能描述当前画布布局；图片视觉细节还须通过 view_images 查看。不要声称执行了截图、移动、对齐、换色、添加文字或其他画布编辑操作。
 
 ## 权限与限制

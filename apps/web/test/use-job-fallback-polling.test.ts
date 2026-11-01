@@ -17,7 +17,7 @@ const timeoutEvent: StreamEvent = {
   toolCallId: "call-1",
   toolName: "generate_image",
   output: {
-    error: "Job timed out after 240s",
+    error: "Job timed out after 60s",
     jobId: "job-1",
     jobType: "image_generation",
   },
@@ -47,6 +47,7 @@ describe("useJobFallbackPolling", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    localStorage.removeItem("loomic:pending-jobs:canvas-1");
   });
 
   it("returns a completed image job as an artifact for the canvas insertion path", async () => {
@@ -71,6 +72,7 @@ describe("useJobFallbackPolling", () => {
     } as RefObject<string | undefined>;
     const { result, unmount } = renderHook(() =>
       useJobFallbackPolling({
+        canvasId: "canvas-1",
         onJobSucceeded,
         onJobFailed: vi.fn(),
         accessTokenRef,
@@ -82,7 +84,7 @@ describe("useJobFallbackPolling", () => {
       toolCallId: "call-1",
       toolName: "generate_image",
       output: {
-        error: "Job timed out after 240s",
+        error: "Job timed out after 60s",
         jobId: "job-1",
         jobType: "image_generation",
       },
@@ -137,6 +139,7 @@ describe("useJobFallbackPolling", () => {
     } as RefObject<string | undefined>;
     const { result, unmount } = renderHook(() =>
       useJobFallbackPolling({
+        canvasId: "canvas-1",
         onJobSucceeded,
         onJobFailed: vi.fn(),
         accessTokenRef,
@@ -182,6 +185,7 @@ describe("useJobFallbackPolling", () => {
       const onJobFailed = vi.fn();
       const { result, unmount } = renderHook(() =>
         useJobFallbackPolling({
+          canvasId: "canvas-1",
           accessTokenRef: { current: "token" },
           onJobSucceeded: vi.fn(),
           onJobFailed,
@@ -207,8 +211,12 @@ describe("useJobFallbackPolling", () => {
 
   it("continues after a retryable failure and only reports changed progress", async () => {
     vi.useFakeTimers();
-    const waiting = job({ status: "failed" });
-    const retrying = job({ status: "running", attempt_count: 2 });
+    const waiting = job({ job_type: "video_generation", status: "failed" });
+    const retrying = job({
+      job_type: "video_generation",
+      status: "running",
+      attempt_count: 2,
+    });
     vi.mocked(fetchJob)
       .mockResolvedValueOnce({ job: waiting })
       .mockResolvedValue({ job: retrying });
@@ -216,6 +224,7 @@ describe("useJobFallbackPolling", () => {
     const onJobProgress = vi.fn();
     const { result, unmount } = renderHook(() =>
       useJobFallbackPolling({
+        canvasId: "canvas-1",
         accessTokenRef: { current: "token" },
         onJobSucceeded: vi.fn(),
         onJobFailed,
@@ -245,6 +254,7 @@ describe("useJobFallbackPolling", () => {
     const onJobFailed = vi.fn();
     const { result, unmount } = renderHook(() =>
       useJobFallbackPolling({
+        canvasId: "canvas-1",
         accessTokenRef: { current: "token" },
         onJobSucceeded: vi.fn(),
         onJobFailed,
@@ -266,6 +276,7 @@ describe("useJobFallbackPolling", () => {
     const onJobFailed = vi.fn();
     const { result, unmount } = renderHook(() =>
       useJobFallbackPolling({
+        canvasId: "canvas-1",
         accessTokenRef: { current: "token" },
         onJobSucceeded: vi.fn(),
         onJobFailed,
@@ -297,6 +308,7 @@ describe("useJobFallbackPolling", () => {
     const onPollingStopped = vi.fn();
     const { result, unmount } = renderHook(() =>
       useJobFallbackPolling({
+        canvasId: "canvas-1",
         accessTokenRef: { current: "token" },
         onJobSucceeded: vi.fn(),
         onJobFailed,
@@ -304,12 +316,66 @@ describe("useJobFallbackPolling", () => {
       }),
     );
     act(() => result.current.checkForTimedOutJobs(timeoutEvent, "session-1"));
-    await tick(605_000);
+    await tick(1_865_000);
     expect(onPollingStopped).toHaveBeenCalledExactlyOnceWith(
       "job-1",
       "session-1",
     );
     expect(onJobFailed).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("restores pending image jobs after a page remount and stops on the first failure", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem(
+      "loomic:pending-jobs:canvas-1",
+      JSON.stringify([
+        { jobId: "job-1", jobType: "image_generation", sessionId: "session-1" },
+      ]),
+    );
+    const failed = job({ status: "failed", attempt_count: 1 });
+    vi.mocked(fetchJob).mockResolvedValue({ job: failed });
+    const onJobFailed = vi.fn();
+    const { unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        canvasId: "canvas-1",
+        accessTokenRef: { current: "token" },
+        onJobSucceeded: vi.fn(),
+        onJobFailed,
+      }),
+    );
+    await tick();
+    expect(onJobFailed).toHaveBeenCalledExactlyOnceWith(failed, "session-1");
+    expect(localStorage.getItem("loomic:pending-jobs:canvas-1")).toBeNull();
+    unmount();
+  });
+
+  it("polls a pending tool response without a fabricated timeout error", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue({ job: job() });
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        canvasId: "canvas-1",
+        accessTokenRef: { current: "token" },
+        onJobSucceeded: vi.fn(),
+        onJobFailed: vi.fn(),
+      }),
+    );
+    act(() =>
+      result.current.checkForTimedOutJobs(
+        {
+          ...timeoutEvent,
+          output: {
+            jobId: "job-1",
+            jobType: "image_generation",
+            jobPending: true,
+          },
+        },
+        "session-1",
+      ),
+    );
+    await tick();
+    expect(fetchJob).toHaveBeenCalledExactlyOnceWith("token", "job-1");
     unmount();
   });
 });

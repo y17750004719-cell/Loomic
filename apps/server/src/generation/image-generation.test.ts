@@ -12,10 +12,10 @@ afterEach(() => {
 
 describe("generateImage resolution", () => {
   it.each([
-    [undefined, "hd", 2048, 1152],
-    ["ultra", "ultra", 4096, 4096],
-    ["standard", "standard", 1024, 1024],
-    ["hd", "hd", 1024, 768],
+    [undefined, undefined, 2048, 1152],
+    ["high", "high", 4096, 4096],
+    ["low", "low", 1024, 1024],
+    ["medium", "medium", 1024, 768],
   ] as const)(
     "passes %s quality and returns the native image dimensions",
     async (quality, expectedQuality, width, height) => {
@@ -45,7 +45,11 @@ describe("generateImage resolution", () => {
       });
 
       expect(generate).toHaveBeenCalledWith(
-        expect.objectContaining({ quality: expectedQuality }),
+        expect.objectContaining(
+          expectedQuality
+            ? { quality: expectedQuality }
+            : { model: "test-model" },
+        ),
       );
       expect(result).toMatchObject({ width, height });
       expect(result.url).toBe(

@@ -1,3 +1,4 @@
+import { calculateImageSize } from "@loomic/shared";
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 
@@ -14,7 +15,6 @@ import {
 import {
   createImageGeneratorElement,
   deleteImageGeneratorElement,
-  getGenerationDimensions,
   getDisplayDimensions as getImageDisplayDimensions,
   getImageGeneratorData,
   isImageGeneratorElement,
@@ -59,7 +59,7 @@ describe("canvas generator and element helpers", () => {
       width: 400,
       height: 225,
     });
-    expect(getGenerationDimensions("1:1", "ultra")).toEqual({
+    expect(calculateImageSize("square", "4k")).toEqual({
       width: 4096,
       height: 4096,
     });
@@ -102,6 +102,7 @@ describe("canvas generator and element helpers", () => {
     expect(getImageGeneratorData(getElement())).toMatchObject({
       status: "idle",
       model: "change2pro/image-openai:gpt-image-2",
+      quality: "high",
     });
     updateImageGeneratorElement(api, id, {
       prompt: "Poster",

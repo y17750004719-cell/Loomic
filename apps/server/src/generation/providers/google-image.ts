@@ -1,4 +1,9 @@
 import { GoogleGenAI } from "@google/genai";
+import {
+  IMAGE_RATIOS,
+  nearestImageAspectRatio,
+  resolveImageOptions,
+} from "@loomic/shared";
 
 import type {
   GeneratedImage,
@@ -8,9 +13,8 @@ import type {
 } from "../types.js";
 import {
   GenerationError,
-  QUALITY_TO_BASE_SIZE,
-  aspectRatioToDimensions,
   fetchAsBase64,
+  getImageDimensions,
 } from "../utils.js";
 
 // ── Constants ────────────────────────────────────────────────────────────
@@ -63,13 +67,6 @@ export type GoogleImageProviderOptions = {
   modelMap?: Record<string, string>;
 };
 
-/** Semantic quality → Gemini imageSize param. */
-const QUALITY_TO_IMAGE_SIZE: Record<string, string> = {
-  standard: "1K",
-  hd: "2K",
-  ultra: "4K",
-};
-
 /** Gemini finish reasons that indicate content policy / safety blocks. */
 const SAFETY_FINISH_REASONS = new Set([
   "SAFETY",
@@ -96,14 +93,12 @@ export class GoogleImageProvider implements ImageProvider {
     this.apiKey = apiKey;
     this.client = new GoogleGenAI({
       apiKey,
-      ...(options.baseUrl
-        ? {
-            httpOptions: {
-              baseUrl: options.baseUrl,
-              apiVersion: "v1beta",
-            },
-          }
-        : { apiVersion: "v1beta" }),
+      httpOptions: {
+        apiVersion: "v1beta",
+        timeout: 30 * 60 * 1000,
+        retryOptions: { attempts: 1 },
+        ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
+      },
     });
   }
 
@@ -119,8 +114,15 @@ export class GoogleImageProvider implements ImageProvider {
       );
     }
 
-    const aspectRatio = params.aspectRatio ?? "1:1";
-    const imageSize = QUALITY_TO_IMAGE_SIZE[params.quality ?? "hd"] ?? "2K";
+    const options = resolveImageOptions(params);
+    const aspectRatio = nearestImageAspectRatio(
+      options.aspectRatio,
+      Object.values(IMAGE_RATIOS).filter((ratio) => ratio !== "9:21"),
+    );
+    const imageSize =
+      options.resolution === "auto"
+        ? undefined
+        : options.resolution.toUpperCase();
     // Note: outputFormat is ignored — Gemini API does not support output format
     // selection; it always returns PNG via inlineData.
 
@@ -151,7 +153,7 @@ export class GoogleImageProvider implements ImageProvider {
           responseModalities: ["IMAGE"],
           imageConfig: {
             aspectRatio,
-            imageSize,
+            ...(imageSize ? { imageSize } : {}),
           },
         },
       });
@@ -200,10 +202,7 @@ export class GoogleImageProvider implements ImageProvider {
 
     const mimeType = inlineData.mimeType ?? "image/png";
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
-    const { width, height } = aspectRatioToDimensions(
-      aspectRatio,
-      QUALITY_TO_BASE_SIZE[params.quality ?? "hd"],
-    );
+    const { width, height } = getImageDimensions(params);
 
     return { url: dataUri, mimeType, width, height };
   }

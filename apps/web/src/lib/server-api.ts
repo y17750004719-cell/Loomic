@@ -1,3 +1,4 @@
+import type { ImageGenerationOptions } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
   CanvasDetail,
@@ -509,11 +510,9 @@ export async function fetchVideoModels(): Promise<{
 export async function generateImageDirect(
   accessToken: string,
   prompt: string,
-  options?: {
+  options?: ImageGenerationOptions & {
     model?: string;
     connectionId?: string;
-    aspectRatio?: string;
-    quality?: string;
     inputImages?: string[];
     signal?: AbortSignal;
   },
@@ -530,8 +529,11 @@ export async function generateImageDirect(
         ...(options?.connectionId
           ? { connectionId: options.connectionId }
           : {}),
-        ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.quality ? { quality: options.quality } : {}),
+        ...(options?.ratio ? { ratio: options.ratio } : {}),
+        ...(options?.resolution ? { resolution: options.resolution } : {}),
+        ...(options?.customRatio ? { customRatio: options.customRatio } : {}),
+        ...(options?.apiVersion ? { apiVersion: options.apiVersion } : {}),
         ...(options?.inputImages?.length
           ? { inputImages: options.inputImages }
           : {}),

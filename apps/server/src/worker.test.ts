@@ -74,7 +74,7 @@ function context() {
 describe("worker message processing", () => {
   beforeEach(() => getExecutor.mockReset());
 
-  it.each(["canceled", "succeeded", "dead_letter"])(
+  it.each(["canceled", "succeeded", "dead_letter", "failed"])(
     "does not execute a %s job",
     async (status) => {
       const { ctx, jobService, queueClient } = context();
@@ -143,7 +143,7 @@ describe("worker message processing", () => {
     );
   });
 
-  it("keeps retryable failures in the queue", async () => {
+  it("keeps retryable video failures in the queue", async () => {
     getExecutor.mockReturnValueOnce(
       vi.fn(async () => {
         throw new Error("temporary failure");
@@ -151,8 +151,8 @@ describe("worker message processing", () => {
     );
     const { ctx, queueClient, jobService } = context();
     await processMessage(
-      "image_generation_jobs",
-      message({ job_id: "job-1", job_type: "image_generation" }),
+      "video_generation_jobs",
+      message({ job_id: "job-1", job_type: "video_generation" }),
       ctx,
       "test",
     );
@@ -204,11 +204,11 @@ describe("worker message processing", () => {
     );
   });
 
-  it("dead-letters non-retryable failures", async () => {
+  it("marks image failures terminal and archives without retry", async () => {
     getExecutor.mockReturnValueOnce(
       vi.fn(async () => {
-        const error = new Error("bad input") as Error & { code: string };
-        error.code = "invalid_input";
+        const error = new Error("provider failed") as Error & { code: string };
+        error.code = "provider_generation_failed";
         throw error;
       }),
     );
@@ -219,13 +219,40 @@ describe("worker message processing", () => {
       ctx,
       "test",
     );
+    expect(jobService.markFailed).toHaveBeenCalledWith(
+      "job-1",
+      "provider_generation_failed",
+      "provider failed",
+    );
+    expect(jobService.markDeadLetter).not.toHaveBeenCalled();
+    expect(queueClient.archive).toHaveBeenCalledWith(
+      "image_generation_jobs",
+      7,
+    );
+  });
+
+  it("dead-letters non-retryable video failures", async () => {
+    getExecutor.mockReturnValueOnce(
+      vi.fn(async () => {
+        const error = new Error("bad input") as Error & { code: string };
+        error.code = "invalid_input";
+        throw error;
+      }),
+    );
+    const { ctx, queueClient, jobService } = context();
+    await processMessage(
+      "video_generation_jobs",
+      message({ job_id: "job-1", job_type: "video_generation" }),
+      ctx,
+      "test",
+    );
     expect(jobService.markDeadLetter).toHaveBeenCalledWith(
       "job-1",
       "invalid_input",
       "bad input",
     );
     expect(queueClient.archive).toHaveBeenCalledWith(
-      "image_generation_jobs",
+      "video_generation_jobs",
       7,
     );
   });

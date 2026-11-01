@@ -7,8 +7,15 @@ export {
   getVideoProvider,
   clearProviders,
 } from "./providers/registry.js";
-export { GenerationError, aspectRatioToDimensions } from "./utils.js";
+export {
+  GenerationError,
+  aspectRatioToDimensions,
+  calculateImageSize,
+} from "./utils.js";
 export type {
+  ImageQuality,
+  ImageResolution,
+  ImageRatio,
   ImageProvider,
   LLMProvider,
   VideoProvider,

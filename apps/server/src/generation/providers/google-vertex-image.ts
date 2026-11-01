@@ -1,4 +1,9 @@
 import { GoogleGenAI } from "@google/genai";
+import {
+  IMAGE_RATIOS,
+  nearestImageAspectRatio,
+  resolveImageOptions,
+} from "@loomic/shared";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
@@ -9,9 +14,8 @@ import type {
 } from "../types.js";
 import {
   GenerationError,
-  QUALITY_TO_BASE_SIZE,
-  aspectRatioToDimensions,
   fetchAsBase64,
+  getImageDimensions,
 } from "../utils.js";
 
 // ── Constants ────────────────────────────────────────────────────────────
@@ -56,13 +60,6 @@ const GOOGLE_VERTEX_IMAGE_MODELS: readonly ModelInfo[] = [
   },
 ];
 
-/** Semantic quality → Gemini imageSize param. */
-const QUALITY_TO_IMAGE_SIZE: Record<string, string> = {
-  standard: "1K",
-  hd: "2K",
-  ultra: "4K",
-};
-
 /** Gemini finish reasons that indicate content policy / safety blocks. */
 const SAFETY_FINISH_REASONS = new Set([
   "SAFETY",
@@ -90,6 +87,10 @@ export class GoogleVertexImageProvider implements ImageProvider {
       vertexai: true,
       project: config.project,
       location: config.location,
+      httpOptions: {
+        timeout: 30 * 60 * 1000,
+        retryOptions: { attempts: 1 },
+      },
     });
     structuredLogger.info("google_vertex_image_initialized", {
       project: config.project,
@@ -107,8 +108,15 @@ export class GoogleVertexImageProvider implements ImageProvider {
       );
     }
 
-    const aspectRatio = params.aspectRatio ?? "1:1";
-    const imageSize = QUALITY_TO_IMAGE_SIZE[params.quality ?? "hd"] ?? "2K";
+    const options = resolveImageOptions(params);
+    const aspectRatio = nearestImageAspectRatio(
+      options.aspectRatio,
+      Object.values(IMAGE_RATIOS).filter((ratio) => ratio !== "9:21"),
+    );
+    const imageSize =
+      options.resolution === "auto"
+        ? undefined
+        : options.resolution.toUpperCase();
 
     // Build content parts: text prompt + optional input images.
     const parts: Array<
@@ -126,34 +134,21 @@ export class GoogleVertexImageProvider implements ImageProvider {
       }
     }
 
-    // 120s timeout — prevent Vertex AI from hanging indefinitely
-    const VERTEX_IMAGE_TIMEOUT = 120_000;
     let response: Awaited<
       ReturnType<typeof this.client.models.generateContent>
     >;
     try {
-      response = await Promise.race([
-        this.client.models.generateContent({
-          model: apiModel,
-          contents: [{ role: "user", parts }],
-          config: {
-            responseModalities: ["IMAGE"],
-            imageConfig: {
-              aspectRatio,
-              imageSize,
-            },
+      response = await this.client.models.generateContent({
+        model: apiModel,
+        contents: [{ role: "user", parts }],
+        config: {
+          responseModalities: ["IMAGE"],
+          imageConfig: {
+            aspectRatio,
+            ...(imageSize ? { imageSize } : {}),
           },
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () =>
-              reject(
-                new Error("Vertex AI image generation timed out after 120s"),
-              ),
-            VERTEX_IMAGE_TIMEOUT,
-          ),
-        ),
-      ]);
+        },
+      });
     } catch (err) {
       throw new GenerationError(
         PROVIDER_NAME,
@@ -199,10 +194,7 @@ export class GoogleVertexImageProvider implements ImageProvider {
 
     const mimeType = inlineData.mimeType ?? "image/png";
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
-    const { width, height } = aspectRatioToDimensions(
-      aspectRatio,
-      QUALITY_TO_BASE_SIZE[params.quality ?? "hd"],
-    );
+    const { width, height } = getImageDimensions(params);
 
     return { url: dataUri, mimeType, width, height };
   }
