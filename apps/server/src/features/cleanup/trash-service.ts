@@ -325,7 +325,7 @@ export function createTrashService(client: LocalClient) {
             table,
             id: row.id,
             deletedAt: new Date(now).toISOString(),
-            purgeAfter: new Date(now + 30 * DAY).toISOString(),
+            purgeAfter: new Date(now + DELETION_GRACE_MS).toISOString(),
             records: {
               ...selected,
               asset_objects: assets,
@@ -352,7 +352,7 @@ export function createTrashService(client: LocalClient) {
     table: DeletableTable,
     row: RecordData,
     now: number,
-  ) {
+  ): Promise<string> {
     const selected = scope(state, table, row);
     assertIdle(selected);
     const assets = scopedAssets(state, selected);
@@ -399,6 +399,7 @@ export function createTrashService(client: LocalClient) {
         destination: join(folder, "removed-threads", hash),
       });
     }
+    return folder;
   }
 
   async function stageAsset(
@@ -441,6 +442,7 @@ export function createTrashService(client: LocalClient) {
       permanent = false,
       now = Date.now(),
     ) {
+      let purgedFolder: string | undefined;
       await db.transaction(async (state, moves) => {
         const row = tableRows(state, table).find((r) => r.id === id);
         if (!row) throw new DeletionError("Data not found.", 404);
@@ -477,7 +479,7 @@ export function createTrashService(client: LocalClient) {
         }
         synchronizeAssetReferences(state, now);
         if (permanent) {
-          await purge(state, moves, table, row, now);
+          purgedFolder = await purge(state, moves, table, row, now);
           return;
         }
         const folder = await backup(state, selected, table, row, now);
@@ -492,9 +494,12 @@ export function createTrashService(client: LocalClient) {
         if (table === "projects") row.archived_at = row.deleted_at;
         promoteCanvas(state, selected);
       });
-      if (permanent)
+      if (permanent) {
+        if (purgedFolder)
+          await rm(purgedFolder, { recursive: true, force: true });
         for (const bucket of MEDIA_BUCKETS)
           await pruneEmptyDirectories(safePath(storageRoot, bucket));
+      }
     },
     async restore(table: DeletableTable, id: string, now = Date.now()) {
       await db.transaction((state) => {
@@ -569,6 +574,7 @@ export function createTrashService(client: LocalClient) {
       });
     },
     async cleanup(now = Date.now()) {
+      const purgedFolders: string[] = [];
       const result = await db.transaction(async (state, moves) => {
         for (const bucket of MEDIA_BUCKETS)
           await indexFiles(state, storageRoot, bucket);
@@ -584,7 +590,7 @@ export function createTrashService(client: LocalClient) {
               !(Date.parse(String(row.delete_scheduled_at)) <= now)
             )
               continue;
-            await purge(state, moves, table, row, now);
+            purgedFolders.push(await purge(state, moves, table, row, now));
             projects++;
           }
         for (const asset of [...tableRows(state, "asset_objects")]) {
@@ -630,6 +636,8 @@ export function createTrashService(client: LocalClient) {
         }
         return { deleted, markedForDeletion, resources: projects };
       });
+      for (const folder of purgedFolders)
+        await rm(folder, { recursive: true, force: true });
       await removeExpiredBackups(trashRoot, now);
       for (const bucket of MEDIA_BUCKETS)
         await pruneEmptyDirectories(safePath(storageRoot, bucket));
@@ -657,8 +665,11 @@ async function removeExpiredBackups(root: string, now: number) {
       const metadata = JSON.parse(
         await readFile(join(path, "metadata.json"), "utf8"),
       );
-      if (Date.parse(metadata.purgeAfter) <= now)
-        await rm(path, { recursive: true });
+      const purgeAfter =
+        type.name === "asset_objects" || !metadata.deletedAt
+          ? Date.parse(metadata.purgeAfter)
+          : Date.parse(metadata.deletedAt) + DELETION_GRACE_MS;
+      if (purgeAfter <= now) await rm(path, { recursive: true });
     }
   }
 }

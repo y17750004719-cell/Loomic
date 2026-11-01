@@ -1,0 +1,69 @@
+import {
+  type ImageGenerationOptions,
+  calculateImageSize,
+  resolveImageOptions,
+} from "@loomic/shared";
+import { z } from "zod";
+
+export const imageGenerationFields = {
+  apiVersion: z
+    .literal("v2")
+    .optional()
+    .describe("Separates resolution from sampling quality."),
+  ratio: z
+    .enum([
+      "square",
+      "portrait",
+      "landscape",
+      "portrait43",
+      "landscape43",
+      "story",
+      "wide",
+      "ultrawide",
+      "ultratall",
+      "custom",
+    ])
+    .optional()
+    .describe(
+      "Aspect ratio preset. Defaults to square. Use custom with customRatio for another ratio.",
+    ),
+  resolution: z
+    .enum(["1k", "2k", "4k", "auto"])
+    .optional()
+    .describe(
+      "Output resolution, independent of quality. Defaults to 2k. Providers may cap unsupported sizes.",
+    ),
+  quality: z
+    .enum(["auto", "low", "medium", "high"])
+    .default("high")
+    .describe(
+      "Sampling quality, independent of resolution. Defaults to high. Use another value only when requested. Providers without a sampling control ignore this field.",
+    ),
+  customRatio: z
+    .string()
+    .optional()
+    .describe("Required for ratio=custom, e.g. 16:9 or 1.78."),
+};
+
+export function validateImageOptions(
+  options: ImageGenerationOptions,
+  context: z.RefinementCtx,
+) {
+  try {
+    const resolved = resolveImageOptions(options);
+    calculateImageSize(
+      resolved.ratio,
+      resolved.resolution,
+      resolved.customRatio,
+    );
+  } catch (error) {
+    context.addIssue({
+      code: "custom",
+      message: error instanceof Error ? error.message : "Invalid image options",
+    });
+  }
+}
+
+export const imageOptionsSchema = z
+  .object(imageGenerationFields)
+  .superRefine(validateImageOptions);

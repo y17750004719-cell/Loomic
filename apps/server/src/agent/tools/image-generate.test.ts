@@ -52,10 +52,83 @@ describe("runImageGenerate direct persistence", () => {
       width: 1024,
       height: 768,
     });
+    expect(generateImage).toHaveBeenCalledWith(
+      "test-image",
+      expect.objectContaining({ quality: "high" }),
+    );
   });
 });
 
 describe("generate_image schema", () => {
+  it("returns a background pending state without reporting a failure", async () => {
+    const result = await runImageGenerate(
+      {
+        title: "Cat",
+        prompt: "A cat",
+        model: "image:model",
+      },
+      undefined,
+      async () => ({ jobId: "job-1", pending: true }),
+    );
+    expect(result).toMatchObject({
+      jobId: "job-1",
+      jobType: "image_generation",
+      jobPending: true,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.imageUrl).toBeUndefined();
+  });
+
+  it.each([undefined, "auto", "low", "medium"] as const)(
+    "defaults Agent jobs to high and preserves explicit %s quality",
+    async (quality) => {
+      const submit = vi.fn(async () => ({ jobId: "job-1" }));
+      const tool = createImageGenerateTool({
+        availableModels: [],
+        submitImageJob: submit,
+      });
+      await tool.invoke({
+        title: "Cat",
+        prompt: "A cat",
+        ...(quality ? { quality } : {}),
+      });
+      expect(submit).toHaveBeenCalledWith(
+        expect.objectContaining({ quality: quality ?? "high" }),
+      );
+    },
+  );
+
+  it("preserves new image options when submitting a background job", async () => {
+    const submit = vi.fn(async () => ({
+      jobId: "job-1",
+      width: 1024,
+      height: 1024,
+    }));
+    await runImageGenerate(
+      {
+        title: "Cat",
+        prompt: "A cat",
+        model: "image:model",
+        ratio: "custom",
+        customRatio: "1.5",
+        resolution: "1k",
+        quality: "high",
+        outputFormat: "webp",
+      },
+      undefined,
+      submit,
+    );
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ratio: "custom",
+        customRatio: "1.5",
+        resolution: "1k",
+        quality: "high",
+        outputFormat: "webp",
+      }),
+    );
+  });
+
   it("does not expose canvas placement controls", () => {
     const tool = createImageGenerateTool({ availableModels: [] });
     const shape = (tool.schema as { shape: Record<string, unknown> }).shape;

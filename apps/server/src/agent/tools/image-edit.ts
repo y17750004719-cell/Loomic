@@ -1,14 +1,20 @@
+import type { ImageGenerationOptions } from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
+  imageGenerationFields,
+  imageOptionsSchema,
+  validateImageOptions,
+} from "../../generation/image-options.js";
+import {
   type AvailableModel,
   getAvailableImageModels,
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
-import type { ImageQuality, OutputFormat } from "../../generation/types.js";
+import type { OutputFormat } from "../../generation/types.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import { fetchSourceAsset } from "./asset-service.js";
@@ -48,73 +54,65 @@ function buildImageEditSchema(models: AvailableModel[]) {
           .describe(modelDescription)
       : z.string().default(DEFAULT_MODEL).describe(modelDescription);
 
-  return z.object({
-    sourceAssetId: z
-      .string()
-      .min(1)
-      .describe(
-        "Asset ID of the source image to edit. Get this from inspect_canvas or from the canvas context.",
+  return z
+    .object({
+      sourceAssetId: z
+        .string()
+        .min(1)
+        .describe(
+          "Asset ID of the source image to edit. Get this from inspect_canvas or from the canvas context.",
+        ),
+      instruction: z
+        .string()
+        .min(1)
+        .describe(
+          "Detailed editing instruction describing what changes to make to the image. Be specific about what should change.",
+        ),
+      title: z
+        .string()
+        .optional()
+        .describe(
+          "Optional title for the edited image. If not provided, will use the source image title with ' (edited)' suffix.",
+        ),
+      model: modelField,
+      ...imageGenerationFields,
+      ratio: imageGenerationFields.ratio.describe(
+        "Aspect ratio preset; omit to preserve the source image ratio.",
       ),
-    instruction: z
-      .string()
-      .min(1)
-      .describe(
-        "Detailed editing instruction describing what changes to make to the image. Be specific about what should change.",
-      ),
-    title: z
-      .string()
-      .optional()
-      .describe(
-        "Optional title for the edited image. If not provided, will use the source image title with ' (edited)' suffix.",
-      ),
-    model: modelField,
-    aspectRatio: z
-      .string()
-      .optional()
-      .describe(
-        "Aspect ratio (e.g. 1:1, 16:9, 9:16). If not provided, will preserve the source image aspect ratio.",
-      ),
-    quality: z
-      .enum(["standard", "hd", "ultra"])
-      .optional()
-      .default("hd")
-      .describe(
-        "Image quality/resolution level. standard: ~1K, hd: ~2K (default), ultra: ~4K.",
-      ),
-    outputFormat: z
-      .enum(["png", "jpg", "webp"])
-      .optional()
-      .describe("Output image format. Defaults to source image format."),
-    placementX: z
-      .number()
-      .optional()
-      .describe(
-        "Optional left edge x coordinate on canvas. If not provided, will place near the source image.",
-      ),
-    placementY: z
-      .number()
-      .optional()
-      .describe(
-        "Optional top edge y coordinate on canvas. If not provided, will place near the source image.",
-      ),
-    placementWidth: z
-      .number()
-      .optional()
-      .describe("Display width on canvas. Defaults to source image width."),
-    placementHeight: z
-      .number()
-      .optional()
-      .describe("Display height on canvas. Defaults to source image height."),
-  });
+      outputFormat: z
+        .enum(["png", "jpg", "webp"])
+        .optional()
+        .describe("Output image format. Defaults to source image format."),
+      placementX: z
+        .number()
+        .optional()
+        .describe(
+          "Optional left edge x coordinate on canvas. If not provided, will place near the source image.",
+        ),
+      placementY: z
+        .number()
+        .optional()
+        .describe(
+          "Optional top edge y coordinate on canvas. If not provided, will place near the source image.",
+        ),
+      placementWidth: z
+        .number()
+        .optional()
+        .describe("Display width on canvas. Defaults to source image width."),
+      placementHeight: z
+        .number()
+        .optional()
+        .describe("Display height on canvas. Defaults to source image height."),
+    })
+    .strict()
+    .superRefine(validateImageOptions);
 }
 
-type ImageEditInput = {
+type ImageEditInput = ImageGenerationOptions & {
   sourceAssetId: string;
   instruction: string;
   title?: string;
   model: string;
-  aspectRatio?: string;
-  quality?: string;
   outputFormat?: string;
   placementX?: number;
   placementY?: number;
@@ -135,6 +133,7 @@ type ImageEditResult = {
   error?: string;
   jobId?: string;
   jobType?: "image_generation";
+  jobPending?: boolean;
   placement?: { x: number; y: number; width: number; height: number };
 };
 
@@ -223,12 +222,17 @@ export async function runImageEdit(
     initialInput.title ||
     (sourceAsset.title ? `${sourceAsset.title} (edited)` : "Edited image");
 
-  // Determine aspect ratio (preserve source if not specified)
-  const aspectRatio =
-    initialInput.aspectRatio ||
-    (sourceAsset.width && sourceAsset.height
-      ? `${sourceAsset.width}:${sourceAsset.height}`
-      : "1:1");
+  // Edits preserve the source ratio unless the caller selects another ratio.
+  const imageOptions: ImageGenerationOptions = initialInput.ratio
+    ? imageOptionsSchema.parse(initialInput)
+    : {
+        ...imageOptionsSchema.parse(initialInput),
+        ratio: "custom",
+        customRatio:
+          sourceAsset.width && sourceAsset.height
+            ? `${sourceAsset.width}:${sourceAsset.height}`
+            : "1:1",
+      };
 
   // Job mode: submit to the local queue
   if (submitImageJob) {
@@ -238,9 +242,11 @@ export async function runImageEdit(
         prompt: editPrompt,
         title: editedTitle,
         model: initialInput.model,
-        aspectRatio,
+        ...imageOptions,
         inputImages: [sourceImageUrl],
-        quality: initialInput.quality ?? "hd",
+        ...(initialInput.outputFormat
+          ? { outputFormat: initialInput.outputFormat }
+          : {}),
         ...(initialInput.placementX !== undefined
           ? { placementX: initialInput.placementX }
           : {}),
@@ -258,13 +264,20 @@ export async function runImageEdit(
           : {}),
       });
 
+      if (jobResult.pending) {
+        return {
+          summary:
+            "Image editing continues in the background. It will appear on the canvas when ready. Do not resubmit this request; the user can keep chatting.",
+          jobId: jobResult.jobId,
+          jobType: "image_generation",
+          jobPending: true,
+        };
+      }
+
       if (jobResult.error) {
         lap("job_failed", { error: jobResult.error });
-        const isTimeout = jobResult.error.includes("timed out");
         return {
-          summary: isTimeout
-            ? "Image is still being edited by the server. It will automatically appear on the canvas once ready."
-            : `Image editing failed with model ${initialInput.model}: ${jobResult.error}. Consider trying a different model.`,
+          summary: `Image editing failed with model ${initialInput.model}: ${jobResult.error}. Do not automatically retry; let the user decide whether to try again.`,
           error: jobResult.error,
           jobId: jobResult.jobId,
           jobType: "image_generation" as const,
@@ -306,11 +319,6 @@ export async function runImageEdit(
   try {
     lap("direct_edit_start", { model: initialInput.model });
     const providerName = resolveImageProviderName(initialInput.model);
-    const quality = ["standard", "hd", "ultra"].includes(
-      initialInput.quality ?? "",
-    )
-      ? (initialInput.quality as ImageQuality)
-      : undefined;
     const outputFormat = ["png", "jpg", "webp"].includes(
       initialInput.outputFormat ?? "",
     )
@@ -320,8 +328,7 @@ export async function runImageEdit(
     const result = await generateImage(providerName, {
       prompt: editPrompt,
       model: initialInput.model,
-      aspectRatio,
-      ...(quality ? { quality } : {}),
+      ...imageOptions,
       ...(outputFormat ? { outputFormat } : {}),
       inputImages: [sourceImageUrl],
     });

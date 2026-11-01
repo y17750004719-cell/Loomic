@@ -233,7 +233,10 @@ export async function processMessage(
   }
 
   const job = await ctx.jobService.getJobAdmin(jobId);
-  if (["canceled", "succeeded", "dead_letter"].includes(job.status)) {
+  if (
+    ["canceled", "succeeded", "dead_letter"].includes(job.status) ||
+    (jobType === "image_generation" && job.status === "failed")
+  ) {
     await ctx.queueClient.archive(queue, msg.msg_id);
     return;
   }
@@ -287,6 +290,20 @@ export async function processMessage(
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     const errorCode = (err as { code?: string })?.code ?? "executor_error";
+
+    if (jobType === "image_generation") {
+      await ctx.jobService.markFailed(jobId, errorCode, errorMessage);
+      await ctx.queueClient.archive(queue, msg.msg_id);
+      jobCompleted = true;
+      structuredLogger.error("worker_image_job_failed", {
+        tag,
+        jobId,
+        errorCode,
+        durationMs: Date.now() - startTime,
+        error: errorMessage,
+      });
+      return;
+    }
 
     // Non-retryable errors: retrying with the same input will always fail.
     // Dead-letter immediately so the caller (agent polling) gets fast feedback.

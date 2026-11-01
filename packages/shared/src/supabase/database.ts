@@ -365,9 +365,12 @@ export type Database = {
           completed_at: string | null
           created_at: string
           created_by: string
+          download_completed_at: string | null
           error_code: string | null
           error_message: string | null
           failed_at: string | null
+          generation_completed_at: string | null
+          generation_started_at: string | null
           id: string
           job_type: Database["public"]["Enums"]["background_job_type"]
           max_attempts: number
@@ -380,6 +383,10 @@ export type Database = {
           status: Database["public"]["Enums"]["background_job_status"]
           thread_id: string | null
           updated_at: string
+          vendor_name: string | null
+          vendor_output: Json | null
+          vendor_prediction_created_at: string | null
+          vendor_prediction_id: string | null
           workspace_id: string
         }
         Insert: {
@@ -389,9 +396,12 @@ export type Database = {
           completed_at?: string | null
           created_at?: string
           created_by: string
+          download_completed_at?: string | null
           error_code?: string | null
           error_message?: string | null
           failed_at?: string | null
+          generation_completed_at?: string | null
+          generation_started_at?: string | null
           id?: string
           job_type: Database["public"]["Enums"]["background_job_type"]
           max_attempts?: number
@@ -404,6 +414,10 @@ export type Database = {
           status?: Database["public"]["Enums"]["background_job_status"]
           thread_id?: string | null
           updated_at?: string
+          vendor_name?: string | null
+          vendor_output?: Json | null
+          vendor_prediction_created_at?: string | null
+          vendor_prediction_id?: string | null
           workspace_id: string
         }
         Update: {
@@ -413,9 +427,12 @@ export type Database = {
           completed_at?: string | null
           created_at?: string
           created_by?: string
+          download_completed_at?: string | null
           error_code?: string | null
           error_message?: string | null
           failed_at?: string | null
+          generation_completed_at?: string | null
+          generation_started_at?: string | null
           id?: string
           job_type?: Database["public"]["Enums"]["background_job_type"]
           max_attempts?: number
@@ -428,6 +445,10 @@ export type Database = {
           status?: Database["public"]["Enums"]["background_job_status"]
           thread_id?: string | null
           updated_at?: string
+          vendor_name?: string | null
+          vendor_output?: Json | null
+          vendor_prediction_created_at?: string | null
+          vendor_prediction_id?: string | null
           workspace_id?: string
         }
         Relationships: [

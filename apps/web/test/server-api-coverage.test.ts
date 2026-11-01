@@ -117,7 +117,8 @@ describe("server API request contracts", () => {
     await generateImageDirect("token", "A poster", {
       model: "image:model",
       connectionId: "connection-1",
-      aspectRatio: "16:9",
+      ratio: "wide",
+      resolution: "1k",
       quality: "high",
       inputImages: ["data:image/png;base64,AQID"],
     });

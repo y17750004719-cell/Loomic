@@ -173,7 +173,8 @@ export function ChatSidebar({
     [updateSessionMessages],
   );
 
-  const { checkForTimedOutJobs } = useJobFallbackPolling({
+  const { checkForTimedOutJobs, startPolling } = useJobFallbackPolling({
+    canvasId,
     accessTokenRef,
     onJobSucceeded: async (jobId, jobType, artifact, sessionId) => {
       // Await insertion so a download failure remains recoverable on the next poll.
@@ -232,10 +233,18 @@ export function ChatSidebar({
     onJobProgress: (job, sessionId) => {
       const summary =
         job.status === "failed"
-          ? `第 ${job.attempt_count}/${job.max_attempts} 次尝试失败，等待重试...`
+          ? job.job_type === "image_generation"
+            ? "图片任务已结束，正在同步最终状态..."
+            : `第 ${job.attempt_count}/${job.max_attempts} 次尝试失败，等待重试...`
           : job.attempt_count > 1
-            ? `正在重试 ${job.attempt_count}/${job.max_attempts}...`
-            : "后台仍在生成，正在同步结果...";
+            ? job.job_type === "image_generation"
+              ? "后台任务已恢复，正在继续同步结果..."
+              : `正在重试 ${job.attempt_count}/${job.max_attempts}...`
+            : job.download_completed_at
+              ? "图片已下载，正在存储..."
+              : job.generation_completed_at
+                ? "供应商已出图，正在下载..."
+                : "后台仍在生成，正在同步结果...";
       updateJobTool(sessionId, job.id, (block) => ({
         ...block,
         status: "completed",
@@ -264,6 +273,26 @@ export function ChatSidebar({
       }));
     },
   });
+  useEffect(() => {
+    if (!activeSessionId) return;
+    for (const message of messages) {
+      for (const block of message.contentBlocks) {
+        if (
+          block.type === "tool" &&
+          block.output?.jobPending === true &&
+          typeof block.output.jobId === "string"
+        ) {
+          startPolling(
+            block.output.jobId,
+            typeof block.output.jobType === "string"
+              ? block.output.jobType
+              : "image_generation",
+            activeSessionId,
+          );
+        }
+      }
+    }
+  }, [activeSessionId, messages, startPolling]);
   const handleStreamEvent = useCallback(
     (event: StreamEvent, sessionId: string) => {
       checkForTimedOutJobs(event, sessionId);

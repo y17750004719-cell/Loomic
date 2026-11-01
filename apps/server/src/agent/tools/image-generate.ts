@@ -1,14 +1,20 @@
+import type { ImageGenerationOptions } from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
+  imageGenerationFields,
+  imageOptionsSchema,
+  validateImageOptions,
+} from "../../generation/image-options.js";
+import {
   type AvailableModel,
   getAvailableImageModels,
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
-import type { ImageQuality, OutputFormat } from "../../generation/types.js";
+import type { OutputFormat } from "../../generation/types.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import type { ImageVision } from "../image-vision.js";
@@ -43,50 +49,38 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
           .describe(modelDescription)
       : z.string().default(DEFAULT_MODEL).describe(modelDescription);
 
-  return z.object({
-    title: z
-      .string()
-      .min(1)
-      .describe(
-        "Short descriptive title for the generated image, used as metadata so the image content is understood without re-analysis",
-      ),
-    prompt: z.string().min(1).describe("Detailed image generation prompt"),
-    model: modelField,
-    aspectRatio: z
-      .string()
-      .optional()
-      .default("1:1")
-      .describe(
-        "Aspect ratio (e.g. 1:1, 16:9, 9:16, 4:3, 3:4, 4:5, 5:4, 2:3, 3:2). Provider auto-normalizes unsupported ratios to nearest match.",
-      ),
-    quality: z
-      .enum(["standard", "hd", "ultra"])
-      .optional()
-      .default("hd")
-      .describe(
-        "Image quality/resolution level. standard: ~1K fast preview, hd: ~2K production quality (default), ultra: ~4K print quality (not all models support this, will use max available).",
-      ),
-    outputFormat: z
-      .enum(["png", "jpg", "webp"])
-      .optional()
-      .describe(
-        "Output image format. PNG for transparency, JPG for photos, WebP for web.",
-      ),
-    inputImages: z
-      .array(z.string())
-      .optional()
-      .describe(
-        "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
-      ),
-  });
+  return z
+    .object({
+      title: z
+        .string()
+        .min(1)
+        .describe(
+          "Short descriptive title for the generated image, used as metadata so the image content is understood without re-analysis",
+        ),
+      prompt: z.string().min(1).describe("Detailed image generation prompt"),
+      model: modelField,
+      ...imageGenerationFields,
+      outputFormat: z
+        .enum(["png", "jpg", "webp"])
+        .optional()
+        .describe(
+          "Output image format. PNG for transparency, JPG for photos, WebP for web.",
+        ),
+      inputImages: z
+        .array(z.string())
+        .optional()
+        .describe(
+          "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
+        ),
+    })
+    .strict()
+    .superRefine(validateImageOptions);
 }
 
-type ImageGenerateInput = {
+type ImageGenerateInput = ImageGenerationOptions & {
   title: string;
   prompt: string;
   model: string;
-  aspectRatio?: string;
-  quality?: string;
   outputFormat?: string;
   inputImages?: string[];
 };
@@ -102,6 +96,7 @@ type ImageGenerateResult = {
   error?: string;
   jobId?: string;
   jobType?: "image_generation";
+  jobPending?: boolean;
 };
 
 /**
@@ -118,14 +113,15 @@ export type PersistImageFn = (
  * Submit an image generation job and wait for it to complete.
  * Returns the final result: signed_url on success, error on failure.
  */
-export type SubmitImageJobFn = (input: {
-  prompt: string;
-  title: string;
-  model: string;
-  aspectRatio: string;
-  inputImages?: string[];
-  quality?: string;
-}) => Promise<{
+export type SubmitImageJobFn = (
+  input: ImageGenerationOptions & {
+    prompt: string;
+    title: string;
+    model: string;
+    outputFormat?: string;
+    inputImages?: string[];
+  },
+) => Promise<{
   jobId: string;
   assetId?: string;
   imageUrl?: string;
@@ -133,6 +129,7 @@ export type SubmitImageJobFn = (input: {
   height?: number;
   mimeType?: string;
   error?: string;
+  pending?: boolean;
 }>;
 
 export async function runImageGenerate(
@@ -199,18 +196,25 @@ export async function runImageGenerate(
         prompt: input.prompt,
         title: input.title,
         model: input.model,
-        aspectRatio: input.aspectRatio ?? "1:1",
+        ...imageOptionsSchema.parse(input),
         ...(input.inputImages ? { inputImages: input.inputImages } : {}),
-        quality: input.quality ?? "hd",
+        ...(input.outputFormat ? { outputFormat: input.outputFormat } : {}),
       });
+
+      if (jobResult.pending) {
+        return {
+          summary:
+            "Image generation continues in the background. It will appear on the canvas when ready. Do not resubmit this request; the user can keep chatting.",
+          jobId: jobResult.jobId,
+          jobType: "image_generation",
+          jobPending: true,
+        };
+      }
 
       if (jobResult.error) {
         lap("job_failed", { error: jobResult.error });
-        const isTimeout = jobResult.error.includes("timed out");
         return {
-          summary: isTimeout
-            ? "Image is still being generated by the server. It will automatically appear on the canvas once ready — no action needed from the user."
-            : `Image generation failed with model ${input.model}: ${jobResult.error}. Consider trying a different model or simplifying the prompt.`,
+          summary: `Image generation failed with model ${input.model}: ${jobResult.error}. Do not automatically retry; let the user decide whether to try again.`,
           error: jobResult.error,
           // Expose jobId so frontend can poll for late-arriving results
           // (worker may still succeed after agent poll timeout)
@@ -244,9 +248,6 @@ export async function runImageGenerate(
   try {
     lap("direct_generate_start", { model: input.model });
     const providerName = resolveImageProviderName(input.model);
-    const quality = ["standard", "hd", "ultra"].includes(input.quality ?? "")
-      ? (input.quality as ImageQuality)
-      : undefined;
     const outputFormat = ["png", "jpg", "webp"].includes(
       input.outputFormat ?? "",
     )
@@ -255,8 +256,7 @@ export async function runImageGenerate(
     const result = await generateImage(providerName, {
       prompt: input.prompt,
       model: input.model,
-      ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
-      ...(quality ? { quality } : {}),
+      ...imageOptionsSchema.parse(input),
       ...(outputFormat ? { outputFormat } : {}),
       ...(input.inputImages?.length ? { inputImages: input.inputImages } : {}),
     });

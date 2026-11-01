@@ -40,7 +40,7 @@ export function DeleteProjectDialog({
         <DialogTitle>删除此项目？</DialogTitle>
         <DialogDescription>
           项目中的画布、聊天记录和媒体将移入回收站，7
-          天内可恢复，之后清除本地数据。其他项目仍在使用的媒体会保留。
+          天内可恢复；之后清除后台记录和项目文件。其他项目仍在使用的媒体会保留。
         </DialogDescription>
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -53,7 +53,7 @@ export function DeleteProjectDialog({
         </label>
         {permanent && (
           <p className="text-sm text-destructive">
-            立即清除项目数据，无法通过回收站恢复。
+            立即清除项目的后台记录和文件，无法通过回收站恢复。
           </p>
         )}
         <div className="mt-4 flex items-center justify-end gap-3">

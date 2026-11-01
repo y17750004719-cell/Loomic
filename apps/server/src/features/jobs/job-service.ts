@@ -102,11 +102,15 @@ export function createJobService(options: {
       completed_at: (row.completed_at as string) ?? null,
       failed_at: (row.failed_at as string) ?? null,
       canceled_at: (row.canceled_at as string) ?? null,
+      vendor_prediction_id: (row.vendor_prediction_id as string) ?? null,
+      vendor_name: (row.vendor_name as string) ?? null,
+      generation_completed_at: (row.generation_completed_at as string) ?? null,
+      download_completed_at: (row.download_completed_at as string) ?? null,
     };
   }
 
   const SELECT_COLS =
-    "id, workspace_id, project_id, canvas_id, session_id, thread_id, queue_name, job_type, status, payload, result, error_code, error_message, attempt_count, max_attempts, created_by, created_at, updated_at, started_at, completed_at, failed_at, canceled_at";
+    "id, workspace_id, project_id, canvas_id, session_id, thread_id, queue_name, job_type, status, payload, result, error_code, error_message, attempt_count, max_attempts, created_by, created_at, updated_at, started_at, completed_at, failed_at, canceled_at, vendor_prediction_id, vendor_name, generation_completed_at, download_completed_at";
 
   return {
     async createJob(user, input) {

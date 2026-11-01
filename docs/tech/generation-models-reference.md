@@ -41,8 +41,10 @@ LLM Agent
 | `title` | string | (必填) | 图片元数据标题 |
 | `prompt` | string | (必填) | 详细的图片描述 |
 | `model` | enum | `flux-kontext-pro` | 从注册表动态构建 |
-| `aspectRatio` | `1:1 \| 16:9 \| 9:16 \| 4:3 \| 3:4` | `1:1` | 宽高比 |
-| `quality` | `standard \| hd \| ultra` | `hd` | 语义化质量级别 |
+| `ratio` | 9 个命名预设或 `custom` | `square` | 宽高比，完整取值见[图片生成 API](image-generation-api.md) |
+| `customRatio` | string | (可选) | 自定义比例，例如 `16:9` 或 `1.78` |
+| `resolution` | `1k \| 2k \| 4k \| auto` | `2k` | 输出尺寸档位，与质量独立 |
+| `quality` | `auto \| low \| medium \| high` | `high` | 采样质量，不决定输出尺寸 |
 | `outputFormat` | `png \| jpg \| webp` | (可选) | 输出格式 |
 | `inputImages` | string[] | (可选) | 参考图 URL |
 
@@ -75,25 +77,24 @@ LLM Agent
 | **多图(默认)** | `image_input` (string[]) | Nano Banana 全系列, Seedream 全系列 |
 | **纯文本** | (不传) | Imagen 4, Recraft V3 |
 
-#### Quality → 模型特定分辨率参数
+#### 分辨率与质量分别映射
 
-Tool 层的 `standard / hd / ultra` 被翻译为每个模型各自的分辨率参数：
+| 模型 | 分辨率参数 | 1K / 2K / 4K | 独立质量 |
+|---|---|---|---|
+| OpenAI 兼容图片连接 | `size` | 精确像素；限制长边 3840px、总像素 8,294,400 | 直接传 `quality` |
+| Google Developer / Vertex | `imageConfig.imageSize` | `1K` / `2K` / `4K` | 无原生控制，忽略 |
+| Replicate Nano Banana Pro / 2 | `resolution` | `1K` / `2K` / `4K` | 忽略 |
+| Replicate Imagen 4 | `image_size` | `1K` / `2K` / `2K` | 忽略 |
+| Replicate Seedream 5 Lite | `size` | `2K` / `2K` / `3K` | 忽略 |
+| Replicate Seedream 4.5 | `size` | `2K` / `2K` / `4K` | 忽略 |
+| Replicate Seedream 4 | `size` | `1K` / `2K` / `4K` | 忽略 |
+| Replicate GPT Image | 模型固定输出档位 | 使用模型原生尺寸 | 直接传 `quality` |
+| Flux / Recraft / 旧版 Nano Banana | 模型原生输出 | 不放大 | 忽略 |
+| Volces | `size` | 精确像素 | 忽略 |
 
-| 模型 | Replicate 参数名 | standard | hd | ultra |
-|---|---|---|---|---|
-| Nano Banana Pro / 2 | `resolution` | "1K" | "2K" | "4K" |
-| Imagen 4 | `image_size` | "1K" | "2K" | "2K" (封顶) |
-| GPT Image 1.5 | `quality` | "medium" | "high" | "high" (封顶) |
-| Seedream 5 Lite | `size` | "2K" | "2K" | "3K" |
-| Seedream 4.5 | `size` | "2K" | "2K" | "4K" |
-| Seedream 4 | `size` | "1K" | "2K" | "4K" |
-| Flux / Recraft / Nano Banana | (不传) | — | — | — |
+默认使用 2K 与高质量。`resolution=auto` 时 OpenAI 发送 `size=auto`，其他适配器省略分辨率字段；固定尺寸模型仍使用其原生尺寸。所有结果宽高都从实际图片文件读取，不以请求估算值覆盖返回结果。
 
-不传 `quality` 时，所有图片生成入口按 `hd` 处理。支持分辨率参数的模型默认请求 2K，`ultra` 保留模型原有的 4K 选项；Imagen 4 的 2K 上限和 Seedream 5 Lite 的 3K 上限保持不变。
-
-Google Developer API / Vertex 使用 `imageConfig.imageSize`（`1K` / `2K` / `4K`），Volces 使用对应的像素 `size`，例如默认正方形 `2048x2048`、16:9 `2048x1152`，`ultra` 正方形 `4096x4096`。OpenAI 保留原有的 8.3 MP 限制。
-
-Flux Kontext、Recraft V3 和旧版 Nano Banana 保留原生输出参数，不进行放大。所有模型返回的宽高均从实际图片文件读取，而不是根据请求参数推算；因此供应商实际输出的尺寸会如实显示在聊天、画布和任务结果中。
+旧的 `aspectRatio` 与 `standard/hd/ultra` 请求已移除，调用方必须更新。已有画布的旧配置只在前端读取时转换，随后以新参数提交。
 
 #### Aspect Ratio 特殊处理
 
@@ -101,7 +102,7 @@ Flux Kontext、Recraft V3 和旧版 Nano Banana 保留原生输出参数，不�
 |---|---|
 | Recraft V3 | 转为像素 `size`（如 `"1024x1024"`），不传 `aspect_ratio` |
 | GPT Image 1.5 | 限制为 `1:1, 3:2, 2:3`，其他比例自动归一化到最近 |
-| 其他所有模型 | 直接传 `aspect_ratio` |
+| Google / Replicate 其他模型 | 将预设或自定义比例归一化到可用比例；最终尺寸以返回图片为准 |
 
 #### Output Format 支持
 

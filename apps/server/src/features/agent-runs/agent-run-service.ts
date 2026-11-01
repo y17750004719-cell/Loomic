@@ -1,4 +1,5 @@
 import type { LocalClient } from "../../database/admin.js";
+import { tableRows } from "../../database/file-store.js";
 import type {
   CreateAcceptedAgentRunInput,
   UpdateAgentRunInput,
@@ -17,6 +18,7 @@ export class AgentRunPersistenceError extends Error {
 
 export type AgentRunMetadataService = {
   createAcceptedRun(input: CreateAcceptedAgentRunInput): Promise<void>;
+  recoverInterruptedRuns(): Promise<number>;
   updateRun(input: UpdateAgentRunInput): Promise<void>;
 };
 
@@ -24,6 +26,24 @@ export function createAgentRunMetadataService(options: {
   getAdminClient: () => LocalClient;
 }): AgentRunMetadataService {
   return {
+    async recoverInterruptedRuns() {
+      const completedAt = new Date().toISOString();
+      return options.getAdminClient().database.transaction((state) => {
+        let recovered = 0;
+        for (const run of tableRows(state, "agent_runs")) {
+          if (!["accepted", "running"].includes(String(run.status))) continue;
+          Object.assign(run, {
+            completed_at: completedAt,
+            error_code: "server_restart",
+            error_message: "服务器重启，本次 Agent 运行已中断。",
+            status: "failed",
+            updated_at: completedAt,
+          });
+          recovered++;
+        }
+        return recovered;
+      });
+    },
     async createAcceptedRun(input) {
       const { error } = await options
         .getAdminClient()

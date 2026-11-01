@@ -84,6 +84,10 @@ export const backgroundJobSchema = z.object({
   completed_at: z.string().nullable(),
   failed_at: z.string().nullable(),
   canceled_at: z.string().nullable(),
+  vendor_prediction_id: z.string().nullable().optional(),
+  vendor_name: z.string().nullable().optional(),
+  generation_completed_at: z.string().nullable().optional(),
+  download_completed_at: z.string().nullable().optional(),
 });
 export type BackgroundJob = z.infer<typeof backgroundJobSchema>;
 

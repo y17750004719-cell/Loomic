@@ -1,13 +1,10 @@
+import { resolveImageOptions } from "@loomic/shared";
 import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
 } from "../types.js";
-import {
-  GenerationError,
-  QUALITY_TO_BASE_SIZE,
-  aspectRatioToDimensions,
-} from "../utils.js";
+import { GenerationError, getImageDimensions } from "../utils.js";
 
 const DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
 
@@ -24,15 +21,13 @@ export class VolcesImageProvider implements ImageProvider {
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
-    const { width, height } = aspectRatioToDimensions(
-      params.aspectRatio ?? "1:1",
-      QUALITY_TO_BASE_SIZE[params.quality ?? "hd"],
-    );
+    const { width, height } = getImageDimensions(params);
+    const options = resolveImageOptions(params);
 
     const body = {
       model: params.model,
       prompt: params.prompt,
-      size: `${width}x${height}`,
+      ...(options.resolution === "auto" ? {} : { size: `${width}x${height}` }),
       n: 1,
     };
 
@@ -43,6 +38,7 @@ export class VolcesImageProvider implements ImageProvider {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30 * 60 * 1000),
     });
 
     if (!response.ok) {

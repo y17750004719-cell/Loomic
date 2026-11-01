@@ -236,6 +236,9 @@ it("purges due project data, queues and checkpoints while retaining cross-projec
   expect(state.asset_objects).toMatchObject([
     { id: shared.id, project_id: null },
   ]);
+  expect(
+    await readdir(join(f.client.database.root, "trash", "projects")),
+  ).toEqual([]);
 });
 
 it("releases a file only after the last element reference, and cancels deletion on undo", async () => {
@@ -373,11 +376,30 @@ it("protects Agent run, checkpoint and agent store references", async () => {
       title: "Chat",
       thread_id: "thread",
     });
+    insertRecord(state, "chat_messages", {
+      session_id: session.id,
+      role: "assistant",
+      content: asset.marker,
+    });
     insertRecord(state, "agent_runs", {
       session_id: session.id,
       thread_id: "thread",
       status: "completed",
       result: asset.marker,
+    });
+    const job = insertRecord(state, "background_jobs", {
+      workspace_id: LOCAL_WORKSPACE_ID,
+      project_id: project.id,
+      canvas_id: canvas.id,
+      session_id: session.id,
+      created_by: LOCAL_USER_ID,
+      queue_name: "image_generation_jobs",
+      job_type: "image_generation",
+      status: "succeeded",
+    });
+    tableRows(state, "queue_messages").push({
+      msg_id: 1,
+      message: { job_id: job.id },
     });
     tableRows(state, "agent_store").push({
       namespace: ["thread"],
@@ -391,6 +413,13 @@ it("protects Agent run, checkpoint and agent store references", async () => {
     });
     synchronizeAssetReferences(state);
   });
+  const threadPath = join(
+    f.client.database.root,
+    "agent-threads",
+    createHash("sha256").update("thread").digest("hex"),
+  );
+  await mkdir(threadPath, { recursive: true });
+  await writeFile(join(threadPath, "checkpoint.json"), "checkpoint");
   await expect(f.trash.deleteAsset(asset.id)).rejects.toMatchObject({
     statusCode: 409,
   });
@@ -403,12 +432,47 @@ it("protects Agent run, checkpoint and agent store references", async () => {
   );
   await f.trash.delete("projects", project.id, true, f.now);
   await expect(readFile(asset.file)).rejects.toMatchObject({ code: "ENOENT" });
+  const state = await f.client.database.transaction((state) => state);
+  expect(state.projects).toEqual([]);
+  expect(state.canvases).toEqual([]);
+  expect(state.chat_sessions).toEqual([]);
+  expect(state.chat_messages).toEqual([]);
+  expect(state.agent_runs).toEqual([]);
+  expect(state.background_jobs).toEqual([]);
+  expect(state.queue_messages).toEqual([]);
+  expect(state.agent_store).toEqual([]);
+  expect(state.checkpoint_assets).toEqual([]);
+  expect(state.asset_objects).toEqual([]);
+  expect(state.assets).toEqual([]);
+  expect(state.asset_references).toEqual([]);
+  await expect(
+    readFile(join(threadPath, "checkpoint.json")),
+  ).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(
+    await readdir(join(f.client.database.root, "trash", "projects")),
+  ).toEqual([]);
 });
 
 it("marks old orphaned uploads, waits seven days, and expires backups after thirty days", async () => {
   const f = await fixture();
   const { project } = await f.project();
   const asset = await f.media(project.id);
+  const oldProjectBackup = join(
+    f.client.database.root,
+    "trash",
+    "projects",
+    "old-project",
+  );
+  await mkdir(oldProjectBackup, { recursive: true });
+  await writeFile(
+    join(oldProjectBackup, "metadata.json"),
+    JSON.stringify({
+      deletedAt: new Date(f.now).toISOString(),
+      purgeAfter: new Date(f.now + 30 * DAY).toISOString(),
+    }),
+  );
   await f.client
     .from("asset_objects")
     .update({ created_at: new Date(f.now - 2 * DAY).toISOString() })
@@ -417,6 +481,9 @@ it("marks old orphaned uploads, waits seven days, and expires backups after thir
   expect(await readFile(asset.file, "utf8")).toBe("image.png");
   await f.trash.cleanup(f.now + 7 * DAY);
   await expect(readFile(asset.file)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    await readdir(join(f.client.database.root, "trash", "projects")),
+  ).toEqual([]);
   const folder = join(f.client.database.root, "trash", "asset_objects");
   expect(await readdir(folder)).toHaveLength(1);
   await f.trash.cleanup(f.now + 38 * DAY);

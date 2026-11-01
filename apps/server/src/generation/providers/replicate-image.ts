@@ -1,4 +1,10 @@
+import {
+  IMAGE_RATIOS,
+  nearestImageAspectRatio,
+  resolveImageOptions,
+} from "@loomic/shared";
 import type {
+  AsyncImagePrediction,
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
@@ -6,11 +12,13 @@ import type {
 } from "../types.js";
 import {
   GenerationError,
-  QUALITY_TO_BASE_SIZE,
   aspectRatioToDimensions,
+  getImageDimensions,
 } from "../utils.js";
 
 const REPLICATE_API_BASE = "https://api.replicate.com/v1";
+const MAX_PREDICTION_WAIT_MS = 30 * 60 * 1000;
+const PREDICTION_POLL_INTERVAL_MS = 5_000;
 
 /**
  * Image input parameter mapping per model.
@@ -139,84 +147,61 @@ const REPLICATE_IMAGE_MODELS: readonly ModelInfo[] = [
   },
 ];
 
-// ── Quality → model-specific resolution translation ──────────────────────
+// ── Resolution → model-specific parameter translation ──────────────────────
 
-type QualityMap = Record<
+type ResolutionMap = Record<
   string,
   Record<string, { param: string; value: string }>
 >;
 
 /**
- * Maps (model prefix → quality level → { paramName, paramValue }).
- * Lookup order: exact model ID → prefix before "/" → fallback.
+ * Maps each model ID and resolution level to its native parameter.
  */
-const QUALITY_MAP: QualityMap = {
+const RESOLUTION_MAP: ResolutionMap = {
   // Google Nano Banana Pro / 2: uses `resolution`
   "google/nano-banana-pro": {
-    standard: { param: "resolution", value: "1K" },
-    hd: { param: "resolution", value: "2K" },
-    ultra: { param: "resolution", value: "4K" },
+    "1k": { param: "resolution", value: "1K" },
+    "2k": { param: "resolution", value: "2K" },
+    "4k": { param: "resolution", value: "4K" },
   },
   "google/nano-banana-2": {
-    standard: { param: "resolution", value: "1K" },
-    hd: { param: "resolution", value: "2K" },
-    ultra: { param: "resolution", value: "4K" },
+    "1k": { param: "resolution", value: "1K" },
+    "2k": { param: "resolution", value: "2K" },
+    "4k": { param: "resolution", value: "4K" },
   },
   // Google Imagen 4: uses `image_size`
   "google/imagen-4": {
-    standard: { param: "image_size", value: "1K" },
-    hd: { param: "image_size", value: "2K" },
-    ultra: { param: "image_size", value: "2K" }, // max 2K, cap silently
+    "1k": { param: "image_size", value: "1K" },
+    "2k": { param: "image_size", value: "2K" },
+    "4k": { param: "image_size", value: "2K" }, // max 2K, cap silently
   },
   // ByteDance Seedream 5 Lite: uses `size`, max 3K
   "bytedance/seedream-5-lite": {
-    standard: { param: "size", value: "2K" },
-    hd: { param: "size", value: "2K" },
-    ultra: { param: "size", value: "3K" },
+    "1k": { param: "size", value: "2K" },
+    "2k": { param: "size", value: "2K" },
+    "4k": { param: "size", value: "3K" },
   },
   // ByteDance Seedream 4.5: uses `size`, max 4K
   "bytedance/seedream-4.5": {
-    standard: { param: "size", value: "2K" },
-    hd: { param: "size", value: "2K" },
-    ultra: { param: "size", value: "4K" },
+    "1k": { param: "size", value: "2K" },
+    "2k": { param: "size", value: "2K" },
+    "4k": { param: "size", value: "4K" },
   },
   // ByteDance Seedream 4: uses `size`, max 4K
   "bytedance/seedream-4": {
-    standard: { param: "size", value: "1K" },
-    hd: { param: "size", value: "2K" },
-    ultra: { param: "size", value: "4K" },
+    "1k": { param: "size", value: "1K" },
+    "2k": { param: "size", value: "2K" },
+    "4k": { param: "size", value: "4K" },
   },
 };
 
-/** GPT Image 1.5 quality mapping (native `quality` param) */
-const GPT_IMAGE_QUALITY: Record<string, string> = {
-  standard: "medium",
-  hd: "high",
-  ultra: "high",
-};
-
-function applyQuality(
+function applyResolution(
   input: Record<string, unknown>,
   model: string,
-  quality: string | undefined,
-): void {
-  if (!quality) return;
-
-  // GPT Image has native `quality` param
-  if (INPUT_IMAGES_MODELS.has(model)) {
-    input.quality = GPT_IMAGE_QUALITY[quality] ?? "auto";
-    return;
-  }
-
-  // Lookup quality translation for this model
-  const modelMap = QUALITY_MAP[model];
-  if (modelMap) {
-    const entry = modelMap[quality];
-    if (entry) {
-      input[entry.param] = entry.value;
-    }
-  }
-  // Models not in QUALITY_MAP (Flux, Nano Banana, Recraft): no resolution param, skip
+  resolution: string,
+) {
+  const entry = RESOLUTION_MAP[model]?.[resolution];
+  if (entry) input[entry.param] = entry.value;
 }
 
 // ── Aspect ratio normalization ────────────────────────────────────────────
@@ -230,33 +215,11 @@ const MODEL_ASPECT_RATIOS: Record<string, string[]> = {
   "openai/gpt-image-1": ["1:1", "3:2", "2:3"],
 };
 
-function parseRatio(ratio: string): number {
-  const [w, h] = ratio.split(":").map(Number);
-  return w && h ? w / h : 1;
-}
-
-/**
- * If the model doesn't support the requested ratio, find the nearest one.
- * e.g. "16:9" (1.78) → "3:2" (1.5) for GPT Image.
- */
 function normalizeAspectRatio(model: string, ratio: string): string {
-  const supported = MODEL_ASPECT_RATIOS[model];
-  if (!supported || supported.includes(ratio)) return ratio;
-
-  const target = parseRatio(ratio);
-  const firstSupported = supported[0];
-  if (!firstSupported) return ratio;
-  let best = firstSupported;
-  let bestDiff = Math.abs(parseRatio(best) - target);
-
-  for (const candidate of supported) {
-    const diff = Math.abs(parseRatio(candidate) - target);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      best = candidate;
-    }
-  }
-  return best;
+  return nearestImageAspectRatio(
+    ratio,
+    MODEL_ASPECT_RATIOS[model] ?? Object.values(IMAGE_RATIOS),
+  );
 }
 
 // ── Output format translation ────────────────────────────────────────────
@@ -288,14 +251,12 @@ export class ReplicateImageProvider implements ImageProvider {
     this.apiToken = apiToken;
   }
 
-  async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
-    const rawRatio = params.aspectRatio ?? "1:1";
-    const aspectRatio = normalizeAspectRatio(params.model, rawRatio);
-    const quality = params.quality ?? "hd";
-    const { width, height } = aspectRatioToDimensions(
-      aspectRatio,
-      RECRAFT_MODELS.has(params.model) ? 1024 : QUALITY_TO_BASE_SIZE[quality],
-    );
+  private buildInput(params: ImageGenerateParams) {
+    const options = resolveImageOptions(params);
+    const aspectRatio = normalizeAspectRatio(params.model, options.aspectRatio);
+    const { width, height } = RECRAFT_MODELS.has(params.model)
+      ? aspectRatioToDimensions(aspectRatio, 1024)
+      : getImageDimensions(params);
 
     const input: Record<string, unknown> = {
       prompt: params.prompt,
@@ -320,45 +281,9 @@ export class ReplicateImageProvider implements ImageProvider {
     }
 
     // Semantic params → model-specific translation
-    applyQuality(input, params.model, quality);
+    applyResolution(input, params.model, options.resolution);
+    if (INPUT_IMAGES_MODELS.has(params.model)) input.quality = options.quality;
     applyOutputFormat(input, params.model, params.outputFormat);
-
-    const response = await fetch(
-      `${REPLICATE_API_BASE}/models/${params.model}/predictions`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.apiToken}`,
-          "Content-Type": "application/json",
-          Prefer: "wait",
-        },
-        body: JSON.stringify({ input }),
-        signal: AbortSignal.timeout(120_000), // 120s — guard against Replicate hanging
-      },
-    );
-
-    if (!response.ok) {
-      const errorBody = await response.json().catch(() => null);
-      throw new GenerationError(
-        "replicate",
-        "api_error",
-        `Replicate API error ${response.status}: ${(errorBody as { detail?: string })?.detail ?? "Unknown error"}`,
-      );
-    }
-
-    const data = (await response.json()) as {
-      output: string[] | string;
-      status: string;
-    };
-    const outputUrl = Array.isArray(data.output) ? data.output[0] : data.output;
-
-    if (!outputUrl) {
-      throw new GenerationError(
-        "replicate",
-        "no_output",
-        "Replicate returned no output URL",
-      );
-    }
 
     const mimeType =
       params.outputFormat === "jpg"
@@ -366,7 +291,171 @@ export class ReplicateImageProvider implements ImageProvider {
         : params.outputFormat === "webp"
           ? "image/webp"
           : "image/png";
-
-    return { url: outputUrl, mimeType, width, height };
+    return { input, width, height, mimeType };
   }
+
+  async createPrediction(
+    params: ImageGenerateParams,
+  ): Promise<AsyncImagePrediction> {
+    const { input } = this.buildInput(params);
+    let response: Response;
+    try {
+      response = await fetch(
+        `${REPLICATE_API_BASE}/models/${params.model}/predictions`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${this.apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ input }),
+          signal: AbortSignal.timeout(30_000),
+        },
+      );
+    } catch (error) {
+      throw new GenerationError(
+        "replicate",
+        "provider_submit_failed",
+        `Replicate prediction request failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => null);
+      throw new GenerationError(
+        "replicate",
+        "provider_submit_failed",
+        `Replicate API error ${response.status}: ${(errorBody as { detail?: string })?.detail ?? "Unknown error"}`,
+      );
+    }
+
+    return parsePrediction(await response.json());
+  }
+
+  async getPrediction(predictionId: string): Promise<AsyncImagePrediction> {
+    let response: Response;
+    try {
+      response = await fetch(
+        `${REPLICATE_API_BASE}/predictions/${encodeURIComponent(predictionId)}`,
+        {
+          headers: { Authorization: `Bearer ${this.apiToken}` },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+    } catch (error) {
+      throw new GenerationError(
+        "replicate",
+        "provider_query_network_error",
+        `Replicate prediction query failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => null);
+      const retryable = response.status === 429 || response.status >= 500;
+      throw new GenerationError(
+        "replicate",
+        retryable ? "provider_query_unavailable" : "provider_query_failed",
+        `Replicate prediction query returned ${response.status}: ${(errorBody as { detail?: string })?.detail ?? "Unknown error"}`,
+      );
+    }
+
+    return parsePrediction(await response.json());
+  }
+
+  async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
+    const { width, height, mimeType } = this.buildInput(params);
+    let prediction = await this.createPrediction(params);
+    const deadline = Date.now() + MAX_PREDICTION_WAIT_MS;
+
+    while (true) {
+      if (prediction.status === "succeeded") {
+        const url = getPredictionOutputUrl(prediction.output);
+        if (!url) {
+          throw new GenerationError(
+            "replicate",
+            "provider_generation_failed",
+            "Replicate reported success without an output URL",
+          );
+        }
+        return { url, mimeType, width, height };
+      }
+      if (prediction.status === "failed" || prediction.status === "canceled") {
+        throw new GenerationError(
+          "replicate",
+          "provider_generation_failed",
+          prediction.error ?? `Replicate prediction ${prediction.status}`,
+        );
+      }
+      if (Date.now() >= deadline) {
+        throw new GenerationError(
+          "replicate",
+          "provider_timeout",
+          "Replicate prediction did not finish within 30 minutes",
+        );
+      }
+
+      await delay(PREDICTION_POLL_INTERVAL_MS);
+      try {
+        prediction = await this.getPrediction(prediction.id);
+      } catch (error) {
+        const code = (error as { code?: string })?.code;
+        if (
+          code !== "provider_query_network_error" &&
+          code !== "provider_query_unavailable"
+        ) {
+          throw error;
+        }
+      }
+    }
+  }
+}
+
+function parsePrediction(value: unknown): AsyncImagePrediction {
+  if (!value || typeof value !== "object") {
+    throw new GenerationError(
+      "replicate",
+      "provider_query_failed",
+      "Replicate returned an invalid prediction",
+    );
+  }
+  const data = value as Record<string, unknown>;
+  if (typeof data.id !== "string" || typeof data.status !== "string") {
+    throw new GenerationError(
+      "replicate",
+      "provider_query_failed",
+      "Replicate prediction is missing its ID or status",
+    );
+  }
+  const status = data.status === "aborted" ? "canceled" : data.status;
+  if (
+    !["starting", "processing", "succeeded", "failed", "canceled"].includes(
+      status,
+    )
+  ) {
+    throw new GenerationError(
+      "replicate",
+      "provider_query_failed",
+      `Replicate returned an unsupported prediction status: ${status}`,
+    );
+  }
+  return {
+    id: data.id,
+    status: status as AsyncImagePrediction["status"],
+    ...(typeof data.output === "string" || Array.isArray(data.output)
+      ? { output: data.output as string | string[] }
+      : {}),
+    ...(typeof data.error === "string" ? { error: data.error } : {}),
+  };
+}
+
+export function getPredictionOutputUrl(
+  output: AsyncImagePrediction["output"],
+): string | undefined {
+  const value = Array.isArray(output) ? output[0] : output;
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

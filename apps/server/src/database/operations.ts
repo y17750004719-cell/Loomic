@@ -137,7 +137,10 @@ export function runOperation(
         value,
       ]),
     );
-    const job = insertRecord(state, "background_jobs", input);
+    const job = insertRecord(state, "background_jobs", {
+      ...input,
+      ...(args.p_job_type === "image_generation" ? { max_attempts: 1 } : {}),
+    });
     enqueue(state, String(args.p_queue_name), {
       job_id: job.id,
       job_type: job.job_type,

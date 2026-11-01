@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import {
+  type ImageRatio,
+  RES_LONG_SIDE,
+  RES_PIXEL_LIMIT,
+  calculateImageSize,
+  nearestImageAspectRatio,
+  parseImageRatio,
+  resolveImageOptions,
+} from "./image-generation.js";
+
+describe("image size contract", () => {
+  const presets: [ImageRatio, string[]][] = [
+    ["square", ["1024x1024", "2048x2048", "4096x4096"]],
+    ["portrait", ["1024x1536", "1360x2048", "2352x3520"]],
+    ["landscape", ["1536x1024", "2048x1360", "3520x2352"]],
+    ["portrait43", ["1008x1344", "1536x2048", "2448x3264"]],
+    ["landscape43", ["1344x1008", "2048x1536", "3264x2448"]],
+    ["story", ["720x1280", "1152x2048", "2160x3840"]],
+    ["wide", ["1280x720", "2048x1152", "3840x2160"]],
+    ["ultrawide", ["1280x544", "2048x880", "3840x1648"]],
+    ["ultratall", ["544x1280", "880x2048", "1648x3840"]],
+  ];
+  for (const [ratio, sizes] of presets) {
+    it.each(["1k", "2k", "4k"] as const)(
+      `${ratio} %s matches the size contract`,
+      (resolution) => {
+        const { width, height } = calculateImageSize(ratio, resolution);
+        expect(`${width}x${height}`).toBe(
+          sizes[resolution === "1k" ? 0 : resolution === "2k" ? 1 : 2],
+        );
+      },
+    );
+  }
+  it.each(["1k", "2k", "4k"] as const)(
+    "bounds custom ratios at %s",
+    (resolution) => {
+      for (const ratio of ["1:1", "16:9", "9:16", "1.78", "20:1", "1:20"]) {
+        const { width, height } = calculateImageSize(
+          "custom",
+          resolution,
+          ratio,
+        );
+        expect(Math.max(width, height)).toBeLessThanOrEqual(
+          RES_LONG_SIDE[resolution],
+        );
+        expect(width * height).toBeLessThanOrEqual(RES_PIXEL_LIMIT[resolution]);
+        expect(Math.min(width, height)).toBeGreaterThanOrEqual(64);
+        expect((width % 16) + (height % 16)).toBe(0);
+        expect(
+          Math.abs(width / height / parseImageRatio(ratio) - 1),
+        ).toBeLessThan(0.12);
+      }
+    },
+  );
+  it("keeps size independent of all four qualities and provides defaults", () => {
+    expect(resolveImageOptions({})).toMatchObject({
+      ratio: "square",
+      resolution: "2k",
+      quality: "high",
+    });
+    for (const quality of ["auto", "low", "medium", "high"] as const) {
+      const options = resolveImageOptions({
+        ratio: "wide",
+        resolution: "1k",
+        quality,
+      });
+      expect(calculateImageSize(options.ratio, options.resolution)).toEqual({
+        width: 1280,
+        height: 720,
+      });
+    }
+  });
+
+  it.each(["", "0", "-1", "1:0", "1:2:3", "Infinity", "9".repeat(400)])(
+    "rejects invalid ratio %s",
+    (value) => {
+      expect(() => parseImageRatio(value)).toThrow();
+    },
+  );
+  it("rejects a missing or too narrow custom ratio", () => {
+    expect(() => calculateImageSize("custom", "2k")).toThrow();
+    expect(() => calculateImageSize("custom", "1k", "100:1")).toThrow("64px");
+  });
+  it("resolves custom and automatic sizes", () => {
+    expect(
+      resolveImageOptions({ ratio: "custom", customRatio: "1.78" }).aspectRatio,
+    ).toBe("1.78");
+    expect(calculateImageSize("square", "auto")).toEqual({
+      width: 1024,
+      height: 1024,
+    });
+    expect(calculateImageSize("custom", "auto", "16:9")).toEqual({
+      width: 1024,
+      height: 1024,
+    });
+    expect(() => calculateImageSize("custom", "auto")).toThrow();
+  });
+  it("chooses the nearest supported ratio", () => {
+    expect(nearestImageAspectRatio("16:9", ["1:1", "3:2", "2:3"])).toBe("3:2");
+    expect(nearestImageAspectRatio("9:16", ["1:1", "3:2", "2:3"])).toBe("2:3");
+    expect(nearestImageAspectRatio("1:1", [])).toBe("1:1");
+  });
+});
