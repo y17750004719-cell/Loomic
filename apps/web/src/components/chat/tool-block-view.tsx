@@ -3,6 +3,7 @@
 import {
   Check,
   ChevronRight,
+  CircleHelp,
   Eye,
   Image as ImageIcon,
   LoaderCircle,
@@ -61,9 +62,17 @@ export const ToolBlockView = React.memo(function ToolBlockView({
     [block.toolName],
   );
   const config = getToolConfig(block.toolName);
-  const completed = block.status === "completed";
+  const completed =
+    block.status === "completed" && block.output?.jobPending !== true;
   const failed = completed && isToolFailure(block);
-  const statusLabel = !completed ? "运行中" : failed ? "失败" : "已完成";
+  const unconfirmed = block.output?.jobStatus === "unconfirmed";
+  const statusLabel = unconfirmed
+    ? "结果待确认"
+    : !completed
+      ? "运行中"
+      : failed
+        ? "失败"
+        : "已完成";
   const summary = getToolSummary(block.toolName, block.input);
   const input = block.input;
   const output = block.output;
@@ -121,7 +130,15 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           isVideoTool={isVideoTool}
           aspectRatio={aspectRatio}
           {...(modelName ? { modelName } : {})}
+          {...(block.output?.jobStatus && block.outputSummary
+            ? { statusText: block.outputSummary }
+            : {})}
         />
+      )}
+      {isMediaTool && output?.jobStatus === "unconfirmed" && (
+        <output className="block px-2 text-xs text-muted-foreground">
+          {block.outputSummary}
+        </output>
       )}
       {mediaError && (
         <MediaErrorCard isVideoTool={isVideoTool} error={mediaError} />
@@ -152,6 +169,8 @@ export const ToolBlockView = React.memo(function ToolBlockView({
             aria-hidden="true"
             className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin"
           />
+        ) : unconfirmed ? (
+          <CircleHelp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         ) : failed ? (
           <X
             aria-hidden="true"

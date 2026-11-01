@@ -29,6 +29,25 @@ const command: ToolBlock = {
 };
 
 describe("compact tool calls", () => {
+  it("shows an unconfirmed job result without a running spinner or success status", () => {
+    render(
+      <ToolBlockView
+        block={{
+          ...command,
+          toolName: "generate_image",
+          input: { prompt: "forest" },
+          output: { jobStatus: "unconfirmed", jobPending: false },
+          outputSummary: "暂未确认生成结果，同步已暂停，请刷新画布查看。",
+        }}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("暂未确认生成结果");
+    expect(
+      screen.getByRole("button", { name: "生成图片：forest，结果待确认" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("图片生成中")).not.toBeInTheDocument();
+  });
+
   it("reuses readonly checks for 100 blocks until their tool names change", () => {
     const blocks = Array.from({ length: 100 }, (_, index) => ({
       ...command,

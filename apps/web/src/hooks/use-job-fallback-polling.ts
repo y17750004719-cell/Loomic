@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import type { ImageArtifact, StreamEvent } from "@loomic/shared";
+import type { BackgroundJob, ImageArtifact, StreamEvent } from "@loomic/shared";
 
 import { clientLogger } from "../lib/client-logger";
 import { fetchJob, getAssetUrl } from "../lib/server-api";
@@ -13,12 +13,6 @@ import { fetchJob, getAssetUrl } from "../lib/server-api";
 const POLL_INTERVAL_MS = 5_000;
 /** Maximum total polling duration before giving up (ms) */
 const MAX_POLL_DURATION_MS = 10 * 60 * 1_000; // 10 minutes
-/** Terminal job statuses that should stop polling */
-const TERMINAL_FAILURE_STATUSES = new Set([
-  "failed",
-  "dead_letter",
-  "canceled",
-]);
 
 // --- Types ---
 
@@ -27,16 +21,18 @@ type UseJobFallbackPollingOptions = {
   onJobSucceeded: (
     jobId: string,
     jobType: string,
-    artifact?: ImageArtifact,
+    artifact: ImageArtifact | undefined,
+    sessionId: string,
   ) => void | Promise<void>;
+  onJobFailed: (job: BackgroundJob, sessionId: string) => void | Promise<void>;
+  onJobProgress?: (job: BackgroundJob, sessionId: string) => void;
+  onPollingStopped?: (jobId: string, sessionId: string) => void;
   /** Ref to the current access token — avoids stale closure issues */
   accessTokenRef: React.RefObject<string | undefined>;
 };
 
 type ActivePoll = {
   intervalId: ReturnType<typeof setInterval>;
-  startedAt: number;
-  jobType: string;
 };
 
 // --- Hook ---
@@ -55,14 +51,29 @@ type ActivePoll = {
  */
 export function useJobFallbackPolling({
   onJobSucceeded,
+  onJobFailed,
+  onJobProgress,
+  onPollingStopped,
   accessTokenRef,
 }: UseJobFallbackPollingOptions) {
   // Track active polls by jobId to avoid duplicates
+  // shortcut: polls live only in this mounted page; restore them from persisted jobs when reload recovery is added.
   const activePollsRef = useRef<Map<string, ActivePoll>>(new Map());
+  const settledJobsRef = useRef(new Set<string>());
 
   // Keep callback ref current to avoid stale closures in intervals
-  const onJobSucceededRef = useRef(onJobSucceeded);
-  onJobSucceededRef.current = onJobSucceeded;
+  const callbacksRef = useRef({
+    onJobSucceeded,
+    onJobFailed,
+    onJobProgress,
+    onPollingStopped,
+  });
+  callbacksRef.current = {
+    onJobSucceeded,
+    onJobFailed,
+    onJobProgress,
+    onPollingStopped,
+  };
 
   // Cleanup: stop all active polls on unmount
   useEffect(() => {
@@ -90,14 +101,19 @@ export function useJobFallbackPolling({
    * Start polling a specific job until it reaches a terminal state.
    */
   const startPolling = useCallback(
-    (jobId: string, jobType: string) => {
+    (jobId: string, jobType: string, sessionId: string) => {
       // Guard against duplicate polling for the same job
-      if (activePollsRef.current.has(jobId)) {
+      if (
+        activePollsRef.current.has(jobId) ||
+        settledJobsRef.current.has(jobId)
+      ) {
         clientLogger.debug("job_fallback_polling_duplicate", { jobId });
         return;
       }
 
       const startedAt = Date.now();
+      let inFlight = false;
+      let lastProgress = "";
       clientLogger.debug("job_fallback_polling_started", {
         jobId,
         jobType,
@@ -112,6 +128,7 @@ export function useJobFallbackPolling({
             `[job-fallback] Giving up on job ${jobId} after ${Math.round(elapsed / 1000)}s`,
           );
           stopPolling(jobId);
+          callbacksRef.current.onPollingStopped?.(jobId, sessionId);
           return;
         }
 
@@ -122,11 +139,15 @@ export function useJobFallbackPolling({
             `[job-fallback] No access token available, stopping poll for job ${jobId}`,
           );
           stopPolling(jobId);
+          callbacksRef.current.onPollingStopped?.(jobId, sessionId);
           return;
         }
 
+        if (inFlight) return;
+        inFlight = true;
         try {
           const { job } = await fetchJob(token, jobId);
+          if (!activePollsRef.current.has(jobId)) return;
 
           if (job.status === "succeeded" && job.result) {
             let artifact: ImageArtifact | undefined;
@@ -147,6 +168,7 @@ export function useJobFallbackPolling({
                   `[job-fallback] Image job ${jobId} succeeded without an asset URL`,
                 );
                 stopPolling(jobId);
+                callbacksRef.current.onPollingStopped?.(jobId, sessionId);
                 return;
               }
               const dimension = (value: unknown) =>
@@ -166,11 +188,14 @@ export function useJobFallbackPolling({
               };
             }
 
-            await onJobSucceededRef.current(
+            if (!activePollsRef.current.has(jobId)) return;
+            await callbacksRef.current.onJobSucceeded(
               jobId,
               job.job_type ?? "unknown",
               artifact,
+              sessionId,
             );
+            settledJobsRef.current.add(jobId);
             clientLogger.debug("job_fallback_polling_succeeded", {
               jobId,
               elapsedMs: elapsed,
@@ -179,26 +204,39 @@ export function useJobFallbackPolling({
             return;
           }
 
-          if (TERMINAL_FAILURE_STATUSES.has(job.status)) {
-            console.warn(
-              `[job-fallback] Job ${jobId} reached terminal status: ${job.status}`,
-            );
+          if (
+            job.status === "dead_letter" ||
+            job.status === "canceled" ||
+            (job.status === "failed" && job.attempt_count >= job.max_attempts)
+          ) {
+            await callbacksRef.current.onJobFailed(job, sessionId);
+            settledJobsRef.current.add(jobId);
+            clientLogger.debug("job_fallback_polling_failed", {
+              jobId,
+              status: job.status,
+              errorCode: job.error_code,
+              elapsedMs: elapsed,
+            });
             stopPolling(jobId);
             return;
           }
 
-          // Still running — continue polling
+          const progress = `${job.status}:${job.attempt_count}`;
+          if (progress !== lastProgress) {
+            callbacksRef.current.onJobProgress?.(job, sessionId);
+            lastProgress = progress;
+          }
         } catch (err) {
           // Network error or API error — log but continue polling
           // (transient errors should not stop the recovery mechanism)
           console.warn(`[job-fallback] Poll error for job ${jobId}:`, err);
+        } finally {
+          inFlight = false;
         }
       }, POLL_INTERVAL_MS);
 
       activePollsRef.current.set(jobId, {
         intervalId,
-        startedAt,
-        jobType,
       });
     },
     [accessTokenRef, stopPolling],
@@ -209,7 +247,7 @@ export function useJobFallbackPolling({
    * Call this for every stream event received from the WebSocket.
    */
   const checkForTimedOutJobs = useCallback(
-    (event: StreamEvent) => {
+    (event: StreamEvent, sessionId: string) => {
       if (event.type !== "tool.completed") return;
 
       const output = event.output;
@@ -230,7 +268,7 @@ export function useJobFallbackPolling({
       }
 
       const resolvedJobType = typeof jobType === "string" ? jobType : "unknown";
-      startPolling(jobId, resolvedJobType);
+      startPolling(jobId, resolvedJobType, sessionId);
     },
     [startPolling],
   );

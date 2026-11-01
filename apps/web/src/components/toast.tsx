@@ -5,7 +5,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -23,7 +25,11 @@ interface Toast {
 }
 
 interface ToastContextValue {
-  toast: (message: string, variant?: ToastVariant) => void;
+  toast: (
+    message: string,
+    variant?: ToastVariant,
+    options?: { duration?: number; id?: string },
+  ) => void;
   success: (message: string) => void;
   error: (message: string) => void;
 }
@@ -42,17 +48,41 @@ const TOAST_DURATION = 3000;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) clearTimeout(timer);
+      timers.current.clear();
+    },
+    [],
+  );
 
   const remove = useCallback((id: string) => {
+    clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const add = useCallback(
-    (message: string, variant: ToastVariant = "info") => {
+    (
+      message: string,
+      variant: ToastVariant = "info",
+      options?: { duration?: number; id?: string },
+    ) => {
       // Use crypto.randomUUID() for collision-safe IDs across concurrent renders
-      const id = crypto.randomUUID();
-      setToasts((prev) => [...prev, { id, message, variant }]);
-      setTimeout(() => remove(id), TOAST_DURATION);
+      const id = options?.id ?? crypto.randomUUID();
+      clearTimeout(timers.current.get(id));
+      setToasts((prev) =>
+        [
+          ...prev.filter((toast) => toast.id !== id),
+          { id, message, variant },
+        ].slice(-3),
+      );
+      timers.current.set(
+        id,
+        setTimeout(() => remove(id), options?.duration ?? TOAST_DURATION),
+      );
     },
     [remove],
   );
@@ -148,13 +178,15 @@ function ToastItem({
 
   return (
     <motion.div
+      role={toast.variant === "error" ? "alert" : undefined}
+      aria-atomic="true"
       layout
       initial={{ opacity: 0, y: 16, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: -8, scale: 0.95 }}
       transition={{ duration: 0.25, ease: [0.25, 0.46, 0.45, 0.94] }}
       onClick={onDismiss}
-      className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium shadow-lg backdrop-blur-sm ${bg}`}
+      className={`flex max-w-[min(90vw,36rem)] cursor-pointer items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-medium shadow-lg backdrop-blur-sm ${bg}`}
     >
       {icon}
       {toast.message}

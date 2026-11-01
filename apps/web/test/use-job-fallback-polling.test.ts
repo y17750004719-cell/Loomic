@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { StreamEvent } from "@loomic/shared";
+import type { BackgroundJob, StreamEvent } from "@loomic/shared";
 import type { RefObject } from "react";
 import { useJobFallbackPolling } from "../src/hooks/use-job-fallback-polling";
 import { fetchJob, getAssetUrl } from "../src/lib/server-api";
@@ -10,6 +10,38 @@ vi.mock("../src/lib/server-api", () => ({
   fetchJob: vi.fn(),
   getAssetUrl: vi.fn(),
 }));
+
+const timeoutEvent: StreamEvent = {
+  type: "tool.completed",
+  runId: "run-1",
+  toolCallId: "call-1",
+  toolName: "generate_image",
+  output: {
+    error: "Job timed out after 240s",
+    jobId: "job-1",
+    jobType: "image_generation",
+  },
+  timestamp: "2026-11-01T00:00:00.000Z",
+};
+
+function job(overrides: Partial<BackgroundJob> = {}): BackgroundJob {
+  return {
+    id: "job-1",
+    job_type: "image_generation",
+    status: "running",
+    attempt_count: 1,
+    max_attempts: 3,
+    error_code: null,
+    error_message: null,
+    ...overrides,
+  } as BackgroundJob;
+}
+
+async function tick(ms = 5000) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
 
 describe("useJobFallbackPolling", () => {
   afterEach(() => {
@@ -38,7 +70,11 @@ describe("useJobFallbackPolling", () => {
       current: "token",
     } as RefObject<string | undefined>;
     const { result, unmount } = renderHook(() =>
-      useJobFallbackPolling({ onJobSucceeded, accessTokenRef }),
+      useJobFallbackPolling({
+        onJobSucceeded,
+        onJobFailed: vi.fn(),
+        accessTokenRef,
+      }),
     );
     const timeoutEvent: StreamEvent = {
       type: "tool.completed",
@@ -53,21 +89,26 @@ describe("useJobFallbackPolling", () => {
       timestamp: "2026-11-01T00:00:00.000Z",
     };
 
-    act(() => result.current.checkForTimedOutJobs(timeoutEvent));
+    act(() => result.current.checkForTimedOutJobs(timeoutEvent, "session-1"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
 
     expect(fetchJob).toHaveBeenCalledWith("token", "job-1");
-    expect(onJobSucceeded).toHaveBeenCalledWith("job-1", "image_generation", {
-      type: "image",
-      assetId: "asset-1",
-      jobId: "job-1",
-      url: "https://cdn.example/image.png",
-      mimeType: "image/webp",
-      width: 640,
-      height: 480,
-    });
+    expect(onJobSucceeded).toHaveBeenCalledWith(
+      "job-1",
+      "image_generation",
+      {
+        type: "image",
+        assetId: "asset-1",
+        jobId: "job-1",
+        url: "https://cdn.example/image.png",
+        mimeType: "image/webp",
+        width: 640,
+        height: 480,
+      },
+      "session-1",
+    );
     expect(getAssetUrl).not.toHaveBeenCalled();
     unmount();
   });
@@ -95,7 +136,11 @@ describe("useJobFallbackPolling", () => {
       current: "token",
     } as RefObject<string | undefined>;
     const { result, unmount } = renderHook(() =>
-      useJobFallbackPolling({ onJobSucceeded, accessTokenRef }),
+      useJobFallbackPolling({
+        onJobSucceeded,
+        onJobFailed: vi.fn(),
+        accessTokenRef,
+      }),
     );
     const timeoutEvent: StreamEvent = {
       type: "tool.completed",
@@ -110,7 +155,7 @@ describe("useJobFallbackPolling", () => {
       timestamp: "2026-11-01T00:00:00.000Z",
     };
 
-    act(() => result.current.checkForTimedOutJobs(timeoutEvent));
+    act(() => result.current.checkForTimedOutJobs(timeoutEvent, "session-1"));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
@@ -120,6 +165,151 @@ describe("useJobFallbackPolling", () => {
 
     expect(fetchJob).toHaveBeenCalledTimes(2);
     expect(onJobSucceeded).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it.each(["dead_letter", "failed", "canceled"] as const)(
+    "reports terminal %s once, with its error and original session",
+    async (status) => {
+      vi.useFakeTimers();
+      const failedJob = job({
+        status,
+        attempt_count: 3,
+        error_code: "api_error",
+        error_message: "HTTP 451",
+      });
+      vi.mocked(fetchJob).mockResolvedValue({ job: failedJob });
+      const onJobFailed = vi.fn();
+      const { result, unmount } = renderHook(() =>
+        useJobFallbackPolling({
+          accessTokenRef: { current: "token" },
+          onJobSucceeded: vi.fn(),
+          onJobFailed,
+        }),
+      );
+      act(() => {
+        result.current.checkForTimedOutJobs(timeoutEvent, "original-session");
+        result.current.checkForTimedOutJobs(timeoutEvent, "other-session");
+      });
+      await tick();
+      act(() =>
+        result.current.checkForTimedOutJobs(timeoutEvent, "other-session"),
+      );
+      await tick(15_000);
+      expect(onJobFailed).toHaveBeenCalledExactlyOnceWith(
+        failedJob,
+        "original-session",
+      );
+      expect(fetchJob).toHaveBeenCalledTimes(1);
+      unmount();
+    },
+  );
+
+  it("continues after a retryable failure and only reports changed progress", async () => {
+    vi.useFakeTimers();
+    const waiting = job({ status: "failed" });
+    const retrying = job({ status: "running", attempt_count: 2 });
+    vi.mocked(fetchJob)
+      .mockResolvedValueOnce({ job: waiting })
+      .mockResolvedValue({ job: retrying });
+    const onJobFailed = vi.fn();
+    const onJobProgress = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        accessTokenRef: { current: "token" },
+        onJobSucceeded: vi.fn(),
+        onJobFailed,
+        onJobProgress,
+      }),
+    );
+    act(() => result.current.checkForTimedOutJobs(timeoutEvent, "session-1"));
+    await tick(20_000);
+    expect(onJobFailed).not.toHaveBeenCalled();
+    expect(onJobProgress.mock.calls).toEqual([
+      [waiting, "session-1"],
+      [retrying, "session-1"],
+    ]);
+    expect(fetchJob).toHaveBeenCalledTimes(4);
+    unmount();
+  });
+
+  it("does not overlap requests or notify after unmount", async () => {
+    vi.useFakeTimers();
+    let resolve!: (value: { job: BackgroundJob }) => void;
+    vi.mocked(fetchJob).mockImplementation(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    const onJobFailed = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        accessTokenRef: { current: "token" },
+        onJobSucceeded: vi.fn(),
+        onJobFailed,
+      }),
+    );
+    act(() => result.current.checkForTimedOutJobs(timeoutEvent, "session-1"));
+    await tick(20_000);
+    expect(fetchJob).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => resolve({ job: job({ status: "dead_letter" }) }));
+    expect(onJobFailed).not.toHaveBeenCalled();
+  });
+
+  it("keeps concurrent jobs independent and handles missing failure details", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockImplementation(async (_token, id) => ({
+      job: job({ id, status: "dead_letter" }),
+    }));
+    const onJobFailed = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        accessTokenRef: { current: "token" },
+        onJobSucceeded: vi.fn(),
+        onJobFailed,
+      }),
+    );
+    act(() => {
+      result.current.checkForTimedOutJobs(timeoutEvent, "session-1");
+      result.current.checkForTimedOutJobs(
+        { ...timeoutEvent, output: { ...timeoutEvent.output, jobId: "job-2" } },
+        "session-2",
+      );
+    });
+    await tick();
+    expect(onJobFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "job-1", error_message: null }),
+      "session-1",
+    );
+    expect(onJobFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "job-2", error_code: null }),
+      "session-2",
+    );
+    unmount();
+  });
+
+  it("reports a paused sync instead of a job failure when the polling limit expires", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue({ job: job() });
+    const onJobFailed = vi.fn();
+    const onPollingStopped = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        accessTokenRef: { current: "token" },
+        onJobSucceeded: vi.fn(),
+        onJobFailed,
+        onPollingStopped,
+      }),
+    );
+    act(() => result.current.checkForTimedOutJobs(timeoutEvent, "session-1"));
+    await tick(605_000);
+    expect(onPollingStopped).toHaveBeenCalledExactlyOnceWith(
+      "job-1",
+      "session-1",
+    );
+    expect(onJobFailed).not.toHaveBeenCalled();
     unmount();
   });
 });
