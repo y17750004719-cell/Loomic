@@ -19,10 +19,7 @@ import type { ServerEnv } from "../config/env.js";
 import type { AuthenticatedUser, LocalClient } from "../database/user.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
-import {
-  insertImageElement,
-  insertVideoElement,
-} from "../features/canvas/canvas-element-writer.js";
+import { insertVideoElement } from "../features/canvas/canvas-element-writer.js";
 import type { JobService } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../generation/utils.js";
@@ -501,54 +498,15 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               };
               jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
-              // Write element directly to canvas (backend-driven insertion)
-              let elementId: string | undefined;
-              let canvasInsertionError: string | undefined;
-              if (canvasId && result.object_path) {
-                try {
-                  const writerClient = createClient(accessToken) as LocalClient;
-                  const insertResult = await insertImageElement(writerClient, {
-                    canvasId,
-                    objectPath: result.object_path,
-                    ...(result.asset_id ? { assetId: result.asset_id } : {}),
-                    width: result.width ?? 1024,
-                    height: result.height ?? 1024,
-                    mimeType: result.mime_type ?? "image/png",
-                    title: input.title,
-                  });
-                  elementId = insertResult.elementId;
-
-                  // Notify connected frontends to refresh canvas
-                  options.connectionManager?.pushToCanvas(canvasId, {
-                    type: "canvas.sync" as const,
-                    runId,
-                    timestamp: new Date().toISOString(),
-                  });
-                  jobLap("canvas_element_inserted", { elementId });
-                } catch (insertErr) {
-                  canvasInsertionError =
-                    insertErr instanceof Error
-                      ? insertErr.message
-                      : String(insertErr);
-                  structuredLogger.error("image_job_canvas_insert_failed", {
-                    canvasId,
-                    jobId: job.id,
-                    error: canvasInsertionError,
-                  });
-                }
-              }
-
               return {
                 jobId: job.id,
                 ...(result.asset_id != null
                   ? { assetId: result.asset_id }
                   : {}),
-                ...(elementId != null ? { elementId } : {}),
                 imageUrl: result.signed_url ?? "",
                 width: result.width ?? 1024,
                 height: result.height ?? 1024,
                 mimeType: result.mime_type ?? "image/png",
-                ...(canvasInsertionError ? { canvasInsertionError } : {}),
               };
             }
 

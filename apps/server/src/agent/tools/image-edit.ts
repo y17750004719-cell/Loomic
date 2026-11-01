@@ -128,12 +128,10 @@ type ImageEditResult = {
   assetId?: string;
   parentAssetId?: string;
   version?: number;
-  elementId?: string;
   imageUrl?: string;
   mimeType?: string;
   width?: number;
   height?: number;
-  canvasInsertionError?: string;
   error?: string;
   jobId?: string;
   jobType?: "image_generation";
@@ -275,21 +273,16 @@ export async function runImageEdit(
       lap("job_complete", { jobId: jobResult.jobId });
 
       const result: ImageEditResult = {
-        summary: `Edited image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${initialInput.model}${jobResult.canvasInsertionError ? `, but canvas insertion failed: ${jobResult.canvasInsertionError}` : ""}`,
+        summary: `Edited image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${initialInput.model}`,
         title: editedTitle,
         parentAssetId: initialInput.sourceAssetId,
         version: sourceAsset.version + 1,
+        jobId: jobResult.jobId,
         ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
-        ...(jobResult.elementId != null
-          ? { elementId: jobResult.elementId }
-          : {}),
         imageUrl: jobResult.imageUrl ?? "",
         mimeType: jobResult.mimeType ?? sourceAsset.mimeType ?? "image/png",
         ...(jobResult.width != null ? { width: jobResult.width } : {}),
         ...(jobResult.height != null ? { height: jobResult.height } : {}),
-        ...(jobResult.canvasInsertionError
-          ? { canvasInsertionError: jobResult.canvasInsertionError }
-          : {}),
       };
       if (initialInput.placementX != null && initialInput.placementY != null) {
         result.placement = {

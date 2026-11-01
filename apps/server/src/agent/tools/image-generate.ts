@@ -95,12 +95,10 @@ type ImageGenerateResult = {
   summary: string;
   title?: string;
   assetId?: string;
-  elementId?: string;
   imageUrl?: string;
   mimeType?: string;
   width?: number;
   height?: number;
-  canvasInsertionError?: string;
   error?: string;
   jobId?: string;
   jobType?: "image_generation";
@@ -130,12 +128,10 @@ export type SubmitImageJobFn = (input: {
 }) => Promise<{
   jobId: string;
   assetId?: string;
-  elementId?: string;
   imageUrl?: string;
   width?: number;
   height?: number;
   mimeType?: string;
-  canvasInsertionError?: string;
   error?: string;
 }>;
 
@@ -225,19 +221,14 @@ export async function runImageGenerate(
       lap("job_complete", { jobId: jobResult.jobId });
 
       const result: ImageGenerateResult = {
-        summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}${jobResult.canvasInsertionError ? `, but canvas insertion failed: ${jobResult.canvasInsertionError}` : ""}`,
+        summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
         title: input.title,
+        jobId: jobResult.jobId,
         ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
-        ...(jobResult.elementId != null
-          ? { elementId: jobResult.elementId }
-          : {}),
         imageUrl: jobResult.imageUrl ?? "",
         mimeType: jobResult.mimeType ?? "image/png",
         ...(jobResult.width != null ? { width: jobResult.width } : {}),
         ...(jobResult.height != null ? { height: jobResult.height } : {}),
-        ...(jobResult.canvasInsertionError
-          ? { canvasInsertionError: jobResult.canvasInsertionError }
-          : {}),
       };
       return result;
     } catch (error) {

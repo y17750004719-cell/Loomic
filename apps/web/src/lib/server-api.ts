@@ -203,13 +203,18 @@ export async function saveCanvas(
     connections?: ElementConnection[];
   },
   expectedVersion?: number,
+  notifySync = false,
 ): Promise<{ version: number }> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/canvases/${canvasId}`,
     {
       method: "PUT",
       headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({ content, expectedVersion }),
+      body: JSON.stringify({
+        content,
+        expectedVersion,
+        ...(notifySync ? { notifySync: true } : {}),
+      }),
     },
   );
   if (!response.ok) return handleErrorResponse(response);

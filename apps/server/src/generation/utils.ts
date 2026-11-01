@@ -132,13 +132,26 @@ export async function downloadImageBuffer(
     return Buffer.from(match[1], "base64");
   }
 
-  const response = await fetch(sourceUrl);
-  if (!response.ok) {
-    throw new Error(
-      `${failureContext}: ${response.status} ${response.statusText}`,
-    );
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const response = await fetch(sourceUrl, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(
+        `${failureContext}: ${response.status} ${response.statusText}`,
+      );
+    }
+    return Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(
+        `${failureContext}: image download timed out after 30 seconds.`,
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
-  return Buffer.from(await response.arrayBuffer());
 }
 
 export class GenerationError extends Error {

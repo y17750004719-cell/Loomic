@@ -126,6 +126,7 @@ export const canvasGetResponseSchema = z.object({
 export const canvasSaveRequestSchema = z.object({
   content: canvasContentSchema,
   expectedVersion: z.number().int().positive().optional(),
+  notifySync: z.boolean().optional(),
 });
 
 export const canvasSaveResponseSchema = z.object({

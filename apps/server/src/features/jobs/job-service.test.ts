@@ -89,9 +89,22 @@ describe("job service atomic creation", () => {
       await service.markFailed(created.id, "retry", "temporary failure");
       await service.markRunning(created.id);
       expect((await service.getJobAdmin(created.id)).status).toBe("running");
-      await service.cancelJob(localUser, created.id);
-      await service.markSucceeded(created.id, { ignored: true });
-      expect((await service.getJobAdmin(created.id)).status).toBe("canceled");
+      await service.markSucceeded(created.id, { image: true });
+      expect(await service.getJobAdmin(created.id)).toMatchObject({
+        status: "succeeded",
+        error_code: null,
+        error_message: null,
+      });
+
+      const canceled = await service.createJob(localUser, {
+        workspaceId: LOCAL_WORKSPACE_ID,
+        jobType: "image_generation",
+        payload: {},
+      });
+      await service.markRunning(canceled.id);
+      await service.cancelJob(localUser, canceled.id);
+      await service.markSucceeded(canceled.id, { ignored: true });
+      expect((await service.getJobAdmin(canceled.id)).status).toBe("canceled");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

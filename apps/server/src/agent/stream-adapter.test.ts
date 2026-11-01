@@ -120,6 +120,7 @@ describe("adaptDeepAgentStream", () => {
               output: JSON.stringify({
                 assetId: "asset-1",
                 height: 720,
+                jobId: "job-1",
                 mimeType: "image/png",
                 title: "Sunrise",
                 url: "https://example.test/sunrise.png",
@@ -159,10 +160,15 @@ describe("adaptDeepAgentStream", () => {
             expect.objectContaining({
               type: "image",
               assetId: "asset-1",
+              jobId: "job-1",
               title: "Sunrise",
             }),
           ],
-          output: { assetId: "asset-1", title: "Sunrise" },
+          output: {
+            assetId: "asset-1",
+            jobId: "job-1",
+            title: "Sunrise",
+          },
         }),
         expect.objectContaining({
           type: "message.delta",

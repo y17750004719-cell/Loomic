@@ -23,7 +23,10 @@ describe("aspectRatioToDimensions", () => {
 });
 
 describe("downloadImageBuffer", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("decodes provider base64 data URLs without making a network request", async () => {
     const fetchMock = vi.fn<typeof fetch>();
@@ -50,7 +53,35 @@ describe("downloadImageBuffer", () => {
     );
 
     expect(buffer.toString()).toBe("image bytes");
-    expect(fetchMock).toHaveBeenCalledWith("https://cdn.example/image.png");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://cdn.example/image.png",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("aborts hosted image downloads that exceed 30 seconds", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const download = downloadImageBuffer(
+      "https://cdn.example/slow.png",
+      "image download failed",
+    );
+    const rejection = expect(download).rejects.toThrow(
+      "image download timed out after 30 seconds",
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejection;
   });
 
   it("rejects malformed data URLs", async () => {
