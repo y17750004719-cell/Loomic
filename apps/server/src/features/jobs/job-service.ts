@@ -252,6 +252,8 @@ export function createJobService(options: {
           status: "succeeded",
           result: result as Json,
           completed_at: new Date().toISOString(),
+          error_code: null,
+          error_message: null,
         })
         .eq("id", jobId)
         .in("status", ["queued", "running", "failed"]);

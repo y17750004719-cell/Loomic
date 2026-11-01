@@ -17,6 +17,7 @@ import { getAssetUrl } from "./server-api";
 
 /** Video file extensions recognized for inline playback on canvas. */
 const VIDEO_EXTENSIONS = [".mp4", ".webm", ".ogg", ".mov"];
+const pendingImageInsertions = new Map<string, Promise<void>>();
 
 /**
  * Check if a URL points to a video file based on extension or customData hint.
@@ -83,6 +84,7 @@ export function createExcalidrawImageElement(opts: {
   source?: "generated" | "uploaded";
   assetId?: string;
   storageUrl?: string;
+  jobId?: string;
 }): ExcalidrawElement {
   const element: ExcalidrawElement = {
     type: "image",
@@ -122,6 +124,7 @@ export function createExcalidrawImageElement(opts: {
     ...(opts.source ? { source: opts.source } : {}),
     ...(opts.assetId ? { assetId: opts.assetId } : {}),
     ...(opts.storageUrl ? { storageUrl: opts.storageUrl } : {}),
+    ...(opts.jobId ? { jobId: opts.jobId } : {}),
   };
   return element;
 }
@@ -188,7 +191,39 @@ export async function fetchAsDataURL(
 /**
  * Insert an image artifact onto the Excalidraw canvas.
  */
-export async function insertImageOnCanvas(
+export function insertImageOnCanvas(
+  api: Pick<
+    ExcalidrawApi,
+    "addFiles" | "getSceneElements" | "getAppState" | "updateScene"
+  >,
+  artifact: ImageArtifact,
+  accessToken?: string,
+): Promise<void> {
+  if (artifact.jobId) {
+    if (
+      api
+        .getSceneElements()
+        .some((element) => element.customData?.jobId === artifact.jobId)
+    ) {
+      return Promise.resolve();
+    }
+    const pending = pendingImageInsertions.get(artifact.jobId);
+    if (pending) return pending;
+  }
+
+  const insertion = insertImageArtifact(api, artifact, accessToken);
+  const jobId = artifact.jobId;
+  if (!jobId) return insertion;
+
+  pendingImageInsertions.set(jobId, insertion);
+  return insertion.finally(() => {
+    if (pendingImageInsertions.get(jobId) === insertion) {
+      pendingImageInsertions.delete(jobId);
+    }
+  });
+}
+
+async function insertImageArtifact(
   api: Pick<
     ExcalidrawApi,
     "addFiles" | "getSceneElements" | "getAppState" | "updateScene"
@@ -256,6 +291,7 @@ export async function insertImageOnCanvas(
     source: "generated",
     ...(artifact.assetId ? { assetId: artifact.assetId } : {}),
     storageUrl: artifact.url,
+    ...(artifact.jobId ? { jobId: artifact.jobId } : {}),
   });
 
   api.updateScene({

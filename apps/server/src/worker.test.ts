@@ -14,6 +14,7 @@ vi.mock("./utils/structured-logger.js", () => ({
 }));
 
 import type { ExecutorContext } from "./features/jobs/job-executor.js";
+import { structuredLogger } from "./utils/structured-logger.js";
 import { processMessage } from "./worker.js";
 
 function message(message: Record<string, unknown>) {
@@ -161,6 +162,46 @@ describe("worker message processing", () => {
       "temporary failure",
     );
     expect(queueClient.archive).not.toHaveBeenCalled();
+  });
+
+  it("repairs a running job when marking a failure fails", async () => {
+    getExecutor.mockReturnValueOnce(
+      vi.fn(async () => {
+        throw new Error("temporary failure");
+      }),
+    );
+    const { ctx, jobService } = context();
+    let status = "queued";
+    jobService.getJobAdmin.mockImplementation(async () => ({ status }));
+    jobService.markRunning.mockImplementation(async () => {
+      status = "running";
+    });
+    jobService.markFailed
+      .mockRejectedValueOnce(new Error("database write failed"))
+      .mockImplementationOnce(async () => {
+        status = "failed";
+      });
+
+    await expect(
+      processMessage(
+        "image_generation_jobs",
+        message({ job_id: "job-1", job_type: "image_generation" }),
+        ctx,
+        "test",
+      ),
+    ).rejects.toThrow("database write failed");
+
+    expect(jobService.markFailed).toHaveBeenNthCalledWith(
+      2,
+      "job-1",
+      "worker_crash",
+      "Job was left in running state due to worker failure",
+    );
+    expect(status).toBe("failed");
+    expect(structuredLogger.error).toHaveBeenCalledWith(
+      "worker_job_orphaned_running_state",
+      expect.objectContaining({ tag: "test", jobId: "job-1" }),
+    );
   });
 
   it("dead-letters non-retryable failures", async () => {

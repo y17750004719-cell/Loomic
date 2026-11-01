@@ -301,6 +301,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   void registerCanvasRoutes(app, {
     auth,
     canvasService,
+    connectionManager,
   });
   void registerSettingsRoutes(app, {
     auth,

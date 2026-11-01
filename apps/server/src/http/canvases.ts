@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 
 import {
@@ -13,12 +14,14 @@ import {
   type CanvasService,
   CanvasServiceError,
 } from "../features/canvas/canvas-service.js";
+import type { ConnectionManager } from "../ws/connection-manager.js";
 
 export async function registerCanvasRoutes(
   app: FastifyInstance,
   options: {
     auth: RequestAuthenticator;
     canvasService: CanvasService;
+    connectionManager?: ConnectionManager;
   },
 ) {
   app.get<{ Params: { canvasId: string } }>(
@@ -52,6 +55,20 @@ export async function registerCanvasRoutes(
           payload.content,
           payload.expectedVersion,
         );
+        if (payload.notifySync) {
+          try {
+            options.connectionManager?.pushToCanvas(request.params.canvasId, {
+              type: "canvas.sync",
+              runId: randomUUID(),
+              timestamp: new Date().toISOString(),
+            });
+          } catch (error) {
+            request.log.warn(
+              { canvasId: request.params.canvasId, err: error },
+              "canvas.save sync notification failed",
+            );
+          }
+        }
         const bodySize = JSON.stringify(request.body).length;
         request.log.info(
           { canvasId: request.params.canvasId, bodyBytes: bodySize },

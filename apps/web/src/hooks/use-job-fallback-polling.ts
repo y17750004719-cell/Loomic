@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import type { StreamEvent } from "@loomic/shared";
+import type { ImageArtifact, StreamEvent } from "@loomic/shared";
 
 import { clientLogger } from "../lib/client-logger";
-import { fetchJob } from "../lib/server-api";
+import { fetchJob, getAssetUrl } from "../lib/server-api";
 
 // --- Constants ---
 
@@ -23,8 +23,12 @@ const TERMINAL_FAILURE_STATUSES = new Set([
 // --- Types ---
 
 type UseJobFallbackPollingOptions = {
-  /** Called when a timed-out job succeeds — trigger canvas re-fetch */
-  onJobSucceeded: (jobId: string, jobType: string) => void;
+  /** Receives the image artifact for frontend insertion, or signals other job completion. */
+  onJobSucceeded: (
+    jobId: string,
+    jobType: string,
+    artifact?: ImageArtifact,
+  ) => void | Promise<void>;
   /** Ref to the current access token — avoids stale closure issues */
   accessTokenRef: React.RefObject<string | undefined>;
 };
@@ -43,13 +47,11 @@ type ActivePoll = {
  * When the agent's generate_image/generate_video tool times out on the server
  * (poll timeout), the worker may still succeed later. This hook detects the
  * timeout from the `tool.completed` stream event and starts polling the job
- * API until the worker finishes, then notifies the caller to re-fetch the canvas.
+ * API until the worker finishes, then returns its artifact to the caller.
  *
  * This prevents users from losing both their result and credits when the
  * backend times out but the worker eventually succeeds.
  *
- * Since the backend now inserts elements into the canvas directly, this hook
- * simply notifies the caller so it can trigger a canvas re-fetch (canvas.sync).
  */
 export function useJobFallbackPolling({
   onJobSucceeded,
@@ -127,14 +129,53 @@ export function useJobFallbackPolling({
           const { job } = await fetchJob(token, jobId);
 
           if (job.status === "succeeded" && job.result) {
+            let artifact: ImageArtifact | undefined;
+            if (job.job_type === "image_generation") {
+              const assetId =
+                typeof job.result.asset_id === "string"
+                  ? job.result.asset_id
+                  : undefined;
+              const signedUrl =
+                typeof job.result.signed_url === "string"
+                  ? job.result.signed_url
+                  : undefined;
+              const url =
+                signedUrl ??
+                (assetId ? (await getAssetUrl(token, assetId)).url : undefined);
+              if (!url) {
+                console.warn(
+                  `[job-fallback] Image job ${jobId} succeeded without an asset URL`,
+                );
+                stopPolling(jobId);
+                return;
+              }
+              const dimension = (value: unknown) =>
+                typeof value === "number" && Number.isFinite(value) && value > 0
+                  ? Math.max(1, Math.round(value))
+                  : 1024;
+              artifact = {
+                type: "image",
+                url,
+                ...(assetId ? { assetId } : {}),
+                ...(typeof job.result.mime_type === "string"
+                  ? { mimeType: job.result.mime_type }
+                  : { mimeType: "image/png" }),
+                width: dimension(job.result.width),
+                height: dimension(job.result.height),
+                jobId,
+              };
+            }
+
+            await onJobSucceededRef.current(
+              jobId,
+              job.job_type ?? "unknown",
+              artifact,
+            );
             clientLogger.debug("job_fallback_polling_succeeded", {
               jobId,
               elapsedMs: elapsed,
             });
             stopPolling(jobId);
-            // Backend has already inserted the element into the canvas.
-            // Notify caller to trigger a canvas re-fetch.
-            onJobSucceededRef.current(jobId, job.job_type ?? "unknown");
             return;
           }
 

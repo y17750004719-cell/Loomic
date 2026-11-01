@@ -136,17 +136,24 @@ function CanvasPageContent() {
     setExcalidrawApi(api);
   }, []);
 
-  const handleImageGenerated = useCallback((artifact: ImageArtifact) => {
+  const insertImageArtifact = useCallback(async (artifact: ImageArtifact) => {
     const api = excalidrawApiRef.current;
-    if (!api) return;
-    insertImageOnCanvas(
+    if (!api) throw new Error("Canvas is not ready for image insertion");
+    await insertImageOnCanvas(
       api,
       artifact,
       accessTokenRef.current ?? undefined,
-    ).catch((err) => {
-      console.error("[canvas] image insertion failed:", err);
-    });
+    );
   }, []);
+
+  const handleImageGenerated = useCallback(
+    (artifact: ImageArtifact) => {
+      void insertImageArtifact(artifact).catch((err) => {
+        console.error("[canvas] image insertion failed:", err);
+      });
+    },
+    [insertImageArtifact],
+  );
 
   const handleVideoGenerated = useCallback((artifact: VideoArtifact) => {
     const api = excalidrawApiRef.current;
@@ -253,18 +260,19 @@ function CanvasPageContent() {
     }
   }, [canvasData]);
 
-  // Fallback polling for timed-out generation jobs.
-  // When the agent's tool times out but the worker eventually succeeds,
-  // the backend will have already inserted the element into the canvas.
-  // This hook detects completion and triggers a canvas re-fetch.
+  // Fallback polling returns late image results through the same insertion path
+  // used by successful tool.completed events.
   const { checkForTimedOutJobs } = useJobFallbackPolling({
     accessTokenRef,
     onJobSucceeded: useCallback(
-      (_jobId: string, _jobType: string) => {
-        // Element was inserted by backend — just refresh the canvas
-        handleCanvasSync();
+      async (_jobId, jobType, artifact) => {
+        if (jobType === "image_generation" && artifact) {
+          await insertImageArtifact(artifact);
+          return;
+        }
+        await handleCanvasSync();
       },
-      [handleCanvasSync],
+      [handleCanvasSync, insertImageArtifact],
     ),
   });
 

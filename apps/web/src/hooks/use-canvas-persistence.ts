@@ -47,6 +47,22 @@ type InitialContent = {
   files: Record<string, Record<string, unknown>>;
 };
 
+function generatedImageElementIds(
+  elements: readonly Record<string, unknown>[],
+): string[] {
+  return elements.flatMap((element) => {
+    const customData = element.customData;
+    return element.type === "image" &&
+      typeof element.id === "string" &&
+      typeof customData === "object" &&
+      customData !== null &&
+      !Array.isArray(customData) &&
+      (customData as Record<string, unknown>).source === "generated"
+      ? [element.id]
+      : [];
+  });
+}
+
 function logCanvasSaveError(canvasId: string, error: unknown) {
   console.error(
     "[canvas-editor] save failed:",
@@ -170,6 +186,21 @@ export function useCanvasPersistence(options: {
   canvasIdRef.current = canvasId;
   const connectionsRef = useRef<readonly ElementConnection[]>(connections);
   connectionsRef.current = connections;
+  const savedGeneratedImagesRef = useRef({
+    canvasId,
+    ids: new Set(generatedImageElementIds(initialContent.elements)),
+  });
+  useEffect(() => {
+    if (savedGeneratedImagesRef.current.canvasId !== canvasId) {
+      savedGeneratedImagesRef.current = {
+        canvasId,
+        ids: new Set(),
+      };
+    }
+    for (const id of generatedImageElementIds(initialContent.elements)) {
+      savedGeneratedImagesRef.current.ids.add(id);
+    }
+  }, [canvasId, initialContent.elements]);
   const initialFilesRef = useRef(initialContent.files);
   useEffect(() => {
     initialFilesRef.current = {
@@ -376,18 +407,33 @@ export function useCanvasPersistence(options: {
             connectionsRef.current,
           ),
         };
-        const result = await saveCanvas(
-          accessTokenRef.current,
-          canvasId,
-          content,
-          versionRef.current,
+        const generatedImageIds = generatedImageElementIds(pending.elements);
+        const notifySync = generatedImageIds.some(
+          (id) => !savedGeneratedImagesRef.current.ids.has(id),
         );
+        const result = notifySync
+          ? await saveCanvas(
+              accessTokenRef.current,
+              canvasId,
+              content,
+              versionRef.current,
+              true,
+            )
+          : await saveCanvas(
+              accessTokenRef.current,
+              canvasId,
+              content,
+              versionRef.current,
+            );
         if (result)
           versionRef.current = Math.max(
             versionRef.current ?? 0,
             result.version,
           );
         initialFilesRef.current = { ...initialFilesRef.current, ...files };
+        for (const id of generatedImageIds) {
+          savedGeneratedImagesRef.current.ids.add(id);
+        }
         if (mountedRef.current) setSaveError(null);
         if (pendingSaveRef.current === pending) pendingSaveRef.current = null;
       }

@@ -75,6 +75,13 @@ describe("server API request contracts", () => {
       },
       3,
     );
+    await saveCanvas(
+      "token",
+      "c1",
+      { elements: [], appState: {}, files: {} },
+      3,
+      true,
+    );
     await uploadThumbnail(
       "token",
       "p1",
@@ -126,9 +133,19 @@ describe("server API request contracts", () => {
     const imageRequest = mockFetch.mock.calls.find(([url]) =>
       String(url).endsWith("/api/agent/generate-image"),
     );
+    const canvasBodies = mockFetch.mock.calls
+      .filter(
+        ([url, init]) =>
+          String(url).endsWith("/api/canvases/c1") && init?.method === "PUT",
+      )
+      .map(([, init]) => JSON.parse(String(init?.body)) as object);
     expect(JSON.parse(imageRequest?.[1].body)).toMatchObject({
       inputImages: ["data:image/png;base64,AQID"],
     });
+    expect(canvasBodies).toHaveLength(2);
+    const [defaultSaveBody, broadcastSaveBody] = canvasBodies;
+    expect(defaultSaveBody).not.toHaveProperty("notifySync");
+    expect(broadcastSaveBody).toMatchObject({ notifySync: true });
     const urls = mockFetch.mock.calls.map(([url]) => String(url));
     expect(urls).toEqual(
       expect.arrayContaining([

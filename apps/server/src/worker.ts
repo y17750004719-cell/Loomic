@@ -267,10 +267,10 @@ export async function processMessage(
   const { attempt_count, max_attempts } =
     await ctx.jobService.incrementAttempt(jobId);
 
-  // Mark running
-  await ctx.jobService.markRunning(jobId);
-
+  let jobCompleted = false;
   try {
+    // Mark running
+    await ctx.jobService.markRunning(jobId);
     const result = await executor(
       jobId,
       msg.message as Record<string, unknown>,
@@ -278,6 +278,7 @@ export async function processMessage(
     );
     await ctx.jobService.markSucceeded(jobId, result);
     await ctx.queueClient.deleteMsg(queue, msg.msg_id);
+    jobCompleted = true;
     structuredLogger.info("worker_job_succeeded", {
       tag,
       jobId,
@@ -301,6 +302,7 @@ export async function processMessage(
     if (shouldDeadLetter) {
       await ctx.jobService.markDeadLetter(jobId, errorCode, errorMessage);
       await ctx.queueClient.archive(queue, msg.msg_id);
+      jobCompleted = true;
 
       structuredLogger.error("worker_job_dead_lettered", {
         tag,
@@ -311,6 +313,7 @@ export async function processMessage(
       });
     } else {
       await ctx.jobService.markFailed(jobId, errorCode, errorMessage);
+      jobCompleted = true;
       // Message will re-appear after VT expires for retry
       structuredLogger.warn("worker_job_retryable_failure", {
         tag,
@@ -320,6 +323,31 @@ export async function processMessage(
         durationMs: Date.now() - startTime,
         error: errorMessage,
       });
+    }
+  } finally {
+    // shortcut: This status check does not protect against concurrent updates.
+    if (!jobCompleted) {
+      try {
+        const current = await ctx.jobService.getJobAdmin(jobId);
+        if (current.status === "running") {
+          await ctx.jobService.markFailed(
+            jobId,
+            "worker_crash",
+            "Job was left in running state due to worker failure",
+          );
+          structuredLogger.error("worker_job_orphaned_running_state", {
+            tag,
+            jobId,
+            durationMs: Date.now() - startTime,
+          });
+        }
+      } catch (cleanupErr) {
+        structuredLogger.error("worker_job_cleanup_failed", {
+          tag,
+          jobId,
+          error: cleanupErr,
+        });
+      }
     }
   }
 }
