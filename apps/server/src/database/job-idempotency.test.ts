@@ -1,0 +1,70 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
+import { expect, it } from "vitest";
+import { loadServerEnv } from "../config/env.js";
+import { createJobService } from "../features/jobs/job-service.js";
+import { tableRows } from "./file-store.js";
+import { createLocalClient } from "./repositories.js";
+
+it("atomically reuses replayed and pending agent image jobs across service restarts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-dedup-"));
+  try {
+    const env = loadServerEnv({ dataRoot: root }, {});
+    const client = createLocalClient(env);
+    await client.operation("bootstrap_local_viewer");
+    const service = () =>
+      createJobService({
+        createUserClient: () => createLocalClient(env),
+        getAdminClient: () => createLocalClient(env),
+      });
+    const user = {
+      id: LOCAL_USER_ID,
+      accessToken: "local",
+      email: "",
+      userMetadata: {},
+    };
+    const input = {
+      workspaceId: LOCAL_WORKSPACE_ID,
+      jobType: "image_generation" as const,
+      idempotencyKey: "run-1:request",
+      payload: { prompt: "red poster", model: "test", title: "Poster" },
+    };
+    const [first, concurrent] = await Promise.all([
+      service().createJob(user, input),
+      service().createJob(user, input),
+    ]);
+    expect(concurrent.id).toBe(first.id);
+    const pending = await service().createJob(user, {
+      ...input,
+      idempotencyKey: "run-2:request",
+      payload: { ...input.payload, title: "New title" },
+    });
+    expect(pending.id).toBe(first.id);
+    await service().markSucceeded(first.id, { asset_id: "asset-1" });
+    expect((await service().createJob(user, input)).id).toBe(first.id);
+    expect(
+      (
+        await service().createJob(user, {
+          ...input,
+          idempotencyKey: "run-2:request",
+        })
+      ).id,
+    ).toBe(first.id);
+    const intentionalRepeat = await service().createJob(user, {
+      ...input,
+      idempotencyKey: "run-3:request",
+    });
+    expect(intentionalRepeat.id).not.toBe(first.id);
+    const { idempotencyKey: _key, ...manualInput } = input;
+    const manual = await service().createJob(user, manualInput);
+    expect(manual.id).not.toBe(intentionalRepeat.id);
+    await client.database.transaction((state) => {
+      expect(tableRows(state, "queue_messages")).toHaveLength(3);
+      expect(tableRows(state, "background_jobs")).toHaveLength(3);
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

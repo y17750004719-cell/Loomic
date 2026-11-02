@@ -10,6 +10,7 @@ export type CatalogImage = {
   description?: string;
   createdAt: string;
   messageId?: string;
+  conversationImageIndex?: number;
   width?: number;
   height?: number;
   assetId?: string;
@@ -159,6 +160,17 @@ export async function collectImages(
     }
     if (!data || data.length < 100) break;
   }
+  // Number conversation images from oldest to newest, preserving order within each message.
+  const messageGroups = new Map<string, CatalogImage[]>();
+  for (const image of images) {
+    const group = messageGroups.get(image.messageId ?? image.imageRef) ?? [];
+    group.push(image);
+    messageGroups.set(image.messageId ?? image.imageRef, group);
+  }
+  let conversationImageIndex = 0;
+  for (const group of [...messageGroups.values()].reverse())
+    for (const image of group)
+      image.conversationImageIndex = ++conversationImageIndex;
   const content = record(scope.canvas.content);
   const files = {
     ...record(content.files),

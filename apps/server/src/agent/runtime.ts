@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -450,7 +450,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
 
           const workspaceId = ws.id;
 
+          const { title: _title, ...generationInput } = input;
+          const idempotencyKey = `${runId}:${createHash("sha256").update(JSON.stringify(generationInput)).digest("hex")}`;
+
           const job = await jobSvc.createJob(user, {
+            idempotencyKey,
             workspaceId,
             ...(canvasId ? { canvasId } : {}),
             ...(sessionId ? { sessionId } : {}),
@@ -907,15 +911,13 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           let attachmentDataMap: Record<string, string> = {};
 
           if (hasAttachments) {
-            // Download images and build parallel data structures:
-            // 1. imageBlocks: base64 content parts for LLM vision
-            // 2. downloaded: assetId → base64 mapping for tool resolution
+            // Pixels stay in runtime config for vision/tool resolution, outside graph state.
             const downloaded: Array<{
               assetId: string;
               mimeType: string;
               base64: string;
             }> = [];
-            const imageBlocks = await Promise.all(
+            await Promise.all(
               attachments.map(async (a) => {
                 try {
                   let b64: string;
@@ -934,6 +936,8 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     b64 = matchedData;
                   } else {
                     const res = await fetch(a.url);
+                    if (!res.ok)
+                      throw new Error("Image attachment could not be loaded");
                     const buf = Buffer.from(await res.arrayBuffer());
                     mime =
                       a.mimeType ||
@@ -947,25 +951,22 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     mimeType: mime,
                     base64: b64,
                   });
-                  // Use standard LangChain image_url format — works with both
-                  // Google Gemini and OpenAI adapters. The Anthropic-style
-                  // { type: "image", source_type: "base64" } format is NOT
-                  // recognized by @langchain/google-genai and gets serialized
-                  // as raw text, blowing past the token limit.
-                  return {
-                    type: "image_url" as const,
-                    image_url: `data:${mime};base64,${b64}`,
-                  };
-                } catch {
-                  return {
-                    type: "image_url" as const,
-                    image_url: a.url,
-                  };
+                  return null;
+                } catch (error) {
+                  structuredLogger.warn("agent_attachment_load_failed", {
+                    assetId: a.assetId,
+                    error,
+                  });
+                  // Some remote URLs are reachable by the provider but not this server.
+                  attachmentDataMap[a.assetId] = a.url;
+                  return null;
                 }
               }),
             );
 
-            // Build XML text tags for LLM to reference by assetId
+            // Build XML text tags for LLM to reference by assetId. The actual
+            // pixels are injected by imageVision middleware for this request
+            // only, so they never enter the graph checkpoint.
             const { text: enrichedPrompt } = buildUserMessage(
               run.prompt,
               attachments,
@@ -975,13 +976,13 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             );
 
             // Build assetId → data URI map for tool-level resolution
-            attachmentDataMap = buildAttachmentDataMap(downloaded);
+            attachmentDataMap = {
+              ...attachmentDataMap,
+              ...buildAttachmentDataMap(downloaded),
+            };
 
             userMessage = new HumanMessage({
-              content: [
-                { type: "text" as const, text: enrichedPrompt },
-                ...imageBlocks,
-              ],
+              content: enrichedPrompt,
             });
           } else {
             const { text: enrichedPrompt } = buildUserMessage(

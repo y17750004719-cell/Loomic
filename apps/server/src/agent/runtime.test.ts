@@ -258,7 +258,7 @@ describe("agent runtime", () => {
     expect((await stream.next()).value).toMatchObject({ type: "run.canceled" });
   });
 
-  it("loads attachments as multimodal input", async () => {
+  it("keeps attachment pixels in request configuration and out of persisted messages", async () => {
     const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
       (async function* () {
         yield {
@@ -312,6 +312,49 @@ describe("agent runtime", () => {
         }),
       }),
     );
+    expect(JSON.stringify(streamEvents.mock.calls[0]?.[0])).not.toContain(
+      "base64",
+    );
+    expect(JSON.stringify(streamEvents.mock.calls[0]?.[0])).toContain(
+      "asset-1",
+    );
+  });
+
+  it("keeps remote attachment fallback URLs request-only when the server cannot download them", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Network unavailable"));
+    try {
+      const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+        (async function* () {})(),
+      );
+      const { service } = createService(streamEvents);
+      const { runId } = service.createRun({
+        ...baseInput,
+        attachments: [
+          {
+            assetId: "remote",
+            mimeType: "image/png",
+            url: "https://images.example/reference.png",
+          },
+        ],
+      });
+      expect((await collect(service.streamRun(runId))).at(-1)).toMatchObject({
+        type: "run.completed",
+      });
+      expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({
+        configurable: {
+          user_attachment_map: {
+            remote: "https://images.example/reference.png",
+          },
+        },
+      });
+      expect(JSON.stringify(streamEvents.mock.calls[0]?.[0])).not.toContain(
+        "https://images.example",
+      );
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it("persists failure when a requested thread has no persistence backend", async () => {

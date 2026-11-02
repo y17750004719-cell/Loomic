@@ -19,6 +19,24 @@ afterEach(() => {
 });
 
 describe("ChatMessage inline content", () => {
+  it("renders a persisted compaction notice as a quiet status message", () => {
+    render(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          {
+            type: "system_notice",
+            noticeType: "compaction",
+            message: "历史消息和图片仍可查看。",
+            timestamp: "2026-11-02T12:00:00Z",
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "历史消息和图片仍可查看。",
+    );
+  });
   it.each([
     ["data:image/png;base64,aGVsbG8=", "data:image/png;base64,aGVsbG8="],
     [

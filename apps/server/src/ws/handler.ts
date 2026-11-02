@@ -4,6 +4,7 @@ import type { WebSocket } from "ws";
 
 import {
   type RunCreateRequest,
+  compactionNotice,
   normalizeStreamEvent,
   wsCommandSchema,
   wsRpcResponseSchema,
@@ -425,7 +426,9 @@ async function handleRunCommand(
       connectionManager.pushToCanvas(canvasId, normalizedEvent);
 
       // Accumulate content for server-side persistence
-      if (normalizedEvent.type === "message.delta") {
+      if (normalizedEvent.type === "context.compacted") {
+        assistantBlocks.push(compactionNotice(normalizedEvent));
+      } else if (normalizedEvent.type === "message.delta") {
         const lastBlock = assistantBlocks[assistantBlocks.length - 1];
         if (lastBlock && lastBlock.type === "text") {
           (lastBlock as { type: "text"; text: string }).text +=

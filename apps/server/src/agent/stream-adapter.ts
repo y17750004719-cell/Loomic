@@ -12,6 +12,7 @@ import {
 import { imageArtifactSchema, videoArtifactSchema } from "@loomic/shared";
 import type { StreamEvent, ToolArtifact } from "@loomic/shared";
 
+import { contextCompactedEventSchema } from "@loomic/shared";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 
@@ -53,6 +54,7 @@ export async function* adaptDeepAgentStream(
   const seenStartedToolCalls = new Set<string>();
   /** Tracks active sub-agent parent runs so we can detect nested inner tools. */
   const activeSubAgentRuns = new Set<string>();
+  const seenCompactions = new Set<string>();
 
   yield {
     conversationId: options.conversationId,
@@ -79,6 +81,27 @@ export async function* adaptDeepAgentStream(
       }
 
       const evt = rawEvent;
+
+      if (evt.tags?.includes("loomic:compaction")) continue;
+      if (
+        evt.event === "on_custom_event" &&
+        evt.name === "loomic.context.compacted"
+      ) {
+        const parsed = contextCompactedEventSchema.safeParse({
+          type: "context.compacted",
+          runId: options.runId,
+          timestamp: now(),
+          metadata: evt.data,
+        });
+        if (parsed.success) {
+          const key = `${parsed.data.metadata.historyVersion}:${evt.run_id}`;
+          if (!seenCompactions.has(key)) {
+            seenCompactions.add(key);
+            yield parsed.data;
+          }
+        }
+        continue;
+      }
 
       // Per-token streaming from the chat model
       if (evt.event === "on_chat_model_stream") {

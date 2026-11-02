@@ -1,0 +1,125 @@
+import {
+  AIMessage,
+  AIMessageChunk,
+  type BaseMessage,
+  HumanMessage,
+} from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import { MemorySaver } from "@langchain/langgraph";
+import { type BackendFactory, StateBackend } from "deepagents";
+import { afterEach, expect, it, vi } from "vitest";
+import { loadServerEnv } from "../config/env.js";
+import { createLoomicDeepAgent } from "./deep-agent.js";
+import { adaptDeepAgentStream } from "./stream-adapter.js";
+
+class RecordingModel extends FakeListChatModel {
+  inputs: BaseMessage[][] = [];
+  failSummary = false;
+  override bindTools() {
+    return this;
+  }
+  override async _generate(messages: BaseMessage[]) {
+    this.inputs.push(messages);
+    const isSummary = String(messages[0]?.content).startsWith("请总结");
+    if (isSummary && this.failSummary)
+      throw new Error("Summary provider unavailable");
+    const text = isSummary
+      ? "用户要求红色海报，job-123 仍在生成中。"
+      : "继续处理。";
+    return { generations: [{ message: new AIMessage(text), text }] };
+  }
+  override async *_streamResponseChunks(messages: BaseMessage[]) {
+    const result = await this._generate(messages);
+    const text = result.generations[0]?.text ?? "";
+    yield new ChatGenerationChunk({ message: new AIMessageChunk(text), text });
+  }
+}
+
+afterEach(() => vi.unstubAllEnvs());
+
+function setup() {
+  vi.stubEnv("LOOMIC_AUTO_COMPACT_LIMIT", "30000");
+  vi.stubEnv("LOOMIC_FALLBACK_BUFFER", "1000");
+  vi.stubEnv("LOOMIC_RETAINED_MESSAGE_BUDGET", "2000");
+  vi.stubEnv("LOOMIC_MAX_RETAINED_AGENT_TOKENS", "1000");
+  const model = new RecordingModel({ responses: ["unused"] });
+  const checkpointer = new MemorySaver();
+  const env = loadServerEnv({}, {});
+  const factory: BackendFactory = (runtime) => new StateBackend(runtime);
+  const agentOptions = { model, env, checkpointer, backendResult: { factory } };
+  const config = {
+    configurable: { thread_id: "compaction-thread" },
+    version: "v2" as const,
+  };
+  return { model, checkpointer, agentOptions, config };
+}
+
+it("compacts through the real graph, persists its cursor and keeps summaries out of the answer stream", async () => {
+  const f = setup();
+  const agent = createLoomicDeepAgent(f.agentOptions);
+  const old = new HumanMessage({
+    id: "old",
+    content: "old goal and decisions ".repeat(18000),
+  });
+  const events = [];
+  for await (const event of adaptDeepAgentStream({
+    runId: "run",
+    sessionId: "session",
+    conversationId: "conversation",
+    stream: agent.streamEvents(
+      { messages: [old, new AIMessage("working"), new HumanMessage("继续")] },
+      f.config,
+    ),
+  }))
+    events.push(event);
+  expect(
+    events.filter((event) => event.type === "context.compacted"),
+  ).toHaveLength(1);
+  expect(events.at(-1)?.type).toBe("run.completed");
+  expect(
+    JSON.stringify(events.filter((event) => event.type === "message.delta")),
+  ).not.toContain("job-123");
+  expect(JSON.stringify(f.model.inputs.at(-1))).toContain("job-123");
+  const tuple = await f.checkpointer.getTuple(f.config);
+  expect(tuple?.checkpoint.channel_values._summarizationEvent).toMatchObject({
+    cutoffIndex: 1,
+  });
+  expect(JSON.stringify(tuple?.checkpoint.channel_values.messages)).toContain(
+    old.content,
+  );
+  agent.dispose?.();
+  // A new agent instance must reuse the persisted summary instead of re-summarizing old messages.
+  const restarted = createLoomicDeepAgent(f.agentOptions);
+  const calls = f.model.inputs.length;
+  for await (const _event of restarted.streamEvents(
+    { messages: [new HumanMessage("再继续")] },
+    f.config,
+  )) {
+  }
+  expect(f.model.inputs.length).toBe(calls + 1);
+  expect(JSON.stringify(f.model.inputs.at(-1))).not.toContain(
+    "old goal and decisions old goal",
+  );
+  restarted.dispose?.();
+});
+
+it("keeps history intact when summary generation fails", async () => {
+  const f = setup();
+  f.model.failSummary = true;
+  const agent = createLoomicDeepAgent(f.agentOptions);
+  for await (const _event of agent.streamEvents(
+    {
+      messages: [
+        new HumanMessage("old goal ".repeat(25000)),
+        new HumanMessage("continue"),
+      ],
+    },
+    f.config,
+  )) {
+  }
+  expect(JSON.stringify(f.model.inputs.at(-1))).toContain("old goal old goal");
+  const tuple = await f.checkpointer.getTuple(f.config);
+  expect(tuple?.checkpoint.channel_values._summarizationEvent).toBeUndefined();
+  agent.dispose?.();
+});

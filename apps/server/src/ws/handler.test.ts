@@ -35,11 +35,23 @@ afterEach(async () => {
 });
 
 describe("Agent WebSocket stream", () => {
-  it("accepts a run without a token, streams events and persists the local reply", async () => {
+  it("accepts a run without a token, streams events and persists the reply with compaction notices", async () => {
     const agent = {
       stream: vi.fn(),
       streamEvents: vi.fn(() =>
         (async function* () {
+          yield {
+            event: "on_custom_event",
+            name: "loomic.context.compacted",
+            run_id: "compact-1",
+            data: {
+              beforeTokens: 180000,
+              afterTokens: 64000,
+              compactedMessageCount: 10,
+              retainedMessageCount: 4,
+              historyVersion: 1,
+            },
+          };
           yield {
             data: {
               chunk: new AIMessageChunk({
@@ -142,7 +154,12 @@ describe("Agent WebSocket stream", () => {
       received
         .filter((entry) => entry.type === "event")
         .map((entry) => (entry.event as { type: string }).type),
-    ).toEqual(["run.started", "message.delta", "run.completed"]);
+    ).toEqual([
+      "run.started",
+      "context.compacted",
+      "message.delta",
+      "run.completed",
+    ]);
     await vi.waitFor(() =>
       expect(createMessage).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -153,7 +170,15 @@ describe("Agent WebSocket stream", () => {
         {
           role: "assistant",
           content: "Hello",
-          contentBlocks: [{ type: "text", text: "Hello" }],
+          contentBlocks: [
+            {
+              type: "system_notice",
+              noticeType: "compaction",
+              message: "较早的对话已整理为摘要，历史消息和图片仍可查看。",
+              timestamp: "2026-10-18T00:00:00.000Z",
+            },
+            { type: "text", text: "Hello" },
+          ],
         },
       ),
     );

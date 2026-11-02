@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
 import { afterEach, describe, expect, it } from "vitest";
 import { FileDatabase, tableRows } from "../../database/file-store.js";
@@ -23,6 +23,52 @@ async function fixture() {
 }
 
 describe("file agent persistence", () => {
+  it("checkpoints and restores image references with over 60% less serialized data, including pending writes", async () => {
+    const { dataRoot, checkpointer } = await fixture();
+    const config = { configurable: { thread_id: "image-thread" } };
+    const message = new HumanMessage({
+      id: "attachment-message",
+      content: [
+        {
+          type: "text",
+          text: '<input_images><image index="1" asset_id="asset-a" /></input_images>',
+        },
+        {
+          type: "image_url",
+          image_url: `data:image/png;base64,${"a".repeat(200000)}`,
+        },
+      ],
+    });
+    const checkpoint = emptyCheckpoint();
+    checkpoint.channel_values = { messages: [message] };
+    const saved = await checkpointer.put(
+      config,
+      checkpoint,
+      { source: "input", step: -1, parents: {} },
+      {},
+    );
+    await checkpointer.putWrites(
+      saved,
+      [["messages", [message]]],
+      "task-image",
+    );
+    const restarted = await createAgentPersistenceService({
+      dataRoot,
+    }).getPersistence();
+    const tuple = await restarted?.checkpointer.getTuple(saved);
+    const restored = (
+      tuple?.checkpoint.channel_values.messages as HumanMessage[]
+    )[0];
+    expect(restored).toBeInstanceOf(HumanMessage);
+    expect(restored?.id).toBe("attachment-message");
+    expect(JSON.stringify(tuple)).not.toContain("base64");
+    expect(JSON.stringify(tuple)).toContain("[Image: asset-a]");
+    expect(JSON.stringify(tuple).length).toBeLessThan(
+      JSON.stringify(message).length * 0.4,
+    );
+    expect(JSON.stringify(message)).toContain("base64");
+    expect(tuple?.pendingWrites).toHaveLength(1);
+  });
   it("reuses the local persistence without database credentials", async () => {
     const { service } = await fixture();
     expect(await service.getPersistence()).toBe(await service.getPersistence());

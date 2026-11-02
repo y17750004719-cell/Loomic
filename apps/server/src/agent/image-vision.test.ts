@@ -230,6 +230,13 @@ describe("scoped historical image access", () => {
     expect(result.images.map((image) => image.imageRef)).toContain(
       "canvas:element-1",
     );
+    expect(result.images).toEqual([
+      expect.objectContaining({ conversationImageIndex: 2 }),
+      expect.objectContaining({ conversationImageIndex: 1 }),
+      expect.not.objectContaining({
+        conversationImageIndex: expect.any(Number),
+      }),
+    ]);
     expect(
       result.images.some(
         (image) =>
@@ -722,6 +729,55 @@ describe("vision in the real agent graph", () => {
     expect(b).toHaveLength(2);
     expect(JSON.stringify(a[1])).toContain("data:image");
     expect(JSON.stringify(b)).not.toContain("data:image");
+    agent.dispose?.();
+  });
+
+  it("shows current attachments only in the current request, without checkpointing their pixels", async () => {
+    const f = await fixture();
+    const model = new VisionModel([
+      new AIMessage("看到了附件"),
+      new AIMessage("继续"),
+    ]);
+    const checkpointer = new MemorySaver();
+    const agent = createLoomicDeepAgent({
+      model,
+      checkpointer,
+      createUserClient: f.createUserClient,
+      env: loadServerEnv({}, {}),
+      backendResult: { factory: (runtime) => new StateBackend(runtime) },
+    });
+    const configurable = {
+      ...f.config.configurable,
+      checkpoint_ns: "",
+      thread_id: "attachment-test",
+    };
+    for await (const _event of agent.streamEvents(
+      {
+        messages: [
+          new HumanMessage(
+            '<input_images><image index="1" asset_id="upload-1" /></input_images>分析附件',
+          ),
+        ],
+      },
+      {
+        configurable: {
+          ...configurable,
+          user_attachment_map: { "upload-1": f.dataUri },
+        },
+        version: "v2",
+      },
+    )) {
+    }
+    expect(JSON.stringify(model.inputs[0])).toContain(f.dataUri);
+    expect(
+      JSON.stringify(await checkpointer.getTuple({ configurable })),
+    ).not.toContain("base64");
+    for await (const _event of agent.streamEvents(
+      { messages: [new HumanMessage("继续")] },
+      { configurable, version: "v2" },
+    )) {
+    }
+    expect(JSON.stringify(model.inputs[1])).not.toContain("base64");
     agent.dispose?.();
   });
 

@@ -1,4 +1,5 @@
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
+import { convertToOpenAITool } from "@langchain/core/utils/function_calling";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatVertexAI } from "@langchain/google-vertexai";
 import type {
@@ -21,11 +22,13 @@ import {
   createAgentBackend,
   createReadOnlyBackendFactory,
 } from "./backends/index.js";
+import { createContextMiddleware } from "./compaction.js";
 import { createImageVision } from "./image-vision.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
 import { readonlyToolsMiddleware } from "./readonly-tools.js";
 import { createResponsesFetch } from "./responses-fetch.js";
 import { createVideoSubAgent } from "./sub-agents.js";
+import { estimateTokens } from "./token-estimator.js";
 import type {
   PersistImageFn,
   SubmitImageJobFn,
@@ -132,6 +135,12 @@ export function createLoomicDeepAgent(options: {
       ? { submitVideoJob: options.submitVideoJob }
       : {}),
   });
+  const contextMiddleware = createContextMiddleware(
+    resolvedModel,
+    undefined,
+    estimateTokens(systemPrompt) +
+      estimateTokens(tools.map((tool) => convertToOpenAITool(tool))),
+  );
 
   const agent = createDeepAgent({
     backend,
@@ -147,11 +156,19 @@ export function createLoomicDeepAgent(options: {
           "Analyze project files and canvas content, or generate new media under the same read-only restrictions as the main assistant.",
         systemPrompt: LOOMIC_SYSTEM_PROMPT,
         tools,
-        middleware: [readonlyToolsMiddleware, imageVision.middleware],
+        middleware: [
+          contextMiddleware,
+          readonlyToolsMiddleware,
+          imageVision.middleware,
+        ],
       },
     ],
     systemPrompt,
-    middleware: [readonlyToolsMiddleware, imageVision.middleware],
+    middleware: [
+      contextMiddleware,
+      readonlyToolsMiddleware,
+      imageVision.middleware,
+    ],
     tools,
   });
   return Object.assign(agent, { dispose: imageVision.dispose });
