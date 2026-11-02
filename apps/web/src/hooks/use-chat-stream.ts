@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import {
   type StreamEvent,
   type ToolBlock,
+  compactionNotice,
   normalizeLoomicError,
 } from "@loomic/shared";
 import { sanitizeErrorMessage } from "../lib/error-message";
@@ -50,6 +51,26 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
         updateSessionMessages(sessionId, updater);
 
       switch (event.type) {
+        case "context.compacted": {
+          update((prev) =>
+            prev.map((m) => {
+              if (
+                m.id !== assistantId ||
+                m.contentBlocks.some(
+                  (block) =>
+                    block.type === "system_notice" &&
+                    block.timestamp === event.timestamp,
+                )
+              )
+                return m;
+              return {
+                ...m,
+                contentBlocks: [...m.contentBlocks, compactionNotice(event)],
+              };
+            }),
+          );
+          break;
+        }
         case "run.started": {
           // Record the start time for status bar timing
           update((prev) =>

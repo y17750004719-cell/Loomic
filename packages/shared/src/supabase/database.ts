@@ -968,6 +968,7 @@ export type Database = {
       }
       create_job_and_enqueue: {
         Args: {
+          p_idempotency_key?: string
           p_canvas_id: string | null
           p_created_by: string
           p_job_type: Database["public"]["Enums"]["background_job_type"]

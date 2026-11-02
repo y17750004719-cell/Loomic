@@ -17,6 +17,49 @@ const options = {
 };
 
 describe("adaptDeepAgentStream", () => {
+  it("validates and deduplicates compaction events and suppresses summary tokens", async () => {
+    const metadata = {
+      beforeTokens: 180000,
+      afterTokens: 64000,
+      compactedMessageCount: 40,
+      retainedMessageCount: 8,
+      historyVersion: 1,
+    };
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          yield {
+            event: "on_chat_model_stream",
+            tags: ["loomic:compaction"],
+            data: { chunk: new AIMessageChunk("private summary") },
+          };
+          yield {
+            event: "on_custom_event",
+            name: "loomic.context.compacted",
+            run_id: "one",
+            data: metadata,
+          };
+          yield {
+            event: "on_custom_event",
+            name: "loomic.context.compacted",
+            run_id: "one",
+            data: metadata,
+          };
+          yield {
+            event: "on_custom_event",
+            name: "loomic.context.compacted",
+            data: { beforeTokens: -1 },
+          };
+        })(),
+      }),
+    );
+    expect(events).toEqual([
+      expect.objectContaining({ type: "run.started" }),
+      expect.objectContaining({ type: "context.compacted", metadata }),
+      expect.objectContaining({ type: "run.completed" }),
+    ]);
+  });
   it("emits message deltas and a terminal completion for an SSE-style stream", async () => {
     const events = await collect(
       adaptDeepAgentStream({

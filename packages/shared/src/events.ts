@@ -9,6 +9,7 @@ import {
   timestampSchema,
   toolCallIdSchema,
 } from "./contracts.js";
+import type { SystemNoticeBlock } from "./contracts.js";
 import { loomicErrorSchema, normalizeLoomicError } from "./errors.js";
 
 export {
@@ -91,6 +92,19 @@ export const canvasSyncEventSchema = z.object({
   timestamp: timestampSchema,
 });
 
+export const contextCompactedEventSchema = z.object({
+  type: z.literal("context.compacted"),
+  runId: runIdSchema,
+  timestamp: timestampSchema,
+  metadata: z.object({
+    beforeTokens: z.number().int().nonnegative(),
+    afterTokens: z.number().int().nonnegative(),
+    compactedMessageCount: z.number().int().nonnegative(),
+    retainedMessageCount: z.number().int().nonnegative(),
+    historyVersion: z.number().int().nonnegative(),
+  }),
+});
+
 export const billingErrorCodeSchema = z.enum([
   "insufficient_credits",
   "model_not_accessible",
@@ -123,10 +137,22 @@ export const streamEventSchema = z.discriminatedUnion("type", [
   runCompletedEventSchema,
   runFailedEventSchema,
   canvasSyncEventSchema,
+  contextCompactedEventSchema,
   billingErrorEventSchema,
 ]);
 
 export type StreamEvent = z.infer<typeof streamEventSchema>;
+
+export function compactionNotice(
+  event: Extract<StreamEvent, { type: "context.compacted" }>,
+): SystemNoticeBlock {
+  return {
+    type: "system_notice",
+    noticeType: "compaction",
+    message: "较早的对话已整理为摘要，历史消息和图片仍可查看。",
+    timestamp: event.timestamp,
+  };
+}
 
 /**
  * Parse an untrusted wire event and repair the error payload on run.failed.

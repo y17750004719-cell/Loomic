@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
+import { BaseMessage } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   BaseCheckpointSaver,
@@ -17,6 +18,7 @@ import {
   REFERENCE_TABLES,
   synchronizeAssetReferences,
 } from "../../features/uploads/asset-reference-service.js";
+import { convertImageReferences } from "../image-reference.js";
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -73,7 +75,7 @@ export class FileCheckpointer extends BaseCheckpointSaver {
             ];
           if (write)
             snapshotValues = checkpointStrings([saver.storage, saver.writes]);
-          return result;
+          return write ? result : compactCheckpointValue(result);
         },
         ["agent_checkpoints"],
       );
@@ -177,7 +179,15 @@ export class FileCheckpointer extends BaseCheckpointSaver {
     return this.access(
       this.location(config, checkpoint.id),
       true,
-      (saver) => saver.put(config, checkpoint, metadata),
+      (saver) =>
+        saver.put(
+          config,
+          {
+            ...checkpoint,
+            channel_values: compactCheckpointValue(checkpoint.channel_values),
+          },
+          metadata,
+        ),
       String(config.configurable?.thread_id ?? ""),
     );
   }
@@ -185,7 +195,15 @@ export class FileCheckpointer extends BaseCheckpointSaver {
     return this.access(
       this.location(config, String(config.configurable?.checkpoint_id ?? "")),
       true,
-      (saver) => saver.putWrites(config, writes, taskId),
+      (saver) =>
+        saver.putWrites(
+          config,
+          writes.map(([channel, value]) => [
+            channel,
+            compactCheckpointValue(value),
+          ]),
+          taskId,
+        ),
       String(config.configurable?.thread_id ?? ""),
     );
   }
@@ -203,6 +221,24 @@ export class FileCheckpointer extends BaseCheckpointSaver {
         threadId,
       );
   }
+}
+
+function compactCheckpointValue<T>(value: T): T {
+  if (BaseMessage.isInstance(value))
+    return convertImageReferences([value])[0] as T;
+  if (Array.isArray(value)) return value.map(compactCheckpointValue) as T;
+  if (
+    value &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  )
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        compactCheckpointValue(entry),
+      ]),
+    ) as T;
+  return value;
 }
 
 function checkpointStrings(value: unknown): string[] {

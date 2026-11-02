@@ -184,6 +184,16 @@ const AssistantMessage = React.memo(function AssistantMessage({
       className="flex w-full flex-col gap-2 pr-10"
     >
       {blocksWithKeys.map(({ block, key }, idx) => {
+        if (block.type === "system_notice") {
+          return (
+            <output
+              key={key}
+              className="text-xs leading-5 text-muted-foreground"
+            >
+              {block.message}
+            </output>
+          );
+        }
         if (block.type === "thinking") {
           return (
             <ThinkingBlockView

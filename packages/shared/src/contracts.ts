@@ -202,6 +202,13 @@ export const thinkingBlockSchema = z.object({
   thinking: z.string(),
 });
 
+export const systemNoticeBlockSchema = z.object({
+  type: z.literal("system_notice"),
+  noticeType: z.literal("compaction"),
+  message: z.string().min(1),
+  timestamp: timestampSchema,
+});
+
 export const toolBlockSchema = z.object({
   type: z.literal("tool"),
   toolCallId: z.string().min(1),
@@ -256,6 +263,7 @@ export const mentionBlockSchema = z.union([
 export const contentBlockSchema = z.union([
   textBlockSchema,
   thinkingBlockSchema,
+  systemNoticeBlockSchema,
   toolBlockSchema,
   imageBlockSchema,
   mentionBlockSchema,
@@ -295,6 +303,7 @@ export type AssetObject = z.infer<typeof assetObjectSchema>;
 
 export type TextBlock = z.infer<typeof textBlockSchema>;
 export type ThinkingBlock = z.infer<typeof thinkingBlockSchema>;
+export type SystemNoticeBlock = z.infer<typeof systemNoticeBlockSchema>;
 export type ToolBlock = z.infer<typeof toolBlockSchema>;
 export type ImageBlock = z.infer<typeof imageBlockSchema>;
 export type MessageMention = z.infer<typeof messageMentionSchema>;

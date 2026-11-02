@@ -34,6 +34,7 @@ export class JobServiceError extends Error {
 }
 
 export type CreateJobInput = {
+  idempotencyKey?: string;
   workspaceId: string;
   projectId?: string;
   canvasId?: string;
@@ -118,6 +119,9 @@ export function createJobService(options: {
       const queueName = QUEUE_MAP[input.jobType];
 
       const { data, error } = await client.operation("create_job_and_enqueue", {
+        ...(input.idempotencyKey
+          ? { p_idempotency_key: input.idempotencyKey }
+          : {}),
         p_workspace_id: input.workspaceId,
         p_project_id: input.projectId ?? null,
         p_canvas_id: input.canvasId ?? null,

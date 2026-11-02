@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   LOCAL_USER_EMAIL,
   LOCAL_USER_ID,
@@ -131,6 +132,43 @@ export function runOperation(
       (!session || (args.p_canvas_id && session.canvas_id !== args.p_canvas_id))
     )
       throw dataError("Invalid session");
+    // The same agent request may be replayed after compaction or a process restart.
+    if (args.p_idempotency_key && args.p_job_type === "image_generation") {
+      const payload = (value: unknown) => {
+        const { title: _title, ...rest } = (value ?? {}) as Record<
+          string,
+          unknown
+        >;
+        return rest;
+      };
+      const existing = tableRows(state, "background_jobs").find(
+        (job) =>
+          job.created_by === args.p_created_by &&
+          job.workspace_id === args.p_workspace_id &&
+          job.canvas_id === args.p_canvas_id &&
+          job.session_id === args.p_session_id &&
+          job.job_type === args.p_job_type &&
+          (job.idempotency_key === args.p_idempotency_key ||
+            (Array.isArray(job.idempotency_keys) &&
+              job.idempotency_keys.includes(args.p_idempotency_key)) ||
+            (["queued", "running"].includes(String(job.status)) &&
+              isDeepStrictEqual(
+                payload(job.payload),
+                payload(args.p_payload),
+              ))),
+      );
+      if (existing) {
+        const keys = Array.isArray(existing.idempotency_keys)
+          ? existing.idempotency_keys
+          : [];
+        if (
+          existing.idempotency_key !== args.p_idempotency_key &&
+          !keys.includes(args.p_idempotency_key)
+        )
+          existing.idempotency_keys = [...keys, args.p_idempotency_key];
+        return [existing];
+      }
+    }
     const input = Object.fromEntries(
       Object.entries(args).map(([key, value]) => [
         key.replace(/^p_/, ""),
