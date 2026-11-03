@@ -3,12 +3,12 @@ import type { ContextStatus } from "@loomic/shared";
 import {
   act,
   cleanup,
-  fireEvent,
   render,
   renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextRing } from "../src/components/chat/context-ring";
 import type { Message } from "../src/hooks/use-chat-sessions";
@@ -36,21 +36,94 @@ const status: ContextStatus = {
 };
 afterEach(cleanup);
 
-it("shows percentage only for known capacity, with accessible expandable details", () => {
-  const view = render(<ContextRing status={status} />);
-  expect(screen.getByText("~90.0K")).toBeVisible();
-  const summary = screen.getByLabelText(/45%/);
-  fireEvent.click(summary);
-  expect(summary.parentElement).toHaveAttribute("open");
-  expect(screen.getByText(/依据最近一次供应商输入量/)).toBeVisible();
-  const { capacity: _capacity, ...unknown } = status;
-  view.rerender(
-    <ContextRing status={{ ...unknown, capacitySource: "unknown" }} />,
+it("keeps an empty ring visible before the first measurement", async () => {
+  const user = userEvent.setup();
+  render(<ContextRing />);
+  const trigger = screen.getByRole("button", { name: "上下文用量：暂无统计" });
+  expect(trigger).toBeVisible();
+  expect(trigger).not.toHaveAccessibleName(/0%/);
+  await user.click(trigger);
+  expect(screen.getByRole("dialog", { name: "上下文用量" })).toBeVisible();
+  expect(screen.getByText(/发送消息后自动更新/)).toBeVisible();
+});
+
+it("shows context pressure separately from last-request usage and dismisses accessibly", async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <ContextRing
+        status={{
+          ...status,
+          lastProviderUsage: {
+            inputTokens: 88000,
+            outputTokens: 500,
+            totalTokens: 88500,
+          },
+        }}
+      />
+      <button type="button">Outside</button>
+    </>,
   );
-  expect(screen.getByLabelText(/模型容量未知/)).toBeInTheDocument();
-  expect(screen.queryByLabelText(/0%/)).toBeNull();
+  const trigger = screen.getByRole("button", { name: /90,000 tokens，45%/ });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("45% 已用")).toBeVisible();
+  expect(screen.getByText("约 90,000 tokens")).toBeVisible();
+  expect(screen.getByText("200,000")).toBeVisible();
+  expect(screen.getByText("实测校正的估算")).toBeVisible();
+  expect(screen.getByText("输入 88,000")).toBeVisible();
+  expect(screen.getByText("输出 500")).toBeVisible();
+  expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+    /不含当前草稿/,
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger).toHaveFocus();
+  await user.click(trigger);
+  await user.click(screen.getByRole("button", { name: "Outside" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("shows token counts without inventing a percentage for unknown capacity", async () => {
+  const user = userEvent.setup();
+  const { capacity: _capacity, ...unknown } = status;
+  render(
+    <ContextRing
+      status={{ ...unknown, source: "estimate", capacitySource: "unknown" }}
+    />,
+  );
+  const trigger = screen.getByRole("button", { name: /模型容量未知/ });
+  expect(trigger).not.toHaveAccessibleName(/%/);
+  await user.click(trigger);
+  expect(screen.getByText("容量未知")).toBeVisible();
+  expect(screen.getByText("约 90,000 tokens")).toBeVisible();
+  expect(screen.getByText("本地估算")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "关闭上下文用量" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it.each([0, 240000])("shows %s tokens with a bounded ring", async (tokens) => {
+  const user = userEvent.setup();
+  render(<ContextRing status={{ ...status, tokens }} />);
+  await user.click(screen.getByRole("button", { name: /上下文用量/ }));
+  expect(screen.getByText(`${tokens === 0 ? 0 : 120}% 已用`)).toBeVisible();
+  const arc = screen
+    .getByRole("button", { name: /上下文用量：/ })
+    .querySelector("[stroke-dasharray]");
+  expect(arc).toHaveAttribute(
+    "stroke-dasharray",
+    `${tokens === 0 ? 0 : 100} 100`,
+  );
+});
+
+it("closes stale details when the route measurement becomes unavailable", async () => {
+  const user = userEvent.setup();
+  const view = render(<ContextRing status={status} />);
+  await user.click(screen.getByRole("button", { name: /45%/ }));
+  expect(screen.getByRole("dialog")).toBeVisible();
   view.rerender(<ContextRing />);
-  expect(view.container).toBeEmptyDOMElement();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: /暂无统计/ })).toBeVisible();
 });
 
 it("restores a persisted status and invalidates the entire snapshot on a route switch", async () => {
