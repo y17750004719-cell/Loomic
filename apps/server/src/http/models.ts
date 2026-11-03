@@ -1,4 +1,6 @@
 import type { FastifyInstance } from "fastify";
+import { createDefaultModelSpecifier } from "../agent/deep-agent.js";
+import { resolveModelContext } from "../config/model-profiles.js";
 
 import {
   type ModelInfo,
@@ -66,7 +68,15 @@ export async function registerModelRoutes(
     }
     return reply.code(200).send(
       modelListResponseSchema.parse({
-        models: [...new Map(models.map((model) => [model.id, model])).values()],
+        defaultModel: createDefaultModelSpecifier(env),
+        models: [
+          ...new Map(
+            models.map((model) => [
+              model.id,
+              { ...model, context: resolveModelContext(model.id, env).profile },
+            ]),
+          ).values(),
+        ],
       }),
     );
   });

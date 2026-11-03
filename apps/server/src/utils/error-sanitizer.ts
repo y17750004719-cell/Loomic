@@ -64,6 +64,8 @@ function providerErrorMessage(raw: string): string | undefined {
 }
 
 export function sanitizeErrorForClient(error: unknown): string {
+  if (error instanceof Error && error.name === "ContextBudgetError")
+    return error.message;
   const raw = error instanceof Error ? error.message : String(error);
 
   // Keep diagnostic detail without exposing provider credentials.

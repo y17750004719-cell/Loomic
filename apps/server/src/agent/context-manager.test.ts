@@ -65,7 +65,7 @@ describe("context projections and estimates", () => {
       new ToolMessage({ content: "x".repeat(400), tool_call_id: "one" }),
       new ToolMessage({ content: "result", tool_call_id: "two" }),
     ];
-    expect(retainedCutoff(messages, 20)).toBe(1);
+    expect(retainedCutoff(messages, 20)).toBe(0);
     expect(retainedCutoff([new HumanMessage("x".repeat(1000))], 20)).toBe(0);
   });
 

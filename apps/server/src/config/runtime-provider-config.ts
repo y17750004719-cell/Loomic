@@ -3,12 +3,18 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { resolveDataRoot } from "./data-root.js";
 
+import { type ModelContext, modelContextSchema } from "@loomic/shared";
 import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
 
 import type { ProviderConnection } from "./env.js";
 
+export const modelContextSettingSchema = z.custom<ModelContext>(
+  (value) => modelContextSchema.safeParse(value).success,
+);
+
 const providerConnectionSchema = z.object({
+  modelContexts: z.record(z.string(), modelContextSettingSchema).optional(),
   providerId: z
     .string()
     .min(1)
@@ -29,6 +35,7 @@ const providerConnectionSchema = z.object({
 const storedConnectionsSchema = z.array(providerConnectionSchema);
 
 export type ProviderSettingsPatch = {
+  modelContexts?: ProviderConnection["modelContexts"];
   connectionId: string;
   baseUrl: string;
   providerId?: string;
@@ -167,6 +174,13 @@ export function createRuntimeProviderConfigStore(
       const next = this.getConnections();
       for (const patch of patches) {
         if (
+          patch.modelContexts &&
+          !providerConnectionSchema.shape.modelContexts.safeParse(
+            patch.modelContexts,
+          ).success
+        )
+          throw new Error("Invalid provider settings: model contexts.");
+        if (
           ids.has(patch.connectionId) ||
           !isHttpUrl(patch.baseUrl) ||
           (patch.providerId !== undefined &&
@@ -204,6 +218,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelContexts
+              ? { modelContexts: patch.modelContexts }
+              : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
           };
         } else {
@@ -214,6 +231,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelContexts
+              ? { modelContexts: patch.modelContexts }
+              : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
             ...(patch.apiKey !== undefined
               ? { apiKey: patch.apiKey.trim() }
@@ -230,6 +250,13 @@ export function createRuntimeProviderConfigStore(
       const ids = new Set<string>();
       const next = this.getConnections();
       for (const patch of patches) {
+        if (
+          patch.modelContexts &&
+          !providerConnectionSchema.shape.modelContexts.safeParse(
+            patch.modelContexts,
+          ).success
+        )
+          throw new Error("Invalid provider settings: model contexts.");
         if (ids.has(patch.connectionId) || !isValidPatch(patch)) {
           throw new Error("Invalid provider settings.");
         }
@@ -251,6 +278,9 @@ export function createRuntimeProviderConfigStore(
             capabilities:
               patch.capabilities ?? defaultCapabilities(patch.protocol),
             models: patch.models ?? [],
+            ...(patch.modelContexts
+              ? { modelContexts: patch.modelContexts }
+              : {}),
             enabled: patch.enabled ?? true,
             ...(patch.apiKey ? { apiKey: patch.apiKey.trim() } : {}),
           });
@@ -267,6 +297,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelContexts
+              ? { modelContexts: patch.modelContexts }
+              : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
           };
         } else {
@@ -277,6 +310,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelContexts
+              ? { modelContexts: patch.modelContexts }
+              : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
             ...(patch.apiKey !== undefined
               ? { apiKey: patch.apiKey.trim() }

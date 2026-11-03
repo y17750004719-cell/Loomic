@@ -184,7 +184,23 @@ const AssistantMessage = React.memo(function AssistantMessage({
       className="flex w-full flex-col gap-2 pr-10"
     >
       {blocksWithKeys.map(({ block, key }, idx) => {
+        if (block.type === "context_status") return null;
         if (block.type === "system_notice") {
+          if (block.details)
+            return (
+              <details
+                key={key}
+                className="text-xs leading-5 text-muted-foreground"
+              >
+                <summary className="cursor-pointer">{block.message}</summary>
+                <p>
+                  整理了 {block.details.compactedMessageCount} 条消息，约{" "}
+                  {block.details.beforeTokens.toLocaleString()} →{" "}
+                  {block.details.afterTokens.toLocaleString()} tokens；保留{" "}
+                  {block.details.retainedMessageCount} 条近期消息。
+                </p>
+              </details>
+            );
           return (
             <output
               key={key}

@@ -426,7 +426,17 @@ async function handleRunCommand(
       connectionManager.pushToCanvas(canvasId, normalizedEvent);
 
       // Accumulate content for server-side persistence
-      if (normalizedEvent.type === "context.compacted") {
+      if (normalizedEvent.type === "context.updated") {
+        const block = {
+          type: "context_status" as const,
+          status: normalizedEvent.status,
+        };
+        const index = assistantBlocks.findIndex(
+          (item) => item.type === "context_status",
+        );
+        if (index < 0) assistantBlocks.unshift(block);
+        else assistantBlocks[index] = block;
+      } else if (normalizedEvent.type === "context.compacted") {
         assistantBlocks.push(compactionNotice(normalizedEvent));
       } else if (normalizedEvent.type === "message.delta") {
         const lastBlock = assistantBlocks[assistantBlocks.length - 1];

@@ -244,6 +244,7 @@ export function createImageVision(deps: {
         return handler({ ...request, messages: historicalMessages });
       // Request-only messages never enter graph state, tool output or the checkpointer.
       const visualMessage = new HumanMessage({
+        additional_kwargs: { loomic_request_only: true },
         content: [
           ...attachments.flatMap(([assetId, dataUri]) => [
             {

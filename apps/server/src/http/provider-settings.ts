@@ -7,6 +7,7 @@ import {
   type ProviderSettingsPatch,
   type RuntimeProviderConfigStore,
   isHttpUrl,
+  modelContextSettingSchema,
 } from "../config/runtime-provider-config.js";
 import type { RequestAuthenticator } from "../database/user.js";
 
@@ -14,6 +15,9 @@ const updateSchema = z.object({
   providers: z.array(
     z
       .object({
+        modelContexts: z
+          .record(z.string(), modelContextSettingSchema)
+          .optional(),
         connectionId: z
           .string()
           .min(1)

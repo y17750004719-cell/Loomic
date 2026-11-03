@@ -1,0 +1,94 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { contextBudget, isContextOverflow } from "../agent/context-budget.js";
+import { contextConfig } from "../agent/context-manager.js";
+import type { ProviderConnection } from "./env.js";
+import {
+  MODEL_PROFILES,
+  getModelProfile,
+  resolveModelContext,
+} from "./model-profiles.js";
+
+afterEach(() => vi.unstubAllEnvs());
+it("uses exact official models and never guesses aliases or gateway capacities", () => {
+  expect(Object.keys(MODEL_PROFILES).length).toBeGreaterThanOrEqual(10);
+  expect(getModelProfile("gpt-4")).toMatchObject({ contextWindow: 8192 });
+  expect(getModelProfile("gpt-4-mystery-preview")).toBeUndefined();
+  expect(getModelProfile("toString")).toBeUndefined();
+  expect(
+    resolveModelContext("google:gemini-2.5-pro", { providerConnections: [] })
+      .source,
+  ).toBe("catalog");
+  expect(
+    resolveModelContext("gateway/responses:gpt-4o", { providerConnections: [] })
+      .source,
+  ).toBe("unknown");
+});
+it("keys overrides by exact connection even for identical model IDs", () => {
+  const connection = (
+    id: string,
+    contextWindow: number,
+  ): ProviderConnection => ({
+    providerId: "gateway",
+    connectionId: id,
+    protocol: "responses",
+    models: ["same"],
+    enabled: true,
+    baseUrl: "https://example.test",
+    capabilities: ["chat"],
+    modelContexts: { same: { contextWindow } },
+  });
+  const env = {
+    providerConnections: [connection("one", 128000), connection("two", 256000)],
+  };
+  expect(
+    resolveModelContext("gateway/one:same", env).profile.contextWindow,
+  ).toBe(128000);
+  expect(
+    resolveModelContext("gateway/two:same", env).profile.contextWindow,
+  ).toBe(256000);
+});
+it("scales known windows, reserves output and honors optional input ceilings", () => {
+  vi.stubEnv("LOOMIC_AUTO_COMPACT_LIMIT", "");
+  const resolved = {
+    route: "test",
+    profile: { contextWindow: 128000, maxOutputTokens: 16000 },
+    source: "configuration" as const,
+  };
+  expect(contextBudget(resolved)).toMatchObject({
+    limit: 102400,
+    outputReserve: 8192,
+  });
+  expect(
+    contextBudget({ ...resolved, profile: { contextWindow: 1000000 } }).limit,
+  ).toBe(800000);
+  expect(
+    contextBudget({
+      ...resolved,
+      profile: { contextWindow: 128000, maxInputTokens: 32000 },
+    }).limit,
+  ).toBeLessThan(32000);
+  expect(contextBudget({ ...resolved, profile: {} }).limit).toBe(120000);
+  expect(() =>
+    contextBudget({
+      ...resolved,
+      profile: { contextWindow: 128000, maxInputTokens: 1000 },
+    }),
+  ).toThrow();
+  expect(
+    contextConfig({ LOOMIC_UNKNOWN_CONTEXT_LIMIT: "60000" })
+      .unknownCapacityLimit,
+  ).toBe(60000);
+});
+it("retries only canonical context overflows, following wrapped causes", () => {
+  expect(
+    isContextOverflow({ cause: { code: "context_length_exceeded" } }),
+  ).toBe(true);
+  expect(isContextOverflow(new Error("maximum context length exceeded"))).toBe(
+    true,
+  );
+  expect(isContextOverflow(new Error("HTTP 429 rate limit"))).toBe(false);
+  expect(isContextOverflow(new Error("HTTP 401 token expired"))).toBe(false);
+  const cycle: { cause?: unknown } = {};
+  cycle.cause = cycle;
+  expect(isContextOverflow(cycle)).toBe(false);
+});

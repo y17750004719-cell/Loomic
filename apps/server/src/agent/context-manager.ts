@@ -7,6 +7,8 @@ export const COMPACTION_CONFIG = {
   fallbackBuffer: 20_000,
   retainedMessageBudget: 64_000,
   maxRetainedAgentTokens: 10_000,
+  unknownCapacityLimit: 120_000,
+  summaryTimeoutMs: 60_000,
 } as const;
 
 export function contextConfig(env: NodeJS.ProcessEnv = process.env) {
@@ -18,6 +20,14 @@ export function contextConfig(env: NodeJS.ProcessEnv = process.env) {
     return value;
   };
   const config = {
+    unknownCapacityLimit: positive(
+      "LOOMIC_UNKNOWN_CONTEXT_LIMIT",
+      COMPACTION_CONFIG.unknownCapacityLimit,
+    ),
+    summaryTimeoutMs: positive(
+      "LOOMIC_SUMMARY_TIMEOUT_MS",
+      COMPACTION_CONFIG.summaryTimeoutMs,
+    ),
     autoCompactLimit: positive(
       "LOOMIC_AUTO_COMPACT_LIMIT",
       COMPACTION_CONFIG.autoCompactLimit,

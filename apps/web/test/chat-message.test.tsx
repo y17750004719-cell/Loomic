@@ -19,6 +19,45 @@ afterEach(() => {
 });
 
 describe("ChatMessage inline content", () => {
+  it("expands persisted compaction counts without exposing internal context blocks", () => {
+    render(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          {
+            type: "system_notice",
+            noticeType: "compaction",
+            message: "较早的对话已整理为摘要",
+            timestamp: "2026-11-03T12:00:00Z",
+            details: {
+              beforeTokens: 180000,
+              afterTokens: 64000,
+              compactedMessageCount: 20,
+              retainedMessageCount: 6,
+              historyVersion: 1,
+            },
+          },
+          {
+            type: "context_status",
+            status: {
+              route: "private-route",
+              tokens: 64000,
+              source: "estimate",
+              capacitySource: "unknown",
+              inputBudget: 120000,
+              outputReserve: 8192,
+              updatedAt: "2026-11-03T12:00:00Z",
+            },
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByText(/private-route/)).toBeNull();
+    fireEvent.click(screen.getByText("较早的对话已整理为摘要"));
+    expect(
+      screen.getByText(/180,000 → 64,000/).closest("details"),
+    ).toHaveAttribute("open");
+  });
   it("renders a persisted compaction notice as a quiet status message", () => {
     render(
       <ChatMessage

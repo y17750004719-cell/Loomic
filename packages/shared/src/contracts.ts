@@ -3,6 +3,11 @@ import {
   elementConnectionSchema,
   getCanvasConnectionsError,
 } from "./canvas-connections.js";
+import {
+  compactionDetailsSchema,
+  contextStatusSchema,
+  modelContextSchema,
+} from "./context.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
@@ -163,6 +168,7 @@ export const workspaceSettingsSchema = z.object({
 });
 
 export const modelInfoSchema = z.object({
+  context: modelContextSchema.optional(),
   id: z.string().min(1),
   name: z.string().min(1),
   displayName: z.string().min(1).optional(),
@@ -203,6 +209,7 @@ export const thinkingBlockSchema = z.object({
 });
 
 export const systemNoticeBlockSchema = z.object({
+  details: compactionDetailsSchema.optional(),
   type: z.literal("system_notice"),
   noticeType: z.literal("compaction"),
   message: z.string().min(1),
@@ -261,6 +268,7 @@ export const mentionBlockSchema = z.union([
 ]);
 
 export const contentBlockSchema = z.union([
+  z.object({ type: z.literal("context_status"), status: contextStatusSchema }),
   textBlockSchema,
   thinkingBlockSchema,
   systemNoticeBlockSchema,

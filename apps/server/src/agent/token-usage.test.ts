@@ -1,0 +1,147 @@
+import { HumanMessage } from "@langchain/core/messages";
+import sharp from "sharp";
+import { describe, expect, it } from "vitest";
+import {
+  estimateImageTokens,
+  estimateMessageTokens,
+  estimateRequestMessage,
+} from "./token-estimator.js";
+import { addUsage, extractUsage } from "./token-usage.js";
+import { recordEstimateDeviation } from "./usage-calibration.js";
+
+describe("provider usage normalization", () => {
+  it("uses LangChain totals without double counting cache or reasoning", () => {
+    const usage = extractUsage({
+      usage_metadata: {
+        input_tokens: 100,
+        output_tokens: 30,
+        total_tokens: 130,
+        input_token_details: { cache_read: 80 },
+        output_token_details: { reasoning: 20 },
+      },
+    });
+    expect(usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 30,
+      totalTokens: 130,
+      cachedInputTokens: 80,
+      reasoningOutputTokens: 20,
+    });
+    if (!usage) throw new Error("Missing test usage");
+    expect(addUsage(usage, usage)).toMatchObject({
+      inputTokens: 200,
+      outputTokens: 60,
+      totalTokens: 260,
+    });
+  });
+  it("reads Responses, compatible chat and native Gemini samples", () => {
+    expect(
+      extractUsage({
+        response_metadata: {
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            input_tokens_details: { cached_tokens: 50 },
+          },
+        },
+      }),
+    ).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 20,
+      totalTokens: 120,
+      cachedInputTokens: 50,
+    });
+    expect(
+      extractUsage({
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 30,
+          prompt_cache_hit_tokens: 60,
+          completion_tokens_details: { reasoning_tokens: 20 },
+        },
+      }),
+    ).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 30,
+      totalTokens: 130,
+      cachedInputTokens: 60,
+    });
+    expect(
+      extractUsage({
+        usageMetadata: {
+          promptTokenCount: 100,
+          candidatesTokenCount: 10,
+          thoughtsTokenCount: 20,
+          cachedContentTokenCount: 60,
+          totalTokenCount: 130,
+        },
+      }),
+    ).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 30,
+      totalTokens: 130,
+      reasoningOutputTokens: 20,
+    });
+  });
+  it("does not turn absent, nonfinite or negative counts into fake zero measurements", () => {
+    expect(extractUsage({})).toBeUndefined();
+    expect(
+      extractUsage({ usage_metadata: { input_tokens: -1, output_tokens: 5 } }),
+    ).toBeUndefined();
+    expect(
+      extractUsage({
+        usage: { prompt_tokens: Number.NaN, completion_tokens: 5 },
+      }),
+    ).toBeUndefined();
+    expect(
+      extractUsage({ usage_metadata: { input_tokens: 0, output_tokens: 0 } }),
+    ).toMatchObject({ totalTokens: 0 });
+  });
+  it("records error without dynamically changing the estimator", () => {
+    expect(recordEstimateDeviation("route", 50000, 55000)).toBe(10);
+  });
+});
+
+it("uses route-specific dimension heuristics and a marked generic fallback", () => {
+  expect(estimateImageTokens(512, 512, "openai-tiles", "low")).toBe(85);
+  expect(estimateImageTokens(512, 512, "openai-tiles")).toBe(765);
+  expect(estimateImageTokens(2048, 2048, "openai-tiles")).toBe(765);
+  expect(estimateImageTokens(384, 384, "gemini-tiles")).toBe(258);
+  expect(estimateImageTokens(2048, 2048, "gemini-tiles")).toBe(2322);
+  expect(estimateImageTokens(2048, 2048, "fixed")).toBe(1844);
+});
+
+it("meters the actual inline preview dimensions and preserves the fallback for missing pixels", async () => {
+  const pixels = await sharp({
+    create: { width: 320, height: 240, channels: 3, background: "red" },
+  })
+    .png()
+    .toBuffer();
+  const message = new HumanMessage({
+    content: [
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:image/png;base64,${pixels.toString("base64")}`,
+        },
+      },
+    ],
+  });
+  const generic = estimateMessageTokens(message);
+  expect(
+    await estimateRequestMessage(message, {
+      imageTokenCalculation: "gemini-tiles",
+    }),
+  ).toBe(generic - 1844 + 258);
+  expect(await estimateRequestMessage(message, {})).toBe(generic);
+  const missing = new HumanMessage({
+    content: [
+      { type: "image_url", image_url: "https://example.test/missing.png" },
+    ],
+  });
+  expect(
+    await estimateRequestMessage(missing, {
+      imageTokenCalculation: "gemini-tiles",
+    }),
+  ).toBe(estimateMessageTokens(missing));
+});

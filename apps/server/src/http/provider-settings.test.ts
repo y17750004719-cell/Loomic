@@ -85,12 +85,16 @@ describe("provider settings routes", () => {
             connectionId: "image-openai",
             baseUrl: "https://images.example.test/v1",
             apiKey: "new-secret-456",
+            modelContexts: { "gpt-image-test": { contextWindow: 128000 } },
           },
         ],
       },
     });
     expect(update.statusCode).toBe(200);
     expect(update.body).not.toContain("new-secret-456");
+    expect(update.json().providers[0].modelContexts).toEqual({
+      "gpt-image-test": { contextWindow: 128000 },
+    });
     expect(update.json().providers[0].keyPreview).toBe("new-secr********-456");
     expect(onChange).toHaveBeenCalledOnce();
 

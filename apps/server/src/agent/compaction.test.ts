@@ -108,18 +108,29 @@ it("keeps history intact when summary generation fails", async () => {
   const f = setup();
   f.model.failSummary = true;
   const agent = createLoomicDeepAgent(f.agentOptions);
-  for await (const _event of agent.streamEvents(
-    {
-      messages: [
-        new HumanMessage("old goal ".repeat(25000)),
-        new HumanMessage("continue"),
-      ],
-    },
-    f.config,
-  )) {
-  }
-  expect(JSON.stringify(f.model.inputs.at(-1))).toContain("old goal old goal");
+  await expect(
+    (async () => {
+      for await (const _event of agent.streamEvents(
+        {
+          messages: [
+            new HumanMessage("old goal ".repeat(25000)),
+            new HumanMessage("continue"),
+          ],
+        },
+        f.config,
+      )) {
+      }
+    })(),
+  ).rejects.toThrow("历史整理失败");
+  expect(
+    f.model.inputs.every((messages) =>
+      String(messages[0]?.content).startsWith("请总结"),
+    ),
+  ).toBe(true);
   const tuple = await f.checkpointer.getTuple(f.config);
   expect(tuple?.checkpoint.channel_values._summarizationEvent).toBeUndefined();
+  expect(JSON.stringify(tuple?.checkpoint.channel_values.messages)).toContain(
+    "old goal old goal",
+  );
   agent.dispose?.();
 });

@@ -9,7 +9,9 @@ import type {
 import { AnimatePresence } from "framer-motion";
 import React from "react";
 
+import { useAgentModel } from "../hooks/use-agent-model";
 import type { Message } from "../hooks/use-chat-sessions";
+import { useContextStatus } from "../hooks/use-context-status";
 import type {
   ImageAttachmentState,
   ReadyAttachment,
@@ -111,6 +113,8 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const [showQueuePanel, setShowQueuePanel] = React.useState(false);
   const { toast } = useToast();
+  const { model } = useAgentModel();
+  const contextStatus = useContextStatus(messages, model);
   const previousSession = React.useRef(activeSessionId);
   React.useEffect(() => {
     if (previousSession.current === activeSessionId) return;
@@ -272,6 +276,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
           />
         )}
         <ChatInput
+          contextStatus={contextStatus}
           ref={inputRef}
           onSend={(text) => void onSend(text)}
           disabled={

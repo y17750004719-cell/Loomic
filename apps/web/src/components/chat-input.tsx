@@ -8,12 +8,17 @@ import {
   useState,
 } from "react";
 
-import type { DraftMessage, MessageMention } from "@loomic/shared";
+import type {
+  ContextStatus,
+  DraftMessage,
+  MessageMention,
+} from "@loomic/shared";
 import type { ImageAttachmentState } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import type { MessageQueueAPI } from "../hooks/use-message-queue";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import { AgentModelSelector } from "./agent-model-selector";
+import { ContextRing } from "./chat/context-ring";
 import { ImageModelPreferencePopover } from "./image-model-preference";
 import {
   type RichTextImage,
@@ -23,6 +28,7 @@ import {
 import { useToast } from "./toast";
 
 type ChatInputProps = {
+  contextStatus?: ContextStatus | undefined;
   onSend: (message: string) => void;
   disabled?: boolean;
   streaming?: boolean;
@@ -59,6 +65,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   function ChatInput(
     {
       onSend,
+      contextStatus,
       disabled,
       streaming = false,
       messageQueue,
@@ -366,26 +373,29 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 />
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              aria-label={streaming ? "Queue message" : "Send message"}
-              disabled={disabled || !hasContent || isUploading}
-              className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed"
-            >
-              <svg
-                aria-hidden="true"
-                className="h-[14px] w-[14px]"
-                viewBox="0 0 14 14"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.6}
-                strokeLinecap="round"
+            <div className="flex items-center gap-1">
+              <ContextRing status={contextStatus} />
+              <button
+                type="button"
+                onClick={handleSubmit}
+                aria-label={streaming ? "Queue message" : "Send message"}
+                disabled={disabled || !hasContent || isUploading}
+                className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed"
               >
-                <path d="M7 11.5V2.5" />
-                <path d="M3 6.5L7 2.5L11 6.5" />
-              </svg>
-            </button>
+                <svg
+                  aria-hidden="true"
+                  className="h-[14px] w-[14px]"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                >
+                  <path d="M7 11.5V2.5" />
+                  <path d="M3 6.5L7 2.5L11 6.5" />
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
         <p className="px-1 pt-1 text-[11px] text-muted-foreground">
