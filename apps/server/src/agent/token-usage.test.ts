@@ -104,8 +104,9 @@ describe("provider usage normalization", () => {
 
 it("uses route-specific dimension heuristics and a marked generic fallback", () => {
   expect(estimateImageTokens(512, 512, "openai-tiles", "low")).toBe(85);
-  expect(estimateImageTokens(512, 512, "openai-tiles")).toBe(765);
+  expect(estimateImageTokens(512, 512, "openai-tiles")).toBe(255);
   expect(estimateImageTokens(2048, 2048, "openai-tiles")).toBe(765);
+  expect(estimateImageTokens(128, 8192, "openai-tiles")).toBe(765);
   expect(estimateImageTokens(384, 384, "gemini-tiles")).toBe(258);
   expect(estimateImageTokens(2048, 2048, "gemini-tiles")).toBe(2322);
   expect(estimateImageTokens(2048, 2048, "fixed")).toBe(1844);

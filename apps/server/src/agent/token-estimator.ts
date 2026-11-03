@@ -41,7 +41,7 @@ export function estimateImageTokens(
   }
   if (detail === "low") return 85;
   const fit = Math.min(1, 2048 / Math.max(width, height));
-  const scale = 768 / (Math.min(width, height) * fit);
+  const scale = Math.min(1, 768 / (Math.min(width, height) * fit));
   return (
     85 +
     170 *
