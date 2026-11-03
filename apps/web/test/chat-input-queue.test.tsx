@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatInput } from "../src/components/chat-input";
 import { ToastProvider } from "../src/components/toast";
@@ -38,6 +39,18 @@ function setup(streaming = true, isUploading = false) {
 }
 
 describe("ChatInput queue shortcuts", () => {
+  it("keeps the context ring beside Send without submitting or changing the draft", async () => {
+    const user = userEvent.setup();
+    const { input, onSend } = setup(false);
+    const ring = screen.getByRole("button", { name: "上下文用量：暂无统计" });
+    expect(ring.nextElementSibling).toBe(
+      screen.getByRole("button", { name: "Send message" }),
+    );
+    await user.click(ring);
+    expect(screen.getByRole("dialog", { name: "上下文用量" })).toBeVisible();
+    expect(input).toHaveTextContent("next question");
+    expect(onSend).not.toHaveBeenCalled();
+  });
   it.each(["Enter", "Tab"])("queues on %s while streaming", (key) => {
     const { input, onSend } = setup();
     fireEvent.keyDown(input, { key });
