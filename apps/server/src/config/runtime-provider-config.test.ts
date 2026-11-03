@@ -26,6 +26,9 @@ describe("runtime provider config store", () => {
         apiKey: "mixed-secret",
         capabilities: ["chat", "image", "video"],
         models: ["gpt-4", "dall-e-3", "sora-2"],
+        modelContexts: {
+          "gpt-4": { contextWindow: 256000, maxOutputTokens: 8192 },
+        },
       },
     ]);
     const reloaded = await store.reload();
@@ -34,6 +37,9 @@ describe("runtime provider config store", () => {
       models: ["gpt-4", "dall-e-3", "sora-2"],
       apiKey: "mixed-secret",
       enabled: true,
+      modelContexts: {
+        "gpt-4": { contextWindow: 256000, maxOutputTokens: 8192 },
+      },
     });
     expect(
       await readFile(join(directory, "provider_connections.json"), "utf8"),
@@ -47,6 +53,23 @@ describe("runtime provider config store", () => {
         },
       ]),
     ).rejects.toThrow("Invalid provider settings");
+    await expect(
+      store.update([
+        {
+          connectionId: "openai-all",
+          baseUrl: "https://api.example.test/v1",
+          modelContexts: { "gpt-4": { contextWindow: -1 } },
+        },
+      ]),
+    ).rejects.toThrow("Invalid provider settings");
+    await store.update([
+      {
+        connectionId: "openai-all",
+        baseUrl: "https://api.example.test/v1",
+        modelContexts: {},
+      },
+    ]);
+    expect((await store.reload())[0]?.modelContexts).toEqual({});
   });
 
   it("keeps API keys out of JSON and reloads them from a private env file", async () => {

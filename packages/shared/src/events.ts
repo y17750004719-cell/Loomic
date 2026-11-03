@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { contextStatusSchema, tokenUsageSchema } from "./context.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import {
@@ -60,18 +61,21 @@ export const toolCompletedEventSchema = z.object({
 });
 
 export const runCompletedEventSchema = z.object({
+  usage: tokenUsageSchema.optional(),
   type: z.literal("run.completed"),
   runId: runIdSchema,
   timestamp: timestampSchema,
 });
 
 export const runCanceledEventSchema = z.object({
+  usage: tokenUsageSchema.optional(),
   type: z.literal("run.canceled"),
   runId: runIdSchema,
   timestamp: timestampSchema,
 });
 
 export const runFailedEventSchema = z.object({
+  usage: tokenUsageSchema.optional(),
   type: z.literal("run.failed"),
   runId: runIdSchema,
   error: loomicErrorSchema,
@@ -128,6 +132,12 @@ export const billingErrorEventSchema = z.object({
 });
 
 export const streamEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("context.updated"),
+    runId: runIdSchema,
+    timestamp: timestampSchema,
+    status: contextStatusSchema,
+  }),
   runStartedEventSchema,
   messageDeltaEventSchema,
   thinkingDeltaEventSchema,
@@ -149,6 +159,7 @@ export function compactionNotice(
   return {
     type: "system_notice",
     noticeType: "compaction",
+    details: event.metadata,
     message: "较早的对话已整理为摘要，历史消息和图片仍可查看。",
     timestamp: event.timestamp,
   };

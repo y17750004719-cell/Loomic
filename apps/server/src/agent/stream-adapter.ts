@@ -13,8 +13,11 @@ import { imageArtifactSchema, videoArtifactSchema } from "@loomic/shared";
 import type { StreamEvent, ToolArtifact } from "@loomic/shared";
 
 import { contextCompactedEventSchema } from "@loomic/shared";
+import { contextStatusSchema, tokenUsageSchema } from "@loomic/shared";
+import type { TokenUsage } from "@loomic/shared";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
+import { addUsage, extractUsage } from "./token-usage.js";
 
 /**
  * Shape of a LangChain v2 stream event from `streamEvents()`.
@@ -55,6 +58,12 @@ export async function* adaptDeepAgentStream(
   /** Tracks active sub-agent parent runs so we can detect nested inner tools. */
   const activeSubAgentRuns = new Set<string>();
   const seenCompactions = new Set<string>();
+  const requestUsage = new Map<string, TokenUsage>();
+  const totalUsage = () =>
+    [...requestUsage.values()].reduce<TokenUsage | undefined>(
+      (sum, usage) => addUsage(sum, usage),
+      undefined,
+    );
 
   yield {
     conversationId: options.conversationId,
@@ -65,14 +74,14 @@ export async function* adaptDeepAgentStream(
   };
 
   if (options.signal?.aborted) {
-    yield canceledEvent(options.runId, now);
+    yield canceledEvent(options.runId, now, totalUsage());
     return;
   }
 
   try {
     for await (const rawEvent of options.stream) {
       if (options.signal?.aborted) {
-        yield canceledEvent(options.runId, now);
+        yield canceledEvent(options.runId, now, totalUsage());
         return;
       }
 
@@ -82,7 +91,50 @@ export async function* adaptDeepAgentStream(
 
       const evt = rawEvent;
 
+      if (
+        evt.event === "on_custom_event" &&
+        evt.name === "loomic.usage.recorded"
+      ) {
+        const usage = tokenUsageSchema.safeParse(evt.data?.usage);
+        if (usage.success && typeof evt.data?.id === "string")
+          requestUsage.set(evt.data.id, usage.data);
+        continue;
+      }
+
       if (evt.tags?.includes("loomic:compaction")) continue;
+
+      if (
+        evt.event === "on_chat_model_stream" ||
+        evt.event === "on_chat_model_end"
+      ) {
+        const usage = extractUsage(
+          evt.event === "on_chat_model_end"
+            ? evt.data?.output
+            : evt.data?.chunk,
+        );
+        if (usage && evt.run_id)
+          requestUsage.set(
+            evt.run_id,
+            evt.event === "on_chat_model_end"
+              ? usage
+              : addUsage(requestUsage.get(evt.run_id), usage),
+          );
+      }
+      if (
+        evt.event === "on_custom_event" &&
+        evt.name === "loomic.context.updated"
+      ) {
+        const parsed = contextStatusSchema.safeParse(evt.data);
+        if (parsed.success)
+          yield {
+            type: "context.updated",
+            runId: options.runId,
+            timestamp: now(),
+            status: parsed.data,
+          };
+        continue;
+      }
+
       if (
         evt.event === "on_custom_event" &&
         evt.name === "loomic.context.compacted"
@@ -283,7 +335,7 @@ export async function* adaptDeepAgentStream(
     }
   } catch (error) {
     if (isAbortError(error) || options.signal?.aborted) {
-      yield canceledEvent(options.runId, now);
+      yield canceledEvent(options.runId, now, totalUsage());
       return;
     }
 
@@ -294,6 +346,7 @@ export async function* adaptDeepAgentStream(
     });
 
     yield {
+      ...(requestUsage.size ? { usage: totalUsage() } : {}),
       error: {
         code: "run_failed",
         message,
@@ -306,14 +359,20 @@ export async function* adaptDeepAgentStream(
   }
 
   yield {
+    ...(requestUsage.size ? { usage: totalUsage() } : {}),
     runId: options.runId,
     timestamp: now(),
     type: "run.completed",
   };
 }
 
-function canceledEvent(runId: string, now: () => string): StreamEvent {
+function canceledEvent(
+  runId: string,
+  now: () => string,
+  usage?: TokenUsage,
+): StreamEvent {
   return {
+    ...(usage ? { usage } : {}),
     runId,
     timestamp: now(),
     type: "run.canceled",

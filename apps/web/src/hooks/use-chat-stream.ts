@@ -51,6 +51,24 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
         updateSessionMessages(sessionId, updater);
 
       switch (event.type) {
+        case "context.updated": {
+          update((prev) =>
+            prev.map((message) =>
+              message.id !== assistantId
+                ? message
+                : {
+                    ...message,
+                    contentBlocks: [
+                      { type: "context_status", status: event.status },
+                      ...message.contentBlocks.filter(
+                        (block) => block.type !== "context_status",
+                      ),
+                    ],
+                  },
+            ),
+          );
+          break;
+        }
         case "context.compacted": {
           update((prev) =>
             prev.map((m) => {

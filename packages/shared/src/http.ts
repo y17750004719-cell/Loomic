@@ -167,6 +167,7 @@ export const workspaceSettingsResponseSchema = z.object({
 export const workspaceSettingsUpdateRequestSchema = workspaceSettingsSchema;
 
 export const modelListResponseSchema = z.object({
+  defaultModel: z.string().optional(),
   models: z.array(modelInfoSchema),
 });
 

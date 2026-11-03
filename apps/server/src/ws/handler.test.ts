@@ -36,6 +36,15 @@ afterEach(async () => {
 
 describe("Agent WebSocket stream", () => {
   it("accepts a run without a token, streams events and persists the reply with compaction notices", async () => {
+    const status = {
+      route: "gateway/chat:model",
+      tokens: 64000,
+      source: "estimate",
+      capacitySource: "unknown",
+      inputBudget: 120000,
+      outputReserve: 8192,
+      updatedAt: "2026-10-18T00:00:00.000Z",
+    };
     const agent = {
       stream: vi.fn(),
       streamEvents: vi.fn(() =>
@@ -53,6 +62,11 @@ describe("Agent WebSocket stream", () => {
             },
           };
           yield {
+            event: "on_custom_event",
+            name: "loomic.context.updated",
+            data: { ...status, tokens: 63000 },
+          };
+          yield {
             data: {
               chunk: new AIMessageChunk({
                 content: "Hello",
@@ -60,6 +74,11 @@ describe("Agent WebSocket stream", () => {
               }),
             },
             event: "on_chat_model_stream",
+          };
+          yield {
+            event: "on_custom_event",
+            name: "loomic.context.updated",
+            data: status,
           };
         })(),
       ),
@@ -137,7 +156,12 @@ describe("Agent WebSocket stream", () => {
           const streamEvents = messages.filter(
             (entry) => entry.type === "event",
           );
-          if (streamEvents.length === 3) {
+          if (
+            streamEvents.some(
+              (entry) =>
+                (entry.event as { type: string }).type === "run.completed",
+            )
+          ) {
             clearTimeout(timeout);
             resolve(messages);
           }
@@ -157,7 +181,9 @@ describe("Agent WebSocket stream", () => {
     ).toEqual([
       "run.started",
       "context.compacted",
+      "context.updated",
       "message.delta",
+      "context.updated",
       "run.completed",
     ]);
     await vi.waitFor(() =>
@@ -171,11 +197,19 @@ describe("Agent WebSocket stream", () => {
           role: "assistant",
           content: "Hello",
           contentBlocks: [
+            { type: "context_status", status },
             {
               type: "system_notice",
               noticeType: "compaction",
               message: "较早的对话已整理为摘要，历史消息和图片仍可查看。",
               timestamp: "2026-10-18T00:00:00.000Z",
+              details: {
+                beforeTokens: 180000,
+                afterTokens: 64000,
+                compactedMessageCount: 10,
+                retainedMessageCount: 4,
+                historyVersion: 1,
+              },
             },
             { type: "text", text: "Hello" },
           ],

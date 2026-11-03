@@ -1,5 +1,4 @@
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
-import { convertToOpenAITool } from "@langchain/core/utils/function_calling";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatVertexAI } from "@langchain/google-vertexai";
 import type {
@@ -8,7 +7,18 @@ import type {
 } from "@langchain/langgraph-checkpoint";
 import { ChatOpenAIResponses } from "@langchain/openai";
 import { classifyModel } from "@loomic/shared";
-import { createDeepAgent } from "deepagents";
+import {
+  createFilesystemMiddleware,
+  createPatchToolCallsMiddleware,
+  createSubAgentMiddleware,
+} from "deepagents";
+import {
+  type AgentMiddleware,
+  createAgent,
+  todoListMiddleware,
+} from "langchain";
+import { resolveModelContext } from "../config/model-profiles.js";
+import { contextBudget } from "./context-budget.js";
 
 import {
   DEFAULT_AGENT_MODEL,
@@ -28,7 +38,6 @@ import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
 import { readonlyToolsMiddleware } from "./readonly-tools.js";
 import { createResponsesFetch } from "./responses-fetch.js";
 import { createVideoSubAgent } from "./sub-agents.js";
-import { estimateTokens } from "./token-estimator.js";
 import type {
   PersistImageFn,
   SubmitImageJobFn,
@@ -38,7 +47,7 @@ import type { SubmitVideoJobFn } from "./tools/video-generate.js";
 import type { WorkspaceSkillEntry } from "./workspace-skills.js";
 
 export type LoomicAgent = Pick<
-  ReturnType<typeof createDeepAgent>,
+  ReturnType<typeof createAgent>,
   "stream" | "streamEvents"
 > & { dispose?: () => void };
 
@@ -135,42 +144,60 @@ export function createLoomicDeepAgent(options: {
       ? { submitVideoJob: options.submitVideoJob }
       : {}),
   });
-  const contextMiddleware = createContextMiddleware(
-    resolvedModel,
-    undefined,
-    estimateTokens(systemPrompt) +
-      estimateTokens(tools.map((tool) => convertToOpenAITool(tool))),
-  );
-
-  const agent = createDeepAgent({
-    backend,
-    ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
-    model: resolvedModel,
-    name: "loomic",
-    ...(options.store ? { store: options.store } : {}),
-    subagents: [
-      createVideoSubAgent(options.submitVideoJob),
-      {
-        name: "general-purpose",
-        description:
-          "Analyze project files and canvas content, or generate new media under the same read-only restrictions as the main assistant.",
-        systemPrompt: LOOMIC_SYSTEM_PROMPT,
-        tools,
-        middleware: [
-          contextMiddleware,
-          readonlyToolsMiddleware,
-          imageVision.middleware,
-        ],
-      },
-    ],
-    systemPrompt,
-    middleware: [
-      contextMiddleware,
+  const route = typeof modelSpec === "string" ? modelSpec : "injected-model";
+  const resolved = resolveModelContext(route, options.env, resolvedModel);
+  const makeMiddleware = (emitContext = false) =>
+    [
+      todoListMiddleware(),
+      createFilesystemMiddleware({ backend }),
+      createPatchToolCallsMiddleware(),
       readonlyToolsMiddleware,
       imageVision.middleware,
-    ],
+      createContextMiddleware(
+        resolvedModel,
+        undefined,
+        0,
+        resolved,
+        emitContext,
+      ),
+    ] as const;
+  // Assemble the public DeepAgents middleware explicitly so there is one budget/summary owner.
+  const middleware = makeMiddleware(true);
+  const agent = createAgent({
+    model: resolvedModel,
+    systemPrompt,
     tools,
+    middleware: [
+      ...middleware.slice(0, 2),
+      createSubAgentMiddleware({
+        defaultModel: resolvedModel,
+        defaultTools: tools,
+        // DeepAgents bundles an older LangChain type; these are its public middleware interfaces.
+        defaultMiddleware: [...makeMiddleware()] as unknown as NonNullable<
+          Parameters<typeof createSubAgentMiddleware>[0]["defaultMiddleware"]
+        >,
+        generalPurposeAgent: false,
+        subagents: [
+          { ...createVideoSubAgent(options.submitVideoJob), middleware: [] },
+          {
+            name: "general-purpose",
+            description:
+              "Analyze project files and canvas content, or generate new media under the same read-only restrictions as the main assistant.",
+            systemPrompt: LOOMIC_SYSTEM_PROMPT,
+            tools,
+          },
+        ],
+      }),
+      ...middleware.slice(2),
+    ] as unknown as AgentMiddleware[],
+    ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
+    ...(options.store ? { store: options.store } : {}),
+    name: "loomic",
+  }).withConfig({
+    recursionLimit: 1000,
+    metadata: { ls_integration: "deepagents" },
   });
+
   return Object.assign(agent, { dispose: imageVision.dispose });
 }
 
@@ -184,6 +211,7 @@ export function createStreamingChatModel(
   specifier: string,
   env: ServerEnv,
 ): BaseLanguageModel {
+  const { outputReserve } = contextBudget(resolveModelContext(specifier, env));
   const colonIdx = specifier.indexOf(":");
   let provider =
     colonIdx > 0 ? specifier.slice(0, colonIdx) : "change2pro/responses";
@@ -232,6 +260,7 @@ export function createStreamingChatModel(
           location: vertexLocation,
           authOptions: { projectId: vertexProject },
           streaming: true,
+          maxOutputTokens: outputReserve,
         });
       }
       if (!env.googleApiKey) {
@@ -241,6 +270,7 @@ export function createStreamingChatModel(
         model: modelName,
         apiKey: env.googleApiKey,
         streaming: true,
+        maxOutputTokens: outputReserve,
         thinkingConfig: {
           includeThoughts: true,
           thinkingBudget: -1, // dynamic — let the model decide
@@ -254,6 +284,7 @@ export function createStreamingChatModel(
         );
       }
       return new ChatOpenAIResponses({
+        maxTokens: outputReserve,
         model: modelName,
         streaming: true,
         maxRetries: 0,
@@ -277,6 +308,7 @@ export function createStreamingChatModel(
         model: modelName,
         apiKey: connection.apiKey,
         baseUrl: connection.baseUrl,
+        maxOutputTokens: outputReserve,
         apiVersion: "v1beta",
         streaming: true,
         thinkingConfig: { includeThoughts: true, thinkingBudget: -1 },

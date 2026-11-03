@@ -17,6 +17,85 @@ const options = {
 };
 
 describe("adaptDeepAgentStream", () => {
+  it("counts tool-only requests and summaries once, replacing streamed usage with the final sample", async () => {
+    const usage = { input_tokens: 100, output_tokens: 10, total_tokens: 110 };
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          yield {
+            event: "on_chat_model_stream",
+            run_id: "model1",
+            data: { chunk: { usage_metadata: usage } },
+          };
+          yield {
+            event: "on_chat_model_end",
+            run_id: "model1",
+            data: {
+              output: { usage_metadata: usage, tool_calls: [{ id: "tool1" }] },
+            },
+          };
+          yield {
+            event: "on_chat_model_end",
+            run_id: "model2",
+            data: { output: { usage_metadata: usage } },
+          };
+          for (let i = 0; i < 2; i++)
+            yield {
+              event: "on_custom_event",
+              name: "loomic.usage.recorded",
+              data: {
+                id: "summary1",
+                usage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 },
+              },
+            };
+        })(),
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "run.completed",
+      usage: { inputTokens: 220, outputTokens: 25, totalTokens: 245 },
+    });
+  });
+  it.each(["failure", "cancel"])(
+    "retains known partial usage after %s",
+    async (kind) => {
+      const controller = new AbortController();
+      const events = await collect(
+        adaptDeepAgentStream({
+          ...options,
+          signal: controller.signal,
+          stream: (async function* () {
+            yield {
+              event: "on_chat_model_stream",
+              run_id: "model1",
+              data: {
+                chunk: {
+                  usage_metadata: { input_tokens: 100, output_tokens: 2 },
+                },
+              },
+            };
+            yield {
+              event: "on_chat_model_stream",
+              run_id: "model1",
+              data: {
+                chunk: {
+                  usage_metadata: { input_tokens: 0, output_tokens: 3 },
+                },
+              },
+            };
+            if (kind === "failure") throw new Error("provider failed");
+            controller.abort();
+            yield {};
+          })(),
+        }),
+      );
+      expect(events.at(-1)).toMatchObject({
+        type: kind === "cancel" ? "run.canceled" : "run.failed",
+        usage: { inputTokens: 100, outputTokens: 5, totalTokens: 105 },
+      });
+    },
+  );
   it("validates and deduplicates compaction events and suppresses summary tokens", async () => {
     const metadata = {
       beforeTokens: 180000,

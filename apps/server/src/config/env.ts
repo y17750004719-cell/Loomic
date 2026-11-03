@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { classifyModel } from "@loomic/shared";
+import type { ModelContext } from "@loomic/shared";
 import {
   DEFAULT_DATA_ROOT,
   PROJECT_ROOT,
@@ -52,6 +53,7 @@ export type ProviderProtocol = "responses" | "openai-image" | "gemini";
 export type ProviderCapability = "chat" | "image" | "video";
 
 export type ProviderConnection = {
+  modelContexts?: Record<string, ModelContext> | undefined;
   providerId: string;
   connectionId: string;
   protocol: ProviderProtocol;
