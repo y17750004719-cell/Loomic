@@ -41,7 +41,11 @@ describe("Agent WebSocket stream", () => {
       tokens: 64000,
       source: "estimate",
       capacitySource: "unknown",
-      inputBudget: 120000,
+      capacity: 256000,
+      userLimit: 256000,
+      thresholdRatio: 0.8,
+      limitedByUser: true,
+      inputBudget: 204800,
       outputReserve: 8192,
       updatedAt: "2026-10-18T00:00:00.000Z",
     };

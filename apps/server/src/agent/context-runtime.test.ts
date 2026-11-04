@@ -10,6 +10,7 @@ import { MemorySaver } from "@langchain/langgraph";
 import type { StreamEvent } from "@loomic/shared";
 import { type AgentMiddleware, createAgent, createMiddleware } from "langchain";
 import { afterEach, expect, it, vi } from "vitest";
+import { structuredLogger } from "../utils/structured-logger.js";
 import { createContextMiddleware } from "./compaction.js";
 import { contextConfig } from "./context-manager.js";
 import { adaptDeepAgentStream } from "./stream-adapter.js";
@@ -68,9 +69,10 @@ const config = { configurable: { thread_id: "test" }, version: "v2" as const };
 function build(
   model: Model,
   saver: MemorySaver,
-  capacity = 20000,
+  capacity: number | null = 20000,
   extra = false,
   systemPrompt = "system",
+  policy = contextConfig(),
 ) {
   const vision = createMiddleware({
     name: "testVision",
@@ -97,15 +99,15 @@ function build(
       createContextMiddleware(
         model,
         {
-          ...contextConfig(),
+          ...policy,
           fallbackBuffer: 1000,
           retainedMessageBudget: 1000,
         },
         0,
         {
-          route: `gateway/model:${capacity}`,
-          profile: { contextWindow: capacity },
-          source: "configuration",
+          route: `gateway/model:${capacity ?? "unknown"}`,
+          profile: capacity === null ? {} : { contextWindow: capacity },
+          source: capacity === null ? "unknown" : "configuration",
         },
       ),
     ] as AgentMiddleware[],
@@ -130,7 +132,76 @@ async function collect(
     events.push(event);
   return events;
 }
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+it.each([
+  { capacity: 1048576, userLimit: 256000, limit: 204800 },
+  { capacity: 128000, userLimit: 256000, limit: 102400 },
+  { capacity: 8192, userLimit: 256000, limit: 6349 },
+  { capacity: null, userLimit: 256000, limit: 204800 },
+  { capacity: 1048576, userLimit: 128000, limit: 102400 },
+])(
+  "compacts at the local policy for $capacity capacity and $userLimit user limit",
+  async ({ capacity, userLimit, limit }) => {
+    const model = new Model({ responses: [] });
+    model.usage = false;
+    const saver = new MemorySaver();
+    const info = vi.spyOn(structuredLogger, "info");
+    const warn = vi.spyOn(structuredLogger, "warn");
+    const policy = contextConfig({
+      LOOMIC_USER_CONTEXT_LIMIT: String(userLimit),
+    });
+    const agent = build(model, saver, capacity, false, "system", policy);
+    const below = await collect(agent, [
+      new HumanMessage("x".repeat(Math.floor((limit / 1.1) * 4 * 0.95))),
+    ]);
+    expect(below.some((event) => event.type === "context.compacted")).toBe(
+      false,
+    );
+    expect(below.at(-1)?.type).toBe("run.completed");
+    const above = await collect(agent, [
+      new HumanMessage("x".repeat(Math.ceil((limit / 1.1) * 4 * 0.1))),
+      new HumanMessage("continue"),
+    ]);
+    expect(above.some((event) => event.type === "context.compacted")).toBe(
+      true,
+    );
+    expect(above.at(-1)?.type).toBe("run.completed");
+    const expected = {
+      capacity: Math.min(userLimit, capacity ?? userLimit),
+      userLimit,
+      inputBudget: limit,
+      thresholdRatio: 0.8,
+      limitedByUser: capacity === null || userLimit < capacity,
+      capacitySource: capacity === null ? "unknown" : "configuration",
+      ...(capacity === null ? {} : { modelCapacity: capacity }),
+    };
+    expect(
+      above.find((event) => event.type === "context.updated"),
+    ).toMatchObject({ status: expected });
+    const saved = await saver.getTuple(config);
+    expect(saved?.checkpoint.channel_values._contextMeter).toMatchObject({
+      status: expected,
+    });
+    if (capacity === null)
+      expect(saved?.checkpoint.channel_values._contextMeter).not.toHaveProperty(
+        "status.modelCapacity",
+      );
+    if (capacity !== null && capacity > userLimit)
+      expect(info).toHaveBeenCalledWith(
+        "context.user_limit_applied",
+        expect.objectContaining({ userLimit, effectiveLimit: limit }),
+      );
+    if (capacity !== null && capacity < userLimit)
+      expect(warn).toHaveBeenCalledWith(
+        "context.user_limit_exceeds_model",
+        expect.objectContaining({ userLimit, modelCapacity: capacity }),
+      );
+  },
+);
 it("anchors to provider input, saves totals and removes temporary images from the idle next request", async () => {
   const model = new Model({ responses: [] });
   const saver = new MemorySaver();
