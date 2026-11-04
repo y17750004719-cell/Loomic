@@ -28,6 +28,7 @@ import type { ReadyAttachment } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import { useJobFallbackPolling } from "../hooks/use-job-fallback-polling";
 import { useMessageQueue } from "../hooks/use-message-queue";
+import { useSessionStats } from "../hooks/use-session-stats";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
@@ -102,6 +103,11 @@ export function ChatSidebar({
     onSessionChange,
   });
   const messageQueue = useMessageQueue(`${canvasId}:${activeSessionId ?? ""}`);
+  const { stats: sessionStats, applyEvent: applyStatsEvent } = useSessionStats(
+    activeSessionId,
+    accessToken,
+    ws.connected,
+  );
 
   // ── Stream event handler (extracted hook, shared between send & reconnect) ──
   const { applyStreamEvent } = useChatStream(updateSessionMessages);
@@ -296,9 +302,10 @@ export function ChatSidebar({
   const handleStreamEvent = useCallback(
     (event: StreamEvent, sessionId: string) => {
       checkForTimedOutJobs(event, sessionId);
+      applyStatsEvent(event, sessionId);
       onStreamEvent?.(event);
     },
-    [checkForTimedOutJobs, onStreamEvent],
+    [checkForTimedOutJobs, onStreamEvent, applyStatsEvent],
   );
   const handleImageGenerated = useCallback(
     async (artifact: ImageArtifact) => {
@@ -437,6 +444,7 @@ export function ChatSidebar({
       messageQueue={messageQueue}
       onQueued={clearComposerAttachments}
       accessToken={accessToken}
+      sessionStats={sessionStats}
       sessions={sessions}
       activeSessionId={activeSessionId}
       messages={messages}

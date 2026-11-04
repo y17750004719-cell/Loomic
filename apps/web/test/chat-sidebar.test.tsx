@@ -57,6 +57,7 @@ vi.mock("../src/lib/server-api", () => ({
   deleteSession: deleteSessionMock,
   fetchMessages: fetchMessagesMock,
   fetchSessions: fetchSessionsMock,
+  fetchSessionStats: vi.fn(async () => undefined),
   fetchModels: fetchModelsMock,
   fetchImageModels: fetchImageModelsMock,
   fetchBrandKit: fetchBrandKitMock,

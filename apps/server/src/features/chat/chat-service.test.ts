@@ -34,6 +34,29 @@ function createClient(messages: unknown[], jobs: unknown[] = []) {
 }
 
 describe("chat service", () => {
+  it("checks session access before reading statistics through the admin service", async () => {
+    const getSessionStats = vi.fn();
+    const single = vi
+      .fn()
+      .mockResolvedValue({ data: null, error: { code: "PGRST116" } });
+    const query = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single,
+    };
+    const service = createChatService({
+      createUserClient: () => ({ from: () => query }) as never,
+      getSessionStats,
+      threadService: { createThreadId: () => "thread" },
+    });
+    await expect(
+      service.getSessionStats(user, "missing"),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(getSessionStats).not.toHaveBeenCalled();
+    single.mockResolvedValue({ data: { id: "owned" }, error: null });
+    await service.getSessionStats(user, "owned");
+    expect(getSessionStats).toHaveBeenCalledWith("owned");
+  });
   it("synthesizes legacy content blocks and removes duplicate messages", async () => {
     const client = createClient([
       {

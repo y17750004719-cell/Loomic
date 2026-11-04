@@ -24,6 +24,17 @@ export const tokenUsageSchema = z.object({
 });
 export type TokenUsage = z.infer<typeof tokenUsageSchema>;
 
+export const contextBreakdownSchema = z.object({
+  system: count,
+  tools: count,
+  messages: count,
+  temporary: count,
+  summary: count,
+  total: count,
+  source: z.literal("estimated"),
+});
+export type ContextBreakdown = z.infer<typeof contextBreakdownSchema>;
+
 export const contextStatusSchema = z.object({
   route: z.string().min(1),
   tokens: count,
@@ -38,6 +49,7 @@ export const contextStatusSchema = z.object({
   limitedByUser: z.boolean().optional(),
   lastProviderUsage: tokenUsageSchema.optional(),
   cumulativeUsage: tokenUsageSchema.optional(),
+  breakdown: contextBreakdownSchema.optional(),
   updatedAt: z.string().datetime({ offset: true }),
 });
 export type ContextStatus = z.infer<typeof contextStatusSchema>;

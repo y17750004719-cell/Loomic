@@ -12,19 +12,88 @@ export function estimateTokens(value: unknown): number {
 }
 
 export function estimateMessageTokens(message: BaseMessage): number {
-  const blocks =
-    typeof message.content === "string"
-      ? [{ type: "text", text: message.content }]
-      : message.content;
+  const output = nativeOutput(message);
+  // Responses replays its native output, rather than the accumulated stream chunks.
+  if (output)
+    return (
+      4 +
+      output.reduce((sum, item: Record<string, unknown>) => {
+        if (item.type === "message") return sum + estimateContent(item.content);
+        if (item.type === "reasoning")
+          return (
+            sum + estimateContent(item.summary) + estimateContent(item.content)
+          );
+        if (item.type === "function_call")
+          return (
+            sum + estimateTokens({ name: item.name, arguments: item.arguments })
+          );
+        return sum + estimateTokens(item);
+      }, 0)
+    );
   return (
     4 +
-    blocks.reduce((sum, block) => {
-      if (block.type === "image_url" || block.type === "image")
-        return sum + IMAGE_TOKEN_ESTIMATE;
-      return sum + estimateTokens(block);
-    }, 0) +
-    (AIMessage.isInstance(message) ? estimateTokens(message.tool_calls) : 0)
+    estimateContent(message.content) +
+    (AIMessage.isInstance(message) && message.tool_calls?.length
+      ? estimateTokens(message.tool_calls)
+      : 0)
   );
+}
+
+function nativeOutput(
+  message: BaseMessage,
+): Record<string, unknown>[] | undefined {
+  const output =
+    AIMessage.isInstance(message) &&
+    message.response_metadata.output_version !== "v1"
+      ? message.response_metadata.output
+      : undefined;
+  return Array.isArray(output) &&
+    output.length > 0 &&
+    output.every(
+      (item) =>
+        item && typeof item === "object" && typeof item.type === "string",
+    )
+    ? output
+    : undefined;
+}
+
+function estimateContent(content: unknown): number {
+  if (content === undefined || content === null) return 0;
+  if (typeof content === "string") return estimateTokens(content);
+  if (!Array.isArray(content)) return estimateTokens(content);
+  let text = "";
+  let other = 0;
+  for (const block of content) {
+    if (typeof block === "string") text += block;
+    else if (block && typeof block === "object") {
+      if (
+        block.type === "image_url" ||
+        block.type === "image" ||
+        block.type === "input_image"
+      )
+        other += IMAGE_TOKEN_ESTIMATE;
+      else if (
+        [
+          "text",
+          "input_text",
+          "output_text",
+          "summary_text",
+          "reasoning_text",
+        ].includes(block.type) &&
+        typeof block.text === "string"
+      )
+        text += block.text;
+      else if (
+        block.type === "reasoning" &&
+        typeof block.reasoning === "string"
+      )
+        text += block.reasoning;
+      else if (block.type === "thinking" && typeof block.thinking === "string")
+        text += block.thinking;
+      else other += estimateTokens(block);
+    } else other += estimateTokens(block);
+  }
+  return other + estimateTokens(text);
 }
 
 /** These are model-family heuristics, not billing formulas for compatible gateways. */
@@ -56,6 +125,8 @@ export async function estimateRequestMessage(
   profile: ModelContext,
 ): Promise<number> {
   let tokens = estimateMessageTokens(message);
+  // Native replay can differ from content; its images retain the generic fallback.
+  if (nativeOutput(message)) return tokens;
   if (!Array.isArray(message.content)) return tokens;
   for (const block of message.content) {
     if (block.type !== "image_url" && block.type !== "image") continue;

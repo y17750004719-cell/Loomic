@@ -477,13 +477,18 @@ describe("remaining HTTP routes", () => {
       createUserClient: () => clientFor(),
       viewerService: viewerService(),
     });
+    await registerChatRoutes(instance, {
+      auth: noAuth,
+      chatService: {} as never,
+    });
     const responses = await Promise.all([
       instance.inject({ method: "GET", url: "/api/projects" }),
       instance.inject({ method: "GET", url: "/api/uploads/asset-1/url" }),
       instance.inject({ method: "GET", url: "/api/skills" }),
+      instance.inject({ method: "GET", url: "/api/sessions/session-1/stats" }),
     ]);
     expect(responses.map((response) => response.statusCode)).toEqual([
-      401, 401, 401,
+      401, 401, 401, 401,
     ]);
   });
 });

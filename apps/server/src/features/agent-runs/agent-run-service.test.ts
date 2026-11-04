@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createLocalClient } from "../../database/admin.js";
 import { FileDatabase, tableRows } from "../../database/file-store.js";
 import { createAgentRunMetadataService } from "./agent-run-service.js";
 
@@ -62,5 +63,63 @@ describe("agent run recovery", () => {
         expect.objectContaining({ id: "completed", status: "completed" }),
       ]),
     );
+  });
+
+  it("persists concurrent runs idempotently and restores lifetime usage after reopening storage", async () => {
+    root = await mkdtemp(join(tmpdir(), "loomic-agent-stats-"));
+    const settings = {
+      dataRoot: root,
+      localStorageRoot: join(root, "storage"),
+      port: 3001,
+    };
+    const client = createLocalClient(settings);
+    await client.database.transaction((state) => {
+      tableRows(state, "chat_sessions").push({ id: "session" });
+    });
+    const service = createAgentRunMetadataService({
+      getAdminClient: () => client,
+    });
+    const update = {
+      completedAt: "2026-11-04T00:00:00Z",
+      status: "completed" as const,
+      usage: {
+        inputTokens: 100,
+        outputTokens: 10,
+        totalTokens: 110,
+        cachedInputTokens: 50,
+      },
+      performance: {
+        requestCount: 1,
+        usageSampleCount: 1,
+        requests: [{ kind: "main" as const, latencyMs: 100 }],
+        toolLatencies: {},
+        toolTotalMs: 0,
+        toolWallTimeMs: 0,
+      },
+    };
+    await Promise.all(
+      Array.from({ length: 12 }, async (_, index) => {
+        const runId = `run-${index}`;
+        await service.createAcceptedRun({
+          runId,
+          sessionId: "session",
+          threadId: "thread",
+        });
+        await service.updateRun({ ...update, runId });
+        await service.updateRun({ ...update, runId });
+      }),
+    );
+    const reopened = createAgentRunMetadataService({
+      getAdminClient: () => createLocalClient(settings),
+    });
+    expect(await reopened.getSessionStats("session")).toMatchObject({
+      usage: {
+        runCount: 12,
+        reportedRunCount: 12,
+        usageComplete: true,
+        usage: { totalTokens: 1320 },
+      },
+      performance: { sampleCount: 12, cacheHitRate: 0.5 },
+    });
   });
 });

@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ContextRing } from "../src/components/chat/context-ring";
 import type { Message } from "../src/hooks/use-chat-sessions";
 import { useChatStream } from "../src/hooks/use-chat-stream";
@@ -36,6 +36,18 @@ const status: ContextStatus = {
   updatedAt: "2026-11-03T12:00:00Z",
 };
 afterEach(cleanup);
+beforeEach(() => {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query: string) => ({
+      matches: window.innerWidth >= Number(query.match(/\d+/)?.[0] ?? 0),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+});
 
 const localStatus: ContextStatus = {
   ...status,
@@ -146,6 +158,9 @@ it("shows context pressure separately from last-request usage and dismisses acce
   trigger.focus();
   await user.keyboard("{Enter}");
   expect(screen.getByText("45% 已用")).toBeVisible();
+  const progress = screen.getByRole("progressbar", { name: "上下文已用比例" });
+  expect(progress).toHaveAttribute("aria-valuenow", "45");
+  expect(progress.firstElementChild).toHaveStyle({ width: "45%" });
   expect(screen.getByText("约 90,000 tokens")).toBeVisible();
   expect(screen.getByText("200,000")).toBeVisible();
   expect(screen.getByText("实测校正的估算")).toBeVisible();
@@ -174,6 +189,7 @@ it("shows token counts without inventing a percentage for unknown capacity", asy
   expect(trigger).not.toHaveAccessibleName(/%/);
   await user.click(trigger);
   expect(screen.getByText("容量未知")).toBeVisible();
+  expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.getByText("约 90,000 tokens")).toBeVisible();
   expect(screen.getByText("本地估算")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "关闭上下文用量" }));
@@ -185,6 +201,12 @@ it.each([0, 240000])("shows %s tokens with a bounded ring", async (tokens) => {
   render(<ContextRing status={{ ...status, tokens }} />);
   await user.click(screen.getByRole("button", { name: /上下文用量/ }));
   expect(screen.getByText(`${tokens === 0 ? 0 : 120}% 已用`)).toBeVisible();
+  const progress = screen.getByRole("progressbar", { name: "上下文已用比例" });
+  expect(progress).toHaveAttribute("aria-valuenow", tokens === 0 ? "0" : "100");
+  expect(progress).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining(`${tokens === 0 ? 0 : 120}% 已用`),
+  );
   const arc = screen
     .getByRole("button", { name: /上下文用量：/ })
     .querySelector("[stroke-dasharray]");

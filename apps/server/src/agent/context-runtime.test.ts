@@ -10,9 +10,9 @@ import { MemorySaver } from "@langchain/langgraph";
 import type { StreamEvent } from "@loomic/shared";
 import { type AgentMiddleware, createAgent, createMiddleware } from "langchain";
 import { afterEach, expect, it, vi } from "vitest";
+import { contextConfig } from "../config/context-config.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import { createContextMiddleware } from "./compaction.js";
-import { contextConfig } from "./context-manager.js";
 import { adaptDeepAgentStream } from "./stream-adapter.js";
 
 class Model extends FakeListChatModel {
@@ -96,20 +96,19 @@ function build(
     checkpointer: saver,
     middleware: [
       ...(extra ? [vision] : []),
-      createContextMiddleware(
+      createContextMiddleware({
         model,
-        {
+        config: {
           ...policy,
           fallbackBuffer: 1000,
           retainedMessageBudget: 1000,
         },
-        0,
-        {
+        resolved: {
           route: `gateway/model:${capacity ?? "unknown"}`,
           profile: capacity === null ? {} : { contextWindow: capacity },
           source: capacity === null ? "unknown" : "configuration",
         },
-      ),
+      }),
     ] as AgentMiddleware[],
   });
 }
@@ -219,6 +218,12 @@ it("anchors to provider input, saves totals and removes temporary images from th
   expect(statuses[2]?.status.tokens).toBeLessThan(
     statuses[1]?.status.tokens ?? 0,
   );
+  expect(statuses[1]?.status.breakdown?.temporary).toBeGreaterThan(0);
+  expect(statuses[2]?.status.breakdown?.temporary).toBe(0);
+  expect(statuses[2]?.status.breakdown?.total).toBe(
+    (statuses[1]?.status.breakdown?.total ?? 0) -
+      (statuses[1]?.status.breakdown?.temporary ?? 0),
+  );
   expect(events.at(-1)).toMatchObject({
     type: "run.completed",
     usage: { inputTokens: 500, outputTokens: 10 },
@@ -255,6 +260,30 @@ it("switches from a large window to a small route and persists a validated summa
     events.find((event) => event.type === "context.updated"),
   ).toMatchObject({
     status: { source: "estimate", route: "gateway/model:20000" },
+  });
+  const snapshot = events.find((event) => event.type === "context.updated");
+  expect(snapshot?.status.breakdown?.summary).toBeGreaterThan(0);
+});
+
+it("invalidates a provider anchor and remeasures when switching to a larger route", async () => {
+  const saver = new MemorySaver();
+  const small = new Model({ responses: [] });
+  await collect(build(small, saver, 8192), [new HumanMessage("first")]);
+  const events = await collect(
+    build(new Model({ responses: [] }), saver, 1048576),
+    [new HumanMessage("second")],
+  );
+  expect(events.some((event) => event.type === "context.compacted")).toBe(
+    false,
+  );
+  expect(
+    events.find((event) => event.type === "context.updated"),
+  ).toMatchObject({
+    status: {
+      source: "estimate",
+      route: "gateway/model:1048576",
+      breakdown: { source: "estimated" },
+    },
   });
 });
 it("rejects one oversized user turn before sending it or looping", async () => {
@@ -334,6 +363,52 @@ it("restarts and compacts a second time without replaying discarded history", as
     model.inputs.every((messages) => !JSON.stringify(messages).includes("�")),
   ).toBe(true);
 });
+
+it("keeps usage and request metrics aligned over 110 graph turns with repeated compaction", async () => {
+  const saver = new MemorySaver();
+  const model = new Model({ responses: [] });
+  let agent = build(model, saver, 8192);
+  let totalInput = 0;
+  let totalOutput = 0;
+  let requests = 0;
+  let compactions = 0;
+  for (let turn = 0; turn < 110; turn++) {
+    // Recreate the graph midway to verify that checkpoint state, not closures, owns history.
+    if (turn === 55) agent = build(model, saver, 8192);
+    const events = await collect(agent, [
+      new HumanMessage(`第 ${turn} 轮：${"保留目标和任务状态。".repeat(80)}`),
+    ]);
+    const completed = events.at(-1);
+    if (completed?.type !== "run.completed")
+      throw new Error(`Turn ${turn} did not complete: ${completed?.type}`);
+    expect(completed.performance?.requestCount).toBeGreaterThan(0);
+    expect(completed.performance?.usageSampleCount).toBe(
+      completed.performance?.requestCount,
+    );
+    totalInput += completed.usage?.inputTokens ?? 0;
+    totalOutput += completed.usage?.outputTokens ?? 0;
+    requests += completed.performance?.requestCount ?? 0;
+    compactions += events.filter(
+      (event) => event.type === "context.compacted",
+    ).length;
+    expect(totalInput).toBe(model.inputs.length * 500);
+    expect(totalOutput).toBe(model.inputs.length * 10);
+    expect(requests).toBe(model.inputs.length);
+    const status = events
+      .filter((event) => event.type === "context.updated")
+      .at(-1);
+    expect(status?.status.tokens).toBeLessThan(status?.status.inputBudget ?? 0);
+  }
+  expect(model.chats).toBe(110);
+  expect(compactions).toBeGreaterThan(1);
+  const checkpoint = await saver.getTuple(config);
+  expect(checkpoint?.checkpoint.channel_values.messages).toHaveLength(220);
+  expect(checkpoint?.checkpoint.channel_values._contextUsage).toMatchObject({
+    inputTokens: totalInput,
+    outputTokens: totalOutput,
+    totalTokens: totalInput + totalOutput,
+  });
+}, 30_000);
 
 it("invalidates a provider anchor when the assembled system prefix changes", async () => {
   const saver = new MemorySaver();

@@ -166,12 +166,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     });
   const threadService =
     options.threadService ?? createThreadService({ createUserClient });
-  const chatService =
-    options.chatService ??
-    createChatService({ createUserClient, threadService });
   const agentRunMetadataService =
     options.agentRunMetadataService ??
     createAgentRunMetadataService({ getAdminClient });
+  const chatService =
+    options.chatService ??
+    createChatService({
+      createUserClient,
+      getSessionStats: (sessionId) =>
+        agentRunMetadataService.getSessionStats(sessionId),
+      threadService,
+    });
   const agentPersistenceService =
     options.agentPersistenceService ?? createAgentPersistenceService(env);
   const settingsService =

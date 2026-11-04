@@ -43,6 +43,8 @@ const DEFAULTS: Record<string, RecordData> = {
     model: null,
     error_code: null,
     error_message: null,
+    performance: null,
+    usage: null,
   },
   asset_objects: {
     deleted_at: null,

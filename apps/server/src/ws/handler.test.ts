@@ -112,6 +112,7 @@ describe("Agent WebSocket stream", () => {
       auth: createLocalRequestAuthenticator(),
       chatService: {
         createMessage,
+        getSessionStats: vi.fn(),
         createSession: vi.fn(),
         deleteSession: vi.fn(),
         listMessages: vi.fn(),

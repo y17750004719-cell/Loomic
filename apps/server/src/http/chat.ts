@@ -7,6 +7,7 @@ import {
   messageListResponseSchema,
   sessionCreateResponseSchema,
   sessionListResponseSchema,
+  sessionStatsSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
@@ -104,6 +105,24 @@ export async function registerChatRoutes(
         await options.chatService.deleteSession(user, request.params.sessionId);
 
         return reply.code(200).send({ ok: true });
+      } catch (error) {
+        return sendChatError(error, reply);
+      }
+    },
+  );
+
+  // Read lifetime usage and recent performance for a session
+  app.get<{ Params: { sessionId: string } }>(
+    "/api/sessions/:sessionId/stats",
+    async (request, reply) => {
+      try {
+        const user = await options.auth.authenticate(request);
+        if (!user) return sendUnauthorized(reply);
+        const stats = await options.chatService.getSessionStats(
+          user,
+          request.params.sessionId,
+        );
+        return reply.code(200).send(sessionStatsSchema.parse(stats));
       } catch (error) {
         return sendChatError(error, reply);
       }

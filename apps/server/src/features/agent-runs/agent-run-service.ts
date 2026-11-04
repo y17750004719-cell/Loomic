@@ -1,5 +1,7 @@
+import type { SessionStats } from "@loomic/shared";
 import type { LocalClient } from "../../database/admin.js";
 import { tableRows } from "../../database/file-store.js";
+import { aggregateSessionStats } from "./session-stats.js";
 import type {
   CreateAcceptedAgentRunInput,
   UpdateAgentRunInput,
@@ -18,6 +20,7 @@ export class AgentRunPersistenceError extends Error {
 
 export type AgentRunMetadataService = {
   createAcceptedRun(input: CreateAcceptedAgentRunInput): Promise<void>;
+  getSessionStats(sessionId: string): Promise<SessionStats>;
   recoverInterruptedRuns(): Promise<number>;
   updateRun(input: UpdateAgentRunInput): Promise<void>;
 };
@@ -26,6 +29,20 @@ export function createAgentRunMetadataService(options: {
   getAdminClient: () => LocalClient;
 }): AgentRunMetadataService {
   return {
+    async getSessionStats(sessionId) {
+      const { data, error } = await options
+        .getAdminClient()
+        .from("agent_runs")
+        .select("completed_at, created_at, performance, status, usage")
+        .eq("session_id", sessionId)
+        .order("created_at", { ascending: false });
+      if (error) {
+        throw new AgentRunPersistenceError(
+          "Failed to read session statistics.",
+        );
+      }
+      return aggregateSessionStats(sessionId, data ?? []);
+    },
     async recoverInterruptedRuns() {
       const completedAt = new Date().toISOString();
       return options.getAdminClient().database.transaction((state) => {
@@ -66,7 +83,9 @@ export function createAgentRunMetadataService(options: {
         ...(input.completedAt ? { completed_at: input.completedAt } : {}),
         ...(input.errorCode ? { error_code: input.errorCode } : {}),
         ...(input.errorMessage ? { error_message: input.errorMessage } : {}),
+        ...(input.performance ? { performance: input.performance } : {}),
         status: input.status,
+        ...(input.usage ? { usage: input.usage } : {}),
       };
       const { error } = await options
         .getAdminClient()

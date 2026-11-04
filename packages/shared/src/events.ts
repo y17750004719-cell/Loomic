@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { contextStatusSchema, tokenUsageSchema } from "./context.js";
+import { runPerformanceSchema, sessionStatsSchema } from "./session-stats.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import {
@@ -62,6 +63,8 @@ export const toolCompletedEventSchema = z.object({
 
 export const runCompletedEventSchema = z.object({
   usage: tokenUsageSchema.optional(),
+  performance: runPerformanceSchema.optional(),
+  sessionStats: sessionStatsSchema.optional(),
   type: z.literal("run.completed"),
   runId: runIdSchema,
   timestamp: timestampSchema,

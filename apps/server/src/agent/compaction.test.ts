@@ -32,7 +32,13 @@ class RecordingModel extends FakeListChatModel {
   override async *_streamResponseChunks(messages: BaseMessage[]) {
     const result = await this._generate(messages);
     const text = result.generations[0]?.text ?? "";
-    yield new ChatGenerationChunk({ message: new AIMessageChunk(text), text });
+    yield new ChatGenerationChunk({
+      message: new AIMessageChunk({
+        content: text,
+        tool_calls: result.generations[0]?.message.tool_calls ?? [],
+      }),
+      text,
+    });
   }
 }
 
@@ -133,4 +139,65 @@ it("keeps history intact when summary generation fails", async () => {
     "old goal old goal",
   );
   agent.dispose?.();
+});
+
+it("runs delegated work without publishing subagent context into the parent stream", async () => {
+  class DelegatingModel extends RecordingModel {
+    override async _generate(messages: BaseMessage[]) {
+      const result = await super._generate(messages);
+      if (this.inputs.length !== 1) return result;
+      return {
+        generations: [
+          {
+            message: new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "delegate-1",
+                  name: "task",
+                  args: {
+                    description: "Read the project",
+                    subagent_type: "general-purpose",
+                  },
+                },
+              ],
+            }),
+            text: "",
+          },
+        ],
+      };
+    }
+  }
+  const f = setup();
+  const model = new DelegatingModel({ responses: [] });
+  const agent = createLoomicDeepAgent({ ...f.agentOptions, model });
+  try {
+    const events = [];
+    for await (const event of adaptDeepAgentStream({
+      runId: "run",
+      sessionId: "session",
+      conversationId: "conversation",
+      stream: agent.streamEvents(
+        { messages: [new HumanMessage("Delegate project analysis")] },
+        f.config,
+      ),
+    }))
+      events.push(event);
+    expect(model.inputs).toHaveLength(3);
+    expect(JSON.stringify(model.inputs[1])).toContain("Read the project");
+    expect(JSON.stringify(model.inputs[2])).toContain("继续处理。");
+    // Only the parent's two calls publish input/output snapshots.
+    expect(
+      events.filter((event) => event.type === "context.updated"),
+    ).toHaveLength(4);
+    expect(events.at(-1)?.type).toBe("run.completed");
+    expect(events.at(-1)).toMatchObject({
+      performance: {
+        requestCount: 3,
+        requests: [{ kind: "main" }, { kind: "subagent" }, { kind: "main" }],
+      },
+    });
+  } finally {
+    agent.dispose?.();
+  }
 });

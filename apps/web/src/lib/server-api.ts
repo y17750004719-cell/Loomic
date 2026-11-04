@@ -1,4 +1,5 @@
 import type { ImageGenerationOptions } from "@loomic/shared";
+import { sessionStatsSchema } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
   CanvasDetail,
@@ -19,6 +20,7 @@ import type {
   RunCreateResponse,
   SessionCreateResponse,
   SessionListResponse,
+  SessionStats,
   SkillCreateRequest,
   SkillDetailResponse,
   SkillListResponse,
@@ -359,6 +361,18 @@ export async function fetchMessages(
   );
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as MessageListResponse;
+}
+
+export async function fetchSessionStats(
+  accessToken: string,
+  sessionId: string,
+): Promise<SessionStats> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/sessions/${sessionId}/stats`,
+    { headers: authHeaders(accessToken) },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return sessionStatsSchema.parse(await response.json());
 }
 
 export async function saveMessage(

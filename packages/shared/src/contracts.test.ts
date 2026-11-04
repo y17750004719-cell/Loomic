@@ -25,6 +25,37 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("validates metering events without requiring new fields on legacy completions", () => {
+    const timestamp = "2026-11-04T00:00:00Z";
+    const base = { type: "run.completed", runId: "run", timestamp };
+    expect(streamEventSchema.parse(base)).toEqual(base);
+    const performance = {
+      requestCount: 1,
+      usageSampleCount: 1,
+      requests: [{ kind: "subagent", latencyMs: 20 }],
+      toolLatencies: {},
+      toolTotalMs: 0,
+      toolWallTimeMs: 0,
+    };
+    expect(streamEventSchema.parse({ ...base, performance })).toMatchObject({
+      performance,
+    });
+    expect(
+      streamEventSchema.safeParse({
+        ...base,
+        performance: { ...performance, toolWallTimeMs: -1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      streamEventSchema.safeParse({
+        ...base,
+        performance: {
+          ...performance,
+          requests: Array(21).fill(performance.requests[0]),
+        },
+      }).success,
+    ).toBe(false);
+  });
   it("preserves local context policy through stream events and accepts old snapshots", () => {
     const legacy = {
       route: "gateway/chat:model",

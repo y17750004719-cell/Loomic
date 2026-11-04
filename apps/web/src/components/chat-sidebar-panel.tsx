@@ -5,6 +5,7 @@ import type {
   ContentBlock,
   ImageGenerationPreference,
   MessageMention,
+  SessionStats,
 } from "@loomic/shared";
 import { AnimatePresence } from "framer-motion";
 import React from "react";
@@ -44,6 +45,7 @@ type ChatSidebarPanelProps = {
   queueRecovery: QueueRecovery;
   onQueued: () => void;
   accessToken: string;
+  sessionStats?: SessionStats | undefined;
   sessions: ChatSessionSummary[];
   activeSessionId: string | null;
   messages: Message[];
@@ -83,6 +85,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     queueRecovery,
     onQueued,
     accessToken,
+    sessionStats,
     sessions,
     activeSessionId,
     messages,
@@ -277,6 +280,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
         )}
         <ChatInput
           contextStatus={contextStatus}
+          sessionStats={sessionStats}
           ref={inputRef}
           onSend={(text) => void onSend(text)}
           disabled={

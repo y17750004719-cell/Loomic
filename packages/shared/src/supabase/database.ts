@@ -174,9 +174,11 @@ export type Database = {
           error_message: string | null
           id: string
           model: string | null
+          performance: Json | null
           session_id: string
           status: string
           thread_id: string
+          usage: Json | null
         }
         Insert: {
           completed_at?: string | null
@@ -185,9 +187,11 @@ export type Database = {
           error_message?: string | null
           id?: string
           model?: string | null
+          performance?: Json | null
           session_id: string
           status: string
           thread_id: string
+          usage?: Json | null
         }
         Update: {
           completed_at?: string | null
@@ -196,9 +200,11 @@ export type Database = {
           error_message?: string | null
           id?: string
           model?: string | null
+          performance?: Json | null
           session_id?: string
           status?: string
           thread_id?: string
+          usage?: Json | null
         }
         Relationships: [
           {

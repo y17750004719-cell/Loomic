@@ -12,6 +12,9 @@ vi.mock("../src/components/agent-model-selector", () => ({
 vi.mock("../src/components/image-model-preference", () => ({
   ImageModelPreferencePopover: () => null,
 }));
+vi.mock("../src/hooks/use-breakpoint", () => ({
+  useBreakpoint: () => "desktop",
+}));
 
 afterEach(cleanup);
 

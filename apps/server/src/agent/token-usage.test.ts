@@ -1,10 +1,11 @@
-import { HumanMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
   estimateImageTokens,
   estimateMessageTokens,
   estimateRequestMessage,
+  estimateTokens,
 } from "./token-estimator.js";
 import { addUsage, extractUsage } from "./token-usage.js";
 import { recordEstimateDeviation } from "./usage-calibration.js";
@@ -100,6 +101,104 @@ describe("provider usage normalization", () => {
   it("records error without dynamically changing the estimator", () => {
     expect(recordEstimateDeviation("route", 50000, 55000)).toBe(10);
   });
+});
+
+it("counts streamed text once regardless of how many indexed chunks carry it", () => {
+  const text = "合成测试文本，检查计量。".repeat(10);
+  const chunked = new AIMessage({
+    content: [...text].map((text, index) => ({ type: "text", text, index })),
+  });
+  expect(estimateMessageTokens(chunked)).toBe(
+    estimateMessageTokens(new AIMessage(text)),
+  );
+  const image = new HumanMessage({
+    content: [{ type: "image_url", image_url: "data:image/png;base64,AA==" }],
+  });
+  expect(estimateMessageTokens(image)).toBe(4 + 1844);
+});
+
+it("meters the native Responses replay without also counting its stream fragments or tool calls", () => {
+  const message = new AIMessage({
+    content: [
+      { type: "reasoning", reasoning: "stream fragments ".repeat(100) },
+    ],
+    tool_calls: [{ id: "call", name: "probe", args: { value: "OK" } }],
+    response_metadata: {
+      output: [
+        {
+          type: "reasoning",
+          summary: [{ type: "summary_text", text: "summary" }],
+        },
+        {
+          type: "message",
+          content: [{ type: "output_text", text: "OK", annotations: [] }],
+        },
+        { type: "function_call", name: "probe", arguments: '{"value":"OK"}' },
+      ],
+    },
+  });
+  expect(estimateMessageTokens(message)).toBe(
+    4 +
+      estimateTokens("summary") +
+      estimateTokens("OK") +
+      estimateTokens({ name: "probe", arguments: '{"value":"OK"}' }),
+  );
+});
+
+it.each(
+  [undefined, [], [null], [{ text: "missing type" }], [{ type: 1 }]].map(
+    (output) => ({ output }),
+  ),
+)("falls back to content for unusable native output $output", ({ output }) => {
+  const content = "Use the message content";
+  expect(
+    estimateMessageTokens(
+      new AIMessage({ content, response_metadata: { output } }),
+    ),
+  ).toBe(estimateMessageTokens(new AIMessage(content)));
+});
+
+it("uses standard v1 content and conservatively counts unknown native items", () => {
+  const output = [{ type: "custom_output", payload: "preserve this" }];
+  expect(
+    estimateMessageTokens(
+      new AIMessage({ content: "ignored", response_metadata: { output } }),
+    ),
+  ).toBe(4 + estimateTokens(output[0]));
+  expect(
+    estimateMessageTokens(
+      new AIMessage({
+        content: [{ type: "text", text: "standard content" }],
+        response_metadata: { output, output_version: "v1" },
+      }),
+    ),
+  ).toBe(estimateMessageTokens(new AIMessage("standard content")));
+});
+
+it("does not subtract content images absent from the native replay", async () => {
+  const pixels = await sharp({
+    create: { width: 320, height: 240, channels: 3, background: "red" },
+  })
+    .png()
+    .toBuffer();
+  const message = new AIMessage({
+    content: [
+      {
+        type: "image_url",
+        image_url: `data:image/png;base64,${pixels.toString("base64")}`,
+      },
+    ],
+    response_metadata: {
+      output: [
+        { type: "message", content: [{ type: "output_text", text: "OK" }] },
+      ],
+    },
+  });
+  expect(
+    await estimateRequestMessage(message, {
+      imageTokenCalculation: "gemini-tiles",
+    }),
+  ).toBe(4 + estimateTokens("OK"));
 });
 
 it("uses route-specific dimension heuristics and a marked generic fallback", () => {
