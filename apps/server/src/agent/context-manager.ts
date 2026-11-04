@@ -3,6 +3,8 @@ import { convertImageReferences } from "./image-reference.js";
 import { estimateMessageTokens } from "./token-estimator.js";
 
 export const COMPACTION_CONFIG = {
+  userContextLimit: 256_000,
+  compactThreshold: 0.8,
   autoCompactLimit: 180_000,
   fallbackBuffer: 20_000,
   retainedMessageBudget: 64_000,
@@ -14,24 +16,41 @@ export const COMPACTION_CONFIG = {
 export function contextConfig(env: NodeJS.ProcessEnv = process.env) {
   const positive = (name: string, fallback: number) => {
     const value = Number(env[name]);
-    if (env[name] === undefined || env[name] === "") return fallback;
+    if (!env[name]?.trim()) return fallback;
     if (!Number.isSafeInteger(value) || value <= 0)
       throw new Error(`${name} must be a positive integer`);
     return value;
   };
+  const ratio = Number(
+    env.LOOMIC_COMPACT_THRESHOLD?.trim() || COMPACTION_CONFIG.compactThreshold,
+  );
+  if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1)
+    throw new Error(
+      "LOOMIC_COMPACT_THRESHOLD must be greater than 0 and at most 1",
+    );
   const config = {
-    unknownCapacityLimit: positive(
-      "LOOMIC_UNKNOWN_CONTEXT_LIMIT",
-      COMPACTION_CONFIG.unknownCapacityLimit,
+    userContextLimit: positive(
+      "LOOMIC_USER_CONTEXT_LIMIT",
+      COMPACTION_CONFIG.userContextLimit,
     ),
+    compactThreshold: ratio,
+    // Legacy ceilings are opt-in; their old defaults must not override the new window.
+    unknownCapacityLimit: env.LOOMIC_UNKNOWN_CONTEXT_LIMIT?.trim()
+      ? positive(
+          "LOOMIC_UNKNOWN_CONTEXT_LIMIT",
+          COMPACTION_CONFIG.unknownCapacityLimit,
+        )
+      : undefined,
     summaryTimeoutMs: positive(
       "LOOMIC_SUMMARY_TIMEOUT_MS",
       COMPACTION_CONFIG.summaryTimeoutMs,
     ),
-    autoCompactLimit: positive(
-      "LOOMIC_AUTO_COMPACT_LIMIT",
-      COMPACTION_CONFIG.autoCompactLimit,
-    ),
+    autoCompactLimit: env.LOOMIC_AUTO_COMPACT_LIMIT?.trim()
+      ? positive(
+          "LOOMIC_AUTO_COMPACT_LIMIT",
+          COMPACTION_CONFIG.autoCompactLimit,
+        )
+      : undefined,
     fallbackBuffer: positive(
       "LOOMIC_FALLBACK_BUFFER",
       COMPACTION_CONFIG.fallbackBuffer,
@@ -45,7 +64,14 @@ export function contextConfig(env: NodeJS.ProcessEnv = process.env) {
       COMPACTION_CONFIG.maxRetainedAgentTokens,
     ),
   };
-  if (config.fallbackBuffer >= config.autoCompactLimit)
+  if (config.fallbackBuffer >= config.userContextLimit)
+    throw new Error(
+      "Compaction buffer must be smaller than user context limit",
+    );
+  if (
+    config.autoCompactLimit !== undefined &&
+    config.fallbackBuffer >= config.autoCompactLimit
+  )
     throw new Error("Compaction buffer must be smaller than its limit");
   return config;
 }

@@ -6,6 +6,7 @@ import type { ZodType } from "zod";
 import {
   DEFAULT_RUN_FAILED_MESSAGE,
   type Database,
+  contextStatusSchema,
   errorCodeValues,
   healthResponseSchema,
   imageBlockSchema,
@@ -24,6 +25,49 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("preserves local context policy through stream events and accepts old snapshots", () => {
+    const legacy = {
+      route: "gateway/chat:model",
+      tokens: 90000,
+      source: "estimate",
+      capacitySource: "unknown",
+      inputBudget: 120000,
+      outputReserve: 8192,
+      updatedAt: "2026-11-04T00:00:00Z",
+    };
+    expect(contextStatusSchema.parse(legacy)).toEqual(legacy);
+    const status = {
+      ...legacy,
+      capacity: 256000,
+      userLimit: 256000,
+      thresholdRatio: 0.8,
+      limitedByUser: true,
+      inputBudget: 204800,
+    };
+    expect(
+      streamEventSchema.parse({
+        type: "context.updated",
+        runId: "run",
+        status,
+        timestamp: legacy.updatedAt,
+      }),
+    ).toMatchObject({ status });
+    expect(contextStatusSchema.parse(status).modelCapacity).toBeUndefined();
+    expect(
+      contextStatusSchema.parse({ ...status, modelCapacity: 1048576 })
+        .modelCapacity,
+    ).toBe(1048576);
+    for (const invalid of [
+      { userLimit: 0 },
+      { modelCapacity: -1 },
+      { thresholdRatio: 0 },
+      { thresholdRatio: 1.1 },
+    ])
+      expect(
+        contextStatusSchema.safeParse({ ...status, ...invalid }).success,
+      ).toBe(false);
+  });
+
   it("accepts every supported image source and rejects unknown sources", () => {
     for (const source of ["upload", "canvas-ref", "generated"]) {
       expect(

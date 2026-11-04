@@ -10,40 +10,59 @@ export class ContextBudgetError extends Error {
   }
 }
 
+export interface ContextBudget {
+  limit: number;
+  capacity: number;
+  outputReserve: number;
+  userLimit: number;
+  modelCapacity: number | undefined;
+  threshold: number;
+  limitedByUser: boolean;
+}
+
 export function contextBudget(
   resolved: ResolvedContext,
   config = contextConfig(),
-) {
+): ContextBudget {
   const { contextWindow, maxInputTokens, maxOutputTokens } = resolved.profile;
-  const capacity = contextWindow ?? maxInputTokens;
+  const userLimit = config.userContextLimit;
+  const modelCapacity = contextWindow ?? maxInputTokens;
+  const capacity = Math.min(userLimit, modelCapacity ?? userLimit);
   const outputReserve = Math.min(
     maxOutputTokens ?? 8192,
     8192,
-    Math.floor((capacity ?? 120000) / 8),
+    Math.floor(capacity / 8),
   );
   const inputWindow = Math.min(
     maxInputTokens ?? Number.POSITIVE_INFINITY,
     contextWindow ? contextWindow - outputReserve : Number.POSITIVE_INFINITY,
   );
-  const headroom = Math.min(
-    config.fallbackBuffer,
-    Math.floor((capacity ?? 120000) * 0.1),
+  const headroom = Math.min(config.fallbackBuffer, Math.floor(capacity * 0.1));
+  const limit = Math.floor(
+    Math.min(
+      capacity * config.compactThreshold,
+      inputWindow - headroom,
+      config.autoCompactLimit === undefined
+        ? Number.POSITIVE_INFINITY
+        : config.autoCompactLimit - config.fallbackBuffer,
+      modelCapacity === undefined
+        ? (config.unknownCapacityLimit ?? Number.POSITIVE_INFINITY)
+        : Number.POSITIVE_INFINITY,
+    ),
   );
-  const limit = capacity
-    ? Math.floor(Math.min(capacity * 0.8, inputWindow - headroom))
-    : Math.min(
-        config.unknownCapacityLimit,
-        config.autoCompactLimit - config.fallbackBuffer,
-      );
-  // An explicitly configured global ceiling remains an optional operator policy.
-  const effective = process.env.LOOMIC_AUTO_COMPACT_LIMIT
-    ? Math.min(limit, config.autoCompactLimit - config.fallbackBuffer)
-    : limit;
-  if (effective <= 0)
+  if (limit <= 0 || outputReserve <= 0)
     throw new ContextBudgetError(
       "当前模型的容量配置不足以容纳输出预留，请检查模型上下文设置。",
     );
-  return { limit: effective, capacity, outputReserve };
+  return {
+    limit,
+    capacity,
+    outputReserve,
+    userLimit,
+    modelCapacity,
+    threshold: config.compactThreshold,
+    limitedByUser: modelCapacity === undefined || userLimit < modelCapacity,
+  };
 }
 
 export function isContextOverflow(error: unknown): boolean {

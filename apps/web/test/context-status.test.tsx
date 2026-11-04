@@ -7,6 +7,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -35,6 +36,83 @@ const status: ContextStatus = {
   updatedAt: "2026-11-03T12:00:00Z",
 };
 afterEach(cleanup);
+
+const localStatus: ContextStatus = {
+  ...status,
+  capacity: 256000,
+  userLimit: 256000,
+  modelCapacity: 1048576,
+  inputBudget: 204800,
+  thresholdRatio: 0.8,
+  limitedByUser: true,
+};
+
+it("distinguishes the local window, user limit, model capacity and actual trigger", async () => {
+  const user = userEvent.setup();
+  render(<ContextRing status={localStatus} />);
+  await user.click(
+    screen.getByRole("button", { name: /35% 已用（本地窗口）/ }),
+  );
+  for (const [label, value] of [
+    ["本地窗口", "256,000"],
+    ["用户上限", "256,000"],
+    ["模型容量", "1,048,576"],
+    ["压缩触发", "204,800（80%）"],
+    ["配置比例", "80%"],
+  ] as const) {
+    const row = screen.getByText(label).parentElement;
+    expect(
+      within(row as HTMLElement).getByRole("definition"),
+    ).toHaveTextContent(value);
+  }
+});
+
+it("warns when the model constrains the local window", async () => {
+  const user = userEvent.setup();
+  render(
+    <ContextRing
+      status={{
+        ...localStatus,
+        capacity: 128000,
+        modelCapacity: 128000,
+        inputBudget: 102400,
+        limitedByUser: false,
+      }}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /70%/ }));
+  expect(screen.getByText(/用户上限高于模型容量/)).toBeVisible();
+  expect(screen.getByText("102,400（80%）")).toBeVisible();
+});
+
+it("uses the known local denominator while keeping the unknown model capacity explicit", async () => {
+  const user = userEvent.setup();
+  const { modelCapacity: _model, ...unknown } = localStatus;
+  render(<ContextRing status={{ ...unknown, capacitySource: "unknown" }} />);
+  await user.click(
+    screen.getByRole("button", { name: /35% 已用（本地窗口）/ }),
+  );
+  expect(screen.getByText("未知")).toBeVisible();
+  expect(screen.getByText(/本地窗口不代表供应商实际容量/)).toBeVisible();
+});
+
+it("uses the actual configured trigger for the ring's warning state", async () => {
+  const user = userEvent.setup();
+  render(
+    <ContextRing
+      status={{
+        ...localStatus,
+        tokens: 160000,
+        thresholdRatio: 0.6,
+        inputBudget: 153600,
+      }}
+    />,
+  );
+  const ring = screen.getByRole("button", { name: /63%/ });
+  expect(ring).toHaveClass("text-destructive");
+  await user.click(ring);
+  expect(screen.getByText("153,600（60%）")).toBeVisible();
+});
 
 it("keeps an empty ring visible before the first measurement", async () => {
   const user = userEvent.setup();
@@ -131,18 +209,18 @@ it("restores a persisted status and invalidates the entire snapshot on a route s
     {
       id: "a",
       role: "assistant",
-      contentBlocks: [{ type: "context_status", status }],
+      contentBlocks: [{ type: "context_status", status: localStatus }],
     },
   ];
   expect(
     latestContextStatus(JSON.parse(JSON.stringify(messages)), status.route),
-  ).toEqual(status);
+  ).toEqual(localStatus);
   expect(latestContextStatus(messages, "other/chat:model")).toBeUndefined();
   const hook = renderHook(
     ({ route }: { route: string | null }) => useContextStatus(messages, route),
     { initialProps: { route: null as string | null } },
   );
-  await waitFor(() => expect(hook.result.current).toEqual(status));
+  await waitFor(() => expect(hook.result.current).toEqual(localStatus));
   hook.rerender({ route: "other/chat:model" });
   expect(hook.result.current).toBeUndefined();
 });
@@ -179,7 +257,7 @@ it("updates one hidden status without splitting streamed text or mutating histor
       {
         type: "context.updated",
         runId: "r",
-        status,
+        status: localStatus,
         timestamp: status.updatedAt,
       },
       "a",
@@ -200,7 +278,7 @@ it("updates one hidden status without splitting streamed text or mutating histor
       {
         type: "context.updated",
         runId: "r",
-        status: { ...status, tokens: 91000 },
+        status: { ...localStatus, tokens: 91000 },
         timestamp: status.updatedAt,
       },
       "a",
@@ -209,7 +287,7 @@ it("updates one hidden status without splitting streamed text or mutating histor
   });
   expect(messages[0]).toBe(historical);
   expect(messages[1]?.contentBlocks).toEqual([
-    { type: "context_status", status: { ...status, tokens: 91000 } },
+    { type: "context_status", status: { ...localStatus, tokens: 91000 } },
     { type: "text", text: "hello world" },
   ]);
 });

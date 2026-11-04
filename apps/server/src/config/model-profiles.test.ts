@@ -60,14 +60,14 @@ it("scales known windows, reserves output and honors optional input ceilings", (
   });
   expect(
     contextBudget({ ...resolved, profile: { contextWindow: 1000000 } }).limit,
-  ).toBe(800000);
+  ).toBe(204800);
   expect(
     contextBudget({
       ...resolved,
       profile: { contextWindow: 128000, maxInputTokens: 32000 },
     }).limit,
   ).toBeLessThan(32000);
-  expect(contextBudget({ ...resolved, profile: {} }).limit).toBe(120000);
+  expect(contextBudget({ ...resolved, profile: {} }).limit).toBe(204800);
   expect(() =>
     contextBudget({
       ...resolved,

@@ -11,16 +11,21 @@ export function ContextRing({
     ? (status.tokens / status.capacity) * 100
     : undefined;
   const percent = ratio === undefined ? undefined : Math.round(ratio);
+  const triggerRatio = status?.capacity
+    ? (status.inputBudget / status.capacity) * 100
+    : 80;
+  const localWindow = status?.userLimit !== undefined;
+  const modelCapacity = localWindow ? status?.modelCapacity : status?.capacity;
   const tokens = status?.tokens.toLocaleString("en-US");
   const label = status
-    ? `上下文用量：约 ${tokens} tokens${percent === undefined ? "；模型容量未知" : `，${percent}% 已用`}`
+    ? `上下文用量：约 ${tokens} tokens${percent === undefined ? "；模型容量未知" : `，${percent}% 已用${localWindow ? "（本地窗口）" : ""}`}`
     : "上下文用量：暂无统计";
   const color =
     ratio === undefined
       ? "text-muted-foreground"
-      : ratio < 60
+      : ratio < triggerRatio * 0.75
         ? "text-emerald-600 dark:text-emerald-400"
-        : ratio < 80
+        : ratio < triggerRatio
           ? "text-amber-600 dark:text-amber-400"
           : "text-destructive";
   return (
@@ -69,7 +74,7 @@ export function ContextRing({
           sideOffset={8}
           className="z-[110]"
         >
-          <Popover.Popup className="w-64 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-card outline-none">
+          <Popover.Popup className="max-h-[var(--available-height)] w-64 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-card outline-none">
             <div className="mb-3 flex items-center justify-between gap-2">
               <Popover.Title className="font-medium">上下文用量</Popover.Title>
               <Popover.Close
@@ -88,12 +93,45 @@ export function ContextRing({
                   </span>
                 </div>
                 <dl className="space-y-2">
+                  {localWindow && (
+                    <>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">本地窗口</dt>
+                        <dd className="tabular-nums">
+                          {status.capacity?.toLocaleString("en-US")}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">用户上限</dt>
+                        <dd className="tabular-nums">
+                          {status.userLimit?.toLocaleString("en-US")}
+                        </dd>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between gap-2">
                     <dt className="text-muted-foreground">模型容量</dt>
                     <dd className="tabular-nums">
-                      {status.capacity?.toLocaleString("en-US") ?? "未知"}
+                      {modelCapacity?.toLocaleString("en-US") ?? "未知"}
                     </dd>
                   </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">压缩触发</dt>
+                    <dd className="tabular-nums">
+                      {status.inputBudget.toLocaleString("en-US")}
+                      {status.capacity
+                        ? `（${Number(triggerRatio.toFixed(1))}%）`
+                        : ""}
+                    </dd>
+                  </div>
+                  {status.thresholdRatio !== undefined && (
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-muted-foreground">配置比例</dt>
+                      <dd className="tabular-nums">
+                        {Number((status.thresholdRatio * 100).toFixed(1))}%
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2">
                     <dt className="text-muted-foreground">数据来源</dt>
                     <dd>
@@ -103,6 +141,19 @@ export function ContextRing({
                     </dd>
                   </div>
                 </dl>
+                {localWindow &&
+                  modelCapacity !== undefined &&
+                  status.userLimit !== undefined &&
+                  status.userLimit > modelCapacity && (
+                    <p className="mt-3 text-[11px] leading-5 text-amber-700 dark:text-amber-400">
+                      用户上限高于模型容量，已按模型容量限制。
+                    </p>
+                  )}
+                {localWindow && modelCapacity === undefined && (
+                  <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+                    模型容量未知；本地窗口不代表供应商实际容量。
+                  </p>
+                )}
                 {status.lastProviderUsage && (
                   <div className="mt-3 border-t border-border pt-3">
                     <p className="mb-2 text-muted-foreground">

@@ -139,6 +139,22 @@ export function createContextMiddleware(
   emitContext = true,
 ) {
   const budget = contextBudget(resolved, config);
+  if (config.autoCompactLimit !== undefined)
+    structuredLogger.warn("context.deprecated_config", {
+      route: resolved.route,
+      message:
+        "LOOMIC_AUTO_COMPACT_LIMIT is deprecated; use LOOMIC_USER_CONTEXT_LIMIT and LOOMIC_COMPACT_THRESHOLD. The legacy ceiling minus buffer still applies.",
+    });
+  if (
+    budget.modelCapacity !== undefined &&
+    budget.userLimit > budget.modelCapacity
+  )
+    structuredLogger.warn("context.user_limit_exceeds_model", {
+      route: resolved.route,
+      userLimit: budget.userLimit,
+      modelCapacity: budget.modelCapacity,
+      effectiveCapacity: budget.capacity,
+    });
   structuredLogger[resolved.source === "unknown" ? "warn" : "info"](
     "context.capacity.resolved",
     {
@@ -265,10 +281,16 @@ export function createContextMiddleware(
         route: resolved.route,
         tokens: Math.max(0, Math.ceil(tokens)),
         source: anchor ? "provider-based" : "estimate",
-        ...(budget.capacity === undefined ? {} : { capacity: budget.capacity }),
+        capacity: budget.capacity,
         capacitySource: resolved.source,
         inputBudget: budget.limit,
         outputReserve: budget.outputReserve,
+        userLimit: budget.userLimit,
+        ...(budget.modelCapacity === undefined
+          ? {}
+          : { modelCapacity: budget.modelCapacity }),
+        thresholdRatio: budget.threshold,
+        limitedByUser: budget.limitedByUser,
         ...(usage ? { lastProviderUsage: usage } : {}),
         ...(cumulativeUsage ? { cumulativeUsage } : {}),
         updatedAt: new Date().toISOString(),
@@ -415,6 +437,18 @@ export function createContextMiddleware(
           });
           throw new ContextBudgetError();
         }
+        if (
+          !event &&
+          budget.limitedByUser &&
+          budget.modelCapacity !== undefined
+        )
+          structuredLogger.info("context.user_limit_applied", {
+            route: resolved.route,
+            modelCapacity: budget.modelCapacity,
+            userLimit: budget.userLimit,
+            effectiveLimit: budget.limit,
+            threshold: budget.threshold,
+          });
         event = {
           cutoffIndex: event ? event.cutoffIndex + cutoff - 1 : cutoff,
           summaryMessage,
