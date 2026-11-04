@@ -1053,8 +1053,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             stream,
           })) {
             run.status = mapEventToStatus(event);
+            let synchronizedEvent: StreamEvent;
             try {
-              await syncPersistedRunFromEvent(
+              synchronizedEvent = await syncPersistedRunFromEvent(
                 options.agentRunMetadataService,
                 run,
                 event,
@@ -1066,7 +1067,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               yield failedEvent;
               return;
             }
-            yield event;
+            yield synchronizedEvent;
 
             if (!isTerminalEvent(event) && options.eventDelayMs) {
               try {
@@ -1167,6 +1168,11 @@ async function updatePersistedRunStatus(
   status: "running" | "completed",
   options?: {
     completedAt?: string;
+    performance?: Extract<
+      StreamEvent,
+      { type: "run.completed" }
+    >["performance"];
+    usage?: Extract<StreamEvent, { type: "run.completed" }>["usage"];
   },
 ) {
   if (!agentRunMetadataService || !run.threadId) {
@@ -1175,8 +1181,10 @@ async function updatePersistedRunStatus(
 
   await agentRunMetadataService.updateRun({
     ...(options?.completedAt ? { completedAt: options.completedAt } : {}),
+    ...(options?.performance ? { performance: options.performance } : {}),
     runId: run.runId,
     status,
+    ...(options?.usage ? { usage: options.usage } : {}),
   });
 }
 
@@ -1205,12 +1213,29 @@ async function syncPersistedRunFromEvent(
   run: RuntimeRunRecord,
   event: StreamEvent,
   now: () => string,
-) {
+): Promise<StreamEvent> {
   if (event.type === "run.completed") {
     await updatePersistedRunStatus(agentRunMetadataService, run, "completed", {
       completedAt: now(),
+      performance: event.performance,
+      usage: event.usage,
     });
-    return;
+    if (agentRunMetadataService) {
+      try {
+        return {
+          ...event,
+          sessionStats: await agentRunMetadataService.getSessionStats(
+            run.sessionId,
+          ),
+        };
+      } catch (error) {
+        structuredLogger.warn("agent_run_session_stats_read_failed", {
+          runId: run.runId,
+          error,
+        });
+      }
+    }
+    return event;
   }
 
   if (event.type === "run.failed") {
@@ -1221,4 +1246,18 @@ async function syncPersistedRunFromEvent(
       new Error(event.error.message),
     );
   }
+  if (
+    event.type === "run.canceled" &&
+    agentRunMetadataService &&
+    run.threadId
+  ) {
+    await agentRunMetadataService.updateRun({
+      completedAt: now(),
+      errorCode: "run_canceled",
+      errorMessage: "Agent run was canceled.",
+      runId: run.runId,
+      status: "failed",
+    });
+  }
+  return event;
 }

@@ -17,7 +17,8 @@ import { contextStatusSchema, tokenUsageSchema } from "@loomic/shared";
 import type { TokenUsage } from "@loomic/shared";
 import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
-import { addUsage, extractUsage } from "./token-usage.js";
+import { PerformanceMetricsCollector } from "./performance-metrics.js";
+import { addUsage, extractUsage, sumReportedUsage } from "./token-usage.js";
 
 /**
  * Shape of a LangChain v2 stream event from `streamEvents()`.
@@ -29,6 +30,7 @@ type LangChainStreamEvent = {
   metadata?: Record<string, unknown>;
   run_id?: string;
   tags?: string[];
+  parent_ids?: string[];
 };
 
 type AdaptDeepAgentStreamOptions = {
@@ -38,6 +40,7 @@ type AdaptDeepAgentStreamOptions = {
   sessionId: string;
   signal?: AbortSignal;
   stream: AsyncIterable<LangChainStreamEvent | unknown>;
+  monotonicNow?: () => number;
 };
 
 /**
@@ -58,12 +61,10 @@ export async function* adaptDeepAgentStream(
   /** Tracks active sub-agent parent runs so we can detect nested inner tools. */
   const activeSubAgentRuns = new Set<string>();
   const seenCompactions = new Set<string>();
+  const metrics = new PerformanceMetricsCollector(options.monotonicNow);
   const requestUsage = new Map<string, TokenUsage>();
-  const totalUsage = () =>
-    [...requestUsage.values()].reduce<TokenUsage | undefined>(
-      (sum, usage) => addUsage(sum, usage),
-      undefined,
-    );
+  const completedRequests = new Set<string>();
+  const totalUsage = () => sumReportedUsage([...requestUsage.values()]);
 
   yield {
     conversationId: options.conversationId,
@@ -91,6 +92,10 @@ export async function* adaptDeepAgentStream(
 
       const evt = rawEvent;
 
+      metrics.observe(evt);
+      if (evt.event === "on_chat_model_error" && evt.run_id)
+        requestUsage.delete(evt.run_id);
+
       if (
         evt.event === "on_custom_event" &&
         evt.name === "loomic.usage.recorded"
@@ -98,6 +103,8 @@ export async function* adaptDeepAgentStream(
         const usage = tokenUsageSchema.safeParse(evt.data?.usage);
         if (usage.success && typeof evt.data?.id === "string")
           requestUsage.set(evt.data.id, usage.data);
+        if (typeof evt.data?.id === "string")
+          completedRequests.add(evt.data.id);
         continue;
       }
 
@@ -107,6 +114,8 @@ export async function* adaptDeepAgentStream(
         evt.event === "on_chat_model_stream" ||
         evt.event === "on_chat_model_end"
       ) {
+        if (evt.run_id && evt.event === "on_chat_model_end")
+          completedRequests.add(evt.run_id);
         const usage = extractUsage(
           evt.event === "on_chat_model_end"
             ? evt.data?.output
@@ -359,7 +368,16 @@ export async function* adaptDeepAgentStream(
   }
 
   yield {
-    ...(requestUsage.size ? { usage: totalUsage() } : {}),
+    ...(requestUsage.size
+      ? {
+          usage: sumReportedUsage(
+            [...requestUsage]
+              .filter(([id]) => completedRequests.has(id))
+              .map(([, usage]) => usage),
+          ),
+        }
+      : {}),
+    performance: metrics.snapshot(),
     runId: options.runId,
     timestamp: now(),
     type: "run.completed",

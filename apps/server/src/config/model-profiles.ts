@@ -1,4 +1,3 @@
-import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import type { ContextStatus, ModelContext } from "@loomic/shared";
 import {
   type ProviderConnection,
@@ -77,7 +76,7 @@ export function resolveConnection(
 export function resolveModelContext(
   route: string,
   env: Pick<ServerEnv, "providerConnections">,
-  model?: BaseLanguageModel,
+  sdkProfile?: Pick<ModelContext, "maxInputTokens" | "maxOutputTokens">,
 ): ResolvedContext {
   const modelId = route.slice(route.indexOf(":") + 1);
   const connection = resolveConnection(route, env);
@@ -93,14 +92,13 @@ export function resolveModelContext(
     route.startsWith("google:") || (connection && isOfficial(connection));
   const catalog = official ? getModelProfile(modelId) : undefined;
   if (catalog) return { route, profile: catalog, source: "catalog" };
-  const sdk = model?.profile;
-  if (official && sdk?.maxInputTokens)
+  if (official && sdkProfile?.maxInputTokens)
     return {
       route,
       profile: {
-        maxInputTokens: sdk.maxInputTokens,
-        ...(sdk.maxOutputTokens
-          ? { maxOutputTokens: sdk.maxOutputTokens }
+        maxInputTokens: sdkProfile.maxInputTokens,
+        ...(sdkProfile.maxOutputTokens
+          ? { maxOutputTokens: sdkProfile.maxOutputTokens }
           : {}),
       },
       source: "sdk",

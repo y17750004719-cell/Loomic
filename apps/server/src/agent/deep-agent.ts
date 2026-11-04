@@ -145,35 +145,44 @@ export function createLoomicDeepAgent(options: {
       : {}),
   });
   const route = typeof modelSpec === "string" ? modelSpec : "injected-model";
-  const resolved = resolveModelContext(route, options.env, resolvedModel);
-  const makeMiddleware = (emitContext = false) =>
-    [
+  const resolved = resolveModelContext(
+    route,
+    options.env,
+    resolvedModel.profile,
+  );
+  const makeMiddleware = (emitContext = false) => ({
+    preSubAgent: [
       todoListMiddleware(),
       createFilesystemMiddleware({ backend }),
+    ] as const,
+    postSubAgent: [
       createPatchToolCallsMiddleware(),
       readonlyToolsMiddleware,
       imageVision.middleware,
-      createContextMiddleware(
-        resolvedModel,
-        undefined,
-        0,
+      createContextMiddleware({
+        model: resolvedModel,
         resolved,
         emitContext,
-      ),
-    ] as const;
+      }),
+    ] as const,
+  });
   // Assemble the public DeepAgents middleware explicitly so there is one budget/summary owner.
   const middleware = makeMiddleware(true);
+  const subAgentMiddleware = makeMiddleware();
   const agent = createAgent({
     model: resolvedModel,
     systemPrompt,
     tools,
     middleware: [
-      ...middleware.slice(0, 2),
+      ...middleware.preSubAgent,
       createSubAgentMiddleware({
         defaultModel: resolvedModel,
         defaultTools: tools,
-        // DeepAgents bundles an older LangChain type; these are its public middleware interfaces.
-        defaultMiddleware: [...makeMiddleware()] as unknown as NonNullable<
+        // shortcut: DeepAgents bundles older LangChain types; remove casts when versions align.
+        defaultMiddleware: [
+          ...subAgentMiddleware.preSubAgent,
+          ...subAgentMiddleware.postSubAgent,
+        ] as unknown as NonNullable<
           Parameters<typeof createSubAgentMiddleware>[0]["defaultMiddleware"]
         >,
         generalPurposeAgent: false,
@@ -188,7 +197,7 @@ export function createLoomicDeepAgent(options: {
           },
         ],
       }),
-      ...middleware.slice(2),
+      ...middleware.postSubAgent,
     ] as unknown as AgentMiddleware[],
     ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
     ...(options.store ? { store: options.store } : {}),

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { contextBudget, isContextOverflow } from "../agent/context-budget.js";
-import { contextConfig } from "../agent/context-manager.js";
+import { contextBudget } from "../agent/context-budget.js";
+import { contextConfig } from "./context-config.js";
 import type { ProviderConnection } from "./env.js";
 import {
   MODEL_PROFILES,
@@ -47,6 +47,22 @@ it("keys overrides by exact connection even for identical model IDs", () => {
     resolveModelContext("gateway/two:same", env).profile.contextWindow,
   ).toBe(256000);
 });
+
+it("uses plain SDK capacity data only for official models without catalog entries", () => {
+  const env = { providerConnections: [] };
+  const sdkProfile = { maxInputTokens: 64000, maxOutputTokens: 4000 };
+  expect(resolveModelContext("google:uncatalogued", env, sdkProfile)).toEqual({
+    route: "google:uncatalogued",
+    profile: sdkProfile,
+    source: "sdk",
+  });
+  expect(
+    resolveModelContext("google:gemini-2.5-pro", env, sdkProfile).source,
+  ).toBe("catalog");
+  expect(
+    resolveModelContext("gateway/responses:uncatalogued", env, sdkProfile),
+  ).toMatchObject({ profile: {}, source: "unknown" });
+});
 it("scales known windows, reserves output and honors optional input ceilings", () => {
   vi.stubEnv("LOOMIC_AUTO_COMPACT_LIMIT", "");
   const resolved = {
@@ -78,17 +94,4 @@ it("scales known windows, reserves output and honors optional input ceilings", (
     contextConfig({ LOOMIC_UNKNOWN_CONTEXT_LIMIT: "60000" })
       .unknownCapacityLimit,
   ).toBe(60000);
-});
-it("retries only canonical context overflows, following wrapped causes", () => {
-  expect(
-    isContextOverflow({ cause: { code: "context_length_exceeded" } }),
-  ).toBe(true);
-  expect(isContextOverflow(new Error("maximum context length exceeded"))).toBe(
-    true,
-  );
-  expect(isContextOverflow(new Error("HTTP 429 rate limit"))).toBe(false);
-  expect(isContextOverflow(new Error("HTTP 401 token expired"))).toBe(false);
-  const cycle: { cause?: unknown } = {};
-  cycle.cause = cycle;
-  expect(isContextOverflow(cycle)).toBe(false);
 });

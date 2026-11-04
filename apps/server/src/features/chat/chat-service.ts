@@ -4,9 +4,11 @@ import type {
   ChatSessionSummary,
   ContentBlock,
   Json,
+  SessionStats,
 } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
+import { aggregateSessionStats } from "../agent-runs/session-stats.js";
 import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 import type { ThreadService } from "./thread-service.js";
 
@@ -45,6 +47,10 @@ export type ChatService = {
     user: AuthenticatedUser,
     sessionId: string,
   ): Promise<ChatMessage[]>;
+  getSessionStats(
+    user: AuthenticatedUser,
+    sessionId: string,
+  ): Promise<SessionStats>;
   createMessage(
     user: AuthenticatedUser,
     sessionId: string,
@@ -157,9 +163,36 @@ function reconcileImageJobBlocks(
 
 export function createChatService(options: {
   createUserClient: (accessToken: string) => LocalClient;
+  getSessionStats?: (sessionId: string) => Promise<SessionStats>;
   threadService: Pick<ThreadService, "createThreadId">;
 }): ChatService {
   return {
+    async getSessionStats(user, sessionId) {
+      const client = options.createUserClient(user.accessToken);
+      const { data, error } = await client
+        .from("chat_sessions")
+        .select("id")
+        .eq("id", sessionId)
+        .single();
+      if (error || !data)
+        throw new ChatServiceError(
+          "session_not_found",
+          "Session not found.",
+          404,
+        );
+      if (options.getSessionStats) return options.getSessionStats(sessionId);
+      const { data: runs, error: runsError } = await client
+        .from("agent_runs")
+        .select("completed_at, created_at, performance, status, usage")
+        .eq("session_id", sessionId);
+      if (runsError)
+        throw new ChatServiceError(
+          "chat_error",
+          "Failed to read session statistics.",
+          500,
+        );
+      return aggregateSessionStats(sessionId, runs ?? []);
+    },
     async listSessions(user, canvasId) {
       const client = options.createUserClient(user.accessToken);
       const { data, error } = await client

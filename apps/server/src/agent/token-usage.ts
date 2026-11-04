@@ -113,3 +113,19 @@ export function addUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
         }),
   };
 }
+
+/** Missing provider detail is unknown, rather than a reported zero. */
+export function sumReportedUsage(usages: TokenUsage[]): TokenUsage | undefined {
+  const total = usages.reduce<TokenUsage | undefined>(
+    (sum, usage) => addUsage(sum, usage),
+    undefined,
+  );
+  if (!total) return undefined;
+  for (const key of [
+    "cachedInputTokens",
+    "cacheWriteInputTokens",
+    "reasoningOutputTokens",
+  ] as const)
+    if (usages.some((usage) => usage[key] === undefined)) delete total[key];
+  return total;
+}

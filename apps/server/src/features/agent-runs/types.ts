@@ -15,6 +15,9 @@ export type UpdateAgentRunInput = {
   completedAt?: string;
   errorCode?: string;
   errorMessage?: string;
+  performance?: RunPerformance;
   runId: string;
   status: PersistedAgentRunStatus;
+  usage?: TokenUsage;
 };
+import type { RunPerformance, TokenUsage } from "@loomic/shared";

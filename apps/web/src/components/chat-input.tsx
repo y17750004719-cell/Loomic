@@ -12,6 +12,7 @@ import type {
   ContextStatus,
   DraftMessage,
   MessageMention,
+  SessionStats,
 } from "@loomic/shared";
 import type { ImageAttachmentState } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
@@ -29,6 +30,7 @@ import { useToast } from "./toast";
 
 type ChatInputProps = {
   contextStatus?: ContextStatus | undefined;
+  sessionStats?: SessionStats | undefined;
   onSend: (message: string) => void;
   disabled?: boolean;
   streaming?: boolean;
@@ -66,6 +68,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     {
       onSend,
       contextStatus,
+      sessionStats,
       disabled,
       streaming = false,
       messageQueue,
@@ -374,7 +377,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               </div>
             </div>
             <div className="flex items-center gap-1">
-              <ContextRing status={contextStatus} />
+              <ContextRing status={contextStatus} stats={sessionStats} />
               <button
                 type="button"
                 onClick={handleSubmit}

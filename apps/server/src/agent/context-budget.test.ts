@@ -1,7 +1,7 @@
 import type { ModelContext } from "@loomic/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { contextConfig } from "../config/context-config.js";
 import { contextBudget } from "./context-budget.js";
-import { contextConfig } from "./context-manager.js";
 
 afterEach(() => vi.unstubAllEnvs());
 const resolve = (profile: ModelContext) => ({

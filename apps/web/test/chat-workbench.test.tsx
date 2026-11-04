@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/lib/server-api", () => ({
+  fetchSessionStats: vi.fn().mockRejectedValue(new Error("No statistics")),
   fetchMessages: mocks.fetchMessages,
   fetchSessions: mocks.fetchSessions,
   fetchModels: mocks.fetchModels,
