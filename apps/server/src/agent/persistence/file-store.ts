@@ -18,6 +18,30 @@ export class FileStore extends BaseStore {
   }
 
   batch<Op extends Operation[]>(operations: Op): Promise<OperationResults<Op>> {
+    if (operations.every((op) => "key" in op && !("value" in op))) {
+      return (async () => {
+        await this.db.ready();
+        const get = this.db.sqlite.prepare(
+          'SELECT data FROM agent_store WHERE namespace=? AND "key"=?',
+        );
+        const results = operations.map((op) => {
+          if (!("key" in op)) return null;
+          const row = get.get(JSON.stringify(op.namespace), op.key) as
+            | { data: string }
+            | undefined;
+          if (!row) return null;
+          const item = JSON.parse(row.data);
+          return {
+            namespace: item.namespace,
+            key: item.key,
+            value: item.value,
+            createdAt: new Date(item.created_at),
+            updatedAt: new Date(item.updated_at),
+          };
+        });
+        return results as OperationResults<Op>;
+      })();
+    }
     return this.db.transaction(
       async (state) => {
         const memory = new InMemoryStore();

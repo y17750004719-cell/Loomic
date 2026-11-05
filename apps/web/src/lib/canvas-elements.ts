@@ -6,6 +6,7 @@ import {
   getCanvasConnections,
   mediaConnectionData,
 } from "@loomic/shared";
+import { cachedAsset } from "./asset-cache";
 
 import { getServerBaseUrl } from "./env";
 import type {
@@ -134,6 +135,20 @@ export function createExcalidrawImageElement(opts: {
  * Local assets are fetched directly; external images use the CORS proxy.
  */
 export async function fetchAsDataURL(
+  url: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted();
+  const value = await cachedAsset(
+    url,
+    (sharedSignal) => downloadAsDataURL(url, sharedSignal),
+    signal,
+  );
+  signal?.throwIfAborted();
+  return value;
+}
+
+async function downloadAsDataURL(
   url: string,
   signal?: AbortSignal,
 ): Promise<string> {

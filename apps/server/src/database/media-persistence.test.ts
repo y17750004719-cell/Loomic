@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
+import { expect, it } from "vitest";
+import { createUploadService } from "../features/uploads/upload-service.js";
+import { restoreJobMedia } from "./inline-media.js";
+import { createLocalClient } from "./repositories.js";
+import { closeSqlite } from "./sqlite-connection.js";
+
+it("stores only references on new writes, deduplicates uploads against existing media and restores provider inputs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-media-"));
+  const client = createLocalClient({
+    dataRoot: root,
+    localStorageRoot: join(root, "media"),
+    port: 3001,
+  });
+  try {
+    await client.operation("bootstrap_local_viewer");
+    const project = await client.operation("create_project_with_canvas_local", {
+      p_user_id: LOCAL_USER_ID,
+      p_workspace_id: LOCAL_WORKSPACE_ID,
+      p_name: "Media",
+      p_slug: "media",
+    });
+    assert(project.data);
+    const created = project.data as { canvas: { id: string } };
+    const session = await client
+      .from("chat_sessions")
+      .insert({ canvas_id: created.canvas.id })
+      .select("id")
+      .single();
+    assert(session.data);
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const image = `data:image/png;base64,${bytes.toString("base64")}`;
+    const message = await client
+      .from("chat_messages")
+      .insert({
+        session_id: session.data.id,
+        role: "user",
+        content: "image",
+        content_blocks: [{ type: "image", assetId: "old", url: image }],
+        tool_activities: [{ input: JSON.stringify({ input_images: [image] }) }],
+      })
+      .select("*")
+      .single();
+    expect(message.error).toBeNull();
+    expect(JSON.stringify(message.data)).not.toContain("base64");
+    const invalid = await client.from("chat_messages").insert({
+      session_id: session.data.id,
+      role: "user",
+      content: "invalid",
+      content_blocks: [
+        {
+          type: "image",
+          url: `data:image/png;base64,${Buffer.from("not an image").toString("base64")}`,
+        },
+      ],
+    });
+    expect(invalid.error).not.toBeNull();
+    expect(client.database.rows("chat_messages")).toHaveLength(1);
+    expect(client.database.rows("asset_objects")).toHaveLength(1);
+    const uploads = createUploadService({
+      createUserClient: () => client,
+      localStorageRoot: client.localStorageRoot,
+    });
+    const user = {
+      id: LOCAL_USER_ID,
+      accessToken: "local",
+      email: "local@test",
+      userMetadata: {},
+    };
+    const input = {
+      workspaceId: LOCAL_WORKSPACE_ID,
+      bucket: "project-assets" as const,
+      fileName: "new.png",
+      fileBuffer: bytes,
+      mimeType: "image/png",
+    };
+    const one = await uploads.uploadFile(user, input);
+    const two = await uploads.uploadFile(user, input);
+    expect(one.asset.id).toBe(two.asset.id);
+    expect(client.database.rows("asset_objects")).toHaveLength(1);
+    expect(
+      await restoreJobMedia([one.url], client.localStorageRoot, (id) =>
+        client.database.rows("asset_objects").find((a) => a.id === id),
+      ),
+    ).toEqual([image]);
+    await expect(uploads.deleteAsset(user, one.asset.id)).rejects.toMatchObject(
+      { statusCode: 409 },
+    );
+  } finally {
+    closeSqlite(root);
+    await rm(root, { recursive: true, force: true });
+  }
+});

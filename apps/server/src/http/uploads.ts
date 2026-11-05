@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { fileTypeFromBuffer } from "file-type";
 
@@ -135,6 +136,12 @@ export async function registerUploadRoutes(
             pathMimeType === "application/octet-stream"
               ? ((await fileTypeFromBuffer(buffer))?.mime ?? pathMimeType)
               : pathMimeType;
+          const etag = `"${createHash("sha256").update(buffer).digest("hex")}"`;
+          reply
+            .header("ETag", etag)
+            .header("Cache-Control", "private, max-age=0, must-revalidate");
+          if (request.headers["if-none-match"] === etag)
+            return reply.code(304).send();
           return reply.type(mimeType).send(buffer);
         } catch {
           return reply.code(404).send();
@@ -156,6 +163,12 @@ export async function registerUploadRoutes(
           user,
           request.params.assetId,
         );
+        const etag = `"${createHash("sha256").update(asset.buffer).digest("hex")}"`;
+        reply
+          .header("ETag", etag)
+          .header("Cache-Control", "private, max-age=0, must-revalidate");
+        if (request.headers["if-none-match"] === etag)
+          return reply.code(304).send();
         return reply.type(asset.mimeType).send(asset.buffer);
       } catch (error) {
         return sendUploadError(error, reply);

@@ -189,6 +189,8 @@ function CanvasPageContent() {
       if (files && Object.keys(files).length > 0) {
         const resolvedFiles = await Promise.all(
           Object.entries(files).map(async ([fileId, file]) => {
+            const loaded = api.getFiles()[fileId];
+            if (loaded) return loaded;
             if (
               typeof file.dataURL === "string" &&
               file.dataURL.length > 0 &&
@@ -233,7 +235,7 @@ function CanvasPageContent() {
             created: number;
           } => file !== null,
         );
-        if (usableFiles.length !== Object.keys(files).length) return;
+
         if (sceneRevision(api.getSceneElements()) !== previousRevision) return;
         if (usableFiles.length > 0) api.addFiles(usableFiles);
       }

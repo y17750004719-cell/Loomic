@@ -167,12 +167,15 @@ describe("canvas generator and element helpers", () => {
       ]) {
         const url = `http://localhost:3001${path}`;
         await fetchAsDataURL(url);
-        expect(fetchMock).toHaveBeenLastCalledWith(url);
+        expect(fetchMock).toHaveBeenLastCalledWith(url, {
+          signal: expect.any(AbortSignal),
+        });
       }
       const external = "https://other.test/api/uploads/asset-1/file";
       await fetchAsDataURL(external);
       expect(fetchMock).toHaveBeenLastCalledWith(
         `http://localhost:3001/api/proxy-image?url=${encodeURIComponent(external)}`,
+        { signal: expect.any(AbortSignal) },
       );
     } finally {
       vi.unstubAllGlobals();
@@ -213,7 +216,7 @@ describe("canvas generator and element helpers", () => {
         await Promise.resolve();
       expect(reader).toBeDefined();
       expect(fetchMock).toHaveBeenCalledWith(expect.any(String), {
-        signal: controller.signal,
+        signal: expect.any(AbortSignal),
       });
       controller.abort();
       await expect(conversion).rejects.toMatchObject({ name: "AbortError" });

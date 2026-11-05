@@ -16,9 +16,10 @@ export type AgentPersistenceService = {
 };
 
 export function createAgentPersistenceService(
-  env: Pick<ServerEnv, "dataRoot">,
+  env: Pick<ServerEnv, "dataRoot"> &
+    Partial<Pick<ServerEnv, "localStorageRoot">>,
 ): AgentPersistenceService {
-  const db = new FileDatabase(env.dataRoot);
+  const db = new FileDatabase(env.dataRoot, env.localStorageRoot);
   const persistence = {
     checkpointer: new FileCheckpointer(db),
     store: new FileStore(db),

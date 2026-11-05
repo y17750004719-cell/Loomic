@@ -142,7 +142,7 @@ describe("file agent persistence", () => {
     expect(await store.get(["projects", "one"], "prefs")).toBeNull();
   });
 
-  it("replaces indexed references with the current snapshot instead of accumulating history", async () => {
+  it("retains media needed by any recoverable checkpoint and shares unchanged message blobs", async () => {
     const { dataRoot, checkpointer } = await fixture();
     const db = new FileDatabase(dataRoot);
     await db.transaction((state) => {
@@ -196,24 +196,19 @@ describe("file agent persistence", () => {
       );
     }
     await db.transaction((state) => {
-      expect(tableRows(state, "checkpoint_assets")).toEqual([
-        {
-          id: "thread:thread",
-          thread_id: "thread",
-          values: ["asset-b"],
-        },
-      ]);
-      expect(tableRows(state, "asset_references")).toHaveLength(1);
+      expect(tableRows(state, "checkpoint_assets")).toHaveLength(6);
+      expect(tableRows(state, "asset_references")).toHaveLength(7);
       expect(
-        tableRows(state, "asset_objects").find(
-          (asset) => asset.id === "asset-b",
-        )?.deleted_at,
-      ).toBeNull();
-      expect(
-        tableRows(state, "asset_objects").find(
-          (asset) => asset.id === "asset-a",
-        )?.delete_scheduled_at,
-      ).toEqual(expect.any(String));
+        tableRows(state, "asset_objects").every(
+          (asset) => asset.deleted_at === null,
+        ),
+      ).toBe(true);
+      const blobs = db.sqlite
+        .prepare(
+          "SELECT count(*) AS count FROM checkpoint_blobs WHERE instr(data,?)>0",
+        )
+        .get(content) as { count: number };
+      expect(blobs.count).toBe(1);
     });
     next = await checkpointer.put(
       next,
@@ -222,8 +217,8 @@ describe("file agent persistence", () => {
       {},
     );
     await db.transaction((state) => {
-      expect(tableRows(state, "checkpoint_assets")[0]?.values).toEqual([]);
-      expect(tableRows(state, "asset_references")).toEqual([]);
+      expect(tableRows(state, "checkpoint_assets").at(-1)?.values).toEqual([]);
+      expect(tableRows(state, "asset_references")).toHaveLength(7);
     });
     const restarted = await createAgentPersistenceService({
       dataRoot,
@@ -242,4 +237,76 @@ describe("file agent persistence", () => {
       next,
     );
   });
+});
+
+it("keeps checkpoint namespaces, edits and pending-write retry semantics independent", async () => {
+  const { checkpointer } = await fixture();
+  const checkpoint = emptyCheckpoint();
+  checkpoint.channel_values = {
+    messages: [new AIMessage({ id: "same", content: "original" })],
+  };
+  const root = await checkpointer.put(
+    { configurable: { thread_id: "t", checkpoint_ns: "left" } },
+    checkpoint,
+    { source: "input", step: 0, parents: {} },
+    {},
+  );
+  await checkpointer.putWrites(root, [["output", "first"]], "task");
+  await checkpointer.putWrites(root, [["output", "retry"]], "task");
+  const edit = {
+    ...checkpoint,
+    channel_values: {
+      messages: [new AIMessage({ id: "same", content: "edited" })],
+    },
+  };
+  const branch = await checkpointer.put(
+    { configurable: { thread_id: "t", checkpoint_ns: "right" } },
+    edit,
+    { source: "input", step: 0, parents: {} },
+    {},
+  );
+  expect((await checkpointer.getTuple(root))?.pendingWrites).toContainEqual([
+    "task",
+    "output",
+    "first",
+  ]);
+  expect(
+    (await checkpointer.getTuple(root))?.checkpoint.channel_values.messages,
+  ).toEqual([expect.objectContaining({ content: "original" })]);
+  expect(
+    (await checkpointer.getTuple(branch))?.checkpoint.channel_values.messages,
+  ).toEqual([expect.objectContaining({ content: "edited" })]);
+});
+
+it("resumes a real LangGraph conversation after reopening SQLite", async () => {
+  const { StateGraph, MessagesAnnotation, START, END } = await import(
+    "@langchain/langgraph"
+  );
+  const { dataRoot, checkpointer } = await fixture();
+  const compile = (saver: typeof checkpointer) =>
+    new StateGraph(MessagesAnnotation)
+      .addNode("reply", () => ({ messages: [new AIMessage("reply")] }))
+      .addEdge(START, "reply")
+      .addEdge("reply", END)
+      .compile({ checkpointer: saver });
+  const config = { configurable: { thread_id: "graph-restart" } };
+  const first = await compile(checkpointer).invoke(
+    { messages: [new HumanMessage("first")] },
+    config,
+  );
+  expect(first.messages).toHaveLength(2);
+  const restarted = await createAgentPersistenceService({
+    dataRoot,
+  }).getPersistence();
+  assert(restarted);
+  const next = await compile(restarted.checkpointer).invoke(
+    { messages: [new HumanMessage("second")] },
+    config,
+  );
+  expect(next.messages.map((m) => m.content)).toEqual([
+    "first",
+    "reply",
+    "second",
+    "reply",
+  ]);
 });

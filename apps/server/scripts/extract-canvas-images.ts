@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { copyFile, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { type ServerEnv, loadServerEnv } from "../src/config/env.js";
-import { FileDatabase, tableRows } from "../src/database/file-store.js";
+import { FileDatabase, tableRows } from "../src/database/legacy-file-store.js";
 import {
   readLocalAsset,
   removeLocalAsset,
@@ -31,6 +31,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function extractCanvasImages(
   options: Pick<ServerEnv, "dataRoot" | "localStorageRoot">,
 ) {
+  if (existsSync(join(options.dataRoot, "loomic.db")))
+    throw new Error(
+      "Legacy canvas extraction is retired after SQLite migration; use pnpm migrate:sqlite for JSON data",
+    );
   const canvasesPath = join(options.dataRoot, "canvases.json");
   const result = await new FileDatabase(options.dataRoot).transaction(
     async (state) => {

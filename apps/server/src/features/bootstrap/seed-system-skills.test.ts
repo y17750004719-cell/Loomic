@@ -39,7 +39,7 @@ it("seeds bundled skills and files once without replacing disabled or edited ski
         skill.skill_content = "Edited";
         installed.enabled = false;
       },
-      ["skills"],
+      ["skills", "skill_files", "workspace_skills"],
     );
     await seedSystemSkills(db, skillRoot);
     await db.transaction(
@@ -48,7 +48,7 @@ it("seeds bundled skills and files once without replacing disabled or edited ski
         expect(tableRows(state, "skills")[0]?.skill_content).toBe("Edited");
         expect(tableRows(state, "workspace_skills")[0]?.enabled).toBe(false);
       },
-      ["skills"],
+      ["skills", "skill_files", "workspace_skills"],
     );
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { closeSqlite } from "./database/sqlite-connection.js";
 
 import { bootstrap } from "global-agent";
 
@@ -122,6 +123,7 @@ async function main() {
       await Promise.allSettled(allTasks);
     }
     await queueClient.shutdown();
+    closeSqlite(env.dataRoot);
     structuredLogger.info("worker_shutdown_complete", { tag });
     process.exit(0);
   };

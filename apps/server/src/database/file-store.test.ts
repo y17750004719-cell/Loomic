@@ -51,12 +51,18 @@ it("rolls back failed multi-table changes and replays an interrupted commit", as
     }),
   ).rejects.toThrow("stop");
   expect(await db.transaction((state) => state.profiles)).toEqual([]);
-  await writeFile(
-    join(db.root, ".transaction.json"),
+  db.sqlite.prepare("INSERT INTO file_commits VALUES (1,?)").run(
     JSON.stringify({
-      files: {
-        profiles: { profiles: [{ id: "committed" }] },
-        projects: { projects: [{ id: "project-1" }] },
+      moves: [],
+      changes: {
+        profiles: {
+          remove: [],
+          put: [["committed", JSON.stringify({ id: "committed" })]],
+        },
+        projects: {
+          remove: [],
+          put: [["project-1", JSON.stringify({ id: "project-1" })]],
+        },
       },
     }),
   );

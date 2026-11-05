@@ -1,7 +1,3 @@
-import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
-import { deserialize, serialize } from "node:v8";
 import { BaseMessage } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import {
@@ -12,164 +8,213 @@ import {
   MemorySaver,
   type PendingWrite,
 } from "@langchain/langgraph-checkpoint";
-import { tableRows } from "../../database/file-store.js";
-import { FileDatabase } from "../../database/file-store.js";
+import { type FileDatabase, tableRows } from "../../database/file-store.js";
+import {
+  externalizeMedia,
+  mediaWorkspace,
+} from "../../database/inline-media.js";
 import {
   REFERENCE_TABLES,
   synchronizeAssetReferences,
 } from "../../features/uploads/asset-reference-service.js";
 import { convertImageReferences } from "../image-reference.js";
+import { CheckpointCodec, collectCheckpointBlobs } from "./checkpoint-codec.js";
 
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
+type Encoded = {
+  storage?: [string, string, string | undefined];
+  writes: Record<string, [string, string, string]>;
+};
+const keys = (config: RunnableConfig) => {
+  const thread = String(config.configurable?.thread_id ?? "");
+  if (!thread) throw new Error("Checkpoint thread_id is required");
+  return [
+    thread,
+    String(config.configurable?.checkpoint_ns ?? ""),
+    String(config.configurable?.checkpoint_id ?? ""),
+  ] as const;
+};
 
-/** Delegate checkpoint serialization and pending-write semantics to LangGraph. */
+/** LangGraph owns serialization and pending-write rules; SQLite owns durability and deduplication. */
 export class FileCheckpointer extends BaseCheckpointSaver {
   constructor(private db: FileDatabase) {
     super();
   }
 
-  private location(config: RunnableConfig, checkpointId: string): FileDatabase {
-    const thread = String(config.configurable?.thread_id ?? "");
-    if (!thread) throw new Error("Checkpoint thread_id is required");
-    if (!/^[a-zA-Z0-9_-]{1,256}$/.test(checkpointId))
-      throw new Error("Invalid checkpoint_id");
-    return new FileDatabase(
-      join(
-        this.db.root,
-        "agent-threads",
-        hash(thread),
-        hash(String(config.configurable?.checkpoint_ns ?? "")),
-        checkpointId,
-      ),
+  private load(
+    thread: string,
+    ns: string,
+    id: string,
+    saver: MemorySaver,
+    writesOnly = false,
+  ) {
+    const row = this.db.sqlite
+      .prepare("SELECT data FROM agent_checkpoints WHERE _key=?")
+      .get(JSON.stringify([thread, ns, id])) as { data: string } | undefined;
+    if (!row) return;
+    const encoded = JSON.parse(row.data).snapshot as Encoded;
+    const codec = new CheckpointCodec(this.db.sqlite);
+    const decode = (hash: string) =>
+      Buffer.from(JSON.stringify(codec.decode(hash)));
+    let needsParent = false;
+    if (encoded.storage && !writesOnly) {
+      const [checkpoint, metadata, parent] = encoded.storage;
+      const checkpointValue = codec.decode(checkpoint) as { v: number };
+      needsParent = checkpointValue.v < 4;
+      const namespaces = saver.storage[thread] ?? {};
+      saver.storage[thread] = namespaces;
+      const checkpoints = namespaces[ns] ?? {};
+      namespaces[ns] = checkpoints;
+      checkpoints[id] = [
+        Buffer.from(JSON.stringify(checkpointValue)),
+        decode(metadata),
+        parent ?? undefined,
+      ];
+    }
+    saver.writes[JSON.stringify([thread, ns, id])] = Object.fromEntries(
+      Object.entries(encoded.writes).map(([key, [task, channel, hash]]) => [
+        key,
+        [task, channel, decode(hash)],
+      ]),
+    );
+    return needsParent ? encoded.storage?.[2] : undefined;
+  }
+  async getTuple(config: RunnableConfig) {
+    await this.db.ready();
+    const [thread, ns, requested] = keys(config);
+    const id =
+      requested ||
+      (
+        this.db.sqlite
+          .prepare(
+            "SELECT checkpoint_id FROM agent_checkpoints WHERE thread_id=? AND checkpoint_ns=? AND json_extract(data,'$.snapshot.storage') IS NOT NULL ORDER BY checkpoint_id DESC LIMIT 1",
+          )
+          .get(thread, ns) as { checkpoint_id: string } | undefined
+      )?.checkpoint_id;
+    if (!id) return undefined;
+    const saver = new MemorySaver(this.serde);
+    const parent = this.load(thread, ns, id, saver);
+    if (parent) this.load(thread, ns, parent, saver, true);
+    return saver.getTuple(
+      requested
+        ? config
+        : {
+            configurable: {
+              thread_id: thread,
+              checkpoint_ns: ns,
+              checkpoint_id: id,
+            },
+          },
     );
   }
-
-  private async access<T>(
-    db: FileDatabase,
-    write: boolean,
-    operation: (saver: MemorySaver) => Promise<T>,
-    threadId?: string,
-  ): Promise<T> {
-    const access = () =>
-      db.transaction(
-        async (state) => {
-          const row = tableRows(state, "agent_checkpoints")[0];
-          const saver = new MemorySaver(this.serde);
-          if (row) {
-            const saved = deserialize(
-              Buffer.from(String(row.snapshot), "base64"),
-            ) as Pick<MemorySaver, "storage" | "writes">;
-            saver.storage = saved.storage;
-            saver.writes = saved.writes;
-          }
-          const result = await operation(saver);
-          if (write)
-            state.agent_checkpoints = [
-              {
-                snapshot: serialize({
-                  storage: saver.storage,
-                  writes: saver.writes,
-                }).toString("base64"),
-              },
-            ];
-          if (write)
-            snapshotValues = checkpointStrings([saver.storage, saver.writes]);
-          return write ? result : compactCheckpointValue(result);
-        },
-        ["agent_checkpoints"],
-      );
-    let snapshotValues: string[] = [];
-    if (!write) return access();
-    // Use the root deletion lock before checkpoint locks so purge cannot race a write.
-    return this.db.transaction(async (state) => {
-      const result = await access();
-      const threads =
-        threadId &&
-        tableRows(state, "chat_sessions").some(
-          (session) => session.thread_id === threadId,
-        )
-          ? [threadId]
-          : [];
-      for (const thread of threads) {
-        const id = `thread:${thread}`;
-        const previous = tableRows(state, "checkpoint_assets").find(
-          (row) => row.id === id,
-        );
-        // shortcut: Only current snapshot assets are indexed; index older snapshots if they must retain media.
-        const values = snapshotValues.filter(
-          (value) =>
-            value.includes("oss://") ||
-            value.includes("/api/uploads/") ||
-            value.includes("/api/local-files/") ||
-            tableRows(state, "asset_objects").some(
-              (asset) =>
-                value.includes(String(asset.id)) ||
-                value.includes(`${asset.bucket}/${asset.object_path}`),
-            ),
-        );
-        if (previous) previous.values = values;
-        else
-          tableRows(state, "checkpoint_assets").push({
-            id,
-            thread_id: thread,
-            values,
-          });
-      }
-      synchronizeAssetReferences(state);
-      return result;
-    }, REFERENCE_TABLES);
-  }
-
-  async getTuple(config: RunnableConfig) {
-    const id = config.configurable?.checkpoint_id as string | undefined;
-    if (id)
-      return this.access(this.location(config, id), false, (saver) =>
-        saver.getTuple(config),
-      );
-    const namespace = join(this.location(config, "placeholder").root, "..");
-    const ids = await directories(namespace);
-    for (const checkpointId of ids.sort().reverse()) {
-      const tuple = await this.access(
-        this.location(config, checkpointId),
-        false,
-        (saver) => saver.getTuple(config),
-      );
-      if (tuple) return tuple;
-    }
-    return undefined;
-  }
   async *list(config: RunnableConfig, options?: CheckpointListOptions) {
-    const root = join(this.db.root, "agent-threads");
-    let remaining = options?.limit ?? Number.POSITIVE_INFINITY;
-    const threadId = config.configurable?.thread_id;
-    const ns = config.configurable?.checkpoint_ns;
-    for (const thread of threadId
-      ? [hash(String(threadId))]
-      : await directories(root)) {
-      for (const namespace of ns !== undefined
-        ? [hash(String(ns))]
-        : await directories(join(root, thread))) {
-        const folder = join(root, thread, namespace);
-        for (const id of (await directories(folder)).sort().reverse()) {
-          if (remaining <= 0) return;
-          const tuples = await this.access(
-            new FileDatabase(join(folder, id)),
-            false,
-            async (saver) => {
-              const rows = [];
-              for await (const tuple of saver.list(config, options))
-                rows.push(tuple);
-              return rows;
-            },
-          );
-          for (const tuple of tuples) {
-            remaining--;
-            yield tuple;
-          }
-        }
+    await this.db.ready();
+    const predicates: string[] = [
+      "json_extract(data,'$.snapshot.storage') IS NOT NULL",
+    ];
+    const args: string[] = [];
+    for (const [field, key] of [
+      ["thread_id", "thread_id"],
+      ["checkpoint_ns", "checkpoint_ns"],
+      ["checkpoint_id", "checkpoint_id"],
+    ]) {
+      const value = config.configurable?.[key ?? ""];
+      if (value !== undefined) {
+        predicates.push(`${field}=?`);
+        args.push(String(value));
       }
     }
+    if (options?.before?.configurable?.checkpoint_id) {
+      predicates.push("checkpoint_id<?");
+      args.push(String(options.before.configurable.checkpoint_id));
+    }
+    const rows = this.db.sqlite
+      .prepare(
+        `SELECT thread_id,checkpoint_ns,checkpoint_id FROM agent_checkpoints WHERE ${predicates.join(" AND ")} ORDER BY thread_id,checkpoint_ns,checkpoint_id DESC`,
+      )
+      .all(...args) as {
+      thread_id: string;
+      checkpoint_ns: string;
+      checkpoint_id: string;
+    }[];
+    let remaining = options?.limit ?? Number.POSITIVE_INFINITY;
+    for (const row of rows) {
+      if (remaining <= 0) return;
+      const tuple = await this.getTuple({ configurable: row });
+      if (
+        !tuple ||
+        (options?.filter &&
+          !Object.entries(options.filter).every(
+            ([key, value]) =>
+              tuple.metadata?.[key as keyof CheckpointMetadata] === value,
+          ))
+      )
+        continue;
+      remaining--;
+      yield tuple;
+    }
+  }
+  private async access<T>(
+    config: RunnableConfig,
+    operation: (saver: MemorySaver) => Promise<T>,
+  ): Promise<T> {
+    const [thread, ns, id] = keys(config);
+    if (!id) throw new Error("Checkpoint checkpoint_id is required");
+    return this.db.transaction(
+      async (state) => {
+        const saver = new MemorySaver(this.serde);
+        this.load(thread, ns, id, saver);
+        const result = await operation(saver);
+        const assets = tableRows(state, "asset_objects");
+        const workspace = mediaWorkspace(state);
+        const codec = new CheckpointCodec(this.db.sqlite);
+        const values: unknown[] = [];
+        const encode = async (bytes: Uint8Array) => {
+          const json = await externalizeMedia(
+            JSON.parse(Buffer.from(bytes).toString()),
+            this.db.storageRoot,
+            assets,
+            workspace,
+          );
+          values.push(json);
+          return this.db.sqlite.transaction(() => codec.encode(json))();
+        };
+        const stored = saver.storage[thread]?.[ns]?.[id];
+        const snapshot: Encoded = { writes: {} };
+        if (stored)
+          snapshot.storage = [
+            await encode(stored[0]),
+            await encode(stored[1]),
+            stored[2],
+          ];
+        for (const [key, [task, channel, value]] of Object.entries(
+          saver.writes[JSON.stringify([thread, ns, id])] ?? {},
+        ))
+          snapshot.writes[key] = [task, channel, await encode(value)];
+        const rowKey = JSON.stringify([thread, ns, id]);
+        const row = {
+          id: rowKey,
+          thread_id: thread,
+          checkpoint_ns: ns,
+          checkpoint_id: id,
+          snapshot,
+        };
+        const index = tableRows(state, "agent_checkpoints").findIndex(
+          (r) => r.id === rowKey,
+        );
+        if (index >= 0) tableRows(state, "agent_checkpoints")[index] = row;
+        else tableRows(state, "agent_checkpoints").push(row);
+        const refId = `checkpoint:${rowKey}`;
+        const ref = tableRows(state, "checkpoint_assets").find(
+          (r) => r.id === refId,
+        );
+        const refs = { id: refId, thread_id: thread, values };
+        if (ref) Object.assign(ref, refs);
+        else tableRows(state, "checkpoint_assets").push(refs);
+        synchronizeAssetReferences(state);
+        return result;
+      },
+      [...REFERENCE_TABLES, "agent_checkpoints"],
+    );
   }
   put(
     config: RunnableConfig,
@@ -177,97 +222,106 @@ export class FileCheckpointer extends BaseCheckpointSaver {
     metadata: CheckpointMetadata,
   ) {
     return this.access(
-      this.location(config, checkpoint.id),
-      true,
+      {
+        ...config,
+        configurable: { ...config.configurable, checkpoint_id: checkpoint.id },
+      },
       (saver) =>
         saver.put(
           config,
           {
             ...checkpoint,
-            channel_values: compactCheckpointValue(checkpoint.channel_values),
+            channel_values: compactValue(checkpoint.channel_values),
           },
           metadata,
         ),
-      String(config.configurable?.thread_id ?? ""),
     );
   }
   putWrites(config: RunnableConfig, writes: PendingWrite[], taskId: string) {
-    return this.access(
-      this.location(config, String(config.configurable?.checkpoint_id ?? "")),
-      true,
-      (saver) =>
-        saver.putWrites(
-          config,
-          writes.map(([channel, value]) => [
-            channel,
-            compactCheckpointValue(value),
-          ]),
-          taskId,
-        ),
-      String(config.configurable?.thread_id ?? ""),
+    return this.access(config, (saver) =>
+      saver.putWrites(
+        {
+          ...config,
+          configurable: {
+            ...config.configurable,
+            checkpoint_ns: config.configurable?.checkpoint_ns ?? "",
+          },
+        },
+        writes.map(([channel, value]) => [channel, compactValue(value)]),
+        taskId,
+      ),
     );
   }
-  async deleteThread(threadId: string) {
-    const configs = [];
-    for await (const tuple of this.list({
-      configurable: { thread_id: threadId },
-    }))
-      configs.push(tuple.config);
-    for (const config of configs)
+  async importSnapshot(saved: Pick<MemorySaver, "storage" | "writes">) {
+    const locations = new Map<string, [string, string, string]>();
+    for (const [thread, namespaces] of Object.entries(saved.storage))
+      for (const [ns, checkpoints] of Object.entries(namespaces))
+        for (const id of Object.keys(checkpoints))
+          locations.set(JSON.stringify([thread, ns, id]), [thread, ns, id]);
+    for (const key of Object.keys(saved.writes)) {
+      const [thread, ns, id] = JSON.parse(key);
+      locations.set(JSON.stringify([thread, ns ?? "", id]), [
+        thread,
+        ns ?? "",
+        id,
+      ]);
+    }
+    for (const [key, [thread, ns, id]] of locations)
       await this.access(
-        this.location(config, String(config.configurable?.checkpoint_id)),
-        true,
-        (saver) => saver.deleteThread(threadId),
-        threadId,
+        {
+          configurable: {
+            thread_id: thread,
+            checkpoint_ns: ns,
+            checkpoint_id: id,
+          },
+        },
+        async (saver) => {
+          const stored = saved.storage[thread]?.[ns]?.[id];
+          if (stored) {
+            const namespaces = saver.storage[thread] ?? {};
+            saver.storage[thread] = namespaces;
+            const checkpoints = namespaces[ns] ?? {};
+            namespaces[ns] = checkpoints;
+            checkpoints[id] = stored;
+          }
+          saver.writes[key] =
+            saved.writes[key] ??
+            saved.writes[JSON.stringify([thread, null, id])] ??
+            {};
+        },
       );
   }
+  async deleteThread(threadId: string) {
+    await this.db.transaction(
+      (state) => {
+        state.agent_checkpoints = tableRows(state, "agent_checkpoints").filter(
+          (r) => r.thread_id !== threadId,
+        );
+        state.checkpoint_assets = tableRows(state, "checkpoint_assets").filter(
+          (r) => r.thread_id !== threadId,
+        );
+        synchronizeAssetReferences(state);
+      },
+      [...REFERENCE_TABLES, "agent_checkpoints"],
+    );
+    await this.db.withWriteLock(() =>
+      this.db.sqlite.transaction(() =>
+        collectCheckpointBlobs(this.db.sqlite),
+      )(),
+    );
+  }
 }
-
-function compactCheckpointValue<T>(value: T): T {
+function compactValue<T>(value: T): T {
   if (BaseMessage.isInstance(value))
     return convertImageReferences([value])[0] as T;
-  if (Array.isArray(value)) return value.map(compactCheckpointValue) as T;
+  if (Array.isArray(value)) return value.map(compactValue) as T;
   if (
     value &&
     typeof value === "object" &&
     Object.getPrototypeOf(value) === Object.prototype
   )
     return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [
-        key,
-        compactCheckpointValue(entry),
-      ]),
+      Object.entries(value).map(([k, v]) => [k, compactValue(v)]),
     ) as T;
   return value;
-}
-
-function checkpointStrings(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (value instanceof Uint8Array) {
-    const decoded = Buffer.from(value).toString("utf8");
-    try {
-      return checkpointStrings(JSON.parse(decoded));
-    } catch {
-      return [decoded];
-    }
-  }
-  if (Array.isArray(value)) return value.flatMap(checkpointStrings);
-  if (value instanceof Map)
-    return [...value.entries()].flatMap(checkpointStrings);
-  if (value && typeof value === "object")
-    return Object.entries(value).flatMap(checkpointStrings);
-  return [];
-}
-
-async function directories(path: string): Promise<string[]> {
-  try {
-    return (await readdir(path, { withFileTypes: true }))
-      .filter(
-        (entry) => entry.isDirectory() && /^[a-zA-Z0-9_-]+$/.test(entry.name),
-      )
-      .map((entry) => entry.name);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
 }

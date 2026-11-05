@@ -1,3 +1,4 @@
+import { restoreJobMedia } from "../../../database/inline-media.js";
 import { resolveVideoProviderName } from "../../../generation/providers/registry.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
@@ -45,6 +46,21 @@ registerExecutor(
       enable_audio?: boolean;
     };
 
+    if (payload.input_images?.length) {
+      payload.input_images = await restoreJobMedia(
+        payload.input_images,
+        ctx.env.localStorageRoot,
+        (id) => {
+          const row = ctx
+            .getAdminClient()
+            .database.sqlite.prepare(
+              "SELECT data FROM asset_objects WHERE id=?",
+            )
+            .get(id) as { data: string } | undefined;
+          return row ? JSON.parse(row.data) : undefined;
+        },
+      );
+    }
     if (!payload.prompt)
       throw new Error(`Job ${jobId} has no prompt in payload`);
 

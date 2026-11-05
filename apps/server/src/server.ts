@@ -1,4 +1,5 @@
 import { bootstrap } from "global-agent";
+import { closeSqlite } from "./database/sqlite-connection.js";
 
 // Enable HTTP proxy for all outbound requests if http_proxy / https_proxy is set
 bootstrap();
@@ -59,6 +60,12 @@ try {
 
   const stopCleanup = startCleanupJobs(adminClient);
   app.addHook("onClose", stopCleanup);
+  app.addHook("onClose", async () => closeSqlite(env.dataRoot));
+  const shutdown = async () => {
+    await app.close();
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
   await app.listen({
     host,
     port: env.port,

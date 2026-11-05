@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { AssetBucket, AssetObject } from "@loomic/shared";
+import type { AssetBucket, AssetObject, Database } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import {
@@ -95,22 +96,83 @@ export function createUploadService(options: {
         );
       }
 
-      const objectPath = buildObjectPath(
-        input.workspaceId,
-        input.projectId,
-        input.canvasId,
-        input.fileName,
-      );
+      const sha256 = createHash("sha256")
+        .update(input.fileBuffer)
+        .digest("hex");
+      if (localStorageRoot) {
+        const { data: existing, error: lookupError } = await client
+          .from("asset_objects")
+          .select("*")
+          .eq("workspace_id", input.workspaceId)
+          .eq("bucket", input.bucket)
+          .eq("sha256", sha256)
+          .limit(1)
+          .maybeSingle();
+        if (lookupError)
+          throw new UploadServiceError(
+            "upload_failed",
+            lookupError.message,
+            500,
+          );
+        if (existing) {
+          try {
+            await writeLocalAsset(
+              localStorageRoot,
+              input.bucket,
+              existing.object_path,
+              input.fileBuffer,
+            );
+          } catch (error) {
+            if (
+              (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+              !input.fileBuffer.equals(
+                await readLocalAsset(
+                  localStorageRoot,
+                  input.bucket,
+                  existing.object_path,
+                ),
+              )
+            )
+              throw error;
+          }
+          return {
+            asset: mapAssetRow(existing),
+            url: localAssetUrl(localBaseUrl, existing.id),
+          };
+        }
+      }
+      const objectPath = localStorageRoot
+        ? `${input.workspaceId}/content/${sha256}`
+        : buildObjectPath(
+            input.workspaceId,
+            input.projectId,
+            input.canvasId,
+            input.fileName,
+          );
 
       let storageError: { message: string } | null = null;
       if (localStorageRoot) {
         try {
-          await writeLocalAsset(
-            localStorageRoot,
-            input.bucket,
-            objectPath,
-            input.fileBuffer,
-          );
+          try {
+            await writeLocalAsset(
+              localStorageRoot,
+              input.bucket,
+              objectPath,
+              input.fileBuffer,
+            );
+          } catch (error) {
+            if (
+              (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+              !input.fileBuffer.equals(
+                await readLocalAsset(
+                  localStorageRoot,
+                  input.bucket,
+                  objectPath,
+                ),
+              )
+            )
+              throw error;
+          }
         } catch (error) {
           storageError = {
             message: error instanceof Error ? error.message : "write failed",
@@ -134,17 +196,24 @@ export function createUploadService(options: {
         );
       }
 
-      const { data: assetRow, error: insertError } = await client
-        .from("asset_objects")
-        .insert({
-          workspace_id: input.workspaceId,
-          bucket: input.bucket,
-          object_path: objectPath,
-          mime_type: input.mimeType,
-          byte_size: input.fileBuffer.length,
-          created_by: user.id,
-          ...(input.projectId ? { project_id: input.projectId } : {}),
-        })
+      const metadata = {
+        workspace_id: input.workspaceId,
+        bucket: input.bucket,
+        object_path: objectPath,
+        mime_type: input.mimeType,
+        byte_size: input.fileBuffer.length,
+        sha256,
+        created_by: user.id,
+        ...(input.projectId ? { project_id: input.projectId } : {}),
+      };
+      const query = client.from("asset_objects");
+      const { data: assetRow, error: insertError } = await (localStorageRoot
+        ? query.upsert(metadata, {
+            onConflict: "bucket,object_path",
+            ignoreDuplicates: true,
+          })
+        : query.insert(metadata)
+      )
         .select(
           "id, bucket, object_path, mime_type, byte_size, workspace_id, project_id, created_at",
         )
@@ -182,16 +251,7 @@ export function createUploadService(options: {
       }
 
       return {
-        asset: {
-          id: assetRow.id,
-          bucket: assetRow.bucket as AssetBucket,
-          objectPath: assetRow.object_path,
-          mimeType: assetRow.mime_type,
-          byteSize: assetRow.byte_size,
-          workspaceId: assetRow.workspace_id,
-          projectId: assetRow.project_id,
-          createdAt: assetRow.created_at,
-        },
+        asset: mapAssetRow(assetRow),
         url,
       };
     },
@@ -335,7 +395,9 @@ async function removeStoredAsset(
   objectPath: string,
 ) {
   if (root) {
-    await unlinkLocalAsset(root, bucket, objectPath);
+    // A content-addressed file may already serve another upload; orphan GC owns cleanup.
+    if (!objectPath.includes("/content/"))
+      await unlinkLocalAsset(root, bucket, objectPath);
   } else {
     await client.storage.from(bucket).remove([objectPath]);
   }
@@ -410,4 +472,19 @@ async function createSignedUrl(
   }
 
   return data.signedUrl;
+}
+
+function mapAssetRow(
+  row: Database["public"]["Tables"]["asset_objects"]["Row"],
+): AssetObject {
+  return {
+    id: row.id,
+    bucket: row.bucket as AssetBucket,
+    objectPath: row.object_path,
+    mimeType: row.mime_type,
+    byteSize: row.byte_size,
+    workspaceId: row.workspace_id,
+    projectId: row.project_id,
+    createdAt: row.created_at,
+  };
 }
