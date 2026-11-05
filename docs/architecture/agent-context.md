@@ -54,7 +54,7 @@
 ## 计数和 usage 的含义
 
 - 请求估算覆盖最终 system prompt、实际工具 schema、有效历史、旧摘要和本轮临时图片。历史图片保留引用，当前附件及 `view_images` 结果只在请求中临时注入，像素不会写入图状态。
-- 文本采用 UTF-8 启发式，图片支持 `fixed`、`openai-tiles`、`gemini-tiles`。只有匹配的模型族或显式配置才启用尺寸算法；其他模型采用固定估算。只解析内联图片尺寸，计数不会下载远程 URL。这些算法用于预算，不能作为计费依据。
+- 文本采用 UTF-8 启发式，图片支持 `fixed`、`openai-tiles`、`gemini-tiles`。只有匹配的模型族或显式配置才启用尺寸算法；其他模型采用固定估算。只解析内联图片尺寸，计数不会下载远程 URL；相同消息图片块在进程内复用尺寸结果，图片数据变化时重新解析。这些算法用于预算，不能作为计费依据。
 - 供应商 usage 支持 LangChain、OpenAI Responses/兼容接口与 Gemini 原生字段。缓存命中/写入是输入的子集，reasoning 是输出的子集，不重复相加。Gemini 原生 candidates 与 thoughts 分开时先合并。缺失、负数和无效值保持未知，合法的零值保留。
 - 每个模型调用按 `run_id` 聚合流式 usage 增量，结束时以完整 usage 替换；摘要显式记录一次。`run.completed`、`run.failed`、`run.canceled` 的可选 `usage` 汇总此次运行内已观测到的主 Agent、子 Agent 和摘要调用。失败或取消后的数据可能不完整，供应商未报告的用量无法推算。
 - `_contextUsage` / 快照内 `cumulativeUsage` 是该图已成功提交的主模型与摘要用量累计；子图分别保存。它不是完整会话账单，也不作圆环的分子。

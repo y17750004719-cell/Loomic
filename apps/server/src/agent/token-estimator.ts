@@ -4,6 +4,12 @@ import sharp from "sharp";
 
 export const IMAGE_TOKEN_ESTIMATE = 1_844;
 
+type ImageDimensions = { width?: number; height?: number };
+const imageDimensionsCache = new WeakMap<
+  object,
+  { url: string; dimensions: Promise<ImageDimensions | undefined> }
+>();
+
 // shortcut: Token counts are estimates; use provider usage for billing and calibrate when changing models.
 export function estimateTokens(value: unknown): number {
   const text =
@@ -138,11 +144,21 @@ export async function estimateRequestMessage(
     const url = typeof image === "string" ? image : info.url;
     if (!url?.startsWith("data:image/") || !profile.imageTokenCalculation)
       continue;
-    try {
-      const metadata = await sharp(
-        Buffer.from(url.slice(url.indexOf(",") + 1), "base64"),
-        { limitInputPixels: 64 * 1024 * 1024 },
-      ).metadata();
+    let cached = imageDimensionsCache.get(block);
+    if (!cached || cached.url !== url) {
+      const dimensions = Promise.resolve()
+        .then(() =>
+          sharp(Buffer.from(url.slice(url.indexOf(",") + 1), "base64"), {
+            limitInputPixels: 64 * 1024 * 1024,
+          }).metadata(),
+        )
+        .then(({ width, height }) => ({ width, height }))
+        .catch(() => undefined);
+      cached = { url, dimensions };
+      imageDimensionsCache.set(block, cached);
+    }
+    const metadata = await cached.dimensions;
+    if (metadata) {
       tokens +=
         estimateImageTokens(
           metadata.width,
@@ -150,8 +166,6 @@ export async function estimateRequestMessage(
           profile.imageTokenCalculation,
           info.detail,
         ) - IMAGE_TOKEN_ESTIMATE;
-    } catch {
-      // Invalid/unsupported pixels keep the conservative generic estimate; provider validation is unchanged.
     }
   }
   return tokens;

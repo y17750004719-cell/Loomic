@@ -1,6 +1,6 @@
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   estimateImageTokens,
   estimateMessageTokens,
@@ -244,4 +244,48 @@ it("meters the actual inline preview dimensions and preserves the fallback for m
       imageTokenCalculation: "gemini-tiles",
     }),
   ).toBe(estimateMessageTokens(missing));
+});
+
+it("reuses image dimensions for repeated measurements and refreshes changed image data", async () => {
+  const smallImage = await sharp({
+    create: { width: 320, height: 240, channels: 3, background: "red" },
+  })
+    .png()
+    .toBuffer();
+  const largeImage = await sharp({
+    create: { width: 1024, height: 1024, channels: 3, background: "blue" },
+  })
+    .png()
+    .toBuffer();
+  const block = {
+    type: "image_url" as const,
+    image_url: `data:image/png;base64,${smallImage.toString("base64")}`,
+  };
+  const message = new HumanMessage({ content: [block] });
+  const metadata = vi.spyOn(sharp.prototype, "metadata");
+
+  try {
+    const generic = estimateMessageTokens(message);
+    expect(
+      await estimateRequestMessage(message, {
+        imageTokenCalculation: "gemini-tiles",
+      }),
+    ).toBe(generic - 1844 + 258);
+    expect(
+      await estimateRequestMessage(message, {
+        imageTokenCalculation: "openai-tiles",
+      }),
+    ).toBe(generic - 1844 + 255);
+    expect(metadata).toHaveBeenCalledTimes(1);
+
+    block.image_url = `data:image/png;base64,${largeImage.toString("base64")}`;
+    expect(
+      await estimateRequestMessage(message, {
+        imageTokenCalculation: "gemini-tiles",
+      }),
+    ).toBe(generic - 1844 + 1032);
+    expect(metadata).toHaveBeenCalledTimes(2);
+  } finally {
+    metadata.mockRestore();
+  }
 });
