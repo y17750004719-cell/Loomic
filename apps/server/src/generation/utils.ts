@@ -147,7 +147,9 @@ export async function fetchAsBase64(
 export async function downloadImageBuffer(
   sourceUrl: string,
   failureContext: string,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   if (sourceUrl.startsWith("data:")) {
     const match = sourceUrl.match(/^data:[^;,]+;base64,([a-z0-9+/]+={0,2})$/i);
     if (!match?.[1] || match[1].length % 4 === 1) {
@@ -159,7 +161,11 @@ export async function downloadImageBuffer(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30_000);
   try {
-    const response = await fetch(sourceUrl, { signal: controller.signal });
+    const response = await fetch(sourceUrl, {
+      signal: signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal,
+    });
     if (!response.ok) {
       throw new Error(
         `${failureContext}: ${response.status} ${response.statusText}`,
@@ -167,6 +173,7 @@ export async function downloadImageBuffer(
     }
     return Buffer.from(await response.arrayBuffer());
   } catch (error) {
+    signal?.throwIfAborted();
     if (controller.signal.aborted) {
       throw new Error(
         `${failureContext}: image download timed out after 30 seconds.`,

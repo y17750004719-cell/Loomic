@@ -1,8 +1,3 @@
-import {
-  REFERENCE_TABLES,
-  pruneDeletedCanvasFiles,
-  synchronizeAssetReferences,
-} from "../features/uploads/asset-reference-service.js";
 import { tableRows } from "./file-store.js";
 import {
   type FileDatabase,
@@ -252,12 +247,6 @@ export class FileQuery<Row extends object, Result = Row[]>
         (state) => {
           const raw = this.operation?.(state);
           if (this.operation && !Array.isArray(raw)) {
-            if (
-              this.operationTables?.some((table) =>
-                REFERENCE_TABLES.includes(table),
-              )
-            )
-              synchronizeAssetReferences(state);
             return { data: raw as Result, count: null, error: null };
           }
           if (!this.operation && !state[this.table])
@@ -300,27 +289,11 @@ export class FileQuery<Row extends object, Result = Row[]>
                 ...this.values[0],
                 updated_at: new Date().toISOString(),
               };
-              if (
-                this.table === "canvases" &&
-                "content" in (this.values[0] ?? {})
-              )
-                pruneDeletedCanvasFiles(patch, row);
               validateRecord(state, this.table, patch, row);
               Object.assign(row, patch);
             }
           } else if (this.action === "delete")
             deleteRecords(state, this.table, rows);
-          if (
-            REFERENCE_TABLES.every((table) => state[table]) &&
-            ((this.operation &&
-              this.operationTables?.some((table) =>
-                REFERENCE_TABLES.includes(table),
-              )) ||
-              (!this.operation &&
-                this.action !== "read" &&
-                REFERENCE_TABLES.includes(this.table)))
-          )
-            synchronizeAssetReferences(state);
           const count = rows.length;
           rows = [...rows]
             .sort((a, b) => {
@@ -368,20 +341,10 @@ export class FileQuery<Row extends object, Result = Row[]>
               ...(this.columns.includes("skills(") ? ["skills"] : []),
             ]
           : this.operation
-            ? [
-                ...(this.operationTables ?? PUBLIC_TABLES),
-                ...(this.operationTables?.some((table) =>
-                  REFERENCE_TABLES.includes(table),
-                )
-                  ? REFERENCE_TABLES
-                  : []),
-              ]
+            ? [...(this.operationTables ?? PUBLIC_TABLES)]
             : [
                 ...recordTables(this.table, this.action === "delete"),
                 ...visibilityTables(this.table),
-                ...(REFERENCE_TABLES.includes(this.table)
-                  ? REFERENCE_TABLES
-                  : []),
               ],
       );
     } catch (error) {

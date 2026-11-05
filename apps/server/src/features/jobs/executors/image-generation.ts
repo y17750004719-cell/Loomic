@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { restoreJobMedia } from "../../../database/inline-media.js";
+import { restoreJobMedia } from "../../uploads/inline-media.js";
 
 import { imageOptionsSchema } from "../../../generation/image-options.js";
 import {

@@ -18,12 +18,16 @@ import {
   synchronizeAssetReferences,
 } from "../../features/uploads/asset-reference-service.js";
 import {
+  externalizeMedia,
+  mediaWorkspace,
+} from "../../features/uploads/inline-media.js";
+import { MediaPersistenceService } from "../../features/uploads/media-persistence-service.js";
+import {
   FileDatabase,
   type FileState,
   type RecordData,
   tableRows,
 } from "../file-store.js";
-import { externalizeMedia, mediaWorkspace } from "../inline-media.js";
 import { FileDatabase as LegacyDatabase } from "../legacy-file-store.js";
 import { REFERENCES, UNIQUE_KEYS } from "../records.js";
 import {
@@ -183,6 +187,7 @@ export async function migrateFromJson(
   root: string,
   onProgress = (message: string) => console.log(message),
   storageRoot = join(root, "storage"),
+  baseUrl = "http://localhost:3001",
 ) {
   const sql = getSqlite(root, true);
   const completed = sql
@@ -250,7 +255,10 @@ export async function migrateFromJson(
     }
     source = recovered;
   }
-  const db = new FileDatabase(root, storageRoot);
+  const media = new MediaPersistenceService(baseUrl);
+  const db = new FileDatabase(root, storageRoot, (context) =>
+    media.prepare(context),
+  );
   const state: FileState = {};
   for (const [group, tables] of Object.entries(GROUPS)) {
     if (group === "agent-checkpoints") continue;
@@ -311,13 +319,14 @@ export async function migrateFromJson(
         storageRoot,
         assets,
         mediaWorkspace(state, rows[index]),
+        baseUrl,
       );
     put(table, rows);
     onProgress(`${table}: ${rows.length} records`);
   }
   put("asset_objects", assets);
   await db.transaction((s) => synchronizeAssetReferences(s), REFERENCE_TABLES);
-  const saver = new FileCheckpointer(db);
+  const saver = new FileCheckpointer(db, baseUrl);
   let checkpoints = 0;
   const importFile = async (file: string) => {
     const importKey = `checkpoint_import:${file}`;

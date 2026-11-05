@@ -8,8 +8,9 @@ import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import pg from "pg";
 import { FileCheckpointer } from "../src/agent/persistence/file-checkpointer.js";
 import { loadServerEnv } from "../src/config/env.js";
-import { FileDatabase, type FileState } from "../src/database/file-store.js";
+import type { FileState } from "../src/database/file-store.js";
 import { closeSqlite } from "../src/database/sqlite-connection.js";
+import { createMediaDatabase } from "../src/features/uploads/media-persistence-service.js";
 import { migrateLocalStorage } from "../src/features/uploads/migrate-local-storage.js";
 import {
   readLocalAsset,
@@ -19,7 +20,7 @@ import { createLegacyStorage } from "./legacy-storage.js";
 
 // This command never changes the source database, source files or existing destination records.
 const env = loadServerEnv();
-const db = new FileDatabase(env.dataRoot, env.localStorageRoot);
+const db = createMediaDatabase(env);
 const pool = new pg.Pool({
   connectionString: process.env.SUPABASE_DB_URL,
   max: 2,
@@ -198,7 +199,10 @@ async function migrate() {
       );
     Object.assign(state, snapshot);
   });
-  const localCheckpointer = new FileCheckpointer(db);
+  const localCheckpointer = new FileCheckpointer(
+    db,
+    `http://localhost:${env.port}`,
+  );
   for await (const tuple of memory.list({})) {
     const config = tuple.parentConfig ?? {
       configurable: {

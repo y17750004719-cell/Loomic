@@ -71,7 +71,7 @@ describe("job service atomic creation", () => {
       "@loomic/shared"
     );
     const { loadServerEnv } = await import("../../config/env.js");
-    const { createLocalClient } = await import("../../database/admin.js");
+    const { createLocalClient } = await import("../../local-client.js");
     const root = await mkdtemp(join(tmpdir(), "loomic-job-state-"));
     try {
       const client = createLocalClient(loadServerEnv({ dataRoot: root }, {}));

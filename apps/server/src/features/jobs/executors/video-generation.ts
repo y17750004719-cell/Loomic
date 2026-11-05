@@ -1,7 +1,7 @@
-import { restoreJobMedia } from "../../../database/inline-media.js";
 import { resolveVideoProviderName } from "../../../generation/providers/registry.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
+import { restoreJobMedia } from "../../uploads/inline-media.js";
 import {
   localAssetUrl,
   writeLocalAsset,

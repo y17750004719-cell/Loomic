@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 
 import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
-import { createLocalClient } from "../../database/admin.js";
+import { createLocalClient } from "../../local-client.js";
 import { writeLocalAsset } from "../uploads/upload-service.js";
 import { insertImageElement } from "./canvas-element-writer.js";
 

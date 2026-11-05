@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { expect, it } from "vitest";
+import { restoreJobMedia } from "../features/uploads/inline-media.js";
 import { createUploadService } from "../features/uploads/upload-service.js";
-import { restoreJobMedia } from "./inline-media.js";
-import { createLocalClient } from "./repositories.js";
+import { createLocalClient } from "../local-client.js";
 import { closeSqlite } from "./sqlite-connection.js";
 
 it("stores only references on new writes, deduplicates uploads against existing media and restores provider inputs", async () => {

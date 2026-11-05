@@ -6,9 +6,12 @@ import {
   filterCanvasConnections,
   stripElementConnections,
 } from "@loomic/shared";
-import { getCanvasImageItems } from "../components/canvas-image-picker";
 import { fetchAsDataURL } from "../lib/canvas-elements";
 import { normalizeCanvasElements } from "../lib/canvas-normalize";
+import {
+  type CanvasSelectedElement,
+  convertSelectedElements,
+} from "../lib/canvas-transform";
 import type {
   ExcalidrawApi,
   ExcalidrawAppState,
@@ -27,20 +30,7 @@ const RETRY_MS = 3000;
 const THUMBNAIL_DEBOUNCE_MS = 10_000;
 const THUMBNAIL_MAX_SIZE = 400;
 
-export type CanvasSelectedElement = {
-  id: string;
-  type: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  text?: string;
-  fileId?: string;
-  dataUrl?: string;
-  name?: string;
-  mimeType?: string;
-  storageUrl?: string;
-};
+export type { CanvasSelectedElement } from "../lib/canvas-transform";
 
 type InitialContent = {
   elements: Record<string, unknown>[];
@@ -506,59 +496,12 @@ export function useCanvasPersistence(options: {
       }, THUMBNAIL_DEBOUNCE_MS);
 
       if (!onSelectionChangeRef.current) return;
-      const selectedIds = appState.selectedElementIds as
-        | Record<string, boolean>
-        | undefined;
-      const files = excalidrawApi?.getFiles() ?? {};
-      const imageItems = new Map(
-        getCanvasImageItems(elements, files, initialFilesRef.current).map(
-          (item) => [item.id, item],
-        ),
+      const selected = convertSelectedElements(
+        elements,
+        excalidrawApi?.getFiles() ?? {},
+        initialFilesRef.current,
+        appState.selectedElementIds as Record<string, boolean> | undefined,
       );
-      const selected = elements
-        .filter((element) => selectedIds?.[element.id] && !element.isDeleted)
-        .map((element) => {
-          const selectedElement: CanvasSelectedElement = {
-            id: element.id,
-            type: element.type,
-            x: element.x ?? 0,
-            y: element.y ?? 0,
-            width: element.width ?? 0,
-            height: element.height ?? 0,
-          };
-          if (element.type === "text" && element.text)
-            selectedElement.text = element.text;
-          if (element.type === "image" && element.fileId) {
-            selectedElement.fileId = element.fileId;
-            const imageItem = imageItems.get(element.id);
-            if (imageItem) {
-              selectedElement.name = imageItem.name;
-              selectedElement.mimeType = imageItem.mimeType;
-            }
-            const file = files[element.fileId];
-            if (file?.dataURL) selectedElement.dataUrl = file.dataURL;
-            const customData = element.customData;
-            if (customData && typeof customData === "object") {
-              const storageUrl = (customData as Record<string, unknown>)
-                .storageUrl;
-              const title = (customData as Record<string, unknown>).title;
-              if (typeof storageUrl === "string")
-                selectedElement.storageUrl = storageUrl;
-              if (typeof title === "string") selectedElement.name = title;
-            }
-            const initial = initialFilesRef.current[element.fileId];
-            if (
-              !selectedElement.storageUrl &&
-              typeof initial?.storageUrl === "string"
-            )
-              selectedElement.storageUrl = initial.storageUrl;
-            if (typeof initial?.mimeType === "string")
-              selectedElement.mimeType = initial.mimeType;
-            if (typeof file?.mimeType === "string")
-              selectedElement.mimeType = file.mimeType;
-          }
-          return selectedElement;
-        });
       const previous = prevSelectionRef.current;
       const changed =
         selected.length !== previous.length ||

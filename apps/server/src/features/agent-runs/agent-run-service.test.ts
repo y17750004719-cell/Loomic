@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createLocalClient } from "../../database/admin.js";
 import { FileDatabase, tableRows } from "../../database/file-store.js";
+import { createLocalClient } from "../../local-client.js";
 import { createAgentRunMetadataService } from "./agent-run-service.js";
 
 describe("agent run recovery", () => {

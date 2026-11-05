@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSkillService } from "../features/skills/skill-service.js";
 
 import { registerChatRoutes } from "./chat.js";
 
@@ -385,13 +386,17 @@ describe("remaining HTTP routes", () => {
     });
     await registerSkillRoutes(instance, {
       auth: auth(),
-      createUserClient: () => client,
-      viewerService: viewerService(),
+      skillService: createSkillService({
+        createUserClient: () => client,
+        viewerService: viewerService(),
+      }),
     });
     await registerMarketplaceRoutes(instance, {
       auth: auth(),
-      createUserClient: () => client,
-      viewerService: viewerService(),
+      skillService: createSkillService({
+        createUserClient: () => client,
+        viewerService: viewerService(),
+      }),
     });
     await registerGenerateRoutes(instance, {
       auth: auth(),
@@ -438,7 +443,7 @@ describe("remaining HTTP routes", () => {
           payload: {},
         })
       ).statusCode,
-    ).toBe(500);
+    ).toBe(400);
     expect(
       (
         await instance.inject({
@@ -474,8 +479,7 @@ describe("remaining HTTP routes", () => {
     });
     await registerSkillRoutes(instance, {
       auth: noAuth,
-      createUserClient: () => clientFor(),
-      viewerService: viewerService(),
+      skillService: {} as never,
     });
     await registerChatRoutes(instance, {
       auth: noAuth,

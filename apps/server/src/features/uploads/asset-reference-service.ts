@@ -105,14 +105,20 @@ export function assetIsMentioned(values: string[], asset: RecordData): boolean {
   );
 }
 
-/** Called inside the same write lock as source changes; also backfills old data. */
-export function synchronizeAssetReferences(state: FileState, now = Date.now()) {
-  const documents: {
-    type: AssetReferenceType;
-    row: RecordData;
-    values: string[];
-    projectId?: unknown;
-  }[] = [];
+export type ReferenceDocument = {
+  type: AssetReferenceType;
+  row: RecordData;
+  values: string[];
+  projectId?: unknown;
+};
+
+export const referenceKey = (type: unknown, id: unknown) =>
+  JSON.stringify([type, id]);
+
+export function collectReferenceDocuments(
+  state: FileState,
+): ReferenceDocument[] {
+  const documents: ReferenceDocument[] = [];
   const add = (
     type: AssetReferenceType,
     row: RecordData,
@@ -140,6 +146,16 @@ export function synchronizeAssetReferences(state: FileState, now = Date.now()) {
       add("project", row, `oss://project-assets/${row.thumbnail_path}`, row.id);
   }
 
+  return documents;
+}
+
+/** Full repair and incremental writes use identical matching/deletion rules. */
+export function synchronizeAssetReferences(
+  state: FileState,
+  now = Date.now(),
+  scope?: { documents: ReferenceDocument[]; keys: Set<string> },
+) {
+  const documents = scope?.documents ?? collectReferenceDocuments(state);
   const assets = state.asset_objects ?? [];
   const paths = new Set(
     assets.map((asset) => `${asset.bucket}/${asset.object_path}`),
@@ -184,7 +200,12 @@ export function synchronizeAssetReferences(state: FileState, now = Date.now()) {
       ref,
     ]),
   );
-  const references: RecordData[] = [];
+  const references: RecordData[] = scope
+    ? [...previous.values()].filter(
+        (ref) =>
+          !scope.keys.has(referenceKey(ref.reference_type, ref.reference_id)),
+      )
+    : [];
   for (const asset of assets) {
     for (const doc of documents) {
       if (!assetIsMentioned(doc.values, asset)) continue;
@@ -218,6 +239,8 @@ export function synchronizeAssetReferences(state: FileState, now = Date.now()) {
   state.asset_references = references;
   // Retained checkpoints need their asset IDs, not another copy of their messages.
   for (const checkpoint of state.checkpoint_assets ?? []) {
+    if (scope && !scope.keys.has(referenceKey("agent_run", checkpoint.id)))
+      continue;
     checkpoint.values = references
       .filter(
         (ref) =>

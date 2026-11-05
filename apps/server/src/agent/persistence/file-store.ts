@@ -6,11 +6,6 @@ import {
 } from "@langchain/langgraph-checkpoint";
 import { tableRows } from "../../database/file-store.js";
 import type { FileDatabase } from "../../database/file-store.js";
-import {
-  REFERENCE_TABLES,
-  synchronizeAssetReferences,
-} from "../../features/uploads/asset-reference-service.js";
-
 /** Replay persisted values through the public Store API, including filtering. */
 export class FileStore extends BaseStore {
   constructor(private db: FileDatabase) {
@@ -100,10 +95,9 @@ export class FileStore extends BaseStore {
             else tableRows(state, "agent_store").push(item);
           }
         }
-        synchronizeAssetReferences(state);
         return results;
       },
-      [...REFERENCE_TABLES],
+      ["agent_store"],
     );
   }
 }

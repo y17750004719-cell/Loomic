@@ -12,11 +12,7 @@ import { type FileDatabase, tableRows } from "../../database/file-store.js";
 import {
   externalizeMedia,
   mediaWorkspace,
-} from "../../database/inline-media.js";
-import {
-  REFERENCE_TABLES,
-  synchronizeAssetReferences,
-} from "../../features/uploads/asset-reference-service.js";
+} from "../../features/uploads/inline-media.js";
 import { convertImageReferences } from "../image-reference.js";
 import { CheckpointCodec, collectCheckpointBlobs } from "./checkpoint-codec.js";
 
@@ -36,7 +32,10 @@ const keys = (config: RunnableConfig) => {
 
 /** LangGraph owns serialization and pending-write rules; SQLite owns durability and deduplication. */
 export class FileCheckpointer extends BaseCheckpointSaver {
-  constructor(private db: FileDatabase) {
+  constructor(
+    private db: FileDatabase,
+    private baseUrl = "http://localhost:3001",
+  ) {
     super();
   }
 
@@ -174,6 +173,7 @@ export class FileCheckpointer extends BaseCheckpointSaver {
             this.db.storageRoot,
             assets,
             workspace,
+            this.baseUrl,
           );
           values.push(json);
           return this.db.sqlite.transaction(() => codec.encode(json))();
@@ -210,10 +210,15 @@ export class FileCheckpointer extends BaseCheckpointSaver {
         const refs = { id: refId, thread_id: thread, values };
         if (ref) Object.assign(ref, refs);
         else tableRows(state, "checkpoint_assets").push(refs);
-        synchronizeAssetReferences(state);
         return result;
       },
-      [...REFERENCE_TABLES, "agent_checkpoints"],
+      [
+        "agent_checkpoints",
+        "checkpoint_assets",
+        "asset_objects",
+        "projects",
+        "workspaces",
+      ],
     );
   }
   put(
@@ -300,9 +305,14 @@ export class FileCheckpointer extends BaseCheckpointSaver {
         state.checkpoint_assets = tableRows(state, "checkpoint_assets").filter(
           (r) => r.thread_id !== threadId,
         );
-        synchronizeAssetReferences(state);
       },
-      [...REFERENCE_TABLES, "agent_checkpoints"],
+      [
+        "agent_checkpoints",
+        "checkpoint_assets",
+        "asset_objects",
+        "projects",
+        "workspaces",
+      ],
     );
     await this.db.withWriteLock(() =>
       this.db.sqlite.transaction(() =>

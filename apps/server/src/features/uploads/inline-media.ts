@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { validateFileType } from "../lib/file-validation.js";
-import type { FileState, RecordData } from "./file-store.js";
+import type { FileState, RecordData } from "../../database/file-store.js";
+import { validateFileType } from "../../lib/file-validation.js";
+import { localAssetUrl, readLocalAsset } from "../../storage/local-assets.js";
 
 const MIME_EXT: Record<string, string> = {
   "image/png": "png",
@@ -19,6 +20,7 @@ export async function externalizeMedia<T>(
   storageRoot: string,
   assets: RecordData[],
   workspaceId: string,
+  baseUrl = "http://localhost:3001",
 ): Promise<T> {
   if (typeof value === "string") {
     const match =
@@ -32,7 +34,13 @@ export async function externalizeMedia<T>(
           return value;
         }
         return JSON.stringify(
-          await externalizeMedia(parsed, storageRoot, assets, workspaceId),
+          await externalizeMedia(
+            parsed,
+            storageRoot,
+            assets,
+            workspaceId,
+            baseUrl,
+          ),
         ) as T;
       }
       return value;
@@ -80,13 +88,13 @@ export async function externalizeMedia<T>(
     }
     asset.deleted_at = null;
     asset.delete_scheduled_at = null;
-    return `http://localhost:${process.env.LOOMIC_SERVER_PORT ?? process.env.PORT ?? 3001}/api/uploads/${asset.id}/file` as T;
+    return localAssetUrl(baseUrl, String(asset.id)) as T;
   }
   if (Array.isArray(value)) {
     const result = [];
     for (const item of value)
       result.push(
-        await externalizeMedia(item, storageRoot, assets, workspaceId),
+        await externalizeMedia(item, storageRoot, assets, workspaceId, baseUrl),
       );
     return result as T;
   }
@@ -102,6 +110,7 @@ export async function externalizeMedia<T>(
         storageRoot,
         assets,
         workspaceId,
+        baseUrl,
       );
       if (
         key === "dataURL" &&
@@ -152,9 +161,6 @@ export async function restoreJobMedia<T>(
     const asset = getAsset(decodeURIComponent(match[1]));
     if (!asset) throw new Error("Job input asset is missing");
     // Paths originate in validated asset metadata, not in the job payload.
-    const { readLocalAsset } = await import(
-      "../features/uploads/upload-service.js"
-    );
     const bytes = await readLocalAsset(
       storageRoot,
       String(asset.bucket),

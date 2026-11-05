@@ -12,7 +12,7 @@ import {
 } from "../src/database/maintenance/migration.js";
 import { closeSqlite } from "../src/database/sqlite-connection.js";
 
-const { dataRoot: root, localStorageRoot: storageRoot } = loadServerEnv();
+const { dataRoot: root, localStorageRoot: storageRoot, port } = loadServerEnv();
 const command = process.argv[2] ?? "verify";
 const { stdout } = await promisify(execFile)("ps", [
   "-ax",
@@ -46,7 +46,12 @@ const release = await lockfile.lock(`${root}.maintenance`, {
 try {
   let result: unknown;
   if (command === "migrate")
-    result = await migrateFromJson(root, undefined, storageRoot);
+    result = await migrateFromJson(
+      root,
+      undefined,
+      storageRoot,
+      `http://localhost:${port}`,
+    );
   else if (command === "verify")
     result = await verifySqlite(root, undefined, storageRoot);
   else if (command === "backup")
