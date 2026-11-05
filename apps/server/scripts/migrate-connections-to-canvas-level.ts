@@ -7,7 +7,8 @@ import {
 } from "@loomic/shared";
 
 import { loadServerEnv } from "../src/config/env.js";
-import { type LocalClient, createLocalClient } from "../src/database/admin.js";
+import type { LocalClient } from "../src/database/admin.js";
+import { createLocalClient } from "../src/local-client.js";
 
 type CanvasRow = { id: string; content: unknown; version: number };
 

@@ -84,6 +84,45 @@ describe("downloadImageBuffer", () => {
     await rejection;
   });
 
+  it("propagates caller cancellation to an active download", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const download = downloadImageBuffer(
+      "https://cdn.example/image.png",
+      "image download failed",
+      controller.signal,
+    );
+    const rejection = expect(download).rejects.toThrow("Cancelled by caller");
+    controller.abort(new Error("Cancelled by caller"));
+    await rejection;
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("does not start downloading after the caller has cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      downloadImageBuffer(
+        "https://cdn.example/image.png",
+        "image download failed",
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed data URLs", async () => {
     await expect(
       downloadImageBuffer(

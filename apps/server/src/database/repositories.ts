@@ -1,6 +1,6 @@
 import type { Database } from "@loomic/shared";
 import type { ServerEnv } from "../config/env.js";
-import { FileDatabase } from "./file-store.js";
+import type { FileDatabase } from "./file-store.js";
 import { runOperation } from "./operations.js";
 import { FileQuery } from "./query.js";
 import { createFileStorage } from "./storage.js";
@@ -13,10 +13,10 @@ type ResultRow<T> = T extends Array<infer Row extends object>
   ? Row
   : Record<string, unknown>;
 
-export function createLocalClient(
-  env: Pick<ServerEnv, "localStorageRoot" | "port"> & { dataRoot?: string },
+export function createRepositoryClient(
+  env: Pick<ServerEnv, "localStorageRoot" | "port">,
+  database: FileDatabase,
 ) {
-  const database = new FileDatabase(env.dataRoot, env.localStorageRoot);
   return {
     database,
     localStorageRoot: env.localStorageRoot,
@@ -57,4 +57,4 @@ export function createLocalClient(
   };
 }
 
-export type LocalClient = ReturnType<typeof createLocalClient>;
+export type LocalClient = ReturnType<typeof createRepositoryClient>;

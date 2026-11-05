@@ -9,8 +9,8 @@ import { MemorySaver } from "@langchain/langgraph-checkpoint";
 import { FileCheckpointer } from "../src/agent/persistence/file-checkpointer.js";
 import { loadServerEnv } from "../src/config/env.js";
 import { FileDatabase as LegacyDatabase } from "../src/database/legacy-file-store.js";
-import { createLocalClient } from "../src/database/repositories.js";
 import { closeSqlite } from "../src/database/sqlite-connection.js";
+import { createLocalClient } from "../src/local-client.js";
 import { createFileQueue } from "../src/queue/file-queue.js";
 
 if (process.argv[2] === "--legacy") {

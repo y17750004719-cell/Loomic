@@ -6,7 +6,7 @@ import {
   readLocalAsset,
   removeLocalAsset,
   writeLocalAsset,
-} from "../features/uploads/upload-service.js";
+} from "../storage/local-assets.js";
 
 async function attempt<T>(operation: () => Promise<T>) {
   try {

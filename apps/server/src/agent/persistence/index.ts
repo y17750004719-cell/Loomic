@@ -1,9 +1,10 @@
+import { join } from "node:path";
 import type {
   BaseCheckpointSaver,
   BaseStore,
 } from "@langchain/langgraph-checkpoint";
 import type { ServerEnv } from "../../config/env.js";
-import { FileDatabase } from "../../database/file-store.js";
+import { createMediaDatabase } from "../../features/uploads/media-persistence-service.js";
 import { FileCheckpointer } from "./file-checkpointer.js";
 import { FileStore } from "./file-store.js";
 
@@ -17,11 +18,18 @@ export type AgentPersistenceService = {
 
 export function createAgentPersistenceService(
   env: Pick<ServerEnv, "dataRoot"> &
-    Partial<Pick<ServerEnv, "localStorageRoot">>,
+    Partial<Pick<ServerEnv, "localStorageRoot" | "port">>,
 ): AgentPersistenceService {
-  const db = new FileDatabase(env.dataRoot, env.localStorageRoot);
+  const db = createMediaDatabase({
+    dataRoot: env.dataRoot,
+    localStorageRoot: env.localStorageRoot ?? join(env.dataRoot, "storage"),
+    port: env.port ?? 3001,
+  });
   const persistence = {
-    checkpointer: new FileCheckpointer(db),
+    checkpointer: new FileCheckpointer(
+      db,
+      `http://localhost:${env.port ?? 3001}`,
+    ),
     store: new FileStore(db),
   };
   return {

@@ -2,6 +2,8 @@ import multipart from "@fastify/multipart";
 import websocket from "@fastify/websocket";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { createMediaTaskAdapterFactory } from "./agent/media-task-adapter.js";
+import { createSkillService } from "./features/skills/skill-service.js";
 
 import type { LoomicAgentFactory } from "./agent/deep-agent.js";
 import {
@@ -11,10 +13,8 @@ import {
 import { createAgentRunService } from "./agent/runtime.js";
 import { type ServerEnv, loadServerEnv } from "./config/env.js";
 import type { RuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
-import { createLocalClient } from "./database/admin.js";
 import {
   type RequestAuthenticator,
-  createLocalClientFactory,
   createLocalRequestAuthenticator,
 } from "./database/user.js";
 import {
@@ -76,6 +76,8 @@ import { registerTrashRoutes } from "./http/trash.js";
 import { registerUploadRoutes } from "./http/uploads.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
 import { registerViewerRoutes } from "./http/viewer.js";
+import { createLocalClient } from "./local-client.js";
+import { createLocalClientFactory } from "./local-client.js";
 import { ConnectionManager } from "./ws/connection-manager.js";
 import { CanvasEventBuffer } from "./ws/event-buffer.js";
 import { registerWsRoute } from "./ws/handler.js";
@@ -214,15 +216,24 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     agentPersistenceService,
     ...(options.agentFactory ? { agentFactory: options.agentFactory } : {}),
     agentRunMetadataService,
-    connectionManager,
+    createMediaTasks: createMediaTaskAdapterFactory({
+      jobService,
+      createUserClient,
+      uploadService,
+      onCanvasSync(canvasId, runId) {
+        connectionManager.pushToCanvas(canvasId, {
+          type: "canvas.sync",
+          runId,
+          timestamp: new Date().toISOString(),
+        });
+      },
+    }),
     createUserClient,
     ...(options.agentModel ? { model: options.agentModel } : {}),
     ...(options.mockEventDelayMs === undefined
       ? {}
       : { eventDelayMs: options.mockEventDelayMs }),
     env,
-    ...(jobService ? { jobService } : {}),
-    uploadService,
     viewerService,
   });
 
@@ -339,12 +350,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       viewerService,
     });
   }
-  void registerSkillRoutes(app, { auth, createUserClient, viewerService });
-  void registerMarketplaceRoutes(app, {
-    auth,
-    createUserClient,
-    viewerService,
-  });
+  const skillService = createSkillService({ createUserClient, viewerService });
+  void registerSkillRoutes(app, { auth, skillService });
+  void registerMarketplaceRoutes(app, { auth, skillService });
 
   return app;
 }

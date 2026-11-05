@@ -4,8 +4,6 @@ import {
   LOCAL_USER_NAME,
 } from "@loomic/shared";
 import type { FastifyRequest } from "fastify";
-import type { ServerEnv } from "../config/env.js";
-import { createLocalClient } from "./repositories.js";
 export type { LocalClient } from "./repositories.js";
 
 export type AuthenticatedUser = {
@@ -31,11 +29,4 @@ export function createLocalRequestAuthenticator(): RequestAuthenticator {
       };
     },
   };
-}
-
-export function createLocalClientFactory(
-  env: Pick<ServerEnv, "dataRoot" | "localStorageRoot" | "port">,
-) {
-  const client = createLocalClient(env);
-  return (_accessToken: string) => client;
 }

@@ -4,15 +4,25 @@ import { dirname, join } from "node:path";
 import type Database from "better-sqlite3";
 import lockfile from "proper-lockfile";
 import { resolveDataRoot } from "../config/data-root.js";
-import {
-  REFERENCE_TABLES,
-  synchronizeAssetReferences,
-} from "../features/uploads/asset-reference-service.js";
-import { externalizeMedia, mediaWorkspace } from "./inline-media.js";
 import { getSqlite, recordKey, sqlTable } from "./sqlite-connection.js";
 import { GROUPS } from "./tables.js";
 export type RecordData = Record<string, unknown>;
 export type FileState = Record<string, RecordData[]>;
+export type RecordChange = {
+  table: string;
+  before?: RecordData;
+  after?: RecordData;
+};
+export type TransactionContext = {
+  database: FileDatabase;
+  state: FileState;
+  load(table: string): RecordData[];
+  changes(): RecordChange[];
+  result: unknown;
+};
+export type TransactionPolicy = (
+  context: TransactionContext,
+) => Promise<unknown>;
 export type FileMove = { source: string; destination: string };
 export const PUBLIC_TABLES = Object.entries(GROUPS)
   .filter(([name]) => !name.startsWith("agent-"))
@@ -43,6 +53,7 @@ export class FileDatabase {
   constructor(
     readonly root = resolveDataRoot(),
     readonly storageRoot = join(root, "storage"),
+    private readonly beforeCommit?: TransactionPolicy,
   ) {}
   get sqlite(): Database.Database {
     return getSqlite(this.root);
@@ -103,57 +114,56 @@ export class FileDatabase {
     tables?: string[],
   ): Promise<T> {
     return this.withWriteLock(async () => {
-      const names = [...new Set(tables ?? Object.values(GROUPS).flat())];
+      const names = new Set(tables ?? Object.values(GROUPS).flat());
       const state: FileState = {};
       const before: Record<string, Map<string, string>> = {};
-      for (const name of names) {
-        state[name] = this.rows(name);
-        before[name] = new Map(
-          state[name].map((row) => [recordKey(row), JSON.stringify(row)]),
-        );
-      }
-      const moves: FileMove[] = [];
-      let result = await operation(state, moves);
-      if (state.asset_objects) {
-        let changed = false;
+      const load = (name: string) => {
+        if (!before[name]) {
+          names.add(name);
+          state[name] = this.rows(name);
+          before[name] = new Map(
+            state[name].map((row) => [recordKey(row), JSON.stringify(row)]),
+          );
+        }
+        return tableRows(state, name);
+      };
+      for (const name of names) load(name);
+      const changes = (): RecordChange[] => {
+        const result: RecordChange[] = [];
         for (const name of names) {
-          if (
-            ["asset_objects", "asset_references", "checkpoint_assets"].includes(
-              name,
-            )
-          )
-            continue;
-          const rows = tableRows(state, name);
           const previous = before[name];
           assert(previous);
-          for (const [index, row] of rows.entries()) {
-            const serialized = JSON.stringify(row);
-            if (
-              previous.get(recordKey(row)) === serialized ||
-              !serialized.includes("data:image/")
-            )
-              continue;
-            rows[index] = await externalizeMedia(
-              row,
-              this.storageRoot,
-              state.asset_objects,
-              mediaWorkspace(state, row),
-            );
-            changed = true;
+          const remaining = new Set(previous.keys());
+          for (const row of tableRows(state, name)) {
+            const key = recordKey(row);
+            remaining.delete(key);
+            const old = previous.get(key);
+            if (old !== JSON.stringify(row))
+              result.push({
+                table: name,
+                ...(old ? { before: JSON.parse(old) } : {}),
+                after: row,
+              });
           }
+          for (const key of remaining)
+            result.push({
+              table: name,
+              before: JSON.parse(previous.get(key) ?? "null"),
+            });
         }
-        if (changed) {
-          result = await externalizeMedia(
-            result,
-            this.storageRoot,
-            state.asset_objects,
-            mediaWorkspace(state),
-          );
-          if (REFERENCE_TABLES.every((table) => state[table]))
-            synchronizeAssetReferences(state);
-        }
-      }
-      const changes: Record<
+        return result;
+      };
+      const moves: FileMove[] = [];
+      let result: T = await operation(state, moves);
+      if (this.beforeCommit)
+        result = (await this.beforeCommit({
+          database: this,
+          state,
+          load,
+          changes,
+          result,
+        })) as T;
+      const diff: Record<
         string,
         { remove: string[]; put: [string, string][] }
       > = {};
@@ -170,16 +180,16 @@ export class FileDatabase {
         const put = [...current].filter(
           ([key, value]) => previous.get(key) !== value,
         );
-        if (remove.length || put.length) changes[name] = { remove, put };
+        if (remove.length || put.length) diff[name] = { remove, put };
       }
       if (moves.length) {
         this.sqlite
           .prepare("INSERT INTO file_commits VALUES (1,?)")
-          .run(JSON.stringify({ changes, moves }));
+          .run(JSON.stringify({ changes: diff, moves }));
         // Intent survives a crash; recovery completes moves before committing metadata.
         await this.recover();
-      } else if (Object.keys(changes).length)
-        this.sqlite.transaction(() => this.apply(changes))();
+      } else if (Object.keys(diff).length)
+        this.sqlite.transaction(() => this.apply(diff))();
       return result;
     });
   }

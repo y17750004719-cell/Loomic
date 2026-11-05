@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { closeSqlite } from "./database/sqlite-connection.js";
+import { MediaPersistenceService } from "./features/uploads/media-persistence-service.js";
 
 import { bootstrap } from "global-agent";
 
@@ -15,13 +16,13 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
 import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
-import { createLocalClient } from "./database/admin.js";
-import { createLocalClientFactory } from "./database/user.js";
 import {
   type ExecutorContext,
   getExecutor,
 } from "./features/jobs/job-executor.js";
 import { createJobService } from "./features/jobs/job-service.js";
+import { createLocalClient } from "./local-client.js";
+import { createLocalClientFactory } from "./local-client.js";
 import { type FileQueueMessage, createFileQueue } from "./queue/file-queue.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
@@ -69,6 +70,10 @@ async function main() {
     adminClient ??= createLocalClient(env);
     return adminClient;
   };
+
+  await new MediaPersistenceService(
+    `http://localhost:${env.port}`,
+  ).synchronizeAll(getAdminClient().database);
 
   const jobService = createJobService({
     createUserClient,

@@ -1,5 +1,11 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeSqlite } from "../database/sqlite-connection.js";
+import { createSkillService } from "../features/skills/skill-service.js";
+import { createLocalClient } from "../local-client.js";
 
 import { importSkillFromUrl } from "../features/skills/skill-import-service.js";
 import { registerSkillRoutes } from "./skills.js";
@@ -53,84 +59,9 @@ const file = {
   updated_at: timestamp,
 };
 
-type QueryResult = {
-  data: unknown;
-  error: { code?: string; message: string } | null;
-  count?: number;
-};
-
-function createClient() {
-  const calls: Array<{ table: string; operation: string }> = [];
-  const client = {
-    calls,
-    from(table: string) {
-      let operation = "select";
-      const result = (): QueryResult => {
-        if (table === "skills") {
-          if (operation === "maybeSingle" || operation === "single") {
-            return { data: skill, error: null };
-          }
-          return { data: [skill], error: null };
-        }
-        if (table === "skill_files") return { data: [file], error: null };
-        if (table === "workspace_skills") {
-          if (operation === "select") {
-            return {
-              data: [
-                {
-                  enabled: true,
-                  installed_at: timestamp,
-                  skill_id: skill.id,
-                  skills: skill,
-                },
-              ],
-              error: null,
-            };
-          }
-          return { data: null, error: null, count: 1 };
-        }
-        return { data: null, error: null };
-      };
-      const query: Record<string, unknown> = {
-        // biome-ignore lint/suspicious/noThenProperty: Supabase queries are PromiseLike.
-        then(
-          resolve: (value: QueryResult) => unknown,
-          reject?: (reason: unknown) => unknown,
-        ) {
-          return Promise.resolve(result()).then(resolve, reject);
-        },
-      };
-      for (const method of [
-        "select",
-        "order",
-        "eq",
-        "in",
-        "insert",
-        "update",
-        "upsert",
-        "delete",
-      ]) {
-        query[method] = (...args: unknown[]) => {
-          operation = method;
-          calls.push({ table, operation: method });
-          return query;
-        };
-      }
-      for (const terminal of ["maybeSingle", "single"]) {
-        query[terminal] = () => {
-          operation = terminal;
-          calls.push({ table, operation: terminal });
-          return query;
-        };
-      }
-      return query;
-    },
-  };
-  return client;
-}
-
 describe("skill HTTP routes", () => {
   const apps: Fastify.FastifyInstance[] = [];
+  const roots: string[] = [];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -138,32 +69,57 @@ describe("skill HTTP routes", () => {
 
   afterEach(async () => {
     for (const app of apps.splice(0)) await app.close();
+    for (const root of roots.splice(0)) {
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
-  function setup() {
+  async function setup() {
     const app = Fastify();
     apps.push(app);
-    const client = createClient();
+    const root = await mkdtemp(join(tmpdir(), "loomic-skill-http-"));
+    roots.push(root);
+    const client = createLocalClient({
+      dataRoot: root,
+      localStorageRoot: join(root, "storage"),
+      port: 3001,
+    });
+    await client.database.transaction((state) => {
+      state.profiles = [{ id: user.id }];
+      state.workspaces = [
+        {
+          id: workspace.id,
+          name: workspace.name,
+          owner_user_id: user.id,
+          type: "personal",
+        },
+      ];
+      state.skills = [skill];
+      state.skill_files = [file];
+    });
     registerSkillRoutes(app, {
       auth: { authenticate: vi.fn(async () => user) } as never,
-      createUserClient: () => client as never,
-      viewerService: {
-        ensureViewer: vi.fn(async () => ({
-          membership: {
-            role: "owner",
-            userId: user.id,
-            workspaceId: workspace.id,
-          },
-          profile: { id: user.id },
-          workspace,
-        })),
-      } as never,
+      skillService: createSkillService({
+        createUserClient: () => client,
+        viewerService: {
+          ensureViewer: vi.fn(async () => ({
+            membership: {
+              role: "owner",
+              userId: user.id,
+              workspaceId: workspace.id,
+            },
+            profile: { id: user.id },
+            workspace,
+          })),
+        } as never,
+      }),
     });
     return { app, client };
   }
 
   it("serves catalog, detail, files, create, update, and delete flows", async () => {
-    const { app, client } = setup();
+    const { app, client } = await setup();
 
     expect(
       (await app.inject({ method: "GET", url: "/api/skills" })).statusCode,
@@ -206,7 +162,9 @@ describe("skill HTTP routes", () => {
       url: `/api/skills/${skill.id}`,
     });
     expect(deleted.statusCode).toBe(204);
-    expect(client.calls.some((call) => call.operation === "delete")).toBe(true);
+    expect(
+      client.database.rows("skills").some((row) => row.id === skill.id),
+    ).toBe(false);
   });
 
   it("imports a skill and manages workspace installation state", async () => {
@@ -229,7 +187,7 @@ describe("skill HTTP routes", () => {
       skillContent: skill.skill_content,
       sourceUrl: "https://github.com/example/demo",
     });
-    const { app } = setup();
+    const { app } = await setup();
 
     const imported = await app.inject({
       method: "POST",
@@ -271,7 +229,7 @@ describe("skill HTTP routes", () => {
   });
 
   it("returns validation and authentication errors", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     expect(
       (
         await app.inject({
@@ -304,8 +262,7 @@ describe("skill HTTP routes", () => {
     apps.push(unauthorized);
     registerSkillRoutes(unauthorized, {
       auth: { authenticate: vi.fn(async () => null) } as never,
-      createUserClient: () => createClient() as never,
-      viewerService: {} as never,
+      skillService: {} as never,
     });
     expect(
       (await unauthorized.inject({ method: "GET", url: "/api/skills" }))

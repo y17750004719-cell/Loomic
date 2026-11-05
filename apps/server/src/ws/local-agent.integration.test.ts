@@ -13,17 +13,15 @@ import { createLoomicDeepAgent } from "../agent/deep-agent.js";
 import { createAgentPersistenceService } from "../agent/persistence/index.js";
 import { createAgentRunService } from "../agent/runtime.js";
 import { loadServerEnv } from "../config/env.js";
-import { createLocalClient } from "../database/admin.js";
-import {
-  createLocalClientFactory,
-  createLocalRequestAuthenticator,
-} from "../database/user.js";
+import { createLocalRequestAuthenticator } from "../database/user.js";
 import { createAgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import { createViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import { createChatService } from "../features/chat/chat-service.js";
 import { createThreadService } from "../features/chat/thread-service.js";
 import { createProjectService } from "../features/projects/project-service.js";
 import { registerChatRoutes } from "../http/chat.js";
+import { createLocalClient } from "../local-client.js";
+import { createLocalClientFactory } from "../local-client.js";
 import { ConnectionManager } from "./connection-manager.js";
 import { registerWsRoute } from "./handler.js";
 

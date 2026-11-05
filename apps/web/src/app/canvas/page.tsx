@@ -10,10 +10,6 @@ import type { CanvasSelectedElement } from "../../components/canvas-editor";
 import { CanvasEditor } from "../../components/canvas-editor";
 import { CanvasEmptyHint } from "../../components/canvas-empty-hint";
 import { CanvasFilesPanel } from "../../components/canvas-files-panel";
-import {
-  type CanvasImageItem,
-  getCanvasImageItems,
-} from "../../components/canvas-image-picker";
 import { CanvasLayersPanel } from "../../components/canvas-layers-panel";
 import { CanvasLogoMenu } from "../../components/canvas-logo-menu";
 import { ChatSidebar } from "../../components/chat-sidebar";
@@ -26,6 +22,10 @@ import {
   insertImageOnCanvas,
   insertVideoOnCanvas,
 } from "../../lib/canvas-elements";
+import {
+  type CanvasImageItem,
+  getCanvasImageItems,
+} from "../../lib/canvas-transform";
 import { clientLogger } from "../../lib/client-logger";
 import type {
   ExcalidrawApi,

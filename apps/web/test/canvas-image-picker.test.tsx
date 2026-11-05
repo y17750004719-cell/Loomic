@@ -2,10 +2,8 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  MessageMentionPicker,
-  getCanvasImageItems,
-} from "../src/components/canvas-image-picker";
+import { MessageMentionPicker } from "../src/components/canvas-image-picker";
+import { getCanvasImageItems } from "../src/lib/canvas-transform";
 import type { ExcalidrawElement } from "../src/lib/excalidraw-types";
 
 const element: ExcalidrawElement = {

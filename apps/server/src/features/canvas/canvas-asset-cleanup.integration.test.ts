@@ -6,11 +6,9 @@ import { LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
-import { createLocalClient } from "../../database/admin.js";
-import {
-  createLocalClientFactory,
-  createLocalRequestAuthenticator,
-} from "../../database/user.js";
+import { createLocalRequestAuthenticator } from "../../database/user.js";
+import { createLocalClient } from "../../local-client.js";
+import { createLocalClientFactory } from "../../local-client.js";
 import { createViewerService } from "../bootstrap/ensure-user-foundation.js";
 import { createProjectService } from "../projects/project-service.js";
 import { writeLocalAsset } from "../uploads/upload-service.js";

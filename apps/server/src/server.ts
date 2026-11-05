@@ -1,5 +1,6 @@
 import { bootstrap } from "global-agent";
 import { closeSqlite } from "./database/sqlite-connection.js";
+import { MediaPersistenceService } from "./features/uploads/media-persistence-service.js";
 
 // Enable HTTP proxy for all outbound requests if http_proxy / https_proxy is set
 bootstrap();
@@ -13,11 +14,11 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 import { buildApp } from "./app.js";
 import { loadServerEnv } from "./config/env.js";
 import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
-import { createLocalClient } from "./database/admin.js";
 import { createLocalRequestAuthenticator } from "./database/user.js";
 import { createAgentRunMetadataService } from "./features/agent-runs/agent-run-service.js";
 import { createViewerService } from "./features/bootstrap/ensure-user-foundation.js";
 import { startCleanupJobs } from "./features/cleanup/scheduled-cleanup.js";
+import { createLocalClient } from "./local-client.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 const initialEnv = loadServerEnv();
@@ -49,6 +50,10 @@ try {
     getAdminClient: () => createLocalClient(env),
     skillsRoot: env.skillsRoot,
   }).ensureViewer(user);
+
+  await new MediaPersistenceService(
+    `http://localhost:${env.port}`,
+  ).synchronizeAll(adminClient.database);
 
   if (env.authMode === "local") {
     const recovered = await agentRunMetadataService.recoverInterruptedRuns();

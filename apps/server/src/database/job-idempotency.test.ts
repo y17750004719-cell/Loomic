@@ -5,8 +5,8 @@ import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { expect, it } from "vitest";
 import { loadServerEnv } from "../config/env.js";
 import { createJobService } from "../features/jobs/job-service.js";
+import { createLocalClient } from "../local-client.js";
 import { tableRows } from "./file-store.js";
-import { createLocalClient } from "./repositories.js";
 
 it("atomically reuses replayed and pending agent image jobs across service restarts", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-dedup-"));

@@ -7,8 +7,8 @@ import { HumanMessage } from "@langchain/core/messages";
 import { MemorySaver, emptyCheckpoint } from "@langchain/langgraph-checkpoint";
 import { afterEach, expect, it } from "vitest";
 import { FileCheckpointer } from "../../agent/persistence/file-checkpointer.js";
+import { restoreJobMedia } from "../../features/uploads/inline-media.js";
 import { FileDatabase } from "../file-store.js";
-import { restoreJobMedia } from "../inline-media.js";
 import { closeSqlite } from "../sqlite-connection.js";
 import {
   backupData,
