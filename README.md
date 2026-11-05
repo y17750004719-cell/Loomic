@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
   <img src="https://img.shields.io/badge/Fastify-5-000000?logo=fastify" alt="Fastify" />
   <img src="https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langchain&logoColor=white" alt="LangGraph" />
-  <img src="https://img.shields.io/badge/Storage-Local_JSON-3FCF8E" alt="Local JSON Storage" />
+  <img src="https://img.shields.io/badge/Storage-SQLite-3FCF8E" alt="SQLite Storage" />
   <img src="https://img.shields.io/badge/Excalidraw-Canvas-6965DB?logo=excalidraw&logoColor=white" alt="Excalidraw" />
   <img src="https://img.shields.io/badge/Turborepo-Monorepo-EF4444?logo=turborepo&logoColor=white" alt="Turborepo" />
   <img src="https://img.shields.io/badge/pnpm-10-F69220?logo=pnpm&logoColor=white" alt="pnpm" />
@@ -93,7 +93,7 @@ Next.js Web (127.0.0.1:3000)
           ↕ REST / WebSocket
 Fastify API (127.0.0.1:3001) + LangGraph
           ↕                     ↕
-     JSON 文件与媒体 ←→ Image / Video Worker
+     SQLite 数据与媒体 ←→ Image / Video Worker
           data/（项目内，跨进程锁 + 原子写入 + 事务恢复）
 ```
 
@@ -102,7 +102,7 @@ Fastify API (127.0.0.1:3001) + LangGraph
 | Frontend | Next.js 15 + React 19 + Excalidraw | 画布、聊天、工作区 |
 | API | Fastify 5 + LangGraph | Agent、WebSocket、REST |
 | Worker | Node.js + 本地持久化队列 | 图片/视频异步任务 |
-| Persistence | conf + JSON + proper-lockfile | 项目、聊天、技能、任务及 Agent 状态 |
+| Persistence | better-sqlite3 + WAL + proper-lockfile | 项目、聊天、技能、任务及 Agent 状态 |
 | Media | 项目内文件系统 | 上传和生成的图片/视频 |
 
 ---
@@ -119,10 +119,10 @@ Fastify API (127.0.0.1:3001) + LangGraph
 | LLM Providers | OpenAI, Google Gemini, Google Vertex AI |
 | Image Generation | Imagen, DALL-E, Replicate (13+ models) |
 | Video Generation | Google Veo 3.x, Replicate (Kling, Sora, Seedance, etc.), Metaso MiniMax H3 |
-| Data | conf + JSON files |
+| Data | SQLite (WAL), JSON configuration |
 | Identity | Fixed local user and workspace; no login |
 | Storage | Local filesystem |
-| Queue | Persistent local JSON queue with visibility leases |
+| Queue | SQLite queue with atomic visibility leases |
 | Payments | Removed |
 | Linting | Biome |
 | Testing | Vitest |
@@ -145,7 +145,7 @@ pnpm dev
 macOS 可双击 `start.command`；Windows 可双击 `start.bat`。启动器检查依赖与 Provider 配置并启动 Web、API 和 Worker。打开 `http://localhost:3000`，无需登录。macOS 启动脚本会处理 3000/3001 端口占用，运行前请确认端口属于本项目。
 
 ```bash
-pnpm health          # 检查环境、JSON 文件和服务状态
+pnpm health          # 检查环境、SQLite 和服务状态
 pnpm typecheck
 pnpm test
 pnpm build
@@ -159,19 +159,17 @@ pnpm build
 
 ```text
 data/
-├── profiles.json / workspaces.json       # 固定用户、工作区与设置
-├── projects.json / canvases.json         # 项目与带版本号的画布
-├── chats.json / jobs.json / assets.json  # 聊天、运行、任务、队列与资源索引
-├── skills.json                          # 技能、关联文件和安装状态
-├── agent-store.json / agent-threads/     # Agent 记忆与逐检查点状态
-├── provider_connections.json / .env      # Provider 设置与密钥
-├── storage/project-assets/              # 上传和生成媒体
-└── workspace/                           # Agent 本地工作文件
+├── loomic.db                             # 项目、画布、聊天、队列、Agent 记忆与去重检查点
+├── loomic.db-wal / loomic.db-shm          # SQLite 运行时文件，不能单独删除
+├── provider_connections.json             # 供应商配置（继续保留为文件）
+├── storage/                              # 原始媒体与按内容哈希保存的图片
+├── agent-files/                          # Agent 沙盒文件
+└── trash/                                # 软删除备份
 ```
 
-首次启动自动创建用户/工作区并安装仓库内置技能，后续启动保留已有编辑和禁用状态。API 与 Worker 在同一跨进程锁内读写 JSON，事务日志用于恢复中断的多文件提交；画布保持版本冲突检查。
+首次启动自动创建用户/工作区并安装仓库内置技能，后续启动保留已有编辑和禁用状态。API 与 Worker 使用 SQLite WAL；查询通过索引、字段投影与分页读取，写入保留业务校验和画布版本冲突检查。队列通过原子事务领取租约，文件移动有可恢复日志。
 
-**备份前先停止 Web、API 和 Worker，再复制整个 `data/` 目录**，恢复时也先停止服务。此目录包含密钥、聊天和媒体，已被 Git 忽略，请妥善保管。不要在服务运行时手工编辑 JSON，也不要只恢复一个有关联的文件。
+**备份前先停止 Web、API 和 Worker，再复制整个 `data/` 目录**，恢复时也先停止服务。此目录包含密钥、聊天和媒体，已被 Git 忽略，请妥善保管。不要在服务运行时手工编辑数据库或只恢复一个有关联的文件。旧安装先运行 `pnpm migrate:sqlite`；操作步骤、验收与回退见 [SQLite 存储说明](docs/architecture/sqlite-storage.md)。
 
 ### 从旧版本导入（仅迁移时需要数据库）
 
@@ -245,7 +243,7 @@ Loomic/
 │   ├── canvas-design/          #   Canvas design guidance
 │   └── json-image-prompt/      #   Image prompt templates
 │
-├── data/                       # Local JSON, checkpoints and media (gitignored)
+├── data/                       # SQLite, configuration and media (gitignored)
 │
 ├── .env.example                # Environment template
 ├── turbo.json                  # Turborepo config

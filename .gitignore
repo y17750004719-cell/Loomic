@@ -76,3 +76,7 @@ CODE_REVIEW_*.md
 /*_PLAN.md
 /.claude/plans/
 /output/
+
+# Local database maintenance backups (contain credentials and conversation data)
+/data-backups/
+/data-before-restore-*/

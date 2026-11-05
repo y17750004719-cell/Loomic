@@ -11,6 +11,7 @@ import {
   type RecordData,
 } from "./file-store.js";
 import {
+  REFERENCES,
   dataError,
   deleteRecords,
   insertRecord,
@@ -19,6 +20,7 @@ import {
   validateRecord,
   visibilityTables,
 } from "./records.js";
+import { sqlField, sqlTable } from "./sqlite-connection.js";
 
 export type QueryResult<T> =
   | { data: T; error: null; count: number | null }
@@ -31,6 +33,11 @@ type Join<S extends string> = S extends `${string}project:projects(${string}`
 export class FileQuery<Row extends object, Result = Row[]>
   implements PromiseLike<QueryResult<Result>>
 {
+  private predicates: {
+    column: string;
+    values: unknown[];
+    kind: "eq" | "is" | "in";
+  }[] = [];
   private filters: Array<(row: RecordData) => boolean> = [];
   private sorts: Array<{ column: string; ascending: boolean }> = [];
   private start = 0;
@@ -57,14 +64,17 @@ export class FileQuery<Row extends object, Result = Row[]>
     return this as unknown as FileQuery<Row & Join<S>, Result>;
   }
   eq(column: string, value: unknown) {
+    this.predicates.push({ column, values: [value], kind: "eq" });
     this.filters.push((row) => row[column] === value);
     return this;
   }
   is(column: string, value: unknown) {
+    this.predicates.push({ column, values: [value], kind: "is" });
     this.filters.push((row) => (row[column] ?? null) === value);
     return this;
   }
   in(column: string, values: unknown[]) {
+    this.predicates.push({ column, values, kind: "in" });
     this.filters.push((row) => values.includes(row[column]));
     return this;
   }
@@ -127,6 +137,117 @@ export class FileQuery<Row extends object, Result = Row[]>
 
   private async execute(): Promise<QueryResult<Result>> {
     try {
+      if (this.action === "read" && !this.operation) {
+        await this.db.ready();
+        return this.db.sqlite.transaction(() => {
+          const parameters: (string | number | null)[] = [];
+          const where = this.predicates
+            .map(({ column, values, kind }) => {
+              for (const value of values)
+                parameters.push(
+                  value == null
+                    ? null
+                    : typeof value === "boolean"
+                      ? Number(value)
+                      : typeof value === "number"
+                        ? value
+                        : String(value),
+                );
+              return kind === "in"
+                ? `${sqlField(column)} IN (${values.map(() => "?").join(",")})`
+                : `${sqlField(column)} ${kind === "is" ? "IS" : "="} ?`;
+            })
+            .join(" AND ");
+          const visible = (table: string, alias: string, depth = 0): string => {
+            const clauses = [
+              `(coalesce(${alias}.deleted_at, '')='' OR ${alias}.deleted_at=0)`,
+            ];
+            if (table === "projects")
+              clauses.push(
+                `(coalesce(${alias}.archived_at, '')='' OR ${alias}.archived_at=0)`,
+              );
+            for (const [column, parent] of Object.entries(
+              REFERENCES[table] ?? {},
+            )) {
+              if (!["projects", "canvases", "chat_sessions"].includes(parent))
+                continue;
+              const next = `parent_${depth}_${column}`;
+              clauses.push(
+                `NOT EXISTS (SELECT 1 FROM ${sqlTable(parent)} ${next} WHERE ${next}.id=${alias}.${column} AND NOT (${visible(parent, next, depth + 1)}))`,
+              );
+            }
+            return clauses.join(" AND ");
+          };
+          // Filters, visibility, projection and pagination execute before JSON reaches JS.
+          const table = sqlTable(this.table);
+          const condition = [where, visible(this.table, table)]
+            .filter(Boolean)
+            .join(" AND ");
+          const state: FileState = {};
+          if (this.columns.includes("projects("))
+            state.projects = this.db.rows("projects");
+          if (this.columns.includes("skills("))
+            state.skills = this.db.rows("skills");
+          const order = this.sorts
+            .flatMap((s) => [
+              `${sqlField(s.column)} IS NULL ${s.ascending ? "ASC" : "DESC"}`,
+              `${sqlField(s.column)} ${s.ascending ? "ASC" : "DESC"}`,
+            ])
+            .join(",");
+          const fields = this.columns
+            .split(/,(?![^()]*\))/)
+            .map((c) => c.trim());
+          const projected = [
+            ...new Set([
+              ...fields.filter((f) => !f.includes("(")),
+              ...(this.columns.includes("projects(") ? ["project_id"] : []),
+              ...(this.columns.includes("skills(") ? ["skill_id"] : []),
+            ]),
+          ];
+          const selected = fields.includes("*")
+            ? "data"
+            : `json_object(${projected
+                .flatMap((field) => {
+                  sqlField(field);
+                  return [`'${field}'`, `data -> '$.${field}'`];
+                })
+                .join(",")})`;
+          const count = (
+            this.db.sqlite
+              .prepare(
+                `SELECT count(*) AS count FROM ${table} WHERE ${condition}`,
+              )
+              .get(...parameters) as { count: number }
+          ).count;
+          const found = this.db.sqlite
+            .prepare(
+              `SELECT ${selected} AS data FROM ${table} WHERE ${condition} ORDER BY ${order || "rowid"} LIMIT ? OFFSET ?`,
+            )
+            .all(
+              ...parameters,
+              Number.isFinite(this.end)
+                ? Math.max(0, this.end - this.start)
+                : -1,
+              this.start,
+            ) as { data: string }[];
+          const rows = found.map((row) =>
+            this.join(state, JSON.parse(row.data)),
+          );
+          if (
+            this.cardinality !== "many" &&
+            (rows.length > 1 ||
+              (this.cardinality === "one" && rows.length !== 1))
+          )
+            throw dataError("Expected exactly one matching record", "PGRST116");
+          return {
+            data: (this.cardinality === "many"
+              ? rows
+              : (rows[0] ?? null)) as Result,
+            count,
+            error: null,
+          };
+        })();
+      }
       return await this.db.transaction(
         (state) => {
           const raw = this.operation?.(state);
@@ -286,6 +407,24 @@ export class FileQuery<Row extends object, Result = Row[]>
       result[key] =
         tableRows(state, "skills").find((s) => s.id === row.skill_id) ?? null;
     }
-    return result;
+    if (
+      this.columns
+        .split(",")
+        .map((c) => c.trim())
+        .includes("*")
+    )
+      return result;
+    const fields = this.columns.split(/,(?![^()]*\))/).map((c) => c.trim());
+    return Object.fromEntries(
+      fields.map((field) => {
+        const key = field.includes("(")
+          ? field.includes(":")
+            ? field.split(":")[0]
+            : field.split("(")[0]
+          : field;
+        if (!key) throw new Error("Invalid select field");
+        return [key, result[key]];
+      }),
+    );
   }
 }

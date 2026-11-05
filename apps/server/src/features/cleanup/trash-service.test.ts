@@ -455,6 +455,50 @@ it("protects Agent run, checkpoint and agent store references", async () => {
   ).toEqual([]);
 });
 
+it("keeps shared thread checkpoints, store and media references until the last session is deleted", async () => {
+  const f = await fixture();
+  const { project, canvas } = await f.project();
+  const asset = await f.media(project.id);
+  let sessionId = "";
+  await f.client.database.transaction((state) => {
+    const session = insertRecord(state, "chat_sessions", {
+      canvas_id: canvas.id,
+      thread_id: "shared-thread",
+    });
+    sessionId = String(session.id);
+    insertRecord(state, "chat_sessions", {
+      canvas_id: canvas.id,
+      thread_id: "shared-thread",
+    });
+    tableRows(state, "agent_store").push({
+      namespace: ["shared-thread"],
+      key: "image",
+      value: { assetId: asset.id },
+    });
+    tableRows(state, "agent_checkpoints").push({
+      id: "checkpoint",
+      thread_id: "shared-thread",
+      checkpoint_ns: "",
+      checkpoint_id: "one",
+      snapshot: { writes: {} },
+    });
+    tableRows(state, "checkpoint_assets").push({
+      id: "checkpoint",
+      thread_id: "shared-thread",
+      values: [asset.marker],
+    });
+    synchronizeAssetReferences(state);
+  });
+  await f.trash.delete("chat_sessions", sessionId, true, f.now);
+  expect(f.client.database.rows("agent_checkpoints")).toHaveLength(1);
+  expect(f.client.database.rows("agent_store")).toHaveLength(1);
+  expect(f.client.database.rows("checkpoint_assets")).toHaveLength(1);
+  await expect(f.trash.deleteAsset(asset.id)).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  expect(await readFile(asset.file, "utf8")).toBe("image.png");
+});
+
 it("marks old orphaned uploads, waits seven days, and expires backups after thirty days", async () => {
   const f = await fixture();
   const { project } = await f.project();

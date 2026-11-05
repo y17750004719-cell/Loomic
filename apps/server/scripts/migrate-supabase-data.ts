@@ -9,6 +9,7 @@ import pg from "pg";
 import { FileCheckpointer } from "../src/agent/persistence/file-checkpointer.js";
 import { loadServerEnv } from "../src/config/env.js";
 import { FileDatabase, type FileState } from "../src/database/file-store.js";
+import { closeSqlite } from "../src/database/sqlite-connection.js";
 import { migrateLocalStorage } from "../src/features/uploads/migrate-local-storage.js";
 import {
   readLocalAsset,
@@ -18,7 +19,7 @@ import { createLegacyStorage } from "./legacy-storage.js";
 
 // This command never changes the source database, source files or existing destination records.
 const env = loadServerEnv();
-const db = new FileDatabase(env.dataRoot);
+const db = new FileDatabase(env.dataRoot, env.localStorageRoot);
 const pool = new pg.Pool({
   connectionString: process.env.SUPABASE_DB_URL,
   max: 2,
@@ -162,7 +163,7 @@ async function migrate() {
         if (slash < 1) throw new Error("Unexpected legacy storage layout");
         const contents = await readFile(join(legacyRoot, path));
         const existing = await readLocalAsset(
-          join(env.dataRoot, "storage"),
+          env.localStorageRoot,
           bucket,
           objectPath,
         ).catch((error) => {
@@ -173,7 +174,7 @@ async function migrate() {
           throw new Error("Local media conflict; no files overwritten");
         if (!existing)
           await writeLocalAsset(
-            join(env.dataRoot, "storage"),
+            env.localStorageRoot,
             bucket,
             objectPath,
             contents,
@@ -187,8 +188,16 @@ async function migrate() {
       process.env.SUPABASE_URL,
       process.env.SUPABASE_SERVICE_ROLE_KEY,
     ),
-    join(env.dataRoot, "storage"),
+    env.localStorageRoot,
   );
+  snapshot.agent_checkpoints = [];
+  await db.transaction((state) => {
+    if (Object.values(state).some((rows) => rows.length))
+      throw new Error(
+        "Destination changed during migration; data preserved in backup",
+      );
+    Object.assign(state, snapshot);
+  });
   const localCheckpointer = new FileCheckpointer(db);
   for await (const tuple of memory.list({})) {
     const config = tuple.parentConfig ?? {
@@ -208,14 +217,7 @@ async function migrate() {
     for (const [task, writes] of tasks)
       await localCheckpointer.putWrites(tuple.config, writes, task);
   }
-  snapshot.agent_checkpoints = [];
-  await db.transaction((state) => {
-    if (Object.values(state).some((rows) => rows.length))
-      throw new Error(
-        "Destination changed during migration; data preserved in backup",
-      );
-    Object.assign(state, snapshot);
-  });
+  assert.equal(db.rows("agent_checkpoints").length, checkpointCount);
   console.log(
     JSON.stringify({
       status: "complete",
@@ -237,4 +239,5 @@ try {
   process.exitCode = 1;
 } finally {
   await pool.end();
+  closeSqlite(env.dataRoot);
 }

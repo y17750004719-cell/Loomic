@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { FileDatabase, tableRows } from "../src/database/file-store.js";
+import { FileDatabase, tableRows } from "../src/database/legacy-file-store.js";
 import {
   readLocalAsset,
   writeLocalAsset,

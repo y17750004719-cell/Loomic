@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
 import { cleanupCheckpointAssets } from "../../../../../scripts/cleanup-checkpoint-assets.js";
 import { FileDatabase, tableRows } from "../../database/file-store.js";
@@ -35,11 +36,13 @@ it("backs up legacy data under the database lock and compacts it without droppin
   });
   const checkpointFile = join(root, "checkpoint-do-not-touch");
   await writeFile(checkpointFile, "checkpoint history");
-  const original = await readFile(join(root, "assets.json"));
+  const original = JSON.stringify(db.rows("checkpoint_assets"));
   const result = await cleanupCheckpointAssets(root);
-  expect(await readFile(result.backupPath)).toEqual(original);
-  expect(result.beforeBytes).toBe(original.length);
-  expect(result.afterBytes).toBeLessThan(1024);
+  const backup = new Database(result.backupPath, { readonly: true });
+  expect(backup.prepare("SELECT data FROM checkpoint_assets").get()).toEqual({
+    data: JSON.stringify(JSON.parse(original)[0]),
+  });
+  backup.close();
   expect(result.preservedReferences).toBe(1);
   expect(await readFile(checkpointFile, "utf8")).toBe("checkpoint history");
   await db.transaction((state) => {
@@ -47,10 +50,10 @@ it("backs up legacy data under the database lock and compacts it without droppin
     expect(tableRows(state, "asset_references")[0]?.id).toBe("ref");
     expect(tableRows(state, "asset_objects")[0]?.deleted_at).toBeNull();
   });
-  const compacted = await readFile(join(root, "assets.json"));
+  const compacted = db.rows("checkpoint_assets");
   const repeated = await cleanupCheckpointAssets(root);
-  expect(await readFile(join(root, "assets.json"))).toEqual(compacted);
-  expect(await readFile(repeated.backupPath)).toEqual(compacted);
+  expect(db.rows("checkpoint_assets")).toEqual(compacted);
+  expect(repeated.preservedReferences).toBe(1);
 });
 
 it("leaves invalid source data untouched", async () => {

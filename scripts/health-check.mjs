@@ -1,4 +1,5 @@
-import { access, readFile, readdir } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,19 +31,37 @@ for (const path of ["node_modules", ".env.local"]) {
   }
 }
 try {
-  const files = (await readdir(dataRoot)).filter((name) =>
-    name.endsWith(".json"),
+  await access(resolve(dataRoot, "loomic.db"));
+  const require = createRequire(
+    new URL("../apps/server/package.json", import.meta.url),
   );
-  for (const file of files)
-    JSON.parse(await readFile(resolve(dataRoot, file), "utf8"));
-  console.log(`✓ ${files.length} 个 JSON 数据文件可读`);
+  const Database = require("better-sqlite3");
+  const db = new Database(resolve(dataRoot, "loomic.db"), { readonly: true });
+  try {
+    const status = db.pragma("quick_check", { simple: true });
+    const pending = db
+      .prepare("SELECT 1 FROM database_meta WHERE key='migration_incomplete'")
+      .get();
+    console.log(
+      status === "ok" && !pending
+        ? "✓ SQLite 可读，完整性正常"
+        : "✗ SQLite 需要检查或迁移尚未完成",
+    );
+    if (status !== "ok" || pending) process.exitCode = 1;
+  } finally {
+    db.close();
+  }
 } catch (error) {
-  if (error.code === "ENOENT") console.log("首次启动将创建数据目录。");
+  if (error.code === "ENOENT")
+    console.log(
+      "尚无 SQLite 数据库；已有 JSON 数据请先运行 pnpm migrate:sqlite。",
+    );
   else {
-    console.log("✗ 数据文件读取失败，请检查 JSON 或权限。");
+    console.log("✗ SQLite 检查失败：", error.message);
     process.exitCode = 1;
   }
 }
+
 for (const [label, url] of [
   ["API", `http://127.0.0.1:${env.LOOMIC_SERVER_PORT || "3001"}/api/health`],
   ["Web", "http://127.0.0.1:3000"],

@@ -16,7 +16,7 @@ type ResultRow<T> = T extends Array<infer Row extends object>
 export function createLocalClient(
   env: Pick<ServerEnv, "localStorageRoot" | "port"> & { dataRoot?: string },
 ) {
-  const database = new FileDatabase(env.dataRoot);
+  const database = new FileDatabase(env.dataRoot, env.localStorageRoot);
   return {
     database,
     localStorageRoot: env.localStorageRoot,

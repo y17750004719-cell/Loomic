@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { collectCheckpointBlobs } from "../../agent/persistence/checkpoint-codec.js";
 import {
   type FileMove,
   type FileState,
@@ -120,13 +121,24 @@ function scope(
   );
   const threads = tableRows(selected, "chat_sessions")
     .map((s) => s.thread_id)
-    .filter((id): id is string => typeof id === "string");
+    .filter(
+      (id): id is string =>
+        typeof id === "string" &&
+        !tableRows(state, "chat_sessions").some(
+          (session) =>
+            session.thread_id === id &&
+            !tableRows(selected, "chat_sessions").includes(session),
+        ),
+    );
   selected.agent_store = tableRows(state, "agent_store").filter(
     (s) =>
       Array.isArray(s.namespace) &&
       s.namespace.some((part) => threads.includes(String(part))),
   );
   selected.checkpoint_assets = tableRows(state, "checkpoint_assets").filter(
+    (s) => threads.includes(String(s.thread_id)),
+  );
+  selected.agent_checkpoints = tableRows(state, "agent_checkpoints").filter(
     (s) => threads.includes(String(s.thread_id)),
   );
   selected.assets = tableRows(state, "assets").filter((a) =>
@@ -190,6 +202,7 @@ async function indexFiles(
     : safePath(root, bucket);
   if (!(await exists(directory))) return;
   for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.name === ".DS_Store" || entry.name.startsWith("._")) continue;
     if (entry.isSymbolicLink())
       throw new DeletionError(
         "Refusing to scan symbolic links in media storage.",
@@ -415,14 +428,22 @@ export function createTrashService(client: LocalClient) {
       String(asset.bucket),
       String(asset.object_path),
     );
-    moves.push({
-      source,
-      destination: safePath(
-        join(folder, "assets"),
-        String(asset.bucket),
-        String(asset.object_path),
-      ),
-    });
+    if (
+      !tableRows(state, "asset_objects").some(
+        (a) =>
+          a !== asset &&
+          a.bucket === asset.bucket &&
+          a.object_path === asset.object_path,
+      )
+    )
+      moves.push({
+        source,
+        destination: safePath(
+          join(folder, "assets"),
+          String(asset.bucket),
+          String(asset.object_path),
+        ),
+      });
     state.asset_objects = tableRows(state, "asset_objects").filter(
       (a) => a !== asset,
     );
@@ -636,6 +657,9 @@ export function createTrashService(client: LocalClient) {
         }
         return { deleted, markedForDeletion, resources: projects };
       });
+      await db.withWriteLock(() =>
+        db.sqlite.transaction(() => collectCheckpointBlobs(db.sqlite))(),
+      );
       for (const folder of purgedFolders)
         await rm(folder, { recursive: true, force: true });
       await removeExpiredBackups(trashRoot, now);

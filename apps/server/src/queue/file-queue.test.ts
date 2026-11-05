@@ -40,3 +40,30 @@ it("honors delayed delivery and stops polling on shutdown", async () => {
   await queue.shutdown();
   expect(await queue.readWithPoll("images", 60, 1)).toEqual([]);
 });
+
+it("claims each message once across separate worker processes", async () => {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const root = await mkdtemp(join(tmpdir(), "loomic-queue-process-"));
+  roots.push(root);
+  const queue = createFileQueue(root);
+  for (let i = 0; i < 12; i++) await queue.send("parallel", { index: i });
+  const source = new URL("./file-queue.ts", import.meta.url).href;
+  const code = `import {createFileQueue} from ${JSON.stringify(source)};const q=createFileQueue(process.argv[1]);console.log(JSON.stringify(await q.read("parallel",60,12)));await q.shutdown();`;
+  const results = await Promise.all(
+    Array.from({ length: 3 }, () =>
+      promisify(execFile)(process.execPath, [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        code,
+        root,
+      ]),
+    ),
+  );
+  const claims = results.flatMap((result) => JSON.parse(result.stdout));
+  expect(claims).toHaveLength(12);
+  expect(new Set(claims.map((m) => m.msg_id)).size).toBe(12);
+  expect(await queue.read("parallel", 60, 12)).toEqual([]);
+});

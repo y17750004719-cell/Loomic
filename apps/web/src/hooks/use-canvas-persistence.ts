@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadAssets } from "../lib/asset-cache";
 
 import {
   type ElementConnection,
@@ -275,9 +276,7 @@ export function useCanvasPersistence(options: {
     }
     return { inlineFiles: inline, pendingUrls: pending };
   }, [initialContent.files]);
-  const [loadedUrls, setLoadedUrls] = useState<typeof pendingUrls | null>(null);
-  storageFilesReadyRef.current =
-    pendingUrls.length === 0 || loadedUrls === pendingUrls;
+  storageFilesReadyRef.current = true;
 
   useEffect(() => {
     if (!excalidrawApi || pendingUrls.length === 0) return;
@@ -285,37 +284,35 @@ export function useCanvasPersistence(options: {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const loadFiles = async () => {
-      const files = await Promise.all(
-        pendingUrls.map(async ({ fileId, url, meta }) => {
+      await loadAssets(
+        pendingUrls.filter(({ fileId }) => !excalidrawApi.getFiles()[fileId]),
+        async ({ fileId, url, meta }) => {
           try {
             const dataURL = await fetchAsDataURL(url, controller.signal);
-            return {
-              id: typeof meta.id === "string" ? meta.id : fileId,
-              mimeType:
-                typeof meta.mimeType === "string"
-                  ? meta.mimeType
-                  : (dataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png"),
-              created:
-                typeof meta.created === "number" ? meta.created : Date.now(),
-              dataURL,
-            } satisfies ExcalidrawFile;
+            if (cancelled) return;
+            excalidrawApi.addFiles([
+              {
+                id: typeof meta.id === "string" ? meta.id : fileId,
+                mimeType:
+                  typeof meta.mimeType === "string"
+                    ? meta.mimeType
+                    : (dataURL.match(/^data:([^;,]+)/)?.[1] ?? "image/png"),
+                created:
+                  typeof meta.created === "number" ? meta.created : Date.now(),
+                dataURL,
+              },
+            ]);
           } catch (error) {
-            console.warn(
-              `[canvas-editor] Failed to resolve file ${fileId}:`,
-              error,
-            );
-            return null;
+            if (!cancelled)
+              console.warn(
+                `[canvas-editor] Failed to resolve file ${fileId}:`,
+                error,
+              );
           }
-        }),
+        },
       );
       if (cancelled) return;
-      const resolved = files.filter(
-        (file): file is ExcalidrawFile => file !== null,
-      );
-      if (resolved.length > 0) excalidrawApi.addFiles(resolved);
-      if (resolved.length === pendingUrls.length) setLoadedUrls(pendingUrls);
-      else {
-        setSaveError("画布图片加载失败，正在重试；加载完成后会继续保存。");
+      if (pendingUrls.some(({ fileId }) => !excalidrawApi.getFiles()[fileId])) {
         retryTimer = setTimeout(() => void loadFiles(), RETRY_MS);
       }
     };
@@ -692,10 +689,9 @@ export function useCanvasPersistence(options: {
   }, [excalidrawApi, handleChange]);
 
   useEffect(() => {
-    if (!hydrated || (pendingUrls.length > 0 && loadedUrls !== pendingUrls))
-      return;
+    if (!hydrated) return;
     scheduleReadySave();
-  }, [hydrated, loadedUrls, pendingUrls, scheduleReadySave]);
+  }, [hydrated, scheduleReadySave]);
 
   return {
     excalidrawApi,

@@ -140,7 +140,7 @@ const REQUIRED: Record<string, string[]> = {
   workspace_skills: ["workspace_id", "skill_id"],
 };
 
-const REFERENCES: Record<string, Record<string, string>> = {
+export const REFERENCES: Record<string, Record<string, string>> = {
   workspaces: { owner_user_id: "profiles" },
   projects: { workspace_id: "workspaces" },
   canvases: { project_id: "projects" },

@@ -1,6 +1,4 @@
-import assert from "node:assert/strict";
-import { constants } from "node:fs";
-import { copyFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { resolveDataRoot } from "../apps/server/src/config/data-root.js";
 import {
@@ -12,38 +10,30 @@ import {
   synchronizeAssetReferences,
 } from "../apps/server/src/features/uploads/asset-reference-service.js";
 
-/** Compact the reference index without deleting any actual checkpoint files. */
+/** Online SQLite backup captures the WAL before compacting the reference index. */
 export async function cleanupCheckpointAssets(dataRoot: string) {
-  const assetsPath = join(dataRoot, "assets.json");
-  const result = await new FileDatabase(dataRoot).transaction(async (state) => {
+  const db = new FileDatabase(dataRoot);
+  const path = join(dataRoot, "loomic.db");
+  const backupPath = `${path}.backup-${Date.now()}`;
+  const beforeBytes = (await stat(path)).size;
+  await db.sqlite.backup(backupPath);
+  const result = await db.transaction((state) => {
     const rows = tableRows(state, "checkpoint_assets");
-    const ids = new Set(rows.map((row) => row.id));
-    const retained = tableRows(state, "asset_references").filter(
-      (ref) => ref.reference_type === "agent_run" && ids.has(ref.reference_id),
-    );
-    const beforeBytes = (await stat(assetsPath)).size;
-    const backupPath = `${assetsPath}.backup-${Date.now()}`;
-    await copyFile(assetsPath, backupPath, constants.COPYFILE_EXCL);
-    assert.equal((await stat(backupPath)).size, beforeBytes);
     const beforeValues = rows.reduce(
       (sum, row) => sum + (Array.isArray(row.values) ? row.values.length : 0),
       0,
     );
+    const ids = new Set(rows.map((row) => row.id));
+    const retained = tableRows(state, "asset_references").filter(
+      (ref) => ref.reference_type === "agent_run" && ids.has(ref.reference_id),
+    );
     synchronizeAssetReferences(state);
-    for (const ref of retained) {
-      assert(
-        tableRows(state, "asset_references").some(
-          (next) =>
-            next.asset_id === ref.asset_id &&
-            next.reference_type === ref.reference_type &&
-            next.reference_id === ref.reference_id,
-        ),
-        `Checkpoint reference lost: ${ref.reference_id}/${ref.asset_id}`,
-      );
-    }
+    for (const ref of retained)
+      if (
+        !tableRows(state, "asset_references").some((next) => next.id === ref.id)
+      )
+        throw new Error(`Checkpoint reference lost: ${ref.id}`);
     return {
-      backupPath,
-      beforeBytes,
       checkpoints: rows.length,
       beforeValues,
       afterValues: rows.reduce(
@@ -53,18 +43,17 @@ export async function cleanupCheckpointAssets(dataRoot: string) {
       preservedReferences: retained.length,
     };
   }, REFERENCE_TABLES);
-  return { ...result, afterBytes: (await stat(assetsPath)).size };
+  return {
+    ...result,
+    backupPath,
+    beforeBytes,
+    afterBytes: (await stat(path)).size,
+  };
 }
-
-if (basename(process.argv[1] ?? "") === "cleanup-checkpoint-assets.ts") {
-  cleanupCheckpointAssets(
-    resolveDataRoot(process.env.DATA_ROOT ?? process.env.LOOMIC_DATA_ROOT),
-  )
-    .then((result) =>
-      console.log(JSON.stringify({ status: "complete", ...result }, null, 2)),
-    )
+if (basename(process.argv[1] ?? "") === "cleanup-checkpoint-assets.ts")
+  cleanupCheckpointAssets(resolveDataRoot())
+    .then((result) => console.log(JSON.stringify(result, null, 2)))
     .catch((error) => {
-      console.error("Checkpoint reference cleanup failed:", error);
+      console.error(error);
       process.exitCode = 1;
     });
-}

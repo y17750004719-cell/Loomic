@@ -78,6 +78,6 @@ export async function seedSystemSkills(db: FileDatabase, root: string) {
         });
       }
     },
-    ["skills", "workspaces"],
+    ["skills", "skill_files", "workspace_skills", "workspaces"],
   );
 }

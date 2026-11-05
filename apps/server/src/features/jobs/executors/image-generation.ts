@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { restoreJobMedia } from "../../../database/inline-media.js";
 
 import { imageOptionsSchema } from "../../../generation/image-options.js";
 import {
@@ -111,6 +112,21 @@ registerExecutor(
       api_version?: "v2";
       output_format?: OutputFormat;
     };
+    if (payload.input_images?.length) {
+      payload.input_images = await restoreJobMedia(
+        payload.input_images,
+        ctx.env.localStorageRoot,
+        (id) => {
+          const row = ctx
+            .getAdminClient()
+            .database.sqlite.prepare(
+              "SELECT data FROM asset_objects WHERE id=?",
+            )
+            .get(id) as { data: string } | undefined;
+          return row ? JSON.parse(row.data) : undefined;
+        },
+      );
+    }
     if (!payload.prompt)
       throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
 

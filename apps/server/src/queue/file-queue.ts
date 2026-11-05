@@ -1,5 +1,4 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { tableRows } from "../database/file-store.js";
 import { FileDatabase } from "../database/file-store.js";
 import { enqueue } from "../database/operations.js";
 
@@ -26,20 +25,43 @@ export function createFileQueue(dataRoot: string) {
       qty: number,
     ): Promise<FileQueueMessage<T>[]> {
       if (closed) return Promise.resolve([]);
-      return db.transaction(
-        (state) => {
-          const now = Date.now();
-          const messages = tableRows(state, "queue_messages")
-            .filter((m) => m.queue === queue && Date.parse(String(m.vt)) <= now)
-            .slice(0, qty);
-          for (const message of messages) {
-            message.read_ct = Number(message.read_ct) + 1;
-            message.vt = new Date(now + vt * 1000).toISOString();
-          }
-          return messages as unknown as FileQueueMessage<T>[];
-        },
-        ["queue_messages"],
-      );
+      return (async () => {
+        await db.ready();
+        const now = new Date().toISOString();
+        // Empty polls use the queue index and never acquire the file/media lock.
+        if (
+          !db.sqlite
+            .prepare(
+              "SELECT 1 FROM queue_messages WHERE queue=? AND vt<=? LIMIT 1",
+            )
+            .get(queue, now)
+        )
+          return [];
+        return db.withWriteLock(() =>
+          db.sqlite
+            .transaction(() => {
+              const rows = db.sqlite
+                .prepare(
+                  "SELECT _key,data FROM queue_messages WHERE queue=? AND vt<=? ORDER BY msg_id LIMIT ?",
+                )
+                .all(queue, now, Math.max(0, Math.floor(qty))) as {
+                _key: string;
+                data: string;
+              }[];
+              const update = db.sqlite.prepare(
+                "UPDATE queue_messages SET data=? WHERE _key=?",
+              );
+              return rows.map((row) => {
+                const message = JSON.parse(row.data);
+                message.read_ct = Number(message.read_ct) + 1;
+                message.vt = new Date(Date.now() + vt * 1000).toISOString();
+                update.run(JSON.stringify(message), row._key);
+                return message as FileQueueMessage<T>;
+              });
+            })
+            .immediate(),
+        );
+      })();
     },
     async readWithPoll<T = Record<string, unknown>>(
       queue: string,
@@ -57,28 +79,21 @@ export function createFileQueue(dataRoot: string) {
       return [];
     },
     deleteMsg: (queue: string, msgId: number) =>
-      db.transaction(
-        (state) => {
-          const before = tableRows(state, "queue_messages").length;
-          state.queue_messages = tableRows(state, "queue_messages").filter(
-            (m) => m.queue !== queue || m.msg_id !== msgId,
-          );
-          return state.queue_messages.length < before;
-        },
-        ["queue_messages"],
+      db.withWriteLock(
+        () =>
+          db.sqlite
+            .prepare("DELETE FROM queue_messages WHERE queue=? AND msg_id=?")
+            .run(queue, msgId).changes > 0,
       ),
     archive: (queue: string, msgId: number) => client.deleteMsg(queue, msgId),
     setVt: (queue: string, msgId: number, vt: number) =>
-      db.transaction(
-        (state) => {
-          const message = tableRows(state, "queue_messages").find(
-            (m) => m.queue === queue && m.msg_id === msgId,
-          );
-          if (message)
-            message.vt = new Date(Date.now() + vt * 1000).toISOString();
-        },
-        ["queue_messages"],
-      ),
+      db.withWriteLock(() => {
+        db.sqlite
+          .prepare(
+            "UPDATE queue_messages SET data=json_set(data,'$.vt',?) WHERE queue=? AND msg_id=?",
+          )
+          .run(new Date(Date.now() + vt * 1000).toISOString(), queue, msgId);
+      }),
     async shutdown() {
       closed = true;
     },
