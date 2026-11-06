@@ -6,6 +6,7 @@ import { LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalRequestAuthenticator } from "../../database/user.js";
 import { createLocalClient } from "../../local-client.js";
 import { createLocalClientFactory } from "../../local-client.js";
@@ -187,6 +188,7 @@ it.skipIf(!enabled).each(["local", "storage"] as const)(
         expect(
           (await admin.from("projects").delete().in("id", projects)).error,
         ).toBeNull();
+      closeSqlite(env.dataRoot);
       await rm(root, { recursive: true, force: true });
     }
   },
@@ -267,6 +269,7 @@ it.skipIf(!enabled)(
       expect(
         (await admin.from("projects").delete().eq("id", project.id)).error,
       ).toBeNull();
+      closeSqlite(env.dataRoot);
       await rm(root, { recursive: true, force: true });
     }
   },

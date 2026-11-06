@@ -113,6 +113,7 @@ it("updates only changed document references and protects assets shared by other
   ]) {
     expect(rows.mock.calls.map(([loaded]) => loaded)).not.toContain(table);
   }
+  expect(rows).toHaveBeenCalledWith("chat_messages", ["one"]);
   const references = f.db.rows("asset_references");
   expect(references).toEqual([before]);
   expect(f.db.rows("asset_objects")[0]?.deleted_at).toBeNull();
@@ -123,6 +124,140 @@ it("updates only changed document references and protects assets shared by other
   expect(f.db.rows("asset_objects")[0]?.delete_scheduled_at).toEqual(
     expect.any(String),
   );
+});
+
+it("scopes updates by ID while preserving filters, unrelated records and reference validation", async () => {
+  const f = await fixture();
+  await f.message("one", "first");
+  await f.message("two", "second");
+  const rows = vi.spyOn(f.db, "rows");
+  const updated = await f.client
+    .from("chat_messages")
+    .update({ content: "changed" })
+    .in("id", ["one", "absent"])
+    .eq("role", "user")
+    .select("id,content");
+  expect(updated.error).toBeNull();
+  expect(updated.data).toEqual([{ id: "one", content: "changed" }]);
+  expect(rows).toHaveBeenCalledWith("chat_messages", ["one", "absent"]);
+  expect(f.db.rows("chat_messages").map((row) => row.content)).toEqual([
+    "changed",
+    "second",
+  ]);
+  expect(
+    (
+      await f.client
+        .from("chat_messages")
+        .update({ content: "ignored" })
+        .in("id", [])
+    ).count,
+  ).toBe(0);
+  expect(
+    (
+      await f.client
+        .from("chat_messages")
+        .update({ content: "ignored" })
+        .eq("id", "one")
+        .eq("role", "assistant")
+    ).count,
+  ).toBe(0);
+  const invalid = await f.client
+    .from("chat_messages")
+    .update({ session_id: "missing-session" })
+    .eq("id", "one");
+  expect(invalid.error?.code).toBe("23503");
+  expect(f.db.rows("chat_messages")[0]?.session_id).toBe(f.sessionId);
+  await f.db.transaction(
+    (state) => {
+      const project = state.projects?.[0];
+      if (project) project.archived_at = new Date().toISOString();
+    },
+    ["projects"],
+  );
+  expect(
+    (
+      await f.client
+        .from("chat_messages")
+        .update({ content: "hidden" })
+        .eq("id", "one")
+    ).count,
+  ).toBe(0);
+  expect(f.db.rows("chat_messages")[0]?.content).toBe("changed");
+});
+
+it("checks key changes against records outside the update selection", async () => {
+  const f = await fixture();
+  await f.message("one", "first");
+  await f.message("two", "second");
+  const duplicateId = await f.client
+    .from("chat_messages")
+    .update({ id: "two" })
+    .eq("id", "one");
+  expect(duplicateId.error?.code).toBe("23505");
+  const project = f.db.rows("projects")[0];
+  assert(project);
+  const other = await f.client.from("projects").insert({
+    workspace_id: LOCAL_WORKSPACE_ID,
+    name: "Other",
+    slug: "other",
+  });
+  expect(other.error).toBeNull();
+  const duplicateSlug = await f.client
+    .from("projects")
+    .update({ slug: "other" })
+    .eq("id", project.id);
+  expect(duplicateSlug.error?.code).toBe("23505");
+  expect(f.db.rows("chat_messages").map((row) => row.id)).toEqual([
+    "one",
+    "two",
+  ]);
+  expect(f.db.rows("projects")[0]?.slug).toBe(project.slug);
+});
+
+it("preserves bulk updates beyond SQLite's bound-parameter limit", async () => {
+  const f = await fixture();
+  await f.message("one", "first");
+  await f.message("two", "second");
+  const updated = await f.client
+    .from("chat_messages")
+    .update({ content: "bulk update" })
+    .in("id", [
+      "one",
+      ...Array.from({ length: 33_000 }, (_, index) => `absent-${index}`),
+    ]);
+  expect(updated.error).toBeNull();
+  expect(updated.count).toBe(1);
+  expect(f.db.rows("chat_messages").map((row) => row.content)).toEqual([
+    "bulk update",
+    "second",
+  ]);
+});
+
+it("retains the full table for records that reference another row in the same table", async () => {
+  const f = await fixture();
+  const created = await f.client.from("assets").insert([
+    {
+      id: "parent",
+      workspace_id: LOCAL_WORKSPACE_ID,
+      url: "https://example.test/parent.png",
+    },
+    {
+      id: "child",
+      workspace_id: LOCAL_WORKSPACE_ID,
+      url: "https://example.test/child.png",
+      parent_asset_id: "parent",
+    },
+  ]);
+  expect(created.error).toBeNull();
+  const updated = await f.client
+    .from("assets")
+    .update({ title: "Updated child" })
+    .eq("id", "child")
+    .select("title")
+    .single();
+  expect(updated.error).toBeNull();
+  expect(updated.data?.title).toBe("Updated child");
+  expect(f.db.rows("assets")).toHaveLength(2);
 });
 
 it("rolls back source data and references together if preparation fails", async () => {
@@ -206,8 +341,8 @@ it("replays source changes, references and file moves after a writer is killed a
   const module = new URL("../../local-client.ts", import.meta.url).href;
   const code = `import { createLocalClient } from ${JSON.stringify(module)};
 const db = createLocalClient(JSON.parse(process.argv[1])).database;
-const prepare = db.sqlite.prepare.bind(db.sqlite);
-db.sqlite.prepare = (sql) => { const statement = prepare(sql); if (sql.startsWith("INSERT INTO file_commits")) { const run = statement.run.bind(statement); statement.run = (...args) => { const result = run(...args); process.stdout.write("intent"); process.kill(process.pid, "SIGSTOP"); return result; }; } return statement; };
+const recover = db.recover.bind(db);
+db.recover = async () => { if (db.sqlite.prepare("SELECT 1 FROM file_commits").get()) { process.stdout.write("intent"); await new Promise(() => setInterval(() => {}, 1000)); } return recover(); };
 await db.transaction((state, moves) => { state.chat_messages.push({ id: "crashed", content: ${JSON.stringify(image)} }); moves.push({source: process.argv[2], destination: process.argv[3]}); }, ["chat_messages"]);`;
   const child = spawn(
     process.execPath,

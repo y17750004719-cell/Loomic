@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { cp, lstat, mkdir, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type Database from "better-sqlite3";
 import lockfile from "proper-lockfile";
 import { resolveDataRoot } from "../config/data-root.js";
@@ -24,6 +24,7 @@ export type TransactionPolicy = (
   context: TransactionContext,
 ) => Promise<unknown>;
 export type FileMove = { source: string; destination: string };
+const writeQueues = new Map<string, Promise<unknown>>();
 export const PUBLIC_TABLES = Object.entries(GROUPS)
   .filter(([name]) => !name.startsWith("agent-"))
   .flatMap(([, tables]) => tables);
@@ -58,25 +59,39 @@ export class FileDatabase {
   get sqlite(): Database.Database {
     return getSqlite(this.root);
   }
-  rows(table: string): RecordData[] {
+  rows(table: string, ids?: string[]): RecordData[] {
     return (
       this.sqlite
-        .prepare(`SELECT data FROM ${sqlTable(table)} ORDER BY rowid`)
-        .all() as { data: string }[]
+        .prepare(
+          `SELECT data FROM ${sqlTable(table)}${ids ? ` WHERE id IN (${ids.map(() => "?").join(",")})` : ""} ORDER BY rowid`,
+        )
+        .all(...(ids ?? [])) as { data: string }[]
     ).map((row) => JSON.parse(row.data));
   }
   async withWriteLock<T>(operation: () => T | Promise<T>) {
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
-    const release = await lockfile.lock(this.root, {
-      lockfilePath: join(this.root, ".database.lock"),
-      stale: 30000,
-      retries: { retries: 300, minTimeout: 20, maxTimeout: 200 },
-    });
+    const location = resolve(this.root);
+    // Local writers queue before the cross-process lock, avoiding retry timers for each other.
+    const pending = (writeQueues.get(location) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(async () => {
+        await mkdir(this.root, { recursive: true, mode: 0o700 });
+        const release = await lockfile.lock(this.root, {
+          lockfilePath: join(this.root, ".database.lock"),
+          stale: 30000,
+          retries: { retries: 300, minTimeout: 20, maxTimeout: 200 },
+        });
+        try {
+          await this.recover();
+          return await operation();
+        } finally {
+          await release();
+        }
+      });
+    writeQueues.set(location, pending);
     try {
-      await this.recover();
-      return await operation();
+      return await pending;
     } finally {
-      await release();
+      if (writeQueues.get(location) === pending) writeQueues.delete(location);
     }
   }
   async ready() {
@@ -112,6 +127,7 @@ export class FileDatabase {
   async transaction<T>(
     operation: (state: FileState, moves: FileMove[]) => T | Promise<T>,
     tables?: string[],
+    selection?: { table: string; ids: string[] },
   ): Promise<T> {
     return this.withWriteLock(async () => {
       const names = new Set(tables ?? Object.values(GROUPS).flat());
@@ -120,7 +136,10 @@ export class FileDatabase {
       const load = (name: string) => {
         if (!before[name]) {
           names.add(name);
-          state[name] = this.rows(name);
+          state[name] = this.rows(
+            name,
+            selection?.table === name ? selection.ids : undefined,
+          );
           before[name] = new Map(
             state[name].map((row) => [recordKey(row), JSON.stringify(row)]),
           );

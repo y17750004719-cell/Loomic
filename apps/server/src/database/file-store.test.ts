@@ -4,20 +4,86 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import lockfile from "proper-lockfile";
+import { afterEach, expect, it, vi } from "vitest";
 import { tableRows } from "./file-store.js";
 import { FileDatabase } from "./file-store.js";
+import { closeSqlite } from "./sqlite-connection.js";
 
 const roots: string[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0))
+  for (const root of roots.splice(0)) {
+    closeSqlite(root);
     await rm(root, { recursive: true, force: true });
+  }
 });
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "loomic-file-db-"));
   roots.push(root);
   return new FileDatabase(root);
 }
+
+it("closes only the requested database and reopens it without losing data", async () => {
+  const first = await fixture();
+  const second = await fixture();
+  await first.transaction(
+    (state) => tableRows(state, "profiles").push({ id: "saved" }),
+    ["profiles"],
+  );
+  const connection = first.sqlite;
+  const otherConnection = second.sqlite;
+  closeSqlite(first.root);
+  expect(connection.open).toBe(false);
+  expect(otherConnection.open).toBe(true);
+  expect(first.rows("profiles")).toEqual([{ id: "saved" }]);
+  expect(first.sqlite).not.toBe(connection);
+});
+
+it("queues local writers across database instances and releases the queue after failure", async () => {
+  const db = await fixture();
+  await db.transaction(
+    (state) => tableRows(state, "profiles").push({ id: "counter", count: 0 }),
+    ["profiles"],
+  );
+  const acquire = lockfile.lock.bind(lockfile);
+  let held = false;
+  const lock = vi
+    .spyOn(lockfile, "lock")
+    .mockImplementation(async (file, options) => {
+      expect(held, "local writers must not compete for the file lock").toBe(
+        false,
+      );
+      held = true;
+      const release = await acquire(file, options);
+      return async () => {
+        await release();
+        held = false;
+      };
+    });
+  try {
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, (_, index) =>
+        new FileDatabase(db.root).transaction(
+          (state) => {
+            if (index === 0) throw new Error("injected failure");
+            const counter = tableRows(state, "profiles")[0];
+            if (counter) counter.count = Number(counter.count) + 1;
+          },
+          ["profiles"],
+        ),
+      ),
+    );
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      ...Array(9).fill("fulfilled"),
+    ]);
+    expect(db.rows("profiles")).toEqual([{ id: "counter", count: 9 }]);
+    await db.withWriteLock(() => undefined);
+    expect(lock).toHaveBeenCalledTimes(11);
+  } finally {
+    lock.mockRestore();
+  }
+});
 
 it("recovers a lock left by a killed writer before exhausting startup retries", async () => {
   const db = await fixture();

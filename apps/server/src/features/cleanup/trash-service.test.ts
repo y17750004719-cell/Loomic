@@ -14,6 +14,7 @@ import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { afterEach, expect, it } from "vitest";
 import { tableRows } from "../../database/file-store.js";
 import { insertRecord } from "../../database/records.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { synchronizeAssetReferences } from "../uploads/asset-reference-service.js";
 import { writeLocalAsset } from "../uploads/upload-service.js";
@@ -22,8 +23,10 @@ import { createTrashService } from "./trash-service.js";
 const DAY = 86400_000;
 const roots: string[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0))
+  for (const root of roots.splice(0)) {
+    closeSqlite(join(root, "database"));
     await rm(root, { recursive: true, force: true });
+  }
 });
 
 async function fixture() {

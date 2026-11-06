@@ -8,10 +8,10 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
 });
 
-function createApp() {
+function createApp(webOrigin = "http://localhost:3000") {
   const app = buildApp({
     env: {
-      webOrigin: "http://localhost:3000",
+      webOrigin,
       version: "test",
       agentBackendMode: "state",
       agentModel: "test/model",
@@ -75,6 +75,57 @@ describe("buildApp", () => {
 
     expect(response.statusCode).toBe(403);
     expect(response.json()).toEqual({ message: "Origin not allowed" });
+  });
+
+  it.each(["http://127.0.0.1:3000", "http://[::1]:3000"])(
+    "allows a same-port loopback alias: %s",
+    async (origin) => {
+      const response = await createApp().inject({
+        method: "OPTIONS",
+        url: "/api/health",
+        headers: { origin, "access-control-request-method": "GET" },
+      });
+      expect(response.statusCode).toBe(204);
+      expect(response.headers["access-control-allow-origin"]).toBe(origin);
+    },
+  );
+
+  it.each([
+    "http://127.0.0.1:3002",
+    "https://127.0.0.1:3000",
+    "http://localhost.attacker.test:3000",
+    "http://attacker@127.0.0.1:3000",
+    "http://127.0.0.1:3000/path",
+    "invalid-origin",
+  ])("rejects nonmatching or malformed origins: %s", async (origin) => {
+    const response = await createApp().inject({
+      method: "GET",
+      url: "/api/health",
+      headers: { origin },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it("keeps a configured remote origin restricted to that origin", async () => {
+    const app = createApp("https://loomic.example");
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/health",
+          headers: { origin: "http://127.0.0.1:3000" },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/health",
+          headers: { origin: "https://loomic.example" },
+        })
+      ).statusCode,
+    ).toBe(200);
   });
 
   it("allows a null origin from loopback hosts", async () => {

@@ -7,6 +7,7 @@ import { loadServerEnv } from "../config/env.js";
 import { createJobService } from "../features/jobs/job-service.js";
 import { createLocalClient } from "../local-client.js";
 import { tableRows } from "./file-store.js";
+import { closeSqlite } from "./sqlite-connection.js";
 
 it("atomically reuses replayed and pending agent image jobs across service restarts", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-dedup-"));
@@ -65,6 +66,7 @@ it("atomically reuses replayed and pending agent image jobs across service resta
       expect(tableRows(state, "background_jobs")).toHaveLength(3);
     });
   } finally {
+    closeSqlite(root);
     await rm(root, { recursive: true, force: true });
   }
 });

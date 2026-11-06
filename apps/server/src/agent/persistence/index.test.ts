@@ -6,12 +6,15 @@ import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { emptyCheckpoint } from "@langchain/langgraph-checkpoint";
 import { afterEach, describe, expect, it } from "vitest";
 import { FileDatabase, tableRows } from "../../database/file-store.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createAgentPersistenceService } from "./index.js";
 
 const roots: string[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0))
+  for (const root of roots.splice(0)) {
+    closeSqlite(root);
     await rm(root, { recursive: true, force: true });
+  }
 });
 async function fixture() {
   const dataRoot = await mkdtemp(join(tmpdir(), "loomic-persistence-"));

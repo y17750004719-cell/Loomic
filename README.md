@@ -144,6 +144,8 @@ pnpm dev
 
 macOS 可双击 `start.command`；Windows 可双击 `start.bat`。启动器检查依赖与 Provider 配置并启动 Web、API 和 Worker。打开 `http://localhost:3000`，无需登录。macOS 启动脚本会处理 3000/3001 端口占用，运行前请确认端口属于本项目。
 
+Windows PowerShell 若拦截 `pnpm.ps1`，使用 `pnpm.cmd`；首次配置可用 `Copy-Item .env.example .env.local`。启动、迁移和原生依赖排查见 [Windows 使用说明](docs/windows.md)。本地 Web 支持 `localhost`、`127.0.0.1` 和 `[::1]` 的同协议、同端口访问。
+
 ```bash
 pnpm health          # 检查环境、SQLite 和服务状态
 pnpm typecheck
@@ -152,6 +154,8 @@ pnpm build
 ```
 
 停止使用 Ctrl+C、`stop.command` 或 `stop.bat`。停止不会删除数据，Worker 会等待正在执行的任务；强制结束后未确认的任务在可见性租约到期后重新领取。
+
+API、Worker 和 Agent 结构化日志写入 `apps/server/logs/pipeline-YYYY-MM-DD.log`；可通过 `LOOMIC_LOG_FILE` 指定其他文件（相对项目根目录，指定后需自行轮转）。运行失败事件的 `error.details.errorCode` 与 `agent_runs.error_code` 可区分网络、供应商 5xx、超时和取消。
 
 ### 数据与备份
 

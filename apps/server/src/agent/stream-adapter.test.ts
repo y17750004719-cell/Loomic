@@ -171,7 +171,9 @@ describe("adaptDeepAgentStream", () => {
         ...options,
         stream: (async function* () {
           yield await Promise.reject(
-            new Error("provider secret should not leak"),
+            Object.assign(new Error("provider secret should not leak"), {
+              status: 503,
+            }),
           );
         })(),
       }),
@@ -179,7 +181,7 @@ describe("adaptDeepAgentStream", () => {
 
     expect(events.at(-1)).toMatchObject({
       type: "run.failed",
-      error: { code: "run_failed" },
+      error: { code: "run_failed", details: { errorCode: "provider_5xx" } },
     });
     expect(
       events.some(

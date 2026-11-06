@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { FileDatabase, tableRows } from "../../database/file-store.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { createAgentRunMetadataService } from "./agent-run-service.js";
 
@@ -12,7 +13,10 @@ describe("agent run recovery", () => {
   let root: string | undefined;
 
   afterEach(async () => {
-    if (root) await rm(root, { recursive: true, force: true });
+    if (root) {
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
+    }
     root = undefined;
   });
 

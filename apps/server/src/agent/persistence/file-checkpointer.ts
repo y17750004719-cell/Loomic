@@ -155,6 +155,7 @@ export class FileCheckpointer extends BaseCheckpointSaver {
   private async access<T>(
     config: RunnableConfig,
     operation: (saver: MemorySaver) => Promise<T>,
+    repairLegacyMime = false,
   ): Promise<T> {
     const [thread, ns, id] = keys(config);
     if (!id) throw new Error("Checkpoint checkpoint_id is required");
@@ -174,6 +175,7 @@ export class FileCheckpointer extends BaseCheckpointSaver {
             assets,
             workspace,
             this.baseUrl,
+            repairLegacyMime,
           );
           values.push(json);
           return this.db.sqlite.transaction(() => codec.encode(json))();
@@ -257,7 +259,10 @@ export class FileCheckpointer extends BaseCheckpointSaver {
       ),
     );
   }
-  async importSnapshot(saved: Pick<MemorySaver, "storage" | "writes">) {
+  async importSnapshot(
+    saved: Pick<MemorySaver, "storage" | "writes">,
+    repairLegacyMime = false,
+  ) {
     const locations = new Map<string, [string, string, string]>();
     for (const [thread, namespaces] of Object.entries(saved.storage))
       for (const [ns, checkpoints] of Object.entries(namespaces))
@@ -294,6 +299,7 @@ export class FileCheckpointer extends BaseCheckpointSaver {
             saved.writes[JSON.stringify([thread, null, id])] ??
             {};
         },
+        repairLegacyMime,
       );
   }
   async deleteThread(threadId: string) {

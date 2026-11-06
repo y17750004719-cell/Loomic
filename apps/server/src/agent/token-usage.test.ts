@@ -246,9 +246,9 @@ it("meters the actual inline preview dimensions and preserves the fallback for m
   ).toBe(estimateMessageTokens(missing));
 });
 
-it("reuses image dimensions for repeated measurements and refreshes changed image data", async () => {
+it("shares image dimensions across recreated blocks and profiles and refreshes changed image data", async () => {
   const smallImage = await sharp({
-    create: { width: 320, height: 240, channels: 3, background: "red" },
+    create: { width: 317, height: 239, channels: 3, background: "#a13b7c" },
   })
     .png()
     .toBuffer();
@@ -266,16 +266,26 @@ it("reuses image dimensions for repeated measurements and refreshes changed imag
 
   try {
     const generic = estimateMessageTokens(message);
-    expect(
-      await estimateRequestMessage(message, {
+    const recreated = () => new HumanMessage({ content: [{ ...block }] });
+    const [gemini, openai] = await Promise.all([
+      estimateRequestMessage(message, {
         imageTokenCalculation: "gemini-tiles",
       }),
-    ).toBe(generic - 1844 + 258);
-    expect(
-      await estimateRequestMessage(message, {
+      estimateRequestMessage(recreated(), {
         imageTokenCalculation: "openai-tiles",
       }),
-    ).toBe(generic - 1844 + 255);
+    ]);
+    expect(gemini).toBe(generic - 1844 + 258);
+    expect(openai).toBe(generic - 1844 + 255);
+    expect(
+      await Promise.all(
+        Array.from({ length: 3 }, () =>
+          estimateRequestMessage(recreated(), {
+            imageTokenCalculation: "gemini-tiles",
+          }),
+        ),
+      ),
+    ).toEqual(Array(3).fill(generic - 1844 + 258));
     expect(metadata).toHaveBeenCalledTimes(1);
 
     block.image_url = `data:image/png;base64,${largeImage.toString("base64")}`;
@@ -285,6 +295,37 @@ it("reuses image dimensions for repeated measurements and refreshes changed imag
       }),
     ).toBe(generic - 1844 + 1032);
     expect(metadata).toHaveBeenCalledTimes(2);
+  } finally {
+    metadata.mockRestore();
+  }
+});
+
+it("evicts old image dimensions without retaining an unlimited content cache", async () => {
+  const png = await sharp({
+    create: { width: 1, height: 1, channels: 3, background: "#284765" },
+  })
+    .png()
+    .toBuffer();
+  const measure = (index: number) =>
+    estimateRequestMessage(
+      new HumanMessage({
+        content: [
+          {
+            type: "image_url",
+            image_url: `data:image/png;sample=${index};base64,${png.toString("base64")}`,
+          },
+        ],
+      }),
+      { imageTokenCalculation: "gemini-tiles" },
+    );
+  const metadata = vi.spyOn(sharp.prototype, "metadata");
+  try {
+    for (let index = 0; index < 130; index++) await measure(index);
+    expect(metadata).toHaveBeenCalledTimes(130);
+    await measure(129);
+    expect(metadata).toHaveBeenCalledTimes(130);
+    await measure(0);
+    expect(metadata).toHaveBeenCalledTimes(131);
   } finally {
     metadata.mockRestore();
   }
