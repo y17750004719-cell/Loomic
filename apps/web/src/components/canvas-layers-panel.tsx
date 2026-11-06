@@ -162,37 +162,38 @@ const LayerRow = memo(function LayerRow({
   return (
     <div
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 44px" }}
+      className={`group/layer flex h-11 w-full items-center gap-2.5 rounded-lg px-2 transition-colors ${
+        selected ? "bg-muted" : "hover:bg-muted"
+      }`}
     >
       <button
         type="button"
-        className={`group/layer flex h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
-          selected ? "bg-muted" : "hover:bg-muted"
-        }`}
+        className="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         onClick={handleClick}
       >
         <LayerThumbnail el={el} files={files} />
         <span className="flex-1 truncate text-[11px] text-foreground min-w-0">
           {elLabel(el)}
         </span>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            className="invisible flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover/layer:visible cursor-pointer outline-none focus-visible:visible focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-            aria-label="Lock layer"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <LockIcon className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            className="invisible flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover/layer:visible cursor-pointer outline-none focus-visible:visible focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-            aria-label="Toggle layer visibility"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <EyeIcon className="h-4 w-4" />
-          </button>
-        </div>
       </button>
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          className="invisible flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover/layer:visible group-focus-within/layer:visible cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          aria-label="Lock layer"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <LockIcon className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          className="invisible flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover/layer:visible group-focus-within/layer:visible cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          aria-label="Toggle layer visibility"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <EyeIcon className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 });
