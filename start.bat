@@ -20,7 +20,7 @@ echo [1/8] 检查 Node.js...
 node --version >nul 2>&1
 if errorlevel 1 (
     echo [错误] 未找到 Node.js
-    echo 请安装 Node.js ^>= 20: https://nodejs.org/
+    echo 请安装 Node.js ^>= 22: https://nodejs.org/
     pause
     exit /b 1
 )
@@ -30,7 +30,7 @@ echo     已安装: %NODE_VERSION%
 
 :: 检查 pnpm
 echo [2/8] 检查 pnpm...
-pnpm --version >nul 2>&1
+call pnpm.cmd --version >nul 2>&1
 if errorlevel 1 (
     echo [错误] 未找到 pnpm
     echo 请运行: npm install -g pnpm

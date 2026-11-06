@@ -13,6 +13,7 @@ import { createLoomicDeepAgent } from "../agent/deep-agent.js";
 import { createAgentPersistenceService } from "../agent/persistence/index.js";
 import { createAgentRunService } from "../agent/runtime.js";
 import { loadServerEnv } from "../config/env.js";
+import { closeSqlite } from "../database/sqlite-connection.js";
 import { createLocalRequestAuthenticator } from "../database/user.js";
 import { createAgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import { createViewerService } from "../features/bootstrap/ensure-user-foundation.js";
@@ -302,6 +303,7 @@ it.each([1, 12])(
         .delete()
         .eq("id", project.id);
       expect(error, "test project cleanup").toBeNull();
+      closeSqlite(root);
       await rm(root, { recursive: true, force: true });
     }
   },

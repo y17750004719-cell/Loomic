@@ -1,3 +1,5 @@
+import { writeLogFile } from "./log-file.js";
+
 type LogContext = Record<string, unknown>;
 
 function normalize(value: unknown): unknown {
@@ -17,9 +19,9 @@ function emit(
         Object.entries(context).map(([key, value]) => [key, normalize(value)]),
       )
     : undefined;
-  process.stderr.write(
-    `${JSON.stringify({ level, event, ...(payload ? { context: payload } : {}) })}\n`,
-  );
+  const line = `${JSON.stringify({ level, time: new Date().toISOString(), event, ...(payload ? { context: payload } : {}) })}\n`;
+  process.stderr.write(line);
+  writeLogFile(line);
 }
 
 export const structuredLogger = {

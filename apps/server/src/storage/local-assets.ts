@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { isWithinRoot } from "../lib/path-within.js";
 
 export class LocalAssetError extends Error {
   readonly statusCode: number;
@@ -73,7 +74,7 @@ export function localAssetPath(
 ) {
   const rootPath = resolve(root);
   const target = resolve(rootPath, bucket, objectPath);
-  if (target !== rootPath && !target.startsWith(`${rootPath}/`)) {
+  if (!isWithinRoot(rootPath, target)) {
     throw new LocalAssetError("upload_failed", "Invalid asset path.", 400);
   }
   return target;

@@ -8,7 +8,7 @@ import {
   rename,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { deserialize } from "node:v8";
 import type { MemorySaver } from "@langchain/langgraph-checkpoint";
 import { CheckpointCodec } from "../../agent/persistence/checkpoint-codec.js";
@@ -22,6 +22,7 @@ import {
   mediaWorkspace,
 } from "../../features/uploads/inline-media.js";
 import { MediaPersistenceService } from "../../features/uploads/media-persistence-service.js";
+import { isWithinRoot } from "../../lib/path-within.js";
 import {
   FileDatabase,
   type FileState,
@@ -54,15 +55,9 @@ export async function backupData(
   ),
   storageRoot = join(root, "storage"),
 ) {
-  if (
-    resolve(target) === resolve(root) ||
-    resolve(target).startsWith(`${resolve(root)}/`)
-  )
+  if (isWithinRoot(root, target))
     throw new Error("Backup must be outside the active data directory");
-  if (
-    resolve(target) === resolve(storageRoot) ||
-    resolve(target).startsWith(`${resolve(storageRoot)}/`)
-  )
+  if (isWithinRoot(storageRoot, target))
     throw new Error("Backup must be outside the active media directory");
   await mkdir(target, { recursive: true, mode: 0o700 });
   const destination = join(target, "data");
@@ -73,13 +68,9 @@ export async function backupData(
     errorOnExist: true,
     force: false,
     filter: (path) =>
-      ![".database.lock", ".migration.lock"].includes(
-        path.split("/").at(-1) ?? "",
-      ),
+      ![".database.lock", ".migration.lock"].includes(basename(path)),
   });
-  const externalStorage =
-    !resolve(storageRoot).startsWith(`${resolve(root)}/`) &&
-    resolve(storageRoot) !== resolve(root);
+  const externalStorage = !isWithinRoot(root, storageRoot);
   if (externalStorage) {
     if (await exists(storageRoot))
       await cp(storageRoot, join(target, "external-storage"), {
@@ -122,15 +113,12 @@ export async function restoreData(
     !(await exists(join(backup, "external-storage")))
   )
     throw new Error("External media backup is missing");
-  if (resolve(backup).startsWith(`${resolve(root)}/`))
+  if (isWithinRoot(root, backup))
     throw new Error("Restore backup must be outside the active data directory");
   closeSqlite(root);
   let preservedStorage: string | undefined;
   if (manifest.externalStorage) {
-    if (
-      resolve(storageRoot) === resolve(root) ||
-      resolve(storageRoot).startsWith(`${resolve(root)}/`)
-    )
+    if (isWithinRoot(root, storageRoot))
       throw new Error(
         "Configure the external media directory before restoring this backup",
       );
@@ -293,7 +281,7 @@ export async function migrateFromJson(
       String(asset.bucket),
       String(asset.object_path),
     );
-    if (!path.startsWith(`${resolve(storageRoot)}/`))
+    if (path === resolve(storageRoot) || !isWithinRoot(storageRoot, path))
       throw new Error("Invalid legacy asset path");
     if (await exists(path))
       asset.sha256 = createHash("sha256")
@@ -320,6 +308,7 @@ export async function migrateFromJson(
         assets,
         mediaWorkspace(state, rows[index]),
         baseUrl,
+        true,
       );
     put(table, rows);
     onProgress(`${table}: ${rows.length} records`);
@@ -347,7 +336,7 @@ export async function migrateFromJson(
       >;
       if (!memory.storage || !memory.writes)
         throw new Error(`Invalid checkpoint payload: ${file}`);
-      await saver.importSnapshot(memory);
+      await saver.importSnapshot(memory, true);
     }
     sql
       .prepare("INSERT OR REPLACE INTO database_meta VALUES (?,?)")
@@ -497,7 +486,7 @@ export async function verifySqlite(
     const asset = JSON.parse(row.data);
     if (!asset.sha256) continue;
     const path = resolve(storageRoot, asset.bucket, asset.object_path);
-    if (!path.startsWith(`${resolve(storageRoot)}/`))
+    if (path === resolve(storageRoot) || !isWithinRoot(storageRoot, path))
       throw new Error("Invalid asset path");
     const digest = createHash("sha256")
       .update(await readFile(path))

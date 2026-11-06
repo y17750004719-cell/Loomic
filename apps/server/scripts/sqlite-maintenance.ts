@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
 import { loadServerEnv } from "../src/config/env.js";
 import {
@@ -10,32 +8,12 @@ import {
   restoreData,
   verifySqlite,
 } from "../src/database/maintenance/migration.js";
+import { assertServicesStopped } from "../src/database/maintenance/services-stopped.js";
 import { closeSqlite } from "../src/database/sqlite-connection.js";
 
 const { dataRoot: root, localStorageRoot: storageRoot, port } = loadServerEnv();
 const command = process.argv[2] ?? "verify";
-const { stdout } = await promisify(execFile)("ps", [
-  "-ax",
-  "-o",
-  "pid=,command=",
-]);
-for (const line of stdout.split("\n")) {
-  if (!/(?:tsx|node).*\bsrc\/(?:server|worker)\.ts\b/.test(line)) continue;
-  const pid = Number(line.trim().split(/\s/)[0]);
-  if (!pid || pid === process.pid) continue;
-  const cwd = await promisify(execFile)("lsof", [
-    "-a",
-    "-p",
-    String(pid),
-    "-d",
-    "cwd",
-    "-Fn",
-  ]).catch(() => ({ stdout: "" }));
-  if (cwd.stdout.includes(resolve(root, "..")))
-    throw new Error(
-      `Stop Loomic API/Worker before data maintenance (PID ${pid})`,
-    );
-}
+await assertServicesStopped(root, port);
 await mkdir(root, { recursive: true, mode: 0o700 });
 const release = await lockfile.lock(`${root}.maintenance`, {
   realpath: false,

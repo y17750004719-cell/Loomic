@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ModelContext } from "@loomic/shared";
 import sharp from "sharp";
@@ -8,6 +9,10 @@ type ImageDimensions = { width?: number; height?: number };
 const imageDimensionsCache = new WeakMap<
   object,
   { url: string; dimensions: Promise<ImageDimensions | undefined> }
+>();
+const sharedImageDimensions = new Map<
+  string,
+  Promise<ImageDimensions | undefined>
 >();
 
 // shortcut: Token counts are estimates; use provider usage for billing and calibrate when changing models.
@@ -146,14 +151,24 @@ export async function estimateRequestMessage(
       continue;
     let cached = imageDimensionsCache.get(block);
     if (!cached || cached.url !== url) {
-      const dimensions = Promise.resolve()
-        .then(() =>
-          sharp(Buffer.from(url.slice(url.indexOf(",") + 1), "base64"), {
-            limitInputPixels: 64 * 1024 * 1024,
-          }).metadata(),
-        )
-        .then(({ width, height }) => ({ width, height }))
-        .catch(() => undefined);
+      // Request-only image blocks are recreated each model call; retain only hashes and dimensions.
+      const key = createHash("sha256").update(url).digest("hex");
+      const dimensions =
+        sharedImageDimensions.get(key) ??
+        Promise.resolve()
+          .then(() =>
+            sharp(Buffer.from(url.slice(url.indexOf(",") + 1), "base64"), {
+              limitInputPixels: 64 * 1024 * 1024,
+            }).metadata(),
+          )
+          .then(({ width, height }) => ({ width, height }))
+          .catch(() => undefined);
+      sharedImageDimensions.delete(key);
+      sharedImageDimensions.set(key, dimensions);
+      if (sharedImageDimensions.size > 128) {
+        const oldest = sharedImageDimensions.keys().next().value;
+        if (oldest) sharedImageDimensions.delete(oldest);
+      }
       cached = { url, dimensions };
       imageDimensionsCache.set(block, cached);
     }

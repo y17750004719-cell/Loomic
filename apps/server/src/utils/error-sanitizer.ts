@@ -14,6 +14,51 @@ const AUTH_PATTERN =
 const INFRA_PATTERN =
   /econnrefused|econnreset|etimedout|dns|socket|tls|certificate/i;
 
+/** Stable diagnostics without exposing provider messages or changing the wire error codes. */
+export function classifyRunError(
+  error: unknown,
+): "network" | "provider_5xx" | "timeout" | "aborted" | "run_failed" {
+  const seen = new Set<unknown>();
+  let network = false;
+  let current = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const item = current as {
+      name?: unknown;
+      code?: unknown;
+      message?: unknown;
+      status?: unknown;
+      response?: { status?: unknown };
+      details?: { errorCode?: unknown };
+      cause?: unknown;
+    };
+    const code = item.details?.errorCode;
+    if (
+      code === "network" ||
+      code === "provider_5xx" ||
+      code === "timeout" ||
+      code === "aborted"
+    )
+      return code;
+    const label = `${item.name ?? ""} ${item.code ?? ""} ${item.message ?? ""}`;
+    if (/timeout|timed.?out|ETIMEDOUT/i.test(label)) return "timeout";
+    if (/AbortError|aborted|cancelled|canceled/i.test(label)) return "aborted";
+    if (
+      /^5\d\d$/.test(String(item.status ?? item.response?.status)) ||
+      /\bHTTP\s*5\d\d\b/i.test(label)
+    )
+      return "provider_5xx";
+    if (
+      /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|UND_ERR_SOCKET|network|dns|socket|tls|certificate/i.test(
+        label,
+      )
+    )
+      network = true;
+    current = item.cause;
+  }
+  return network ? "network" : "run_failed";
+}
+
 export function redactProviderDetail(raw: string): string {
   return raw
     .replace(

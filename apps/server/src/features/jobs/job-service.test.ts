@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import type { AuthenticatedUser } from "../../database/user.js";
 import { createJobService } from "./job-service.js";
 
@@ -106,6 +107,7 @@ describe("job service atomic creation", () => {
       await service.markSucceeded(canceled.id, { ignored: true });
       expect((await service.getJobAdmin(canceled.id)).status).toBe("canceled");
     } finally {
+      closeSqlite(root);
       await rm(root, { recursive: true, force: true });
     }
   });

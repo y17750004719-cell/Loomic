@@ -7,6 +7,7 @@ import {
 } from "./file-store.js";
 import {
   REFERENCES,
+  UNIQUE_KEYS,
   dataError,
   deleteRecords,
   insertRecord,
@@ -243,6 +244,23 @@ export class FileQuery<Row extends object, Result = Row[]>
           };
         })();
       }
+      const idFilter = this.predicates.find(
+        (predicate) =>
+          predicate.column === "id" &&
+          predicate.values.length <= 999 &&
+          predicate.values.every((value) => typeof value === "string"),
+      );
+      // shortcut: Scope only small ID-filtered non-key updates; extend when insert/delete benchmarks justify it.
+      const selection =
+        this.action === "update" &&
+        !this.operation &&
+        idFilter &&
+        !Object.values(REFERENCES[this.table] ?? {}).includes(this.table) &&
+        ["id", ...(UNIQUE_KEYS[this.table] ?? []).flat()].every(
+          (key) => !Object.hasOwn(this.values[0] ?? {}, key),
+        )
+          ? { table: this.table, ids: idFilter.values as string[] }
+          : undefined;
       return await this.db.transaction(
         (state) => {
           const raw = this.operation?.(state);
@@ -346,6 +364,7 @@ export class FileQuery<Row extends object, Result = Row[]>
                 ...recordTables(this.table, this.action === "delete"),
                 ...visibilityTables(this.table),
               ],
+        selection,
       );
     } catch (error) {
       return {

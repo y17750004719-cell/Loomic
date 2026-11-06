@@ -29,6 +29,8 @@ async function benchmark(messages: number, canvases: number, assets: number) {
       state.canvases = Array.from({ length: canvases }, (_, i) => ({
         id: `canvas-${i}`,
         project_id: "project",
+        name: `Canvas ${i}`,
+        version: 1,
         content: {
           elements: [{ id: "image", type: "image", fileId: "image" }],
           files: {
@@ -54,8 +56,8 @@ async function benchmark(messages: number, canvases: number, assets: number) {
     });
     const loaded: Record<string, number> = {};
     const rows = db.rows.bind(db);
-    db.rows = (table) => {
-      const result = rows(table);
+    db.rows = (table, ids) => {
+      const result = rows(table, ids);
       loaded[table] = (loaded[table] ?? 0) + result.length;
       return result;
     };
@@ -92,6 +94,29 @@ async function benchmark(messages: number, canvases: number, assets: number) {
         `Concurrent ${i} /api/uploads/asset-0/file`,
       );
     }
+    const messageLoaded = { ...loaded };
+    const canvasSamples: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const start = performance.now();
+      const saved = await client
+        .from("canvases")
+        .update({
+          version: i + 2,
+          content: {
+            elements: [{ id: "image", type: "image", fileId: "image" }],
+            files: { image: { dataURL: "/api/uploads/asset-0/file" } },
+            appState: { scrollX: i },
+          },
+        })
+        .eq("id", "canvas-0")
+        .eq("version", i + 1)
+        .select("version")
+        .single();
+      assert.equal(saved.error, null);
+      assert.equal(saved.data?.version, i + 2);
+      canvasSamples.push(performance.now() - start);
+    }
+    canvasSamples.sort((a, b) => a - b);
     return {
       messages,
       canvases,
@@ -101,7 +126,18 @@ async function benchmark(messages: number, canvases: number, assets: number) {
       p50_ms: samples[10],
       p95_ms: samples[19],
       concurrent_10_ms: concurrentMs,
-      loaded_rows: loaded,
+      loaded_rows: messageLoaded,
+      canvas_save: {
+        writes: canvasSamples.length,
+        p50_ms: canvasSamples[10],
+        p95_ms: canvasSamples[19],
+        loaded_rows: Object.fromEntries(
+          Object.entries(loaded).map(([table, count]) => [
+            table,
+            count - (messageLoaded[table] ?? 0),
+          ]),
+        ),
+      },
       rss_bytes: process.memoryUsage().rss,
       user: LOCAL_USER_ID,
     };

@@ -18,6 +18,7 @@ import {
 } from "../../database/file-store.js";
 import { insertRecord, isVisibleRecord } from "../../database/records.js";
 import type { LocalClient } from "../../database/repositories.js";
+import { isWithinRoot } from "../../lib/path-within.js";
 import {
   DELETION_GRACE_MS,
   synchronizeAssetReferences,
@@ -55,7 +56,7 @@ function safePath(root: string, ...parts: string[]) {
   )
     throw new DeletionError("Invalid deletion path.", 400);
   const path = resolve(root, ...parts);
-  if (!path.startsWith(`${resolve(root)}/`))
+  if (path === resolve(root) || !isWithinRoot(root, path))
     throw new DeletionError("Invalid deletion path.", 400);
   return path;
 }
@@ -372,7 +373,10 @@ export function createTrashService(client: LocalClient) {
     const oldTrashPath =
       typeof row.trash_path === "string" ? resolve(row.trash_path) : "";
     const folder =
-      row.deleted_at && oldTrashPath.startsWith(`${resolve(trashRoot)}/`)
+      row.deleted_at &&
+      oldTrashPath &&
+      oldTrashPath !== resolve(trashRoot) &&
+      isWithinRoot(trashRoot, oldTrashPath)
         ? oldTrashPath
         : await backup(state, selected, table, row, now);
     promoteCanvas(state, selected);

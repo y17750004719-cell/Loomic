@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { tableRows } from "../../database/file-store.js";
 import { FileDatabase } from "../../database/file-store.js";
 import { bootstrapViewer } from "../../database/operations.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import { seedSystemSkills } from "./seed-system-skills.js";
 
 it("seeds bundled skills and files once without replacing disabled or edited skills", async () => {
@@ -51,6 +52,7 @@ it("seeds bundled skills and files once without replacing disabled or edited ski
       ["skills", "skill_files", "workspace_skills"],
     );
   } finally {
+    closeSqlite(join(root, "data"));
     await rm(root, { recursive: true, force: true });
   }
 });

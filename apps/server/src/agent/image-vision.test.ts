@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadServerEnv } from "../config/env.js";
 import { createLoomicDeepAgent } from "./deep-agent.js";
 import { createImageVision } from "./image-vision.js";
+import { estimateRequestMessage } from "./token-estimator.js";
 import { createImageGenerateTool } from "./tools/image-generate.js";
 
 type Row = Record<string, unknown>;
@@ -219,6 +220,46 @@ async function injectedMessages(
 }
 
 describe("scoped historical image access", () => {
+  it("reuses image dimensions when model calls recreate the same attachment blocks", async () => {
+    const png = await sharp({
+      create: { width: 321, height: 237, channels: 3, background: "#20a54d" },
+    })
+      .png()
+      .toBuffer();
+    const createUserClient = vi.fn(() => {
+      throw new Error("Unexpected database access");
+    });
+    const vision = createImageVision({ createUserClient });
+    const config = {
+      configurable: {
+        user_attachment_map: {
+          upload: `data:image/png;base64,${png.toString("base64")}`,
+        },
+      },
+    };
+    const metadata = vi.spyOn(sharp.prototype, "metadata");
+    try {
+      const first = (await injectedMessages(vision, config)).at(-1);
+      const second = (await injectedMessages(vision, config)).at(-1);
+      assert(first && second);
+      expect(first.content).not.toBe(second.content);
+      expect(
+        await estimateRequestMessage(first, {
+          imageTokenCalculation: "gemini-tiles",
+        }),
+      ).toBe(
+        await estimateRequestMessage(second, {
+          imageTokenCalculation: "gemini-tiles",
+        }),
+      );
+      expect(metadata).toHaveBeenCalledTimes(1);
+      expect(createUserClient).not.toHaveBeenCalled();
+    } finally {
+      metadata.mockRestore();
+      vision.dispose();
+    }
+  });
+
   it("finds uploads, generated artifacts and canvas elements without exposing URLs or pixels", async () => {
     const f = await fixture();
     const result = await f.list();

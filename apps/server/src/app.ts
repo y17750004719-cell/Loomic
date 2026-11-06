@@ -379,7 +379,7 @@ function evaluateCors(request: FastifyRequest, webOrigin: string): CorsResult {
     };
   }
 
-  if (origin === webOrigin) {
+  if (origin === webOrigin || loopbackOriginMatches(origin, webOrigin)) {
     return {
       allowed: true,
       allowOrigin: origin,
@@ -403,6 +403,24 @@ function evaluateCors(request: FastifyRequest, webOrigin: string): CorsResult {
     isBrowserRequest: true,
     isPreflight,
   };
+}
+
+function loopbackOriginMatches(origin: string, configured: string) {
+  try {
+    const candidate = new URL(origin);
+    const expected = new URL(configured);
+    const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+    return (
+      origin === candidate.origin &&
+      ["http:", "https:"].includes(candidate.protocol) &&
+      candidate.protocol === expected.protocol &&
+      candidate.port === expected.port &&
+      loopback.has(candidate.hostname) &&
+      loopback.has(expected.hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function resolveAllowedHeaders(requestHeaders: string | undefined) {

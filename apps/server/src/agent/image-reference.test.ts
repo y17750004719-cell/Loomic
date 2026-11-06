@@ -1,7 +1,6 @@
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { describe, expect, it } from "vitest";
 import { retainedCutoff } from "./compaction.js";
-import { ContextManager } from "./context-manager.js";
 import { convertImageReferences } from "./image-reference.js";
 import { estimateMessageTokens, estimateTokens } from "./token-estimator.js";
 
@@ -28,18 +27,12 @@ describe("context projections and estimates", () => {
 
   it("retains a full history and projects recoverable image references without losing message identity", () => {
     const original = image();
-    const context = new ContextManager([original], 100);
-    expect(context.persistentHistory[0]).toBe(original);
-    expect(context.modelHistory[0]).toBeInstanceOf(HumanMessage);
-    expect(context.modelHistory[0]?.id).toBe("image-message");
-    expect(JSON.stringify(context.modelHistory)).not.toContain("base64");
+    const modelHistory = convertImageReferences([original]);
+    expect(modelHistory[0]).toBeInstanceOf(HumanMessage);
+    expect(modelHistory[0]?.id).toBe("image-message");
+    expect(JSON.stringify(modelHistory)).not.toContain("base64");
     expect(JSON.stringify(original)).toContain("base64");
-    expect(JSON.stringify(context.modelHistory)).toContain("[Image: asset-a]");
-    expect(context.tokenUsage.total - context.tokenUsage.afterPrefix).toBe(100);
-    expect(context.checkCompactionNeeded(context.tokenUsage.total)).toBe(true);
-    expect(context.checkCompactionNeeded(context.tokenUsage.total + 1)).toBe(
-      false,
-    );
+    expect(JSON.stringify(modelHistory)).toContain("[Image: asset-a]");
   });
 
   it("keeps unknown legacy images recoverable and handles configured recent-image retention", () => {

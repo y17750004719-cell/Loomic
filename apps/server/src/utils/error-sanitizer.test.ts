@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { sanitizeErrorForClient } from "./error-sanitizer.js";
+import { classifyRunError, sanitizeErrorForClient } from "./error-sanitizer.js";
+import { structuredLogger } from "./structured-logger.js";
 
 describe("sanitizeErrorForClient", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("explains an upstream 404 without exposing the endpoint", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(structuredLogger, "error").mockImplementation(() => {});
 
     const message = sanitizeErrorForClient(
       new Error(
@@ -20,7 +21,9 @@ describe("sanitizeErrorForClient", () => {
   });
 
   it("redacts assigned and standalone credentials in logs and responses", () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi
+      .spyOn(structuredLogger, "error")
+      .mockImplementation(() => {});
     const secret = "sk-0123456789abcdef0123456789abcdef";
 
     const message = sanitizeErrorForClient(
@@ -34,7 +37,7 @@ describe("sanitizeErrorForClient", () => {
   });
 
   it("explains a Responses tool capability mismatch without suggesting a retry", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(structuredLogger, "error").mockImplementation(() => {});
 
     const message = sanitizeErrorForClient(
       new Error(
@@ -47,7 +50,9 @@ describe("sanitizeErrorForClient", () => {
   });
 
   it("redacts quoted JSON credentials in nested response details", () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi
+      .spyOn(structuredLogger, "error")
+      .mockImplementation(() => {});
     const error = Object.assign(new Error("OpenAI HTTP 400"), {
       response: {
         status: 400,
@@ -67,5 +72,40 @@ describe("sanitizeErrorForClient", () => {
       expect(logged).not.toContain(value);
     }
     expect(logged).not.toContain("provider.test");
+  });
+});
+
+describe("classifyRunError", () => {
+  it.each([
+    [
+      new TypeError("fetch failed", { cause: { code: "ECONNRESET" } }),
+      "network",
+    ],
+    [
+      new TypeError("fetch failed", {
+        cause: { code: "UND_ERR_CONNECT_TIMEOUT" },
+      }),
+      "timeout",
+    ],
+    [
+      new Error("wrapped", { cause: { response: { status: 503 } } }),
+      "provider_5xx",
+    ],
+    [new Error("OpenAI HTTP 502"), "provider_5xx"],
+    [new DOMException("operation aborted", "AbortError"), "aborted"],
+    [
+      { message: "safe client message", details: { errorCode: "timeout" } },
+      "timeout",
+    ],
+    [{ status: 401 }, "run_failed"],
+    [null, "run_failed"],
+  ])("classifies %s as %s", (error, code) => {
+    expect(classifyRunError(error)).toBe(code);
+  });
+
+  it("stops at a cyclic cause instead of hanging", () => {
+    const error = new Error("unknown error");
+    error.cause = error;
+    expect(classifyRunError(error)).toBe("run_failed");
   });
 });

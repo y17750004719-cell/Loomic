@@ -175,6 +175,35 @@ describe("agent runtime", () => {
     expect(failure.error.message).not.toContain("private upstream credential");
   });
 
+  it("keeps timeout diagnostics in the failure event and persisted run", async () => {
+    const updateRun = vi.fn(async () => {});
+    const { service } = createService(
+      () =>
+        (async function* () {
+          yield Promise.reject(
+            new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } }),
+          );
+        })(),
+      {
+        agentPersistenceService: {
+          getPersistence: async () => ({
+            checkpointer: new MemorySaver(),
+            store: new InMemoryStore(),
+          }),
+        },
+        agentRunMetadataService: { updateRun },
+      },
+    );
+    const { runId } = service.createRun(baseInput, { threadId: "thread-1" });
+    expect((await collect(service.streamRun(runId))).at(-1)).toMatchObject({
+      type: "run.failed",
+      error: { code: "run_failed", details: { errorCode: "timeout" } },
+    });
+    expect(updateRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "failed", errorCode: "timeout" }),
+    );
+  });
+
   it("stores skill documents and supporting files in one batch before starting the agent", async () => {
     vi.spyOn(
       workspaceSkillsModule,

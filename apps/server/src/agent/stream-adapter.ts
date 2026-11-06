@@ -15,7 +15,10 @@ import type { StreamEvent, ToolArtifact } from "@loomic/shared";
 import { contextCompactedEventSchema } from "@loomic/shared";
 import { contextStatusSchema, tokenUsageSchema } from "@loomic/shared";
 import type { TokenUsage } from "@loomic/shared";
-import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
+import {
+  classifyRunError,
+  sanitizeErrorForClient,
+} from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import { PerformanceMetricsCollector } from "./performance-metrics.js";
 import { addUsage, extractUsage, sumReportedUsage } from "./token-usage.js";
@@ -349,9 +352,11 @@ export async function* adaptDeepAgentStream(
     }
 
     const message = sanitizeErrorForClient(error);
+    const errorCode = classifyRunError(error);
     structuredLogger.error("agent_stream_failed", {
       runId: options.runId,
       error: message,
+      errorCode,
     });
 
     yield {
@@ -359,6 +364,7 @@ export async function* adaptDeepAgentStream(
       error: {
         code: "run_failed",
         message,
+        details: { errorCode },
       },
       runId: options.runId,
       timestamp: now(),

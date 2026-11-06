@@ -2,12 +2,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { closeSqlite } from "../database/sqlite-connection.js";
 import { createFileQueue } from "./file-queue.js";
 
 const roots: string[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0))
+  for (const root of roots.splice(0)) {
+    closeSqlite(root);
     await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("persists messages and gives each worker an exclusive visibility lease", async () => {

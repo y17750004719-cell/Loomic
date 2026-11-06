@@ -20,7 +20,10 @@ import type { ViewerService } from "../features/bootstrap/ensure-user-foundation
 import type { ChatService } from "../features/chat/chat-service.js";
 import type { ThreadService } from "../features/chat/thread-service.js";
 import type { SettingsService } from "../features/settings/settings-service.js";
-import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
+import {
+  classifyRunError,
+  sanitizeErrorForClient,
+} from "../utils/error-sanitizer.js";
 import type { ConnectionManager } from "./connection-manager.js";
 import type { CanvasEventBuffer } from "./event-buffer.js";
 import { createPipelineLogger } from "./logger.js";
@@ -515,6 +518,7 @@ async function handleRunCommand(
       error: {
         code: "run_failed" as const,
         message,
+        details: { errorCode: classifyRunError(error) },
       },
       timestamp: new Date().toISOString(),
     });

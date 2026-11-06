@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { serialize } from "node:v8";
 import { HumanMessage } from "@langchain/core/messages";
 import { MemorySaver, emptyCheckpoint } from "@langchain/langgraph-checkpoint";
+import sharp from "sharp";
 import { afterEach, expect, it } from "vitest";
 import { FileCheckpointer } from "../../agent/persistence/file-checkpointer.js";
 import { restoreJobMedia } from "../../features/uploads/inline-media.js";
@@ -28,8 +29,12 @@ afterEach(async () => {
 it("migrates all history, media, queue leases, usage and branched checkpoints without changing the source; reruns safely", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-migration-"));
   roots.push(root);
-  const image =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const jpeg = await sharp({
+    create: { width: 2, height: 2, channels: 3, background: "blue" },
+  })
+    .jpeg()
+    .toBuffer();
+  const image = `data:image/png;base64,${jpeg.toString("base64")}`;
   const original = JSON.stringify({
     chat_messages: [
       {
@@ -147,6 +152,10 @@ it("migrates all history, media, queue leases, usage and branched checkpoints wi
   ).toBe(original);
   const db = new FileDatabase(root);
   expect(db.rows("asset_objects")).toHaveLength(1);
+  expect(db.rows("asset_objects")[0]).toMatchObject({
+    mime_type: "image/jpeg",
+    object_path: expect.stringMatching(/\.jpg$/),
+  });
   const job = db.rows("background_jobs")[0];
   assert(job);
   expect(job).toMatchObject({
@@ -160,7 +169,7 @@ it("migrates all history, media, queue leases, usage and branched checkpoints wi
     await restoreJobMedia(payload.input_images, join(root, "storage"), (id) =>
       db.rows("asset_objects").find((a) => a.id === id),
     ),
-  ).toEqual([image]);
+  ).toEqual([`data:image/jpeg;base64,${jpeg.toString("base64")}`]);
   expect(db.rows("queue_messages")[0]).toMatchObject({
     msg_id: 7,
     read_ct: 3,
@@ -189,6 +198,39 @@ it("keeps failed migration blocked and preserves an immutable backup for repair 
   closeSqlite(root);
   expect(() => new FileDatabase(root).sqlite).toThrow(/incomplete/i);
   expect(await readFile(join(root, "projects.json"), "utf8")).toBe("broken");
+});
+
+it("rejects backups inside active data or media and excludes lock directories", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-backup-paths-"));
+  roots.push(root);
+  const storage = join(root, "storage");
+  await mkdir(storage);
+  await mkdir(join(root, ".database.lock"));
+  await mkdir(join(root, ".migration.lock"));
+  await writeFile(join(storage, "image.png"), "image");
+  await expect(backupData(root, join(root, "backup"))).rejects.toThrow(
+    /outside the active data/,
+  );
+  await expect(backupData(root, root)).rejects.toThrow(
+    /outside the active data/,
+  );
+  await expect(backupData(root, join(storage, "backup"))).rejects.toThrow(
+    /outside the active data/,
+  );
+  const target = await backupData(root);
+  const manifest = JSON.parse(
+    await readFile(join(target, "manifest.json"), "utf8"),
+  );
+  expect(manifest.externalStorage).toBe(false);
+  expect(
+    await readFile(join(target, "data", "storage", "image.png"), "utf8"),
+  ).toBe("image");
+  await expect(
+    readFile(join(target, "data", ".database.lock")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(
+    readFile(join(target, "data", ".migration.lock")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("leaves native SQLite installations untouched when there is no legacy history", async () => {

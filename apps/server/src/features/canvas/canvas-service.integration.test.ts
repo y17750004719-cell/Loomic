@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 
 import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { writeLocalAsset } from "../uploads/upload-service.js";
 import { insertImageElement } from "./canvas-element-writer.js";
@@ -140,6 +141,7 @@ it("creates a project without login, saves and reloads local canvas media and se
         .eq("id", projectId);
       expect(error, "test project cleanup").toBeNull();
     }
+    closeSqlite(env.dataRoot);
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
@@ -210,6 +212,7 @@ it("saves and reopens a backend-inserted image larger than the upload limit", as
     }
   } finally {
     await app.close();
+    closeSqlite(env.dataRoot);
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);

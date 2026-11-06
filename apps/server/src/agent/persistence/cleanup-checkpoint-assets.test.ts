@@ -5,11 +5,14 @@ import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
 import { cleanupCheckpointAssets } from "../../../../../scripts/cleanup-checkpoint-assets.js";
 import { FileDatabase, tableRows } from "../../database/file-store.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 
 const roots: string[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0))
+  for (const root of roots.splice(0)) {
+    closeSqlite(root);
     await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("backs up legacy data under the database lock and compacts it without dropping references", async () => {
@@ -39,10 +42,13 @@ it("backs up legacy data under the database lock and compacts it without droppin
   const original = JSON.stringify(db.rows("checkpoint_assets"));
   const result = await cleanupCheckpointAssets(root);
   const backup = new Database(result.backupPath, { readonly: true });
-  expect(backup.prepare("SELECT data FROM checkpoint_assets").get()).toEqual({
-    data: JSON.stringify(JSON.parse(original)[0]),
-  });
-  backup.close();
+  try {
+    expect(backup.prepare("SELECT data FROM checkpoint_assets").get()).toEqual({
+      data: JSON.stringify(JSON.parse(original)[0]),
+    });
+  } finally {
+    backup.close();
+  }
   expect(result.preservedReferences).toBe(1);
   expect(await readFile(checkpointFile, "utf8")).toBe("checkpoint history");
   await db.transaction((state) => {

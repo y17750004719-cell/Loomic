@@ -31,11 +31,21 @@ for (const path of ["node_modules", ".env.local"]) {
   }
 }
 try {
-  await access(resolve(dataRoot, "loomic.db"));
   const require = createRequire(
     new URL("../apps/server/package.json", import.meta.url),
   );
   const Database = require("better-sqlite3");
+  const smoke = new Database(":memory:");
+  try {
+    smoke.exec("CREATE TABLE native_smoke (value INTEGER)");
+    smoke.prepare("INSERT INTO native_smoke VALUES (?)").run(42);
+    if (smoke.prepare("SELECT value FROM native_smoke").get()?.value !== 42)
+      throw new Error("SQLite native smoke check failed");
+    console.log("✓ SQLite 原生模块可建表、写入和查询");
+  } finally {
+    smoke.close();
+  }
+  await access(resolve(dataRoot, "loomic.db"));
   const db = new Database(resolve(dataRoot, "loomic.db"), { readonly: true });
   try {
     const status = db.pragma("quick_check", { simple: true });

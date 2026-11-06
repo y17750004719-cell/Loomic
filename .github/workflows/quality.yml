@@ -22,3 +22,26 @@ jobs:
       - run: pnpm --filter @loomic/web exec vitest run test --coverage
       - run: pnpm --filter @loomic/server exec vitest run --coverage
       - run: pnpm --filter @loomic/server benchmark:canvas
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node -e "require('node:fs').copyFileSync('.env.example', '.env.local')"
+      - run: pnpm health
+      - run: pnpm --filter @loomic/shared build
+      - run: pnpm --filter @loomic/server typecheck
+      - run: pnpm test:workspace
+      - run: pnpm --filter @loomic/server exec vitest run

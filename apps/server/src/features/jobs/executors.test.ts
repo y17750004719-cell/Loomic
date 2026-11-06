@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 
 const mocks = vi.hoisted(() => ({
   applyWatermark: vi.fn(async (buffer: Buffer) => buffer),
@@ -445,6 +446,7 @@ it("persists a queued image job, its media and result across client restarts", a
     ).toEqual([]);
     await queue.shutdown();
   } finally {
+    closeSqlite(root);
     await rm(root, { recursive: true, force: true });
   }
 });

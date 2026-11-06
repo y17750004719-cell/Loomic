@@ -20,7 +20,10 @@ import type { ServerEnv } from "../config/env.js";
 import type { LocalClient } from "../database/user.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
-import { sanitizeErrorForClient } from "../utils/error-sanitizer.js";
+import {
+  classifyRunError,
+  sanitizeErrorForClient,
+} from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import { createPipelineLogger } from "../ws/logger.js";
 import { createAgentBackend } from "./backends/index.js";
@@ -762,12 +765,18 @@ function toFailedEvent(
   error: unknown,
 ): StreamEvent {
   const message = sanitizeErrorForClient(error);
-  structuredLogger.error("agent_run_failed", { runId, error: message });
+  const errorCode = classifyRunError(error);
+  structuredLogger.error("agent_run_failed", {
+    runId,
+    error: message,
+    errorCode,
+  });
 
   return {
     error: {
       code: "run_failed",
       message,
+      details: { errorCode },
     },
     runId,
     timestamp: now(),
@@ -813,7 +822,7 @@ async function updatePersistedRunFailure(
 
   await agentRunMetadataService.updateRun({
     completedAt: now(),
-    errorCode: "run_failed",
+    errorCode: classifyRunError(error),
     errorMessage:
       error instanceof Error ? error.message : "Deep agent runtime failed.",
     runId: run.runId,
@@ -856,7 +865,9 @@ async function syncPersistedRunFromEvent(
       agentRunMetadataService,
       run,
       now,
-      new Error(event.error.message),
+      Object.assign(new Error(event.error.message), {
+        details: event.error.details,
+      }),
     );
   }
   if (

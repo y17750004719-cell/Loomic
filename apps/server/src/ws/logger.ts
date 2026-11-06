@@ -1,5 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { writeLogFile } from "../utils/log-file.js";
 
 /**
  * Structured logger for WebSocket + Agent pipeline.
@@ -7,7 +6,7 @@ import { join } from "node:path";
  * - stdout: human-readable one-liner with color-coded level
  * - file: JSON lines, one file per day (pipeline-YYYY-MM-DD.log)
  *
- * Log directory: apps/server/logs/
+ * Default directory: apps/server/logs/; LOOMIC_LOG_FILE overrides the file.
  *
  * Usage:
  *   const log = createPipelineLogger("ws");
@@ -24,20 +23,6 @@ const LEVEL_LABEL: Record<LogLevel, string> = {
   warn: "WARN",
   error: "ERROR",
 };
-
-// Ensure log directory exists
-const LOG_DIR = join(import.meta.dirname ?? ".", "..", "..", "logs");
-try {
-  mkdirSync(LOG_DIR, { recursive: true });
-} catch {
-  /* ignore */
-}
-
-/** Returns today's log file path: pipeline-YYYY-MM-DD.log */
-function getLogFile(): string {
-  const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-  return join(LOG_DIR, `pipeline-${date}.log`);
-}
 
 export type PipelineLogger = {
   info: (event: string, ctx?: Record<string, unknown>) => void;
@@ -79,11 +64,7 @@ export function createPipelineLogger(
     );
 
     // file: structured JSON lines (daily rotation)
-    try {
-      appendFileSync(getLogFile(), line);
-    } catch {
-      /* ignore */
-    }
+    writeLogFile(line);
   }
 
   return {
