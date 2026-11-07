@@ -213,6 +213,7 @@ describe("provider settings routes", () => {
             baseUrl: "https://api.deepseek.com",
             capabilities: ["chat"],
             models: ["deepseek-flash"],
+            webToolsEnabled: true,
           },
         ],
       },
@@ -221,7 +222,9 @@ describe("provider settings routes", () => {
     expect(changedProtocol.json().providers[0].protocol).toBe(
       "chat-completions",
     );
+    expect(changedProtocol.json().providers[0].webToolsEnabled).toBe(true);
     expect(store.getConnections()[0]?.protocol).toBe("chat-completions");
+    expect(store.getConnections()[0]?.webToolsEnabled).toBe(true);
 
     const remove = await app.inject({
       method: "DELETE",

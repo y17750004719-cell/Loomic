@@ -283,9 +283,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       onChange(connections) {
         env.providerConnections = connections.filter(
           (connection) =>
-            connection.enabled &&
             connection.apiKey &&
-            connection.models.length > 0,
+            ((connection.enabled && connection.models.length > 0) ||
+              connection.webToolsEnabled),
         );
         clearProviders();
         registerAllProviders(env);

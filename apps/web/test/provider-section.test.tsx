@@ -238,6 +238,7 @@ describe("ProviderSection", () => {
         capabilities: ["chat"],
         models: ["deepseek-flash", "deepseek-v4-pro"],
         enabled: true,
+        webToolsEnabled: false,
         apiKey: "deepseek-secret",
       },
     ]);

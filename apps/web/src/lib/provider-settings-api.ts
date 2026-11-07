@@ -9,6 +9,7 @@ export type ProviderSettingsConnection = {
   capabilities: Array<"chat" | "image" | "video">;
   models: string[];
   enabled: boolean;
+  webToolsEnabled?: boolean;
   hasKey: boolean;
   keyPreview: string;
   isBuiltin?: boolean;
@@ -22,6 +23,7 @@ export type ProviderSettingsPatch = {
   capabilities?: ProviderSettingsConnection["capabilities"];
   models?: string[];
   enabled?: boolean;
+  webToolsEnabled?: boolean;
   apiKey?: string;
   clearApiKey?: boolean;
 };

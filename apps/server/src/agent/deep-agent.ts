@@ -145,6 +145,7 @@ export function createLoomicDeepAgent(options: {
     ...(options.submitVideoJob
       ? { submitVideoJob: options.submitVideoJob }
       : {}),
+    providerConnections: options.env.providerConnections,
   });
   const route = typeof modelSpec === "string" ? modelSpec : "injected-model";
   const resolved = resolveModelContext(

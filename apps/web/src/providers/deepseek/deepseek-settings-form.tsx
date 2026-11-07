@@ -13,6 +13,7 @@ import {
   fetchModelsFromTemporaryConnection,
 } from "@/lib/provider-settings-api";
 import { DEEPSEEK_BUILTIN_KEY } from "../builtin-providers";
+import { DeepSeekWebToolsSettings } from "./deepseek-web-tools-settings";
 
 const API_BASE_URL = "https://api.deepseek.com";
 const MODELS_ENDPOINT = `${API_BASE_URL}/models`;
@@ -32,6 +33,7 @@ export function DeepSeekSettingsForm({
     protocol: ChatProtocol;
     models: string[];
     enabled: boolean;
+    webToolsEnabled: boolean;
   }) => Promise<void>;
 }) {
   const [apiKey, setApiKey] = useState("");
@@ -43,11 +45,17 @@ export function DeepSeekSettingsForm({
   );
   const [models, setModels] = useState(connection?.models ?? DEFAULT_MODELS);
   const [enabled, setEnabled] = useState(connection?.enabled ?? true);
+  const [webToolsEnabled, setWebToolsEnabled] = useState(
+    connection?.webToolsEnabled ?? false,
+  );
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchedModels, setFetchedModels] =
     useState<FetchModelsResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasWebToolsKey = Boolean(
+    apiKey.trim() || (connection?.hasKey && !clearApiKey),
+  );
 
   async function fetchModels() {
     if (!token) return;
@@ -94,6 +102,10 @@ export function DeepSeekSettingsForm({
       setError("Select at least one model before enabling DeepSeek.");
       return;
     }
+    if (webToolsEnabled && !hasWebToolsKey) {
+      setError("Add a DeepSeek API key before enabling web tools.");
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -104,6 +116,7 @@ export function DeepSeekSettingsForm({
         protocol,
         models,
         enabled: clearApiKey && !apiKey.trim() ? false : enabled,
+        webToolsEnabled,
       });
     } catch (saveError) {
       setError(
@@ -193,7 +206,10 @@ export function DeepSeekSettingsForm({
               title={clearApiKey ? "Keep saved API key" : "Clear saved API key"}
               onClick={() => {
                 setClearApiKey(!clearApiKey);
-                if (!clearApiKey) setEnabled(false);
+                if (!clearApiKey) {
+                  setEnabled(false);
+                  setWebToolsEnabled(false);
+                }
               }}
             >
               <Trash2 aria-hidden="true" />
@@ -254,6 +270,12 @@ export function DeepSeekSettingsForm({
         />
         Enable DeepSeek for chat
       </label>
+
+      <DeepSeekWebToolsSettings
+        enabled={webToolsEnabled}
+        canEnable={hasWebToolsKey}
+        onChange={setWebToolsEnabled}
+      />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">

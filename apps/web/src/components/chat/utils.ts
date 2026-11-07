@@ -49,6 +49,8 @@ const TOOL_CONFIG: Record<string, ToolDisplayConfig> = {
     label: "\u641c\u7d22\u9879\u76ee",
     icon: "search",
   },
+  web_search: { label: "\u7f51\u9875\u641c\u7d22", icon: "search" },
+  web_fetch: { label: "\u7f51\u9875\u6293\u53d6", icon: "search" },
   task: { label: "\u6267\u884c\u4efb\u52a1", icon: "tool" },
 };
 
@@ -105,6 +107,14 @@ export function getToolSummary(
     case "project_search":
       return typeof input?.query === "string" && input.query.trim()
         ? `搜索项目：${input.query.replace(/\s+/g, " ").trim()}`
+        : getToolConfig(toolName).label;
+    case "web_search":
+      return typeof input?.query === "string" && input.query.trim()
+        ? `\u7f51\u9875\u641c\u7d22\uff1a${input.query.replace(/\s+/g, " ").trim()}`
+        : getToolConfig(toolName).label;
+    case "web_fetch":
+      return typeof input?.url === "string" && input.url
+        ? `\u7f51\u9875\u6293\u53d6\uff1a${input.url}`
         : getToolConfig(toolName).label;
     case "ls":
     case "glob":

@@ -7,6 +7,7 @@ export type ToolCapability =
   | "canvas.write"
   | "generation.image"
   | "generation.video"
+  | "web.read"
   | "system.execute";
 
 export type ToolPermission = {
@@ -64,6 +65,18 @@ export const TOOL_PERMISSIONS: Record<string, ToolPermission> = {
     requiresApproval: false,
     capabilities: ["filesystem.read"],
     riskLevel: "safe",
+  },
+  web_search: {
+    readonly: true,
+    requiresApproval: false,
+    capabilities: ["web.read"],
+    riskLevel: "medium",
+  },
+  web_fetch: {
+    readonly: true,
+    requiresApproval: false,
+    capabilities: ["web.read"],
+    riskLevel: "medium",
   },
   inspect_canvas: {
     readonly: true,

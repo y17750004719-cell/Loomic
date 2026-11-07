@@ -67,6 +67,7 @@ export type ProviderConnection = {
   capabilities: ProviderCapability[];
   models: string[];
   enabled: boolean;
+  webToolsEnabled?: boolean | undefined;
 };
 
 export type ServerEnv = {

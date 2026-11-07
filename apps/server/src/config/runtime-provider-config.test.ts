@@ -26,6 +26,7 @@ describe("runtime provider config store", () => {
         apiKey: "mixed-secret",
         capabilities: ["chat", "image", "video"],
         models: ["gpt-4", "dall-e-3", "sora-2"],
+        webToolsEnabled: true,
         modelContexts: {
           "gpt-4": { contextWindow: 256000, maxOutputTokens: 8192 },
         },
@@ -38,6 +39,7 @@ describe("runtime provider config store", () => {
       models: ["gpt-4", "dall-e-3", "sora-2"],
       apiKey: "mixed-secret",
       enabled: true,
+      webToolsEnabled: true,
       modelContexts: {
         "gpt-4": { contextWindow: 256000, maxOutputTokens: 8192 },
       },
@@ -113,6 +115,33 @@ describe("runtime provider config store", () => {
         connectionId: "image-openai",
         apiKey: "rotated-secret",
         baseUrl: "https://images.example.test/v1",
+      },
+    ]);
+  });
+
+  it("keeps a web-tools-only connection available when chat is disabled", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-web-tools-only-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([
+      {
+        providerId: "deepseek",
+        connectionId: "deepseek-official",
+        protocol: "responses",
+        apiKey: "deepseek-secret",
+        baseUrl: "https://api.deepseek.com",
+        capabilities: ["chat"],
+        models: [],
+        enabled: false,
+        webToolsEnabled: true,
+      },
+    ]);
+
+    expect(store.getActiveConnections()).toMatchObject([
+      {
+        connectionId: "deepseek-official",
+        enabled: false,
+        webToolsEnabled: true,
+        apiKey: "deepseek-secret",
       },
     ]);
   });

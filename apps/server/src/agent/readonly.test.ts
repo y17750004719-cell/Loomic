@@ -76,6 +76,7 @@ async function runAgent(
     Parameters<typeof createLoomicDeepAgent>[0],
     "submitImageJob" | "submitVideoJob"
   > = {},
+  env = loadServerEnv({}, {}),
 ) {
   const write = vi.fn();
   const execute = vi.fn();
@@ -89,7 +90,7 @@ async function runAgent(
   const agent = createLoomicDeepAgent({
     ...jobs,
     model,
-    env: loadServerEnv({}, {}),
+    env,
     store,
     backendResult: {
       factory: (runtime) => {
@@ -192,6 +193,34 @@ describe("agent read-only enforcement", () => {
       results.find(({ name }) => name === "project_search")?.content,
     ).toContain('"matchCount":1');
     expect(submitImageJob).toHaveBeenCalledOnce();
+  });
+
+  it("keeps enabled DeepSeek web tools in the read-only model tool list", async () => {
+    const model = new ScriptedModel([new AIMessage("Done")]);
+    const env = loadServerEnv(
+      {
+        providerConnections: [
+          {
+            providerId: "deepseek",
+            connectionId: "deepseek-official",
+            protocol: "responses",
+            apiKey: "test-secret",
+            baseUrl: "https://api.deepseek.com",
+            capabilities: ["chat"],
+            models: [],
+            enabled: false,
+            webToolsEnabled: true,
+          },
+        ],
+      },
+      {},
+    );
+
+    await runAgent(model, {}, env);
+
+    expect(model.boundTools[0]).toEqual(
+      expect.arrayContaining(["web_search", "web_fetch"]),
+    );
   });
 
   it("passes the generation job callback into the video subagent", async () => {

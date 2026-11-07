@@ -64,6 +64,8 @@ describe("agent tool permissions", () => {
     "glob",
     "grep",
     "project_search",
+    "web_search",
+    "web_fetch",
     "inspect_canvas",
     "list_images",
     "view_images",
@@ -83,13 +85,17 @@ describe("agent tool permissions", () => {
 
   it("filters nameless provider tools and preserves allowed tool objects", () => {
     const read = { name: "read_file" };
+    const webSearch = { name: "web_search" };
+    const webFetch = { name: "web_fetch" };
     expect(
       filterProhibitedTools([
         read,
+        webSearch,
+        webFetch,
         { name: "execute" },
         { type: "code_interpreter" },
       ]),
-    ).toEqual([read]);
+    ).toEqual([read, webSearch, webFetch]);
     expect(filterProhibitedTools([read])[0]).toBe(read);
   });
 
