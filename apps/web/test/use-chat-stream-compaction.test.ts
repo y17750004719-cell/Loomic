@@ -4,6 +4,63 @@ import { expect, it } from "vitest";
 import type { Message } from "../src/hooks/use-chat-sessions";
 import { useChatStream } from "../src/hooks/use-chat-stream";
 
+it("stops orphaned tool spinners when a run completes without tool results", () => {
+  let messages: Message[] = [
+    {
+      id: "assistant",
+      role: "assistant",
+      contentBlocks: [
+        {
+          type: "tool",
+          toolCallId: "orphaned-call",
+          toolName: "web_search",
+          status: "running",
+        },
+        {
+          type: "tool",
+          toolCallId: "finished-call",
+          toolName: "web_fetch",
+          status: "completed",
+          outputSummary: "网页抓取完成",
+        },
+      ],
+    },
+  ];
+  const hook = renderHook(() =>
+    useChatStream((_session, update) => {
+      messages = update(messages);
+    }),
+  );
+
+  act(() =>
+    hook.result.current.applyStreamEvent(
+      {
+        type: "run.completed",
+        runId: "run",
+        timestamp: "2026-11-07T12:00:00Z",
+      },
+      "assistant",
+      "session",
+    ),
+  );
+
+  expect(messages[0]?.contentBlocks).toMatchObject([
+    {
+      type: "tool",
+      toolCallId: "orphaned-call",
+      status: "completed",
+      outputSummary: "处理失败：Agent 已结束，但未收到工具结果。",
+    },
+    {
+      type: "tool",
+      toolCallId: "finished-call",
+      status: "completed",
+      outputSummary: "网页抓取完成",
+    },
+  ]);
+  hook.unmount();
+});
+
 it("adds and deduplicates compaction notices without changing historical messages", () => {
   const historical: ContentBlock[] = [{ type: "text", text: "Past message" }];
   let messages: Message[] = [

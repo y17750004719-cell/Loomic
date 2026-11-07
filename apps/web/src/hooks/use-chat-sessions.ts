@@ -97,7 +97,17 @@ export function mapServerMessages(
         }
       }
     }
-    return { id: m.id, role: m.role, contentBlocks: blocks };
+    // Persisted replies are final; live tool state arrives through stream events.
+    const contentBlocks = blocks.map((block) =>
+      block.type === "tool" && block.status === "running"
+        ? {
+            ...block,
+            status: "completed" as const,
+            outputSummary: "处理失败：历史工具调用未收到结果，请重新发起请求。",
+          }
+        : block,
+    );
+    return { id: m.id, role: m.role, contentBlocks };
   });
 }
 

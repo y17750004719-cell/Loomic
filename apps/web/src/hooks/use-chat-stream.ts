@@ -276,6 +276,27 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           );
           break;
 
+        case "run.completed":
+          update((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantId) return m;
+              return {
+                ...m,
+                contentBlocks: m.contentBlocks.map((block) =>
+                  block.type === "tool" && block.status === "running"
+                    ? {
+                        ...block,
+                        status: "completed" as const,
+                        outputSummary:
+                          "处理失败：Agent 已结束，但未收到工具结果。",
+                      }
+                    : block,
+                ),
+              };
+            }),
+          );
+          break;
+
         default:
           // Unknown event types are silently ignored -- new event types may be
           // added server-side before the frontend is updated

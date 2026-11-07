@@ -15,6 +15,9 @@ describe("DeepSeek web tools", () => {
             title: "Lower rank",
             url: "https://example.com/low",
             summary: "Lower result",
+            site_name: null,
+            site_icon: null,
+            date: null,
           },
           {
             rerank_score: 2.8,
@@ -38,6 +41,9 @@ describe("DeepSeek web tools", () => {
       "Lower rank",
     ]);
     expect(result.results[0]?.site_icon).toBe("https://example.com/icon.png");
+    expect(result.results[1]?.site_name).toBe("example.com");
+    expect(result.results[1]).not.toHaveProperty("site_icon");
+    expect(result.results[1]).not.toHaveProperty("date");
     expect(result.result_count).toBe(2);
     expect(
       JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)),
