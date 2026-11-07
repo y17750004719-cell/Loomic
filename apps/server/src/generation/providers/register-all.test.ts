@@ -77,7 +77,7 @@ describe("registerAllProviders OpenAI connections", () => {
     ]);
   });
 
-  it.each(["responses", "openai-image", "gemini"] as const)(
+  it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
     "registers only unique image models from a mixed %s connection",
     (protocol) => {
       registerAllProviders(
@@ -132,7 +132,7 @@ describe("registerAllProviders OpenAI connections", () => {
     expect(getAvailableVideoModels()).toEqual([]);
   });
 
-  it.each(["responses", "openai-image", "gemini"] as const)(
+  it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
     "registers classified video models on %s without changing legacy providers",
     (protocol) => {
       const model = protocol === "gemini" ? "veo-2.0-generate-001" : "sora-2";

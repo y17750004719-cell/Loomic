@@ -10,6 +10,12 @@ import {
   modelContextSettingSchema,
 } from "../config/runtime-provider-config.js";
 import type { RequestAuthenticator } from "../database/user.js";
+import { isBuiltinProvider } from "../providers/builtin-registry.js";
+import { fetchDeepSeekModels } from "../providers/deepseek/deepseek-adapter.js";
+import {
+  DEEPSEEK_CONFIG,
+  isDeepSeekConnection,
+} from "../providers/deepseek/deepseek-config.js";
 
 const updateSchema = z.object({
   providers: z.array(
@@ -28,7 +34,9 @@ const updateSchema = z.object({
           .min(1)
           .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
           .optional(),
-        protocol: z.enum(["responses", "openai-image", "gemini"]).optional(),
+        protocol: z
+          .enum(["responses", "chat-completions", "openai-image", "gemini"])
+          .optional(),
         capabilities: z.array(z.enum(["chat", "image", "video"])).optional(),
         models: z.array(z.string().trim().min(1)).optional(),
         enabled: z.boolean().optional(),
@@ -56,7 +64,12 @@ const temporaryConnectionSchema = z
       .string()
       .min(1)
       .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i),
-    protocol: z.enum(["responses", "openai-image", "gemini"]),
+    protocol: z.enum([
+      "responses",
+      "chat-completions",
+      "openai-image",
+      "gemini",
+    ]),
     baseUrl: z.string().url().refine(isHttpUrl),
     apiKey: z
       .string()
@@ -68,8 +81,18 @@ const temporaryConnectionSchema = z
   .strict();
 
 async function fetchModelsFromProvider(
-  connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey">,
+  connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey"> &
+    Partial<Pick<ProviderConnection, "providerId" | "connectionId">>,
 ) {
+  if (
+    connection.providerId === DEEPSEEK_CONFIG.providerId &&
+    (connection.connectionId === DEEPSEEK_CONFIG.connectionId ||
+      connection.baseUrl.replace(/\/+$/, "") === DEEPSEEK_CONFIG.baseUrl)
+  ) {
+    return connection.apiKey
+      ? fetchDeepSeekModels(connection.apiKey)
+      : { models: [], error: "API key is required." };
+  }
   const baseUrl = connection.baseUrl.replace(/\/+$/, "");
   const isGemini = connection.protocol === "gemini";
   const url = isGemini
@@ -166,7 +189,7 @@ export async function registerProviderSettingsRoutes(
       .getConnections()
       .filter(
         (connection) =>
-          connection.enabled &&
+          (connection.enabled || isDeepSeekConnection(connection)) &&
           connection.apiKey &&
           (connectionId === undefined ||
             connection.connectionId === connectionId),
@@ -235,7 +258,12 @@ export async function registerProviderSettingsRoutes(
           message: result.error,
           ...modelDiscoveryResponse(
             [],
-            [{ connectionId: "temp-preview", message: result.error }],
+            [
+              {
+                connectionId: "temp-preview",
+                message: result.error,
+              },
+            ],
           ),
         });
       }
@@ -289,6 +317,14 @@ export async function registerProviderSettingsRoutes(
       if (!parsed.success) {
         return reply.code(400).send({ message: "Invalid provider settings." });
       }
+      if (
+        parsed.data.providers.some((provider) => !isValidBuiltinPatch(provider))
+      ) {
+        return reply.code(400).send({
+          message:
+            "DeepSeek official provider settings cannot change provider or URL.",
+        });
+      }
 
       try {
         const patches = parsed.data.providers as ProviderSettingsPatch[];
@@ -321,6 +357,15 @@ export async function registerProviderSettingsRoutes(
     async (request, reply) => {
       const user = await options.auth.authenticate(request);
       if (!user) return sendUnauthorized(reply);
+      const connection = options.store
+        .getConnections()
+        .find((item) => item.connectionId === request.params.connectionId);
+      if (connection && isDeepSeekConnection(connection)) {
+        return reply.code(400).send({
+          message:
+            "DeepSeek is built in and cannot be deleted. Clear its API key to deactivate it.",
+        });
+      }
       try {
         const connections = await options.store.deleteConnection(
           request.params.connectionId,
@@ -349,7 +394,22 @@ function publicProvider(provider: ProviderConnection) {
     ...settings,
     hasKey: Boolean(apiKey),
     keyPreview: maskSecret(apiKey),
+    isBuiltin:
+      isBuiltinProvider(provider.providerId) && isDeepSeekConnection(provider),
   };
+}
+
+function isValidBuiltinPatch(
+  patch: z.infer<typeof updateSchema>["providers"][number],
+) {
+  if (patch.connectionId !== DEEPSEEK_CONFIG.connectionId) return true;
+  return (
+    patch.providerId === DEEPSEEK_CONFIG.providerId &&
+    (patch.protocol === "responses" || patch.protocol === "chat-completions") &&
+    patch.baseUrl === DEEPSEEK_CONFIG.baseUrl &&
+    patch.capabilities?.length === DEEPSEEK_CONFIG.capabilities.length &&
+    patch.capabilities[0] === DEEPSEEK_CONFIG.capabilities[0]
+  );
 }
 
 function maskSecret(secret: string | undefined) {

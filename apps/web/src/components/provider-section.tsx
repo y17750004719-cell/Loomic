@@ -13,6 +13,12 @@ import {
   updateProviderSettings,
 } from "@/lib/provider-settings-api";
 import {
+  BUILTIN_PROVIDERS,
+  DEEPSEEK_BUILTIN_KEY,
+  customProviderKey,
+} from "@/providers/builtin-providers";
+import { DeepSeekSettingsForm } from "@/providers/deepseek/deepseek-settings-form";
+import {
   ConnectionForm,
   type ProviderFormData,
 } from "./providers/connection-form";
@@ -38,9 +44,8 @@ export function ProviderSection() {
   const [connections, setConnections] = useState<ProviderSettingsConnection[]>(
     [],
   );
-  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(
-    null,
-  );
+  const [selectedProviderId, setSelectedProviderId] =
+    useState<string>(DEEPSEEK_BUILTIN_KEY);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [creatingForProvider, setCreatingForProvider] = useState(false);
   const [editingConnectionId, setEditingConnectionId] = useState<string | null>(
@@ -52,15 +57,31 @@ export function ProviderSection() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const providerSummaries = useMemo(() => {
+  const { builtinSummaries, customSummaries } = useMemo(() => {
+    const builtins = BUILTIN_PROVIDERS.map((definition) => {
+      const connection = connections.find(
+        (item) => item.isBuiltin && item.providerId === definition.providerId,
+      );
+      return {
+        key: DEEPSEEK_BUILTIN_KEY,
+        providerId: definition.providerId,
+        displayName: definition.displayName,
+        connectionCount: connection ? 1 : 0,
+        hasAllKeys: connection?.hasKey ?? false,
+        enabled: connection?.enabled ?? false,
+        configured: Boolean(connection),
+      };
+    });
     const grouped = new Map<string, ProviderSettingsConnection[]>();
     for (const connection of connections) {
+      if (connection.isBuiltin) continue;
       const group = grouped.get(connection.providerId) ?? [];
       group.push(connection);
       grouped.set(connection.providerId, group);
     }
-    return [...grouped.entries()]
+    const custom = [...grouped.entries()]
       .map(([providerId, items]) => ({
+        key: customProviderKey(providerId),
         providerId,
         displayName: protocolLabel(
           items.find((item) => item.capabilities.includes("chat"))?.protocol ??
@@ -70,15 +91,21 @@ export function ProviderSection() {
         hasAllKeys: items.every((item) => item.hasKey),
       }))
       .sort((a, b) => a.providerId.localeCompare(b.providerId));
+    return { builtinSummaries: builtins, customSummaries: custom };
   }, [connections]);
 
-  const selectedConnections = useMemo(
-    () =>
-      connections
-        .filter((connection) => connection.providerId === selectedProviderId)
-        .sort((a, b) => a.connectionId.localeCompare(b.connectionId)),
-    [connections, selectedProviderId],
-  );
+  const selectedConnections = useMemo(() => {
+    if (selectedProviderId === DEEPSEEK_BUILTIN_KEY) {
+      return connections.filter((connection) => connection.isBuiltin);
+    }
+    const providerId = selectedProviderId.replace(/^custom:/, "");
+    return connections
+      .filter(
+        (connection) =>
+          !connection.isBuiltin && connection.providerId === providerId,
+      )
+      .sort((a, b) => a.connectionId.localeCompare(b.connectionId));
+  }, [connections, selectedProviderId]);
 
   useEffect(() => {
     if (!token) return;
@@ -87,7 +114,14 @@ export function ProviderSection() {
       .then(({ providers }) => {
         if (!current) return;
         setConnections(providers);
-        setSelectedProviderId(providers[0]?.providerId ?? null);
+        const first = providers[0];
+        setSelectedProviderId(
+          first?.isBuiltin
+            ? DEEPSEEK_BUILTIN_KEY
+            : first
+              ? customProviderKey(first.providerId)
+              : DEEPSEEK_BUILTIN_KEY,
+        );
         setError(null);
       })
       .catch((loadError) => {
@@ -173,7 +207,7 @@ export function ProviderSection() {
     try {
       const result = await updateProviderSettings(token, [patch]);
       setConnections(result.providers);
-      setSelectedProviderId(patch.providerId ?? selectedProviderId);
+      setSelectedProviderId(customProviderKey(patch.providerId ?? ""));
       setViewMode("list");
       setEditingConnectionId(null);
       setSaved(true);
@@ -194,12 +228,19 @@ export function ProviderSection() {
     try {
       const result = await deleteProviderConnection(token, connectionId);
       setConnections(result.providers);
-      const nextProvider =
-        result.providers.find((item) => item.providerId === selectedProviderId)
-          ?.providerId ??
-        result.providers[0]?.providerId ??
-        null;
-      setSelectedProviderId(nextProvider);
+      const stillSelected = result.providers.some(
+        (item) =>
+          !item.isBuiltin &&
+          customProviderKey(item.providerId) === selectedProviderId,
+      );
+      if (!stillSelected) {
+        const nextProvider = result.providers.find((item) => !item.isBuiltin);
+        setSelectedProviderId(
+          nextProvider
+            ? customProviderKey(nextProvider.providerId)
+            : DEEPSEEK_BUILTIN_KEY,
+        );
+      }
       setViewMode("list");
       setSaved(true);
     } catch (deleteError) {
@@ -210,17 +251,6 @@ export function ProviderSection() {
       );
     }
   }
-
-  if (loading)
-    return (
-      <p className="text-sm text-muted-foreground">Loading providers...</p>
-    );
-  if (error && connections.length === 0)
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {error}
-      </p>
-    );
 
   return (
     <div className="flex flex-col gap-6 md:flex-row">
@@ -237,61 +267,100 @@ export function ProviderSection() {
             <Plus aria-hidden="true" />
           </Button>
         </div>
-        <div className="space-y-1">
-          {providerSummaries.map((summary) => (
-            <button
-              key={summary.providerId}
-              type="button"
-              aria-pressed={selectedProviderId === summary.providerId}
-              onClick={() => selectProvider(summary.providerId)}
-              className={`flex min-h-14 w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors ${selectedProviderId === summary.providerId ? "border-primary/40 bg-accent text-foreground" : "border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"}`}
-            >
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium">
-                  {summary.providerId}
-                </span>
-                <span className="block text-xs">{summary.displayName}</span>
-                <span className="block text-xs">
-                  {summary.connectionCount} connection
-                  {summary.connectionCount === 1 ? "" : "s"}
-                </span>
-              </span>
-              {summary.hasAllKeys && (
-                <Check
-                  aria-label="All API keys configured"
-                  className="ml-2 h-4 w-4 shrink-0 text-emerald-600"
-                />
-              )}
-            </button>
-          ))}
+        <div className="mb-4">
+          <h3 className="mb-2 text-xs uppercase tracking-[0.16em] text-muted-foreground">
+            Official
+          </h3>
+          <div className="space-y-1">
+            {builtinSummaries.map((summary) => (
+              <ProviderSidebarButton
+                key={summary.key}
+                summary={summary}
+                selected={selectedProviderId === summary.key}
+                onClick={() => selectProvider(summary.key)}
+              />
+            ))}
+          </div>
         </div>
-        {providerSummaries.length === 0 && (
-          <p className="text-xs text-muted-foreground">
-            Add a provider to configure a model connection.
-          </p>
+        {customSummaries.length > 0 && (
+          <div>
+            <h3 className="mb-2 text-xs uppercase tracking-[0.16em] text-muted-foreground">
+              Custom
+            </h3>
+            <div className="space-y-1">
+              {customSummaries.map((summary) => (
+                <ProviderSidebarButton
+                  key={summary.key}
+                  summary={summary}
+                  selected={selectedProviderId === summary.key}
+                  onClick={() => selectProvider(summary.key)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+        {customSummaries.length === 0 && (
+          <p className="text-xs text-muted-foreground">No custom providers.</p>
         )}
       </aside>
 
       <main className="min-w-0 flex-1">
+        {loading ? (
+          <p className="text-sm text-muted-foreground">Loading providers...</p>
+        ) : null}
+        {error && (
+          <p role="alert" className="mb-3 text-sm text-destructive">
+            {error}
+          </p>
+        )}
         {saved && viewMode === "list" && (
           <output className="mb-3 text-sm text-emerald-700 dark:text-emerald-400">
             Provider settings saved.
           </output>
         )}
-        {viewMode === "list" && selectedProviderId ? (
+        {!loading &&
+        viewMode === "list" &&
+        selectedProviderId === DEEPSEEK_BUILTIN_KEY ? (
+          <DeepSeekSettingsForm
+            key={selectedConnections[0]?.connectionId ?? "deepseek-new"}
+            connection={selectedConnections[0]}
+            token={token}
+            onSave={async (values) => {
+              if (!token) throw new Error("Sign in to save provider settings.");
+              const result = await updateProviderSettings(token, [
+                {
+                  providerId: "deepseek",
+                  connectionId: "deepseek-official",
+                  protocol: values.protocol,
+                  baseUrl: "https://api.deepseek.com",
+                  capabilities: ["chat"],
+                  models: values.models,
+                  enabled: values.enabled,
+                  ...(values.apiKey ? { apiKey: values.apiKey } : {}),
+                  ...(values.clearApiKey ? { clearApiKey: true } : {}),
+                },
+              ]);
+              setConnections(result.providers);
+              setSaved(true);
+              setError(null);
+            }}
+          />
+        ) : !loading && viewMode === "list" && selectedProviderId ? (
           <ConnectionList
-            providerId={selectedProviderId}
+            providerId={selectedProviderId.replace(/^custom:/, "")}
             connections={selectedConnections}
-            onAdd={() => startCreate(selectedProviderId)}
+            onAdd={() =>
+              startCreate(selectedProviderId.replace(/^custom:/, ""))
+            }
             onEdit={startEdit}
             onDelete={removeConnection}
           />
-        ) : viewMode === "list" ? (
+        ) : !loading && viewMode === "list" ? (
           <EmptyPanel onAdd={() => startCreate()} />
-        ) : (
+        ) : !loading ? (
           <ConnectionForm
             key={editingConnectionId ?? "create"}
-            mode={viewMode}
+            mode={viewMode === "create" ? "create" : "edit"}
             providerIdLocked={viewMode === "create" && creatingForProvider}
             token={token}
             data={formData}
@@ -312,7 +381,7 @@ export function ProviderSection() {
               setError(null);
             }}
           />
-        )}
+        ) : null}
       </main>
     </div>
   );
@@ -413,6 +482,65 @@ function ConnectionList({
   );
 }
 
+function ProviderSidebarButton({
+  summary,
+  selected,
+  onClick,
+}: {
+  summary: {
+    key: string;
+    providerId: string;
+    displayName: string;
+    connectionCount: number;
+    hasAllKeys: boolean;
+    enabled?: boolean;
+    configured?: boolean;
+  };
+  selected: boolean;
+  onClick: () => void;
+}) {
+  const builtin = summary.configured !== undefined;
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={`flex min-h-14 w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors ${selected ? "border-primary/40 bg-accent text-foreground" : "border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"}`}
+    >
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-medium">
+          {builtin ? summary.displayName : summary.providerId}
+        </span>
+        {builtin ? (
+          <span className="block text-xs">
+            {!summary.configured || !summary.hasAllKeys
+              ? "Not configured"
+              : summary.enabled
+                ? "Active"
+                : "Inactive"}
+          </span>
+        ) : (
+          <>
+            <span className="block text-xs">{summary.displayName}</span>
+            <span className="block text-xs">
+              {summary.connectionCount} connection
+              {summary.connectionCount === 1 ? "" : "s"}
+            </span>
+          </>
+        )}
+      </span>
+      {summary.hasAllKeys && (
+        <Check
+          aria-label={
+            builtin ? "API key configured" : "All API keys configured"
+          }
+          className="ml-2 h-4 w-4 shrink-0 text-emerald-600"
+        />
+      )}
+    </button>
+  );
+}
+
 function EmptyPanel({ onAdd }: { onAdd: () => void }) {
   return (
     <div className="flex min-h-56 flex-col items-center justify-center rounded-xl border border-dashed border-border p-8 text-center">
@@ -430,6 +558,7 @@ function EmptyPanel({ onAdd }: { onAdd: () => void }) {
 
 function protocolLabel(protocol: Protocol | undefined) {
   if (protocol === "responses") return "Chat responses";
+  if (protocol === "chat-completions") return "Chat Completions";
   if (protocol === "openai-image") return "OpenAI image";
   if (protocol === "gemini") return "Gemini";
   return "Connection";

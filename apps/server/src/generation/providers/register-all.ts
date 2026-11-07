@@ -113,7 +113,8 @@ export function registerAllProviders(env: ServerEnv): void {
 
     if (
       connection.protocol === "openai-image" ||
-      connection.protocol === "responses"
+      connection.protocol === "responses" ||
+      connection.protocol === "chat-completions"
     ) {
       registerImageProvider(
         new OpenAIImageProvider(connection.apiKey, connection.baseUrl, {

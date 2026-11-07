@@ -3,7 +3,7 @@ import { getServerBaseUrl } from "./env";
 export type ProviderSettingsConnection = {
   providerId: string;
   connectionId: string;
-  protocol: "responses" | "openai-image" | "gemini";
+  protocol: "responses" | "chat-completions" | "openai-image" | "gemini";
   baseUrl: string;
   /** API capabilities; model categories are inferred separately. */
   capabilities: Array<"chat" | "image" | "video">;
@@ -11,6 +11,7 @@ export type ProviderSettingsConnection = {
   enabled: boolean;
   hasKey: boolean;
   keyPreview: string;
+  isBuiltin?: boolean;
 };
 
 export type ProviderSettingsPatch = {

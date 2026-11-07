@@ -221,6 +221,7 @@ export function ConnectionForm({
           className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <option value="responses">Responses / OpenAI chat</option>
+          <option value="chat-completions">OpenAI Chat Completions</option>
           <option value="openai-image">OpenAI image</option>
           <option value="gemini">Gemini</option>
         </select>
@@ -449,6 +450,8 @@ export function ConnectionForm({
 function protocolDescription(protocol: Protocol) {
   if (protocol === "responses")
     return "Streaming chat route compatible with OpenAI responses.";
+  if (protocol === "chat-completions")
+    return "Streaming chat route compatible with OpenAI Chat Completions.";
   if (protocol === "openai-image")
     return "Image generation route using the OpenAI image format.";
   return "Gemini API route for chat or image generation.";

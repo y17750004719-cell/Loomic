@@ -138,6 +138,99 @@ describe("provider settings routes", () => {
     );
   });
 
+  it("marks DeepSeek official as built in, fixes its endpoint, and prevents deletion", async () => {
+    directory = await mkdtemp(
+      join(tmpdir(), "loomic-deepseek-provider-route-"),
+    );
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([
+      {
+        providerId: "deepseek",
+        connectionId: "deepseek-official",
+        protocol: "responses",
+        apiKey: "deepseek-secret",
+        baseUrl: "https://api.deepseek.com",
+        capabilities: ["chat"],
+        models: ["deepseek-flash"],
+        enabled: true,
+      },
+    ]);
+    const auth: RequestAuthenticator = {
+      async authenticate() {
+        return {
+          id: "local-user",
+          email: "local@example.test",
+          accessToken: "local",
+          userMetadata: {},
+        };
+      },
+    };
+    app = Fastify();
+    await registerProviderSettingsRoutes(app, {
+      auth,
+      store,
+      onChange: vi.fn(),
+    });
+
+    const listing = await app.inject({
+      method: "GET",
+      url: "/api/provider-settings",
+    });
+    expect(listing.json().providers[0]).toMatchObject({
+      isBuiltin: true,
+      providerId: "deepseek",
+      connectionId: "deepseek-official",
+    });
+    expect(listing.body).not.toContain("deepseek-secret");
+
+    const changedEndpoint = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            providerId: "deepseek",
+            connectionId: "deepseek-official",
+            protocol: "responses",
+            baseUrl: "https://relay.example/v1",
+            capabilities: ["chat"],
+            models: ["deepseek-flash"],
+          },
+        ],
+      },
+    });
+    expect(changedEndpoint.statusCode).toBe(400);
+
+    const changedProtocol = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            providerId: "deepseek",
+            connectionId: "deepseek-official",
+            protocol: "chat-completions",
+            baseUrl: "https://api.deepseek.com",
+            capabilities: ["chat"],
+            models: ["deepseek-flash"],
+          },
+        ],
+      },
+    });
+    expect(changedProtocol.statusCode).toBe(200);
+    expect(changedProtocol.json().providers[0].protocol).toBe(
+      "chat-completions",
+    );
+    expect(store.getConnections()[0]?.protocol).toBe("chat-completions");
+
+    const remove = await app.inject({
+      method: "DELETE",
+      url: "/api/provider-settings/deepseek-official",
+    });
+    expect(remove.statusCode).toBe(400);
+    expect(store.getConnections()).toHaveLength(1);
+  });
+
   it.each(["", "tiny", "123456789012"])(
     "fully masks short saved keys and handles an absent key (length %s)",
     async (apiKey) => {
@@ -315,7 +408,7 @@ describe("provider model discovery and import", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it.each(["responses", "openai-image", "gemini"])(
+  it.each(["responses", "chat-completions", "openai-image", "gemini"])(
     "previews %s models without saved connections or persisting credentials",
     async (protocol) => {
       await store.deleteConnection(connection.connectionId);
@@ -384,6 +477,61 @@ describe("provider model discovery and import", () => {
       expect(onChange).not.toHaveBeenCalled();
     },
   );
+
+  it("previews the built-in DeepSeek catalog through its fixed endpoint", async () => {
+    fetchModels.mockResolvedValueOnce(
+      Response.json({ data: [{ id: "deepseek-flash" }] }),
+    );
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/provider-settings/models/preview",
+      payload: {
+        providerId: "deepseek",
+        protocol: "chat-completions",
+        baseUrl: "https://api.deepseek.com",
+        apiKey: "temporary-secret",
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().raw).toEqual(["deepseek-flash"]);
+    expect(fetchModels).toHaveBeenCalledWith(
+      "https://api.deepseek.com/models",
+      expect.objectContaining({
+        headers: { Authorization: "Bearer temporary-secret" },
+        redirect: "error",
+      }),
+    );
+    expect(store.getConnections()).toEqual([connection]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(response.body).not.toContain("temporary-secret");
+  });
+
+  it("keeps custom DeepSeek relays on their configured model endpoint", async () => {
+    fetchModels.mockResolvedValueOnce(
+      Response.json({ data: [{ id: "deepseek-flash" }] }),
+    );
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/provider-settings/models/preview",
+      payload: {
+        providerId: "deepseek",
+        protocol: "responses",
+        baseUrl: "https://relay.example.test/v1",
+        apiKey: "temporary-secret",
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(fetchModels).toHaveBeenCalledWith(
+      "https://relay.example.test/v1/models",
+      expect.objectContaining({
+        headers: { Authorization: "Bearer temporary-secret" },
+      }),
+    );
+    expect(store.getConnections()).toEqual([connection]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
 
   it.each([
     { providerId: "bad.id" },

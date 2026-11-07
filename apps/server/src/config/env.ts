@@ -49,7 +49,11 @@ export function providerConnectionRoute(
 export type AgentBackendMode = "filesystem" | "state";
 export type AuthMode = "local";
 
-export type ProviderProtocol = "responses" | "openai-image" | "gemini";
+export type ProviderProtocol =
+  | "responses"
+  | "chat-completions"
+  | "openai-image"
+  | "gemini";
 export type ProviderCapability = "chat" | "image" | "video";
 
 export type ProviderConnection = {
