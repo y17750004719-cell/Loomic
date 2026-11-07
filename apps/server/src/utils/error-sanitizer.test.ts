@@ -20,6 +20,75 @@ describe("sanitizeErrorForClient", () => {
     expect(message).not.toContain("api.change2pro.com");
   });
 
+  it.each([
+    [
+      "DeepSeek Fetch failed: DeepSeek API request failed (HTTP 404): failed to fetch URL",
+      "网页抓取失败",
+    ],
+    [
+      "DeepSeek Fetch failed: DeepSeek API request failed (HTTP 403): blocked by security policy",
+      "拒绝抓取该网页",
+    ],
+    [
+      "DeepSeek Search failed: DeepSeek API request failed (HTTP 402): insufficient balance",
+      "余额不足",
+    ],
+    [
+      "DeepSeek Search failed: DeepSeek API request failed (HTTP 429): rate limit exceeded",
+      "请求过于频繁",
+    ],
+    [
+      "DeepSeek Fetch failed: DeepSeek API request failed (HTTP 504): downstream timeout",
+      "请求超时",
+    ],
+    [
+      "DeepSeek Search failed: DeepSeek API request failed (HTTP 500): internal error",
+      "服务暂时异常",
+    ],
+    [
+      "DeepSeek Search failed: DeepSeek API returned an invalid response.",
+      "不兼容的响应格式",
+    ],
+    [
+      "DeepSeek Search failed: Network error while calling DeepSeek API.",
+      "网络或代理",
+    ],
+    ["DeepSeek Fetch failed: Request timed out after 30 seconds.", "请求超时"],
+  ])("explains DeepSeek web tool errors: %s", (raw, expected) => {
+    const log = vi
+      .spyOn(structuredLogger, "error")
+      .mockImplementation(() => {});
+    const secret = "sk-0123456789abcdef0123456789abcdef";
+
+    const message = sanitizeErrorForClient(
+      new Error(`${raw} https://provider.test/page api_key=${secret}`),
+    );
+
+    expect(message).toContain(expected);
+    expect(message).not.toContain("/v1");
+    expect(message).not.toContain("provider.test");
+    expect(message).not.toContain(secret);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+  });
+
+  it.each([
+    [
+      "DeepSeek Search failed: DeepSeek API request failed (HTTP 404): endpoint not found",
+      "接口路径不存在",
+    ],
+    [
+      "DeepSeek Fetch failed: DeepSeek API request failed (HTTP 401): invalid key",
+      "认证失败",
+    ],
+  ])(
+    "preserves endpoint and authentication diagnostics: %s",
+    (raw, expected) => {
+      vi.spyOn(structuredLogger, "error").mockImplementation(() => {});
+
+      expect(sanitizeErrorForClient(new Error(raw))).toContain(expected);
+    },
+  );
+
   it("redacts assigned and standalone credentials in logs and responses", () => {
     const log = vi
       .spyOn(structuredLogger, "error")

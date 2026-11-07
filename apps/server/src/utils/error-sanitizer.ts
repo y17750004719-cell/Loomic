@@ -77,6 +77,38 @@ function providerErrorMessage(raw: string): string | undefined {
   const status =
     detail.match(/\bHTTP\s*(\d{3})\b|\b(4\d{2}|5\d{2})\b/i)?.[1] ??
     detail.match(/\b(4\d{2}|5\d{2})\b/)?.[1];
+  const isDeepSeekWebTool = /DeepSeek (?:Search|Fetch) failed:/i.test(raw);
+
+  if (isDeepSeekWebTool) {
+    if (/DeepSeek Fetch failed:.*HTTP 404.*failed to fetch URL/i.test(raw)) {
+      return "DeepSeek 网页抓取失败（HTTP 404）：目标页面可能无法访问、被网站拦截，或没有可提取的正文。";
+    }
+    if (/DeepSeek Fetch failed:.*HTTP 403/i.test(raw)) {
+      return "DeepSeek 拒绝抓取该网页（HTTP 403），可能触发了目标网站安全策略。";
+    }
+    if (status === "402") {
+      return "DeepSeek Search/Fetch 账户余额不足（HTTP 402），请检查 API 账户余额。";
+    }
+    if (status === "429") {
+      return "DeepSeek Search/Fetch 请求过于频繁（HTTP 429），请稍后重试。";
+    }
+    if (
+      status === "408" ||
+      status === "504" ||
+      /Request timed out|timed out/i.test(raw)
+    ) {
+      return "DeepSeek Search/Fetch 请求超时，请检查网络或代理后重试。";
+    }
+    if (status && /^5\d\d$/.test(status)) {
+      return `DeepSeek Search/Fetch 服务暂时异常（HTTP ${status}），请稍后重试。`;
+    }
+    if (/Network error while calling DeepSeek API/i.test(raw)) {
+      return "连接 DeepSeek Search/Fetch 失败，请检查网络或代理设置。";
+    }
+    if (/DeepSeek API returned an invalid response/i.test(raw)) {
+      return "DeepSeek Search/Fetch 返回了不兼容的响应格式，详细字段信息已记录在服务端日志中。";
+    }
+  }
 
   if (
     status === "401" ||

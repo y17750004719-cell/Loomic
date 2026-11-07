@@ -84,6 +84,12 @@ describe("Agent WebSocket stream", () => {
             name: "loomic.context.updated",
             data: status,
           };
+          yield {
+            event: "on_tool_start",
+            name: "web_search",
+            run_id: "orphaned-tool",
+            data: { input: { query: "DeepSeek" } },
+          };
         })(),
       ),
     } as unknown as LoomicAgent;
@@ -189,6 +195,7 @@ describe("Agent WebSocket stream", () => {
       "context.updated",
       "message.delta",
       "context.updated",
+      "tool.started",
       "run.completed",
     ]);
     await vi.waitFor(() =>
@@ -217,6 +224,14 @@ describe("Agent WebSocket stream", () => {
               },
             },
             { type: "text", text: "Hello" },
+            {
+              type: "tool",
+              toolCallId: "orphaned-tool",
+              toolName: "web_search",
+              status: "completed",
+              input: { query: "DeepSeek" },
+              outputSummary: "处理失败：Agent 已结束，但未收到工具结果。",
+            },
           ],
         },
       ),

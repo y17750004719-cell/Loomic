@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { structuredLogger } from "../../utils/structured-logger.js";
 
 import { callFetchAPI, callSearchAPI } from "./deepseek-web-client.js";
 
 describe("DeepSeek web API client", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("posts a search request with the server-side key and validates results", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       Response.json({
@@ -39,6 +43,53 @@ describe("DeepSeek web API client", () => {
       count: 4,
       need_content: false,
     });
+  });
+
+  it.each(["site_name", "site_icon", "date"])(
+    "accepts a null %s in a successful search response",
+    async (field) => {
+      const result = {
+        title: "Example",
+        url: "https://example.com/page",
+        [field]: null,
+      };
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        Response.json({ results: [result] }),
+      );
+
+      await expect(
+        callSearchAPI("test-secret", { query: "DeepSeek" }, fetchImpl),
+      ).resolves.toEqual({ data: { results: [result] } });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("rejects unsafe result URLs and logs validation paths without response content", async () => {
+    const log = vi.spyOn(structuredLogger, "warn").mockImplementation(() => {});
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        results: [
+          { title: "private-response-content", url: "file:///etc/passwd" },
+        ],
+      }),
+    );
+
+    await expect(
+      callSearchAPI("test-secret", { query: "DeepSeek" }, fetchImpl),
+    ).resolves.toEqual({
+      error: "DeepSeek API returned an invalid response.",
+    });
+    expect(log).toHaveBeenCalledWith("deepseek_web_response_invalid", {
+      operation: "search",
+      status: 200,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: ["results", 0, "url"] }),
+      ]),
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(
+      "private-response-content",
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain("test-secret");
   });
 
   it("retries transient server responses and does not retry other 4xx errors", async () => {

@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { z } from "zod";
 
 import { redactProviderDetail } from "../../utils/error-sanitizer.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { DEEPSEEK_CONFIG } from "./deepseek-config.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -17,9 +18,9 @@ const searchResultSchema = z.object({
   snippet: z.string().optional(),
   summary: z.string().optional(),
   content: z.string().optional(),
-  site_name: z.string().optional(),
-  site_icon: z.string().url().optional(),
-  date: z.string().optional(),
+  site_name: z.string().nullable().optional(),
+  site_icon: z.string().url().nullable().optional(),
+  date: z.string().nullable().optional(),
   authority: z.number().optional(),
 });
 
@@ -128,7 +129,18 @@ async function callDeepSeekAPI<TRequest, TResponse>(
 
     try {
       return { data: responseSchema.parse(await response.json()) };
-    } catch {
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        structuredLogger.warn("deepseek_web_response_invalid", {
+          operation: endpoint === SEARCH_ENDPOINT ? "search" : "fetch",
+          status: response.status,
+          issues: error.issues.slice(0, 20).map(({ code, message, path }) => ({
+            code,
+            message: message.slice(0, 200),
+            path,
+          })),
+        });
+      }
       return { error: "DeepSeek API returned an invalid response." };
     }
   }

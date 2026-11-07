@@ -483,6 +483,14 @@ async function handleRunCommand(
     }
     log.lap("stream_done", { runId });
 
+    // The stream has ended; missing tool results must not persist as running.
+    for (const block of assistantBlocks) {
+      if (block.type === "tool" && block.status === "running") {
+        block.status = "completed";
+        block.outputSummary = "处理失败：Agent 已结束，但未收到工具结果。";
+      }
+    }
+
     // ── Server-side assistant message persistence ──
     if (
       services.chatService &&
