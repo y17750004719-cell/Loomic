@@ -23,7 +23,7 @@ const providerConnectionSchema = z.object({
     .string()
     .min(1)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  protocol: z.enum(["responses", "openai-image", "gemini"]),
+  protocol: z.enum(["responses", "chat-completions", "openai-image", "gemini"]),
   baseUrl: z.string().url().refine(isHttpUrl),
   capabilities: z
     .array(z.enum(["chat", "image", "video"]))
@@ -385,7 +385,9 @@ function isValidPatch(patch: ProviderSettingsPatch) {
     (!patch.providerId ||
       /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(patch.providerId)) &&
     (!patch.protocol ||
-      ["responses", "openai-image", "gemini"].includes(patch.protocol)) &&
+      ["responses", "chat-completions", "openai-image", "gemini"].includes(
+        patch.protocol,
+      )) &&
     (!patch.capabilities ||
       (patch.capabilities.length > 0 &&
         patch.capabilities.every((capability) =>

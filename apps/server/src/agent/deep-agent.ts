@@ -5,7 +5,7 @@ import type {
   BaseCheckpointSaver,
   BaseStore,
 } from "@langchain/langgraph-checkpoint";
-import { ChatOpenAIResponses } from "@langchain/openai";
+import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
 import { classifyModel } from "@loomic/shared";
 import {
   createFilesystemMiddleware,
@@ -26,6 +26,8 @@ import {
   type ServerEnv,
 } from "../config/env.js";
 import type { LocalClient } from "../database/user.js";
+import { createDeepSeekChatModel } from "../providers/deepseek/deepseek-adapter.js";
+import { isDeepSeekConnection } from "../providers/deepseek/deepseek-config.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import {
   type AgentBackendResult,
@@ -240,6 +242,19 @@ export function createStreamingChatModel(
     provider = connection?.protocol ?? route ?? provider;
   }
 
+  if (connection && isDeepSeekConnection(connection)) {
+    if (!connection.apiKey) {
+      throw new Error("DeepSeek official API key is not configured.");
+    }
+    if (connection.protocol === "chat-completions") {
+      return createDeepSeekChatModel({
+        apiKey: connection.apiKey,
+        modelName,
+        maxTokens: outputReserve,
+      });
+    }
+  }
+
   const hasGoogleApiKey = !!env.googleApiKey;
   const hasVertexAI = !!(env.googleVertexProject && env.googleVertexLocation);
   const hasGoogle = hasGoogleApiKey || hasVertexAI;
@@ -306,6 +321,19 @@ export function createStreamingChatModel(
             model: modelName,
           }),
         },
+      });
+    case "chat-completions":
+      if (!connection?.apiKey) {
+        throw new Error(
+          `Provider connection is not configured: ${connection?.connectionId ?? provider}`,
+        );
+      }
+      return new ChatOpenAICompletions({
+        maxTokens: outputReserve,
+        model: modelName,
+        streaming: true,
+        apiKey: connection.apiKey,
+        configuration: { baseURL: connection.baseUrl },
       });
     case "gemini":
       if (!connection?.apiKey) {

@@ -437,7 +437,7 @@ function productionModel() {
 }
 
 describe("configured chat model categories", () => {
-  it.each(["responses", "openai-image", "gemini"] as const)(
+  it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
     "routes chat models independently of API capability on %s",
     (protocol) => {
       const env = loadServerEnv(

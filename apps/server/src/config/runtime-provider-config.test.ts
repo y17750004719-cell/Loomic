@@ -21,7 +21,7 @@ describe("runtime provider config store", () => {
       {
         providerId: "openai",
         connectionId: "openai-all",
-        protocol: "responses",
+        protocol: "chat-completions",
         baseUrl: "https://api.example.test/v1",
         apiKey: "mixed-secret",
         capabilities: ["chat", "image", "video"],
@@ -33,6 +33,7 @@ describe("runtime provider config store", () => {
     ]);
     const reloaded = await store.reload();
     expect(reloaded[0]).toMatchObject({
+      protocol: "chat-completions",
       capabilities: ["chat", "image", "video"],
       models: ["gpt-4", "dall-e-3", "sora-2"],
       apiKey: "mixed-secret",

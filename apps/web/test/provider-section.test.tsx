@@ -133,6 +133,116 @@ describe("ProviderSection", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the official DeepSeek entry visible before it is configured", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+
+    const deepseek = await screen.findByRole("button", {
+      name: /DeepSeek Not configured/,
+    });
+    expect(deepseek).toBeInTheDocument();
+    await user.click(deepseek);
+    expect(
+      await screen.findByText("API base URL: https://api.deepseek.com"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Chat protocol")).toHaveValue("responses");
+    expect(
+      screen.getByText("POST https://api.deepseek.com/responses"),
+    ).toBeInTheDocument();
+    await user.selectOptions(
+      screen.getByLabelText("Chat protocol"),
+      "chat-completions",
+    );
+    expect(
+      screen.getByText("POST https://api.deepseek.com/chat/completions"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("GET https://api.deepseek.com/models"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("DeepSeek model IDs")).toHaveValue(
+      "deepseek-flash, deepseek-v4-pro",
+    );
+  });
+
+  it("shows the official entry as not configured after its key is cleared", async () => {
+    fetchProviderSettings.mockResolvedValueOnce({
+      providers: [
+        {
+          providerId: "deepseek",
+          connectionId: "deepseek-official",
+          protocol: "responses",
+          baseUrl: "https://api.deepseek.com",
+          capabilities: ["chat"],
+          models: ["deepseek-flash"],
+          enabled: false,
+          hasKey: false,
+          keyPreview: "",
+          isBuiltin: true,
+        },
+      ],
+    });
+    render(<ProviderSection />);
+
+    expect(
+      await screen.findByRole("button", { name: /DeepSeek Not configured/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("saves the official connection with the fixed endpoint and built-in identity", async () => {
+    const user = userEvent.setup();
+    const providers = [
+      {
+        providerId: "change2pro",
+        connectionId: "chat-responses",
+        protocol: "responses",
+        baseUrl: "https://api.example/v1",
+        capabilities: ["chat"],
+        models: ["gpt-6-sol"],
+        enabled: true,
+        hasKey: true,
+        keyPreview: "secret-k********1234",
+      },
+      {
+        providerId: "deepseek",
+        connectionId: "deepseek-official",
+        protocol: "responses",
+        baseUrl: "https://api.deepseek.com",
+        capabilities: ["chat"],
+        models: ["deepseek-flash"],
+        enabled: true,
+        hasKey: true,
+        keyPreview: "secret-k********1234",
+        isBuiltin: true,
+      },
+    ];
+    updateProviderSettings.mockResolvedValueOnce({ providers });
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /DeepSeek Not configured/ }),
+    );
+    expect(screen.getByLabelText("Enable DeepSeek for chat")).toBeChecked();
+    await user.selectOptions(
+      screen.getByLabelText("Chat protocol"),
+      "chat-completions",
+    );
+    await user.type(screen.getByLabelText("API key"), "deepseek-secret");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
+    expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
+      {
+        providerId: "deepseek",
+        connectionId: "deepseek-official",
+        protocol: "chat-completions",
+        baseUrl: "https://api.deepseek.com",
+        capabilities: ["chat"],
+        models: ["deepseek-flash", "deepseek-v4-pro"],
+        enabled: true,
+        apiKey: "deepseek-secret",
+      },
+    ]);
+  });
+
   it("shows the saved preview and never submits it as a replacement key", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
