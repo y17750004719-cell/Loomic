@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { type ToolBlock, isToolReadonly } from "@loomic/shared";
+import type { ToolBlock } from "@loomic/shared";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ToolBlockView } from "../src/components/chat/tool-block-view";
-
-vi.mock("@loomic/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@loomic/shared")>();
-  return { ...actual, isToolReadonly: vi.fn(actual.isToolReadonly) };
-});
 
 afterEach(() => {
   cleanup();
@@ -48,58 +43,35 @@ describe("compact tool calls", () => {
     expect(screen.queryByLabelText("图片生成中")).not.toBeInTheDocument();
   });
 
-  it("reuses readonly checks for 100 blocks until their tool names change", () => {
-    const blocks = Array.from({ length: 100 }, (_, index) => ({
-      ...command,
-      toolCallId: `read-${index}`,
-      toolName: "read_file",
-    }));
-    const { rerender } = render(
-      blocks.map((block) => (
-        <ToolBlockView key={block.toolCallId} block={block} />
-      )),
+  it("stops the spinner on completion and uses red tool text for failures without status badges", () => {
+    const { container, rerender } = render(
+      <ToolBlockView
+        block={{ ...command, toolName: "read_file", status: "running" }}
+      />,
     );
-    expect(isToolReadonly).toHaveBeenCalledTimes(100);
-    rerender(
-      blocks.map((block) => (
-        <ToolBlockView
-          key={block.toolCallId}
-          block={{ ...block, status: "running" }}
-        />
-      )),
-    );
-    expect(isToolReadonly).toHaveBeenCalledTimes(100);
-    rerender(
-      blocks.map((block, index) => (
-        <ToolBlockView
-          key={block.toolCallId}
-          block={{
-            ...block,
-            toolName: index === 0 ? "generate_image" : block.toolName,
-          }}
-        />
-      )),
-    );
-    expect(isToolReadonly).toHaveBeenCalledTimes(101);
-    expect(screen.getAllByText("只读")).toHaveLength(99);
-  });
-
-  it.each([
-    "read_file",
-    "project_search",
-    "inspect_canvas",
-    "list_images",
-    "view_images",
-  ])("labels %s as read-only", (toolName) => {
-    render(<ToolBlockView block={{ ...command, toolName }} />);
-    expect(screen.getByText("只读")).toBeInTheDocument();
-  });
-
-  it("does not label media generation as read-only", () => {
-    render(
-      <ToolBlockView block={{ ...command, toolName: "generate_image" }} />,
-    );
+    expect(screen.getByRole("button")).toHaveAttribute("aria-busy", "true");
+    expect(
+      container.querySelector(".animate-spin, .motion-safe\\:animate-spin"),
+    ).toBeInTheDocument();
+    rerender(<ToolBlockView block={{ ...command, toolName: "read_file" }} />);
+    expect(screen.getByRole("button")).toHaveAttribute("aria-busy", "false");
+    expect(
+      container.querySelector(
+        ".lucide-loader-circle, .lucide-check, .lucide-x",
+      ),
+    ).toBeNull();
     expect(screen.queryByText("只读")).not.toBeInTheDocument();
+    expect(screen.getByRole("button")).not.toHaveClass("text-destructive");
+    rerender(
+      <ToolBlockView
+        block={{ ...command, output: { error: "Connection refused" } }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /失败/ })).toHaveClass(
+      "text-destructive",
+    );
+    expect(container.querySelector(".lucide-wrench")).toBeInTheDocument();
+    expect(container.querySelector(".lucide-check, .lucide-x")).toBeNull();
   });
   it("hides logs by default and toggles complete details with the keyboard", async () => {
     const user = userEvent.setup();

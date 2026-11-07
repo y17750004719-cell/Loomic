@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Check,
   ChevronRight,
   CircleHelp,
   Eye,
@@ -11,15 +10,10 @@ import {
   Search,
   Video,
   Wrench,
-  X,
 } from "lucide-react";
 import React, { useId, useState } from "react";
 
-import {
-  type ImageArtifact,
-  type ToolBlock,
-  isToolReadonly,
-} from "@loomic/shared";
+import type { ImageArtifact, ToolBlock } from "@loomic/shared";
 import { ChatImage } from "./image-lightbox";
 import {
   ImageArtifactCard,
@@ -54,13 +48,16 @@ function ToolIcon({
 export const ToolBlockView = React.memo(function ToolBlockView({
   block,
   accessToken,
-}: { block: ToolBlock; accessToken?: string }) {
+  showSummary = true,
+  showPreview = true,
+}: {
+  block: ToolBlock;
+  accessToken?: string;
+  showSummary?: boolean;
+  showPreview?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
-  const readonly = React.useMemo(
-    () => isToolReadonly(block.toolName),
-    [block.toolName],
-  );
   const config = getToolConfig(block.toolName);
   const completed =
     block.status === "completed" && block.output?.jobPending !== true;
@@ -125,7 +122,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
       : config.label;
   return (
     <div className="min-w-0 max-w-full space-y-1">
-      {isMediaTool && !completed && (
+      {showPreview && isMediaTool && !completed && (
         <MediaShimmer
           isVideoTool={isVideoTool}
           aspectRatio={aspectRatio}
@@ -135,15 +132,15 @@ export const ToolBlockView = React.memo(function ToolBlockView({
             : {})}
         />
       )}
-      {isMediaTool && output?.jobStatus === "unconfirmed" && (
+      {showPreview && isMediaTool && output?.jobStatus === "unconfirmed" && (
         <output className="block px-2 text-xs text-muted-foreground">
           {block.outputSummary}
         </output>
       )}
-      {mediaError && (
+      {showPreview && mediaError && (
         <MediaErrorCard isVideoTool={isVideoTool} error={mediaError} />
       )}
-      {isImageTool && completed && imageArtifact ? (
+      {showPreview && isImageTool && completed && imageArtifact ? (
         <ImageArtifactCard
           artifact={imageArtifact}
           cardTitle={title}
@@ -154,45 +151,36 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           {...(accessToken ? { accessToken } : {})}
         />
       ) : null}
-      <button
-        type="button"
-        onClick={() => setExpanded((value) => !value)}
-        disabled={!hasDetails}
-        aria-label={`${summary}，${statusLabel}`}
-        aria-expanded={hasDetails ? expanded : undefined}
-        aria-controls={hasDetails ? detailsId : undefined}
-        title={summary}
-        className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors enabled:hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {!completed ? (
-          <LoaderCircle
-            aria-hidden="true"
-            className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin"
-          />
-        ) : unconfirmed ? (
-          <CircleHelp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-        ) : failed ? (
-          <X
-            aria-hidden="true"
-            className="h-3.5 w-3.5 shrink-0 text-destructive"
-          />
-        ) : (
-          <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-        )}
-        <ToolIcon type={config.icon} className="h-3.5 w-3.5 shrink-0" />
-        {readonly && (
-          <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[10px] text-green-800 dark:bg-green-950 dark:text-green-300">
-            只读
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate">{summary}</span>
-        {hasDetails && (
-          <ChevronRight
-            aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
-          />
-        )}
-      </button>
+      {showSummary && (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          disabled={!hasDetails}
+          aria-label={`${summary}，${statusLabel}`}
+          aria-busy={!completed}
+          aria-expanded={hasDetails ? expanded : undefined}
+          aria-controls={hasDetails ? detailsId : undefined}
+          title={summary}
+          className={`flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors enabled:hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${failed ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          {!completed ? (
+            <LoaderCircle
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin"
+            />
+          ) : unconfirmed ? (
+            <CircleHelp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          ) : null}
+          <ToolIcon type={config.icon} className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{summary}</span>
+          {hasDetails && (
+            <ChevronRight
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
+            />
+          )}
+        </button>
+      )}
       {expanded && hasDetails && (
         <section
           id={detailsId}

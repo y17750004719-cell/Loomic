@@ -9,7 +9,7 @@ import { ImagePill } from "./chat/image-lightbox";
 import { MarkdownRenderer } from "./chat/markdown-renderer";
 import { MentionPill } from "./chat/mention-pill";
 import { ThinkingBlockView } from "./chat/thinking-block-view";
-import { ToolBlockView } from "./chat/tool-block-view";
+import { ToolCallGroup } from "./chat/tool-call-group";
 
 // Re-export types for backward compatibility with existing consumers
 export type { ContentBlock, ToolArtifact };
@@ -158,22 +158,43 @@ const AssistantMessage = React.memo(function AssistantMessage({
 
   const blocksWithKeys = useMemo(() => {
     const occurrences = new Map<ContentBlock["type"], number>();
+    const items: {
+      block: ContentBlock;
+      key: string;
+      index: number;
+      tools?: ToolBlock[];
+    }[] = [];
 
-    return contentBlocks.map((block) => {
+    for (const [index, block] of contentBlocks.entries()) {
+      if (block.type === "context_status") continue;
       if (block.type === "tool") {
-        return { block, key: `tool-${block.toolCallId}` };
+        const previous = items.at(-1);
+        if (previous?.tools) {
+          previous.tools.push(block);
+        } else {
+          items.push({
+            block,
+            key: `tool-${block.toolCallId}`,
+            index,
+            tools: [block],
+          });
+        }
+        continue;
       }
       if (block.type === "image") {
-        return { block, key: `image-${block.assetId}` };
+        items.push({ block, key: `image-${block.assetId}`, index });
+        continue;
       }
       if (block.type === "mention") {
-        return { block, key: `mention-${block.id}` };
+        items.push({ block, key: `mention-${block.id}`, index });
+        continue;
       }
 
       const occurrence = occurrences.get(block.type) ?? 0;
       occurrences.set(block.type, occurrence + 1);
-      return { block, key: `${block.type}-${occurrence}` };
-    });
+      items.push({ block, key: `${block.type}-${occurrence}`, index });
+    }
+    return items;
   }, [contentBlocks]);
 
   return (
@@ -183,7 +204,16 @@ const AssistantMessage = React.memo(function AssistantMessage({
       transition={{ duration: 0.3, ease: "easeOut" }}
       className="flex w-full flex-col gap-2 pr-10"
     >
-      {blocksWithKeys.map(({ block, key }, idx) => {
+      {blocksWithKeys.map(({ block, key, index: idx, tools }) => {
+        if (tools) {
+          return (
+            <ToolCallGroup
+              key={key}
+              blocks={tools}
+              {...(accessToken ? { accessToken } : {})}
+            />
+          );
+        }
         if (block.type === "context_status") return null;
         if (block.type === "system_notice") {
           if (block.details)
@@ -227,16 +257,6 @@ const AssistantMessage = React.memo(function AssistantMessage({
               key={key}
               text={block.text}
               showCursor={showCursor}
-            />
-          );
-        }
-
-        if (block.type === "tool") {
-          return (
-            <ToolBlockView
-              key={block.toolCallId}
-              block={block}
-              {...(accessToken ? { accessToken } : {})}
             />
           );
         }
