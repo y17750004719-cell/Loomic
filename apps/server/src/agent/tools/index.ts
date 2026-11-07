@@ -1,7 +1,11 @@
 import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
 
+import type { ProviderConnection } from "../../config/env.js";
 import type { LocalClient } from "../../database/user.js";
+import { isDeepSeekConnection } from "../../providers/deepseek/deepseek-config.js";
+import { createWebFetchTool } from "../../providers/deepseek/deepseek-web-fetch.js";
+import { createWebSearchTool } from "../../providers/deepseek/deepseek-web-search.js";
 import type { ImageVision } from "../image-vision.js";
 import {
   type PersistImageFn,
@@ -54,6 +58,7 @@ export function createMainAgentTools(
     persistImage?: PersistImageFn;
     submitImageJob?: SubmitImageJobFn;
     submitVideoJob?: SubmitVideoJobFn;
+    providerConnections?: ProviderConnection[];
   },
 ) {
   const tools: StructuredTool[] = [
@@ -73,6 +78,20 @@ export function createMainAgentTools(
     }),
     // File persistence and image editing mutate user content and are disabled.
   ];
+
+  const deepseekConnection = deps.providerConnections?.find(
+    (connection) =>
+      isDeepSeekConnection(connection) &&
+      connection.webToolsEnabled &&
+      connection.apiKey?.trim(),
+  );
+  if (deepseekConnection?.apiKey) {
+    tools.push(
+      createWebSearchTool(deepseekConnection.apiKey),
+      createWebFetchTool(deepseekConnection.apiKey),
+    );
+  }
+
   return tools;
 }
 

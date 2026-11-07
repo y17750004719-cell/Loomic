@@ -40,6 +40,7 @@ const updateSchema = z.object({
         capabilities: z.array(z.enum(["chat", "image", "video"])).optional(),
         models: z.array(z.string().trim().min(1)).optional(),
         enabled: z.boolean().optional(),
+        webToolsEnabled: z.boolean().optional(),
         apiKey: z.string().trim().min(1).max(4096).optional(),
         clearApiKey: z.boolean().optional(),
       })

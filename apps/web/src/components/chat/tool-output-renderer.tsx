@@ -1,4 +1,5 @@
 import { localMediaUrl } from "../../lib/local-media-url";
+import { MarkdownRenderer } from "./markdown-renderer";
 import { formatParamName, getToolConfig } from "./utils";
 
 type BrandKitData = {
@@ -15,12 +16,43 @@ type BrandKitData = {
   images?: { name?: string; url?: string; role?: string | null }[];
 };
 
+type WebSearchResult = {
+  title: string;
+  url: string;
+  snippet: string;
+  summary: string;
+  rerank_score: number;
+  authority: number;
+  site_name: string;
+  site_icon?: string;
+  date?: string;
+};
+
+type WebSearchData = {
+  result_count: number;
+  results: WebSearchResult[];
+  summary: string;
+};
+
+type WebFetchData = {
+  title: string;
+  url: string;
+  content: string;
+  content_length: number;
+};
+
 export function ToolOutputRenderer({
   output,
   toolName,
 }: { output: Record<string, unknown>; toolName: string }) {
   if (toolName === "get_brand_kit" && isBrandKitOutput(output)) {
     return <BrandKitOutput data={output} />;
+  }
+  if (toolName === "web_search" && isWebSearchOutput(output)) {
+    return <WebSearchOutput data={output} />;
+  }
+  if (toolName === "web_fetch" && isWebFetchOutput(output)) {
+    return <WebFetchOutput data={output} />;
   }
 
   const entries = Object.entries(output);
@@ -62,6 +94,173 @@ export function ToolOutputRenderer({
       </div>
     </div>
   );
+}
+
+function isWebSearchOutput(
+  output: Record<string, unknown>,
+): output is WebSearchData {
+  return (
+    typeof output.result_count === "number" &&
+    typeof output.summary === "string" &&
+    Array.isArray(output.results) &&
+    output.results.every(
+      (result) =>
+        isRecord(result) &&
+        typeof result.title === "string" &&
+        typeof result.url === "string" &&
+        typeof result.snippet === "string" &&
+        typeof result.summary === "string" &&
+        typeof result.rerank_score === "number" &&
+        typeof result.authority === "number" &&
+        typeof result.site_name === "string" &&
+        (result.site_icon === undefined ||
+          typeof result.site_icon === "string"),
+    )
+  );
+}
+
+function isWebFetchOutput(
+  output: Record<string, unknown>,
+): output is WebFetchData {
+  return (
+    typeof output.title === "string" &&
+    typeof output.url === "string" &&
+    typeof output.content === "string" &&
+    typeof output.content_length === "number"
+  );
+}
+
+function WebSearchOutput({ data }: { data: WebSearchData }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">{data.summary}</p>
+      <ol className="divide-y divide-border">
+        {data.results.map((result, index) => {
+          const href = safeHttpUrl(result.url);
+          return (
+            <li
+              key={`${result.url}-${index}`}
+              className="min-w-0 py-3 first:pt-0 last:pb-0"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                {result.site_icon && safeHttpUrl(result.site_icon) && (
+                  <img
+                    src={safeHttpUrl(result.site_icon)}
+                    alt=""
+                    width={16}
+                    height={16}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className="mt-0.5 size-4 shrink-0 object-contain"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  {href ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-words text-sm font-medium text-foreground underline-offset-2 hover:underline"
+                    >
+                      {result.title || result.site_name || href}
+                    </a>
+                  ) : (
+                    <span className="break-words text-sm font-medium text-foreground">
+                      {result.title || result.site_name || result.url}
+                    </span>
+                  )}
+                  <p className="mt-0.5 break-all text-[11px] text-muted-foreground">
+                    {result.url}
+                  </p>
+                </div>
+                {result.authority >= 3 && (
+                  <span className="shrink-0 rounded-sm bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                    权威
+                  </span>
+                )}
+              </div>
+              {(result.summary || result.snippet) && (
+                <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted-foreground">
+                  {result.summary || result.snippet}
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                {result.site_name && <span>{result.site_name}</span>}
+                {result.date && <span>{result.date}</span>}
+                <span>质量评分: {result.rerank_score.toFixed(1)}</span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function WebFetchOutput({ data }: { data: WebFetchData }) {
+  const href = safeHttpUrl(data.url);
+  const preview = data.content.slice(0, 300);
+  const canExpand = data.content.length > 300;
+
+  return (
+    <div className="min-w-0 space-y-3">
+      <div className="min-w-0">
+        <div className="break-words text-sm font-medium text-foreground">
+          {data.title || "网页内容"}
+        </div>
+        {href ? (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-0.5 block break-all text-xs text-muted-foreground underline-offset-2 hover:underline"
+          >
+            {data.url}
+          </a>
+        ) : (
+          <div className="mt-0.5 break-all text-xs text-muted-foreground">
+            {data.url}
+          </div>
+        )}
+      </div>
+      <div className="min-w-0 space-y-3 border-t border-border pt-3">
+        <p className="whitespace-pre-wrap text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+          {preview}
+          {canExpand ? "..." : ""}
+        </p>
+        {canExpand && (
+          <details>
+            <summary className="cursor-pointer text-xs font-medium text-foreground underline-offset-2 hover:underline">
+              展开全文
+            </summary>
+            <div className="mt-3 max-h-80 overflow-auto border-t border-border pt-3">
+              <MarkdownRenderer text={data.content} />
+            </div>
+          </details>
+        )}
+        <p className="text-[10px] text-muted-foreground">
+          {data.content_length.toLocaleString()} 字符
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function safeHttpUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password
+      ? url.href
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isBrandKitOutput(

@@ -30,6 +30,7 @@ const providerConnectionSchema = z.object({
     .describe("API capabilities, not the category of each configured model"),
   models: z.array(z.string().min(1)),
   enabled: z.boolean(),
+  webToolsEnabled: z.boolean().optional(),
 });
 
 const storedConnectionsSchema = z.array(providerConnectionSchema);
@@ -43,6 +44,7 @@ export type ProviderSettingsPatch = {
   capabilities?: ProviderConnection["capabilities"];
   models?: string[];
   enabled?: boolean;
+  webToolsEnabled?: boolean | undefined;
   apiKey?: string;
   clearApiKey?: boolean;
 };
@@ -163,9 +165,9 @@ export function createRuntimeProviderConfigStore(
     getActiveConnections() {
       return this.getConnections().filter(
         (connection) =>
-          connection.enabled &&
           connection.apiKey &&
-          connection.models.length > 0,
+          ((connection.enabled && connection.models.length > 0) ||
+            connection.webToolsEnabled),
       );
     },
 
@@ -196,6 +198,10 @@ export function createRuntimeProviderConfigStore(
             ).success) ||
           (patch.models !== undefined && !Array.isArray(patch.models)) ||
           patch.models?.some((model) => !model.trim()) ||
+          (patch.webToolsEnabled !== undefined &&
+            !providerConnectionSchema.shape.webToolsEnabled.safeParse(
+              patch.webToolsEnabled,
+            ).success) ||
           (patch.apiKey !== undefined &&
             (!patch.apiKey.trim() || /[\r\n]/.test(patch.apiKey))) ||
           (patch.clearApiKey && patch.apiKey !== undefined)
@@ -222,6 +228,9 @@ export function createRuntimeProviderConfigStore(
               ? { modelContexts: patch.modelContexts }
               : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+            ...(patch.webToolsEnabled !== undefined
+              ? { webToolsEnabled: patch.webToolsEnabled }
+              : {}),
           };
         } else {
           next[index] = {
@@ -235,6 +244,9 @@ export function createRuntimeProviderConfigStore(
               ? { modelContexts: patch.modelContexts }
               : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+            ...(patch.webToolsEnabled !== undefined
+              ? { webToolsEnabled: patch.webToolsEnabled }
+              : {}),
             ...(patch.apiKey !== undefined
               ? { apiKey: patch.apiKey.trim() }
               : {}),
@@ -282,6 +294,9 @@ export function createRuntimeProviderConfigStore(
               ? { modelContexts: patch.modelContexts }
               : {}),
             enabled: patch.enabled ?? true,
+            ...(patch.webToolsEnabled !== undefined
+              ? { webToolsEnabled: patch.webToolsEnabled }
+              : {}),
             ...(patch.apiKey ? { apiKey: patch.apiKey.trim() } : {}),
           });
           continue;
@@ -301,6 +316,9 @@ export function createRuntimeProviderConfigStore(
               ? { modelContexts: patch.modelContexts }
               : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+            ...(patch.webToolsEnabled !== undefined
+              ? { webToolsEnabled: patch.webToolsEnabled }
+              : {}),
           };
         } else {
           next[index] = {
@@ -314,6 +332,9 @@ export function createRuntimeProviderConfigStore(
               ? { modelContexts: patch.modelContexts }
               : {}),
             ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+            ...(patch.webToolsEnabled !== undefined
+              ? { webToolsEnabled: patch.webToolsEnabled }
+              : {}),
             ...(patch.apiKey !== undefined
               ? { apiKey: patch.apiKey.trim() }
               : {}),
@@ -394,6 +415,8 @@ function isValidPatch(patch: ProviderSettingsPatch) {
           ["chat", "image", "video"].includes(capability),
         ))) &&
     (!patch.models || patch.models.every((model) => model.trim().length > 0)) &&
+    (patch.webToolsEnabled === undefined ||
+      typeof patch.webToolsEnabled === "boolean") &&
     !(patch.clearApiKey && patch.apiKey !== undefined) &&
     (patch.apiKey === undefined ||
       (patch.apiKey.trim().length > 0 && !/[\r\n]/.test(patch.apiKey)))

@@ -336,6 +336,7 @@ export function ProviderSection() {
                   capabilities: ["chat"],
                   models: values.models,
                   enabled: values.enabled,
+                  webToolsEnabled: values.webToolsEnabled,
                   ...(values.apiKey ? { apiKey: values.apiKey } : {}),
                   ...(values.clearApiKey ? { clearApiKey: true } : {}),
                 },
