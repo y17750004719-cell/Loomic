@@ -2,7 +2,6 @@
 
 import type {
   ChatSessionSummary,
-  ContentBlock,
   ImageGenerationPreference,
   MessageMention,
   SessionStats,
@@ -24,8 +23,8 @@ import {
 } from "./canvas-image-picker";
 import type { ChatInputHandle } from "./chat-input";
 import { ChatInput } from "./chat-input";
-import { ChatMessage } from "./chat-message";
 import { ChatSkills } from "./chat-skills";
+import { MessageThread } from "./chat/message-thread";
 import { ErrorBoundary } from "./error-boundary";
 import { MessageQueueIndicator } from "./message-queue-indicator";
 import { MessageQueuePanel } from "./message-queue-panel";
@@ -164,7 +163,6 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     },
     [messageQueue, inputRef, toast],
   );
-  const latestMessage = messages[messages.length - 1];
   // Scroll when a new message is appended; the callback intentionally only
   // reads the stable ref while the count is the trigger.
   // biome-ignore lint/correctness/useExhaustiveDependencies: message count is the intended trigger.
@@ -224,20 +222,11 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
           ) : messages.length === 0 ? (
             <ChatSkills onSend={(text) => void onSend(text)} />
           ) : (
-            messages.map((message) => (
-              <ChatMessage
-                key={message.id}
-                role={message.role}
-                contentBlocks={message.contentBlocks as ContentBlock[]}
-                accessToken={accessToken}
-                {...(message.startTime ? { startTime: message.startTime } : {})}
-                isStreaming={
-                  streaming &&
-                  message.role === "assistant" &&
-                  message === latestMessage
-                }
-              />
-            ))
+            <MessageThread
+              messages={messages}
+              accessToken={accessToken}
+              streaming={streaming}
+            />
           )}
           <div ref={messagesEndRef} />
         </div>

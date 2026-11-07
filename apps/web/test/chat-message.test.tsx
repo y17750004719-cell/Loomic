@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
+import type { ContentBlock, ToolBlock } from "@loomic/shared";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +20,179 @@ afterEach(() => {
 });
 
 describe("ChatMessage inline content", () => {
+  const search: ToolBlock = {
+    type: "tool",
+    toolCallId: "search-1",
+    toolName: "web_search",
+    status: "completed",
+    input: { query: "DeepSeek" },
+    output: { results: [] },
+  };
+
+  it("collapses consecutive calls, keeps failures visible in the summary and lets the keyboard open details", async () => {
+    const user = userEvent.setup();
+    render(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          search,
+          {
+            ...search,
+            toolCallId: "search-2",
+            output: { error: "Connection refused" },
+          },
+          {
+            ...search,
+            toolCallId: "fetch-1",
+            toolName: "web_fetch",
+            input: { url: "https://example.com" },
+          },
+        ]}
+      />,
+    );
+    const group = screen.getByRole("button", {
+      name: "工具调用，3 次，1 次失败",
+    });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("button", { name: /网页搜索：DeepSeek/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("1 次失败")).toHaveClass("text-destructive");
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    const failed = screen.getByRole("button", {
+      name: "网页搜索：DeepSeek，失败",
+    });
+    await user.click(failed);
+    expect(
+      screen.getByRole("region", { name: "网页搜索详情" }),
+    ).toHaveTextContent("Connection refused");
+    await user.click(group);
+    expect(
+      screen.queryByRole("region", { name: "网页搜索详情" }),
+    ).not.toBeInTheDocument();
+    await user.click(group);
+    expect(
+      screen.getByRole("region", { name: "网页搜索详情" }),
+    ).toHaveTextContent("Connection refused");
+  });
+
+  it("groups every tool type between text blocks and keeps media previews visible", () => {
+    render(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          search,
+          {
+            ...search,
+            toolCallId: "fetch-1",
+            toolName: "web_fetch",
+            artifacts: [
+              {
+                type: "image",
+                url: "https://example.com/page.png",
+                mimeType: "image/png",
+                width: 100,
+                height: 100,
+              },
+            ],
+          },
+          { type: "text", text: "已经找到信息，再核对来源。" },
+          { ...search, toolCallId: "search-3" },
+          { ...search, toolCallId: "search-4" },
+          {
+            type: "tool",
+            toolCallId: "image",
+            toolName: "generate_image",
+            status: "completed",
+            artifacts: [
+              {
+                type: "image",
+                url: "https://example.com/forest.png",
+                title: "Forest",
+                mimeType: "image/png",
+                width: 1024,
+                height: 1024,
+              },
+            ],
+          },
+          {
+            ...search,
+            toolCallId: "search-5",
+            toolName: "web_fetch",
+            input: undefined,
+          },
+          { type: "text", text: "最终结论" },
+        ]}
+      />,
+    );
+    const firstGroup = screen.getByRole("button", { name: "工具调用，2 次" });
+    const secondGroup = screen.getByRole("button", { name: "工具调用，4 次" });
+    const explanation = screen.getByText("已经找到信息，再核对来源。");
+    expect(
+      firstGroup.compareDocumentPosition(explanation) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      explanation.compareDocumentPosition(secondGroup) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: "Forest" }).closest("[hidden]"),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "网页抓取，已完成" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("最终结论")).toBeInTheDocument();
+  });
+
+  it("preserves open details as a single call becomes a group, new calls arrive and running calls complete", async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = render(
+      <ChatMessage role={assistantRole} isStreaming contentBlocks={[search]} />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "网页搜索：DeepSeek，已完成" }),
+    );
+    const pending: ToolBlock = {
+      ...search,
+      toolCallId: "search-2",
+      output: { jobPending: true },
+    };
+    const renderBlocks = (blocks: ContentBlock[]) =>
+      rerender(
+        <ChatMessage role={assistantRole} isStreaming contentBlocks={blocks} />,
+      );
+    renderBlocks([search, pending]);
+    const group = screen.getByRole("button", {
+      name: "工具调用，2 次，运行中：网页搜索",
+    });
+    expect(group).toHaveAttribute("aria-busy", "true");
+    await user.click(group);
+    expect(
+      screen.getByRole("button", { name: "网页搜索：DeepSeek，已完成" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    renderBlocks([
+      search,
+      pending,
+      { ...search, toolCallId: "search-3", status: "running" },
+    ]);
+    expect(
+      screen.getByRole("button", { name: "工具调用，3 次，运行中：网页搜索" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    renderBlocks([
+      search,
+      { ...pending, output: {} },
+      { ...search, toolCallId: "search-3" },
+    ]);
+    expect(
+      screen.getByRole("button", { name: "工具调用，3 次" }),
+    ).toHaveAttribute("aria-busy", "false");
+    expect(container.querySelector(".lucide-loader-circle")).toBeNull();
+    expect(screen.getByRole("region", { name: "网页搜索详情" })).toBeVisible();
+  });
+
   it("expands persisted compaction counts without exposing internal context blocks", () => {
     render(
       <ChatMessage
