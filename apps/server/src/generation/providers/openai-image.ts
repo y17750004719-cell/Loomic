@@ -1,7 +1,12 @@
-import { resolveImageOptions } from "@loomic/shared";
+import {
+  type OpenAIImageOptions,
+  getOpenAIImageCapabilities,
+  resolveImageOptions,
+} from "@loomic/shared";
 import OpenAI, { toFile } from "openai";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
+import { imageOutputOptionsSchema } from "../image-options.js";
 import type {
   GeneratedImage,
   ImageGenerateParams,
@@ -13,6 +18,10 @@ import {
   downloadImageBuffer,
   getImageDimensions,
 } from "../utils.js";
+import {
+  openAIImageOptionsSchema,
+  validateOpenAIGifSize,
+} from "./openai-image-options.js";
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name: string;
@@ -33,7 +42,20 @@ export class OpenAIImageProvider implements ImageProvider {
     },
   ) {
     this.name = options?.name ?? "openai";
-    this.models = options?.models ?? [];
+    this.models = (options?.models ?? []).map((model) => {
+      const capabilities = getOpenAIImageCapabilities(
+        options?.modelMap?.[model.id] ?? model.model ?? model.id,
+      );
+      return {
+        ...model,
+        ...(capabilities.supportsOutputFormat
+          ? { supportsOutputFormat: true, optionsProvider: "openai" }
+          : {}),
+        ...(capabilities.supportsGifAnimation
+          ? { supportsGifAnimation: true }
+          : {}),
+      };
+    });
     this.modelMap = options?.modelMap ?? {};
     this.apiKey = apiKey;
     this.client = new OpenAI({
@@ -45,10 +67,63 @@ export class OpenAIImageProvider implements ImageProvider {
     });
   }
 
-  async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
+  validateParams(params: ImageGenerateParams): void {
+    const model = this.modelMap[params.model] ?? params.model;
+    const capabilities = getOpenAIImageCapabilities(model);
+    const openai = openAIImageOptionsSchema.parse(
+      params.providerOptions?.openai ?? {},
+    );
+    if (
+      (params.outputFormat || Object.keys(openai).length > 0) &&
+      !capabilities.supportsOutputFormat
+    ) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `Image output options are not enabled for ${model}.`,
+      );
+    }
+    if (params.outputFormat === "gif" && !capabilities.supportsGifAnimation) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_format",
+        `GIF animation is not enabled for ${model}.`,
+      );
+    }
+    if (openai.complexity && !capabilities.supportsComplexity) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `Image complexity is not enabled for ${model}.`,
+      );
+    }
+    validateOpenAIGifSize(params, this.name);
+  }
+
+  async generate(initialParams: ImageGenerateParams): Promise<GeneratedImage> {
+    const params = {
+      ...initialParams,
+      ...imageOutputOptionsSchema.parse(initialParams),
+    };
     const options = resolveImageOptions(params);
-    const { width, height } = getImageDimensions(params, true);
+    const { width, height } = getImageDimensions(
+      params,
+      params.outputFormat !== "gif",
+    );
     const size = options.resolution === "auto" ? "auto" : `${width}x${height}`;
+    const model = this.modelMap[params.model] ?? params.model;
+    this.validateParams(params);
+    const openai = params.providerOptions?.openai as
+      | OpenAIImageOptions
+      | undefined;
+    if (params.outputFormat === "gif") {
+      structuredLogger.info("openai_gif_generation", {
+        provider: this.name,
+        model: params.model,
+        frameCount: openai?.frameCount,
+        frameDurationMs: openai?.frameDurationMs,
+      });
+    }
 
     try {
       // Internal routing: use images.edit() when inputImages provided
@@ -74,26 +149,33 @@ export class OpenAIImageProvider implements ImageProvider {
           type: "image/png",
         });
 
-        const response = await this.client.images.edit({
+        const editParams = {
           image: imageFile,
           prompt: params.prompt,
-          model: this.modelMap[params.model] ?? params.model,
+          model,
           size: size as "1024x1024",
           quality: options.quality,
           n: 1,
-        });
+          ...getOpenAIImageRequestOptions(params, model),
+        };
+        const response = await this.client.images.edit(
+          editParams as unknown as Parameters<
+            typeof this.client.images.edit
+          >[0],
+        );
 
-        const output = response.data?.[0];
+        const output = "data" in response ? response.data?.[0] : undefined;
+        const mimeType = getOutputMimeType(params.outputFormat);
         if (output?.b64_json) {
           return {
-            url: `data:image/png;base64,${output.b64_json}`,
-            mimeType: "image/png",
+            url: `data:${mimeType};base64,${output.b64_json}`,
+            mimeType,
             width,
             height,
           };
         }
         if (output?.url) {
-          return { url: output.url, mimeType: "image/png", width, height };
+          return { url: output.url, mimeType, width, height };
         }
 
         throw new GenerationError(
@@ -104,24 +186,31 @@ export class OpenAIImageProvider implements ImageProvider {
       }
 
       // Text-to-image path: use images.generate()
-      const response = await this.client.images.generate({
-        model: this.modelMap[params.model] ?? params.model,
+      const generateParams = {
+        model,
         prompt: params.prompt,
         size: size as "1024x1024",
         quality: options.quality,
         n: 1,
-      });
+        ...getOpenAIImageRequestOptions(params, model),
+      };
+      const response = await this.client.images.generate(
+        generateParams as unknown as Parameters<
+          typeof this.client.images.generate
+        >[0],
+      );
 
-      const output = response.data?.[0];
+      const output = "data" in response ? response.data?.[0] : undefined;
+      const mimeType = getOutputMimeType(params.outputFormat);
       if (output?.url) {
-        return { url: output.url, mimeType: "image/png", width, height };
+        return { url: output.url, mimeType, width, height };
       }
 
       // OpenAI-compatible gateways may return base64 instead of a hosted URL.
       if (output?.b64_json) {
         return {
-          url: `data:image/png;base64,${output.b64_json}`,
-          mimeType: "image/png",
+          url: `data:${mimeType};base64,${output.b64_json}`,
+          mimeType,
           width,
           height,
         };
@@ -140,6 +229,49 @@ export class OpenAIImageProvider implements ImageProvider {
         formatOpenAIError(error, this.apiKey),
       );
     }
+  }
+}
+
+function getOpenAIImageRequestOptions(
+  params: ImageGenerateParams,
+  model: string,
+) {
+  if (!getOpenAIImageCapabilities(model).supportsOutputFormat) return {};
+  const openai = params.providerOptions?.openai as
+    | OpenAIImageOptions
+    | undefined;
+  const format =
+    params.outputFormat ??
+    (openai?.background === "transparent" ? "png" : undefined);
+  const outputFormat = format === "jpg" ? "jpeg" : format;
+  return {
+    ...(outputFormat ? { output_format: outputFormat } : {}),
+    ...(openai?.background ? { background: openai?.background } : {}),
+    ...(openai?.outputCompression !== undefined
+      ? { output_compression: openai?.outputCompression }
+      : {}),
+    ...(openai?.complexity ? { complexity: openai?.complexity } : {}),
+    ...(format === "gif" && openai?.frameCount !== undefined
+      ? { frame_count: openai.frameCount }
+      : {}),
+    ...(format === "gif" && openai?.frameDurationMs !== undefined
+      ? { frame_duration_ms: openai.frameDurationMs }
+      : {}),
+  };
+}
+
+function getOutputMimeType(
+  format: ImageGenerateParams["outputFormat"],
+): string {
+  switch (format) {
+    case "gif":
+      return "image/gif";
+    case "webp":
+      return "image/webp";
+    case "jpg":
+      return "image/jpeg";
+    default:
+      return "image/png";
   }
 }
 

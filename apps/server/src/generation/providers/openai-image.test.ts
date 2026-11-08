@@ -135,6 +135,333 @@ describe("OpenAIImageProvider", () => {
   });
 
   it.each([
+    ["png", "png", "image/png"],
+    ["jpg", "jpeg", "image/jpeg"],
+    ["webp", "webp", "image/webp"],
+  ] as const)(
+    "sends %s output for older GPT Image models",
+    async (format, wireFormat, mimeType) => {
+      fetchMock.mockResolvedValue(
+        Response.json({ data: [{ b64_json: "aW1hZ2U=" }] }),
+      );
+      const provider = new OpenAIImageProvider(
+        "key",
+        "https://relay.example/v1",
+        {
+          modelMap: { "relay/image:gpt-image-1.5": "gpt-image-1.5" },
+          fetch: fetchMock,
+        },
+      );
+      const result = await provider.generate({
+        model: "relay/image:gpt-image-1.5",
+        prompt: "A cat",
+        outputFormat: format,
+        providerOptions: {
+          openai:
+            format === "png"
+              ? { background: "transparent" }
+              : { outputCompression: 0 },
+        },
+      });
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+      expect(body).toMatchObject({
+        model: "gpt-image-1.5",
+        output_format: wireFormat,
+      });
+      expect(body).not.toHaveProperty("frame_count");
+      expect(body).not.toHaveProperty("complexity");
+      expect(body).toMatchObject(
+        format === "png"
+          ? { background: "transparent" }
+          : { output_compression: 0 },
+      );
+      expect(result).toMatchObject({
+        mimeType,
+        url: `data:${mimeType};base64,aW1hZ2U=`,
+      });
+    },
+  );
+
+  it("passes transparency, compression and 2.6 complexity through multipart image edits", async () => {
+    let fields: FormData | undefined;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!url || String(url).startsWith("data:")) return new Response("");
+      fields = await new Request(url, init).formData();
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    const provider = new OpenAIImageProvider(
+      "key",
+      "https://relay.example/v1",
+      {
+        models: [
+          {
+            id: "gpt-image-2.6-flare",
+            displayName: "Flare",
+            description: "",
+          },
+        ],
+        fetch: fetchMock,
+      },
+    );
+    const result = await provider.generate({
+      model: "gpt-image-2.6-flare",
+      prompt: "Remove the background",
+      inputImages: ["data:image/png;base64,aW1hZ2U="],
+      outputFormat: "webp",
+      providerOptions: {
+        openai: {
+          background: "transparent",
+          outputCompression: 80,
+          complexity: "medium",
+        },
+      },
+    });
+    expect(fields?.get("output_format")).toBe("webp");
+    expect(fields?.get("background")).toBe("transparent");
+    expect(fields?.get("output_compression")).toBe("80");
+    expect(fields?.get("complexity")).toBe("medium");
+    expect(result.mimeType).toBe("image/webp");
+  });
+
+  it.each([
+    "gpt-image-2.6-sunburst",
+    "zhenzhen-image-g-v2.6-sunburst",
+    "zhenzhen-image-g-v2.6-flare",
+    "zhenzhen-image-g-v2.6-lowprice",
+    "ZHENZHEN-IMAGE-G-V2.6-FLARE",
+  ])(
+    "sends GIF parameters with the original relay model name %s",
+    async (model) => {
+      const modelId = `relay/images:${model}`;
+      fetchMock.mockResolvedValue(
+        Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] }),
+      );
+      const provider = new OpenAIImageProvider(
+        "image-key",
+        "https://relay.example/v1",
+        {
+          models: [
+            {
+              id: modelId,
+              displayName: model,
+              description: "GIF model",
+            },
+          ],
+          modelMap: { [modelId]: model },
+          fetch: fetchMock,
+        },
+      );
+
+      expect(provider.models[0]).toMatchObject({
+        supportsGifAnimation: true,
+        supportsOutputFormat: true,
+        optionsProvider: "openai",
+      });
+      const result = await provider.generate({
+        model: modelId,
+        prompt: "A lantern gently swaying",
+        outputFormat: "gif",
+        providerOptions: { openai: { frameCount: 7, frameDurationMs: 120 } },
+      });
+
+      expect(
+        JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+      ).toMatchObject({
+        model,
+        output_format: "gif",
+        frame_count: 7,
+        frame_duration_ms: 120,
+        size: "auto",
+        quality: "high",
+      });
+      expect(
+        JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+      ).not.toHaveProperty("response_format");
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+        "relay.example/v1/images/generations",
+      );
+      expect(result).toEqual({
+        url: "data:image/gif;base64,R0lGODlhAQABAA==",
+        mimeType: "image/gif",
+        width: 1024,
+        height: 1024,
+      });
+    },
+  );
+
+  it.each(["gpt-image-2.6-flare", "zhenzhen-image-g-v2.6-lowprice"])(
+    "supports GIF edits with model %s",
+    async (model) => {
+      let fields: FormData | undefined;
+      fetchMock.mockImplementation(async (url, init) => {
+        if (!url || String(url).startsWith("data:")) return new Response("");
+        fields = await new Request(url, init).formData();
+        return Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] });
+      });
+      const provider = new OpenAIImageProvider("image-key", undefined, {
+        models: [
+          {
+            id: model,
+            displayName: model,
+            description: "GIF model",
+          },
+        ],
+        fetch: fetchMock,
+      });
+
+      const result = await provider.generate({
+        model,
+        prompt: "Animate the reference",
+        inputImages: ["data:image/png;base64,aW1hZ2U="],
+        outputFormat: "gif",
+        providerOptions: { openai: { frameCount: 4, frameDurationMs: 250 } },
+      });
+
+      expect(fields?.get("model")).toBe(model);
+      expect(fields?.get("output_format")).toBe("gif");
+      expect(fields?.get("frame_count")).toBe("4");
+      expect(fields?.get("frame_duration_ms")).toBe("250");
+      expect(fields?.get("size")).toBe("auto");
+      expect(fields?.get("quality")).toBe("high");
+      expect(result.mimeType).toBe("image/gif");
+      expect(result.url).toBe("data:image/gif;base64,R0lGODlhAQABAA==");
+    },
+  );
+
+  describe.each(["generation", "edit"] as const)("GIF %s responses", (mode) => {
+    const input = {
+      model: "gpt-image-2.6-flare",
+      prompt: "Animate this",
+      outputFormat: "gif" as const,
+      ...(mode === "edit"
+        ? { inputImages: ["data:image/png;base64,aW1hZ2U="] }
+        : {}),
+    };
+
+    it.each(["result.gif", "result.png"])(
+      "accepts a relay URL ending in %s without inspecting the output",
+      async (filename) => {
+        const url = `https://cdn.example/${filename}`;
+        fetchMock.mockResolvedValue(Response.json({ data: [{ url }] }));
+        const provider = new OpenAIImageProvider(
+          "key",
+          "https://relay.example/v1",
+          {
+            fetch: fetchMock,
+          },
+        );
+
+        await expect(provider.generate(input)).resolves.toMatchObject({ url });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("reports an empty response when neither a URL nor base64 is returned", async () => {
+      fetchMock.mockResolvedValue(Response.json({ data: [{}] }));
+      const provider = new OpenAIImageProvider(
+        "key",
+        "https://relay.example/v1",
+        {
+          fetch: fetchMock,
+        },
+      );
+
+      await expect(provider.generate(input)).rejects.toMatchObject({
+        code: "no_output",
+        message:
+          mode === "edit"
+            ? "OpenAI edit API returned no image data"
+            : "OpenAI returned no image URL or base64 image data",
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports provider errors without retrying the generation", async () => {
+      fetchMock.mockResolvedValue(
+        Response.json(
+          { error: { message: "provider unavailable" } },
+          { status: 500 },
+        ),
+      );
+      const provider = new OpenAIImageProvider(
+        "key",
+        "https://relay.example/v1",
+        {
+          fetch: fetchMock,
+        },
+      );
+
+      await expect(provider.generate(input)).rejects.toMatchObject({
+        code: "api_error",
+        message: expect.stringContaining("provider unavailable"),
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("rejects GIF for a model without animation support before making a request", async () => {
+    const provider = new OpenAIImageProvider(
+      "image-key",
+      "https://relay.example/v1",
+      { fetch: fetchMock },
+    );
+
+    await expect(
+      provider.generate({
+        model: "gpt-image-1.5",
+        prompt: "Animate this",
+        outputFormat: "gif",
+      }),
+    ).rejects.toMatchObject({ code: "unsupported_format" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { resolution: "1k", frameCount: 8 },
+    { resolution: "2k", frameCount: 2 },
+    { resolution: "4k", frameCount: 2 },
+  ] as const)(
+    "rejects incompatible fixed GIF sizes before transport: %j",
+    async ({ resolution, frameCount }) => {
+      const provider = new OpenAIImageProvider(
+        "key",
+        "https://relay.example/v1",
+        { fetch: fetchMock },
+      );
+      const params = {
+        model: "gpt-image-2.6-flare",
+        prompt: "Loop",
+        outputFormat: "gif" as const,
+        resolution,
+        providerOptions: { openai: { frameCount } },
+      };
+      await expect(provider.generate(params)).rejects.toMatchObject({
+        code: "invalid_gif_size",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(params.resolution).toBe(resolution);
+    },
+  );
+
+  it("preserves a compatible fixed GIF size and frame count", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] }),
+    );
+    await new OpenAIImageProvider("key", "https://relay.example/v1", {
+      fetch: fetchMock,
+    }).generate({
+      model: "gpt-image-2.6-sunburst",
+      prompt: "Loop",
+      outputFormat: "gif",
+      resolution: "1k",
+      providerOptions: { openai: { frameCount: 4 } },
+    });
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({ size: "1024x1024", frame_count: 4, quality: "high" });
+  });
+
+  it.each([
     ["1k", "1024x1024"],
     ["2k", "2048x2048"],
     ["4k", "2880x2880"],

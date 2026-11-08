@@ -78,6 +78,20 @@ describe("generation routes", () => {
     { apiVersion: "v1" },
     { ratio: "custom", customRatio: "1:0" },
     { ratio: "custom" },
+    { outputFormat: "gif", frameCount: 17 },
+    { outputFormat: "gif", frameDurationMs: 25 },
+    { outputFormat: "png", frameCount: 9 },
+    { outputFormat: "png", outputCompression: 50 },
+    { outputFormat: "jpg", background: "transparent" },
+    { outputFormat: "gif", outputCompression: 50 },
+    { outputFormat: "webp", outputCompression: -1 },
+    { providerOptions: { openai: [] } },
+    { providerOptions: { openai: { unknownOption: true } } },
+    { providerOptions: { unknownProvider: {} } },
+    {
+      outputFormat: "jpg",
+      providerOptions: { openai: { background: "transparent" } },
+    },
   ])("rejects obsolete or invalid image parameters: %j", async (parameters) => {
     const app = await createApp();
     const response = await app.inject({
@@ -113,37 +127,102 @@ describe("generation routes", () => {
     expect(invalid.statusCode).toBe(400);
   });
 
-  it("generates and uploads an image", async () => {
+  it.each([
+    { background: "transparent", outputCompression: 0, complexity: "medium" },
+    {
+      providerOptions: {
+        openai: {
+          background: "transparent",
+          outputCompression: 0,
+          complexity: "medium",
+        },
+      },
+    },
+  ])(
+    "generates and uploads an image with output options %j",
+    async (outputOptions) => {
+      generateImage.mockResolvedValue({
+        url: "https://source.example/image.png",
+        mimeType: "image/png",
+        width: 512,
+        height: 512,
+      });
+      downloadImageBuffer.mockResolvedValue(Buffer.from("image"));
+      const options = services();
+      const app = await createApp(options);
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/agent/generate-image",
+        payload: {
+          prompt: "sunrise",
+          model: "image-model",
+          quality: "high",
+          resolution: "2k",
+          inputImages: ["data:image/png;base64,AQID"],
+          outputFormat: "webp",
+          ...outputOptions,
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        assetId: "asset-1",
+        mimeType: "image/png",
+      });
+      expect(generateImage).toHaveBeenCalledWith(
+        "test-provider",
+        expect.objectContaining({
+          inputImages: ["data:image/png;base64,AQID"],
+          outputFormat: "webp",
+          providerOptions: {
+            openai: {
+              background: "transparent",
+              outputCompression: 0,
+              complexity: "medium",
+            },
+          },
+        }),
+      );
+      expect(options.uploadService.uploadFile).toHaveBeenCalled();
+    },
+  );
+
+  it("passes GIF animation options and stores the result as a GIF asset", async () => {
     generateImage.mockResolvedValue({
-      url: "https://source.example/image.png",
-      mimeType: "image/png",
-      width: 512,
-      height: 512,
+      url: "data:image/gif;base64,R0lGODlhAQABAA==",
+      mimeType: "image/gif",
+      width: 320,
+      height: 240,
     });
-    downloadImageBuffer.mockResolvedValue(Buffer.from("image"));
+    downloadImageBuffer.mockResolvedValue(Buffer.from("gif-bytes"));
     const options = services();
     const app = await createApp(options);
     const response = await app.inject({
       method: "POST",
       url: "/api/agent/generate-image",
       payload: {
-        prompt: "sunrise",
-        model: "image-model",
-        quality: "high",
-        resolution: "2k",
-        inputImages: ["data:image/png;base64,AQID"],
+        prompt: "A looping flower",
+        model: "openai/official:gpt-image-2.6-sunburst",
+        outputFormat: "gif",
+        frameCount: 7,
+        frameDurationMs: 120,
       },
     });
+
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      assetId: "asset-1",
-      mimeType: "image/png",
-    });
+    expect(response.json()).toMatchObject({ mimeType: "image/gif" });
     expect(generateImage).toHaveBeenCalledWith(
       "test-provider",
-      expect.objectContaining({ inputImages: ["data:image/png;base64,AQID"] }),
+      expect.objectContaining({
+        outputFormat: "gif",
+        providerOptions: { openai: { frameCount: 7, frameDurationMs: 120 } },
+      }),
     );
-    expect(options.uploadService.uploadFile).toHaveBeenCalled();
+    const upload = options.uploadService.uploadFile.mock.calls[0]?.[1] as {
+      fileName: string;
+      mimeType: string;
+    };
+    expect(upload.fileName).toMatch(/\.gif$/);
+    expect(upload.mimeType).toBe("image/gif");
   });
 
   it("returns a storage failure without generating the image again", async () => {

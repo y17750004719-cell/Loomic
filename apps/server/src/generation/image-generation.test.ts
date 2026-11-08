@@ -93,6 +93,69 @@ describe("generateImage resolution", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("preserves the original bytes and MIME type of generated GIF animations", async () => {
+    const buffer = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: "red" },
+    })
+      .gif()
+      .toBuffer();
+    const url = `data:image/gif;base64,${buffer.toString("base64")}`;
+    registerImageProvider({
+      name: "official-openai",
+      models: [
+        {
+          id: "gpt-image-2.6-sunburst",
+          displayName: "GPT Image 2.6 Sunburst",
+          description: "GIF capable",
+          supportsGifAnimation: true,
+        },
+      ],
+      generate: async () => ({
+        url,
+        mimeType: "image/gif",
+        width: 16,
+        height: 16,
+      }),
+    });
+
+    const result = await generateImage("official-openai", {
+      model: "gpt-image-2.6-sunburst",
+      prompt: "A looping red square",
+      outputFormat: "gif",
+    });
+
+    expect(result).toEqual({
+      url,
+      mimeType: "image/gif",
+      width: 16,
+      height: 16,
+    });
+  });
+
+  it("rejects GIF before calling a provider without verified GIF capability", async () => {
+    const generate = vi.fn();
+    registerImageProvider({
+      name: "relay",
+      models: [
+        {
+          id: "gpt-image-2.6-sunburst",
+          displayName: "Relay model",
+          description: "",
+        },
+      ],
+      generate,
+    });
+
+    await expect(
+      generateImage("relay", {
+        model: "gpt-image-2.6-sunburst",
+        prompt: "A looping red square",
+        outputFormat: "gif",
+      }),
+    ).rejects.toMatchObject({ code: "unsupported_format" });
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it("rejects a provider response that is not a valid image", async () => {
     registerImageProvider({
       name: "test",
@@ -109,4 +172,31 @@ describe("generateImage resolution", () => {
       generateImage("test", { model: "test-model", prompt: "A cat" }),
     ).rejects.toThrow();
   });
+
+  it.each([
+    { providerOptions: { openai: { background: "transparent" } } },
+    {
+      outputFormat: "webp",
+      providerOptions: { openai: { outputCompression: 80 } },
+    },
+    { providerOptions: { openai: { complexity: "low" } } },
+  ] as const)(
+    "rejects unsupported OpenAI-only options before calling a provider: %j",
+    async (options) => {
+      const generate = vi.fn();
+      registerImageProvider({
+        name: "test",
+        models: [{ id: "test-model", displayName: "Test", description: "" }],
+        generate,
+      });
+      await expect(
+        generateImage("test", {
+          model: "test-model",
+          prompt: "A cat",
+          ...options,
+        }),
+      ).rejects.toMatchObject({ code: "unsupported_option" });
+      expect(generate).not.toHaveBeenCalled();
+    },
+  );
 });

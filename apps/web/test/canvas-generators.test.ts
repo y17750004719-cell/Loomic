@@ -17,6 +17,7 @@ import {
   deleteImageGeneratorElement,
   getDisplayDimensions as getImageDisplayDimensions,
   getImageGeneratorData,
+  getStoredImageOutputOptions,
   isImageGeneratorElement,
   resizeImageGeneratorElement,
   updateImageGeneratorElement,
@@ -31,6 +32,7 @@ import {
   updateVideoGeneratorElement,
 } from "../src/lib/canvas-video-generator";
 import type {
+  ExcalidrawApi,
   ExcalidrawAppState,
   ExcalidrawElement,
 } from "../src/lib/excalidraw-types";
@@ -50,6 +52,47 @@ const appState = (): ExcalidrawAppState => ({
 });
 
 describe("canvas generator and element helpers", () => {
+  it("removes old provider fields when saving settings so cleared values stay cleared after reopening", () => {
+    let elements: ExcalidrawElement[] = [
+      {
+        id: "generator",
+        type: "rectangle",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 200,
+        customData: {
+          type: "image-generator",
+          status: "idle",
+          prompt: "Keep this prompt",
+          model: "gpt-image-1.5",
+          quality: "high",
+          aspectRatio: "1:1",
+          outputFormat: "png",
+          background: "transparent",
+        },
+      },
+    ];
+    const api: Pick<ExcalidrawApi, "getSceneElements" | "updateScene"> = {
+      getSceneElements: () => elements,
+      updateScene: ({ elements: next }) => {
+        if (next) elements = [...next];
+      },
+    };
+    updateImageGeneratorElement(api, "generator", {
+      providerOptions: undefined,
+    });
+    const element = elements[0];
+    if (!element) throw new Error("Missing generator");
+    const data = getImageGeneratorData(element);
+    if (!data) throw new Error("Missing generator data");
+    expect(data).not.toHaveProperty("background");
+    expect(data.prompt).toBe("Keep this prompt");
+    expect(getStoredImageOutputOptions(data)).toEqual({
+      outputFormat: "png",
+      providerOptions: undefined,
+    });
+  });
   it("handles URLs, scaling, viewport placement and generator dimensions", () => {
     expect(isVideoUrl("https://cdn.test/clip.MP4?download=1")).toBe(true);
     expect(isVideoUrl("not a url clip.webm")).toBe(true);

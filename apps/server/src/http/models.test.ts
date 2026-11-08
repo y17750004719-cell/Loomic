@@ -22,6 +22,51 @@ async function getModels(source: NodeJS.ProcessEnv) {
 describe("GET /api/models", () => {
   afterEach(clearProviders);
 
+  it("exposes standard image formats separately from 2.6-only options", async () => {
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "relay",
+              connectionId: "images",
+              protocol: "openai-image",
+              baseUrl: "https://relay.example/v1",
+              apiKey: "test-key",
+              enabled: true,
+              capabilities: ["image"],
+              models: ["gpt-image-1.5", "gpt-image-2.6-flare"],
+            },
+          ],
+        },
+        {},
+      ),
+    );
+    const app = Fastify();
+    await registerImageModelRoutes(app);
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/image-models",
+      });
+      expect(response.statusCode).toBe(200);
+      const [older, flare] = response.json().models;
+      expect(older).toMatchObject({
+        id: "relay/images:gpt-image-1.5",
+        supportsOutputFormat: true,
+      });
+      expect(older).not.toHaveProperty("supportsGifAnimation");
+      expect(older).toHaveProperty("optionsProvider", "openai");
+      expect(flare).toMatchObject({
+        supportsOutputFormat: true,
+        supportsGifAnimation: true,
+        optionsProvider: "openai",
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it.each(
     [["chat"], ["image"], ["chat", "image", "video"]].map((capabilities) => ({
       capabilities: capabilities as ProviderCapability[],

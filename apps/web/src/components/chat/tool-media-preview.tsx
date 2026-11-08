@@ -9,6 +9,7 @@ import {
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import type { ImageArtifact } from "@loomic/shared";
+import { imageDownloadFilename } from "../../lib/image-download-filename";
 import { localMediaUrl } from "../../lib/local-media-url";
 import { getAssetUrl } from "../../lib/server-api";
 import { formatModelDisplayName } from "./utils";
@@ -189,7 +190,10 @@ export const ImageArtifactCard = memo(function ImageArtifactCard({
                 const url = URL.createObjectURL(blob);
                 const anchor = document.createElement("a");
                 anchor.href = url;
-                anchor.download = artifact.title ?? "generated-image.png";
+                anchor.download = imageDownloadFilename(
+                  artifact.title ?? "generated-image",
+                  blob.type || artifact.mimeType,
+                );
                 anchor.click();
                 URL.revokeObjectURL(url);
               })

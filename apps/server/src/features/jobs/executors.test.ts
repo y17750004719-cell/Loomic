@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     url: "https://provider/image.png",
     width: 10,
   })),
+  imageMetadataFormat: "png" as string,
   generateVideo: vi.fn(async () => ({
     durationSeconds: 3,
     height: 200,
@@ -25,11 +26,16 @@ const mocks = vi.hoisted(() => ({
 const { applyWatermark, downloadImageBuffer, generateVideo } = mocks;
 
 vi.mock("../../generation/image-generation.js", () => ({
+  assertImageOutputFormatSupported: vi.fn(),
   generateImage: vi.fn(),
 }));
 vi.mock("sharp", () => ({
   default: vi.fn(() => ({
-    metadata: vi.fn(async () => ({ width: 10, height: 20, format: "png" })),
+    metadata: vi.fn(async () => ({
+      width: 10,
+      height: 20,
+      format: mocks.imageMetadataFormat,
+    })),
   })),
 }));
 vi.mock("../../generation/utils.js", () => ({
@@ -297,6 +303,9 @@ describe("generation job executors", () => {
           quality: "high",
           api_version: "v2",
           output_format: "webp",
+          background: "transparent",
+          output_compression: 0,
+          complexity: "medium",
         }),
       ),
     );
@@ -308,8 +317,60 @@ describe("generation job executors", () => {
         quality: "high",
         apiVersion: "v2",
         outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 0,
+            complexity: "medium",
+          },
+        },
       }),
     );
+  });
+
+  it("persists queued GIF output with animation options and a GIF file extension", async () => {
+    const root = await mkdtemp(join(tmpdir(), "loomic-gif-executor-"));
+    const executor = getExecutor("image_generation");
+    if (!executor) throw new Error("image executor was not registered");
+    mocks.imageMetadataFormat = "gif";
+    mocks.imageProviderGenerate.mockImplementationOnce(async () => ({
+      height: 20,
+      mimeType: "image/gif",
+      url: "https://provider/image.gif",
+      width: 10,
+    }));
+    try {
+      const result = await executor(
+        jobId,
+        {},
+        context(
+          adminClient({
+            prompt: "A looping cat",
+            model: "openai/official:gpt-image-2.6-sunburst",
+            output_format: "gif",
+            frame_count: 6,
+            frame_duration_ms: 150,
+          }),
+          { authMode: "local", localStorageRoot: root, port: 3001 },
+        ),
+      );
+
+      expect(mocks.imageProviderGenerate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          model: "openai/official:gpt-image-2.6-sunburst",
+          outputFormat: "gif",
+          resolution: "auto",
+          quality: "high",
+          providerOptions: { openai: { frameCount: 6, frameDurationMs: 150 } },
+        }),
+      );
+      expect(result).toMatchObject({ mime_type: "image/gif" });
+      const files = await readdir(root, { recursive: true });
+      expect(files.some((file) => file.endsWith(".gif"))).toBe(true);
+    } finally {
+      mocks.imageMetadataFormat = "png";
+      await rm(root, { force: true, recursive: true });
+    }
   });
 
   it("persists data URI videos and wraps provider failures", async () => {
@@ -399,10 +460,19 @@ it("persists a queued image job, its media and result across client restarts", a
       email: "local@user",
       userMetadata: {},
     };
+    const created = await client.operation("create_project_with_canvas_local", {
+      p_user_id: LOCAL_USER_ID,
+      p_workspace_id: LOCAL_WORKSPACE_ID,
+      p_name: "Late image",
+      p_slug: "late-image",
+    });
+    assert(created.data);
+    const { canvas } = created.data as { canvas: { id: string } };
     const job = await service.createJob(user, {
       workspaceId: LOCAL_WORKSPACE_ID,
+      canvasId: canvas.id,
       jobType: "image_generation",
-      payload: { prompt: "test" },
+      payload: { prompt: "test", title: "Late image" },
     });
     const queue = createFileQueue(root);
     const [msg] = await queue.read("image_generation_jobs", 120, 1);
@@ -433,7 +503,51 @@ it("persists a queued image job, its media and result across client restarts", a
       attempt_count: 1,
     });
     assert(result.data);
-    const output = result.data.result as { object_path: string };
+    const output = result.data.result as {
+      object_path: string;
+      asset_id: string;
+      canvas_element_id: string;
+    };
+    const saved = await reopened
+      .from("canvases")
+      .select("content")
+      .eq("id", canvas.id)
+      .single();
+    expect(saved.error).toBeNull();
+    expect(saved.data?.content).toMatchObject({
+      elements: [
+        expect.objectContaining({
+          id: output.canvas_element_id,
+          type: "image",
+          customData: expect.objectContaining({
+            assetId: output.asset_id,
+            jobId: job.id,
+          }),
+        }),
+      ],
+    });
+    expect(reopened.database.rows("asset_references")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ asset_id: output.asset_id }),
+      ]),
+    );
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    const again = await executor(job.id, {}, {
+      env,
+      getAdminClient: () => reopened,
+      renewVt: async () => {},
+    } as never);
+    expect(again.canvas_element_id).toBe(output.canvas_element_id);
+    expect(
+      (
+        await reopened
+          .from("canvases")
+          .select("content")
+          .eq("id", canvas.id)
+          .single()
+      ).data?.content,
+    ).toEqual(saved.data?.content);
     expect(
       await readLocalAsset(
         env.localStorageRoot,

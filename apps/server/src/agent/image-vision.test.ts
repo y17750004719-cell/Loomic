@@ -205,6 +205,87 @@ async function fixture() {
   };
 }
 
+it.each([false, true])(
+  "finds a late image from its job after restart (legacy=%s)",
+  async (legacy) => {
+    const f = await fixture();
+    const canvas = f.tables.canvases?.[0];
+    assert(canvas);
+    canvas.content = { elements: [], files: {} };
+    const tool = {
+      toolName: "edit_image",
+      toolCallId: "late-call",
+      status: "completed",
+      input: { prompt: "Late poster" },
+      output: { jobId: "late-job", jobPending: true },
+    };
+    f.tables.chat_messages = [
+      {
+        id: "late",
+        session_id: "session-1",
+        role: "assistant",
+        content: "",
+        created_at: "2026-11-08T00:00:00Z",
+        ...(legacy
+          ? { tool_activities: [tool] }
+          : { content_blocks: [{ type: "tool", ...tool }] }),
+      },
+    ];
+    f.tables.background_jobs = [
+      {
+        id: "late-job",
+        session_id: "session-1",
+        job_type: "image_generation",
+        status: "running",
+        result: null,
+      },
+    ];
+    expect((await f.list()).images).toEqual([]);
+    const lateJob = f.tables.background_jobs[0];
+    assert(lateJob);
+    Object.assign(lateJob, {
+      status: "succeeded",
+      result: {
+        asset_id: "upload-1",
+        signed_url: "https://expired.example/image",
+        mime_type: "image/png",
+        width: 64,
+        height: 32,
+      },
+    });
+    f.tables.background_jobs.push({
+      id: "foreign-job",
+      session_id: "other-session",
+      job_type: "image_generation",
+      status: "succeeded",
+      result: { asset_id: "secret" },
+    });
+    const restarted = createImageVision({
+      createUserClient: f.createUserClient,
+    });
+    const result = (await restarted.tools[0].invoke({}, f.config)) as {
+      images: Array<{ imageRef: string }>;
+    };
+    expect(result.images).toHaveLength(1);
+    expect(result.images[0]?.imageRef).toBe("asset:upload-1");
+    const viewed = (await restarted.tools[1].invoke(
+      { imageRefs: ["asset:upload-1"] },
+      f.config,
+    )) as { images: Array<{ status: string }> };
+    expect(viewed.images[0]?.status).toBe("viewed");
+    expect(
+      f.queries
+        .filter((query) => query.table === "background_jobs")
+        .every((query) =>
+          query.filters.some(
+            ([key, value]) => key === "session_id" && value === "session-1",
+          ),
+        ),
+    ).toBe(true);
+    expect(tool.output).toEqual({ jobId: "late-job", jobPending: true });
+  },
+);
+
 async function injectedMessages(
   vision: ReturnType<typeof createImageVision>,
   config: unknown,

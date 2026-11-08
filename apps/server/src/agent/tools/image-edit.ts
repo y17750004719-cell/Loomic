@@ -5,16 +5,20 @@ import { z } from "zod";
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
+  type ImageOutputOptions,
   imageGenerationFields,
   imageOptionsSchema,
+  imageOutputFields,
+  imageOutputOptionsSchema,
   validateImageOptions,
+  validateImageOutputOptions,
 } from "../../generation/image-options.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
-import type { OutputFormat } from "../../generation/types.js";
+import { GenerationError } from "../../generation/utils.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import { fetchSourceAsset } from "./asset-service.js";
@@ -79,10 +83,10 @@ function buildImageEditSchema(models: AvailableModel[]) {
       ratio: imageGenerationFields.ratio.describe(
         "Aspect ratio preset; omit to preserve the source image ratio.",
       ),
-      outputFormat: z
-        .enum(["png", "jpg", "webp"])
-        .optional()
-        .describe("Output image format. Defaults to source image format."),
+      ...imageOutputFields,
+      outputFormat: imageOutputFields.outputFormat.describe(
+        "Output image format. Defaults to source image format.",
+      ),
       placementX: z
         .number()
         .optional()
@@ -105,20 +109,44 @@ function buildImageEditSchema(models: AvailableModel[]) {
         .describe("Display height on canvas. Defaults to source image height."),
     })
     .strict()
-    .superRefine(validateImageOptions);
+    .superRefine((input, context) => {
+      validateImageOptions(input, context);
+      validateImageOutputOptions(input, context);
+      if (
+        input.outputFormat === "gif" &&
+        !editModels.some(
+          (model) =>
+            model.id === input.model && model.supportsGifAnimation === true,
+        ) &&
+        !(
+          editModels.length === 0 &&
+          models.some(
+            (model) =>
+              model.id === input.model && model.supportsGifAnimation === true,
+          )
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["outputFormat"],
+          message:
+            "Animated GIF output requires a model with GIF animation support.",
+        });
+      }
+    });
 }
 
-type ImageEditInput = ImageGenerationOptions & {
-  sourceAssetId: string;
-  instruction: string;
-  title?: string;
-  model: string;
-  outputFormat?: string;
-  placementX?: number;
-  placementY?: number;
-  placementWidth?: number;
-  placementHeight?: number;
-};
+type ImageEditInput = ImageGenerationOptions &
+  ImageOutputOptions & {
+    sourceAssetId: string;
+    instruction: string;
+    title?: string;
+    model: string;
+    placementX?: number;
+    placementY?: number;
+    placementWidth?: number;
+    placementHeight?: number;
+  };
 
 type ImageEditResult = {
   summary: string;
@@ -131,7 +159,9 @@ type ImageEditResult = {
   width?: number;
   height?: number;
   error?: string;
+  errorCode?: string;
   jobId?: string;
+  canvasElementId?: string;
   jobType?: "image_generation";
   jobPending?: boolean;
   placement?: { x: number; y: number; width: number; height: number };
@@ -244,9 +274,7 @@ export async function runImageEdit(
         model: initialInput.model,
         ...imageOptions,
         inputImages: [sourceImageUrl],
-        ...(initialInput.outputFormat
-          ? { outputFormat: initialInput.outputFormat }
-          : {}),
+        ...imageOutputOptionsSchema.parse(initialInput),
         ...(initialInput.placementX !== undefined
           ? { placementX: initialInput.placementX }
           : {}),
@@ -291,6 +319,9 @@ export async function runImageEdit(
         parentAssetId: initialInput.sourceAssetId,
         version: sourceAsset.version + 1,
         jobId: jobResult.jobId,
+        ...(jobResult.canvasElementId
+          ? { canvasElementId: jobResult.canvasElementId }
+          : {}),
         ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
         imageUrl: jobResult.imageUrl ?? "",
         mimeType: jobResult.mimeType ?? sourceAsset.mimeType ?? "image/png",
@@ -311,6 +342,7 @@ export async function runImageEdit(
       return {
         summary: `Image editing failed with model ${initialInput.model}: ${message}`,
         error: message,
+        ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
       };
     }
   }
@@ -319,17 +351,14 @@ export async function runImageEdit(
   try {
     lap("direct_edit_start", { model: initialInput.model });
     const providerName = resolveImageProviderName(initialInput.model);
-    const outputFormat = ["png", "jpg", "webp"].includes(
-      initialInput.outputFormat ?? "",
-    )
-      ? (initialInput.outputFormat as OutputFormat)
-      : undefined;
+    const outputOptions = imageOutputOptionsSchema.parse(initialInput);
 
     const result = await generateImage(providerName, {
       prompt: editPrompt,
       model: initialInput.model,
       ...imageOptions,
-      ...(outputFormat ? { outputFormat } : {}),
+      ...outputOptions,
+
       inputImages: [sourceImageUrl],
     });
     lap("direct_edit_done", { width: result.width, height: result.height });
@@ -376,6 +405,7 @@ export async function runImageEdit(
     return {
       summary: `Image editing failed: ${message}`,
       error: message,
+      ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
     };
   }
 }

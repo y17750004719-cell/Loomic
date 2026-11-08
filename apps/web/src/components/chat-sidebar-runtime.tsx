@@ -313,9 +313,11 @@ export function ChatSidebar({
         await onImageGenerated?.(artifact);
       } catch (error) {
         console.error("[canvas] image insertion failed:", error);
+        if (artifact.jobId && activeSessionId)
+          startPolling(artifact.jobId, "image_generation", activeSessionId);
       }
     },
-    [onImageGenerated],
+    [onImageGenerated, activeSessionId, startPolling],
   );
 
   const {

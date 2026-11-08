@@ -13,6 +13,8 @@ describe("model categories", () => {
     ["dall-e-2", "image"],
     ["dalle-3", "image"],
     ["gpt-image-2", "image"],
+    ["gpt-image-2.6-sunburst", "image"],
+    ["gpt-image-2.6-flare", "image"],
     ["gemini-3.1-flash-image-preview", "image"],
     ["provider/banana-pro", "image"],
     ["doubao-seedream-4.0", "image"],

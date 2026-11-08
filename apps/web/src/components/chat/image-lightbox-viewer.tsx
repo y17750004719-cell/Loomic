@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { imageDownloadFilename } from "../../lib/image-download-filename";
 
 function ToolButton({
   title,
@@ -95,10 +96,11 @@ export function ImageLightbox({
   const download = useCallback(async () => {
     try {
       const response = await fetch(src);
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = alt || "image";
+      link.download = imageDownloadFilename(alt, blob.type);
       link.click();
       URL.revokeObjectURL(url);
     } catch {

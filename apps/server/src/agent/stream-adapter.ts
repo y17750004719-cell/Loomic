@@ -507,6 +507,9 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
         ? { assetId: record.assetId }
         : {}),
       ...(typeof record.jobId === "string" ? { jobId: record.jobId } : {}),
+      ...(typeof record.canvasElementId === "string"
+        ? { canvasElementId: record.canvasElementId }
+        : {}),
       mimeType: (record.mimeType as string) ?? "image/png",
       width: typeof record.width === "number" ? record.width : 512,
       height: typeof record.height === "number" ? record.height : 512,
@@ -529,6 +532,9 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
         ? { assetId: record.assetId }
         : {}),
       ...(typeof record.jobId === "string" ? { jobId: record.jobId } : {}),
+      ...(typeof record.canvasElementId === "string"
+        ? { canvasElementId: record.canvasElementId }
+        : {}),
       mimeType: record.mimeType,
       width: record.width,
       height: record.height,

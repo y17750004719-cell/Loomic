@@ -125,6 +125,7 @@ describe("chat service", () => {
             mime_type: "image/png",
             width: 512,
             height: 512,
+            canvas_element_id: "element-1",
           },
         },
         {
@@ -151,6 +152,14 @@ describe("chat service", () => {
           assetId: "asset-1",
         }),
         outputSummary: "生成完成",
+        artifacts: [
+          expect.objectContaining({
+            type: "image",
+            jobId: "job-success",
+            assetId: "asset-1",
+            canvasElementId: "element-1",
+          }),
+        ],
       }),
       expect.objectContaining({
         output: expect.objectContaining({

@@ -149,6 +149,198 @@ function api(): ExcalidrawApi {
 }
 
 describe("generator hooks", () => {
+  it.each([false, true])(
+    "shows standard image formats with GIF support=%s",
+    async (supportsGifAnimation) => {
+      const user = userEvent.setup();
+      fetchImageModels.mockResolvedValue({
+        models: [
+          {
+            id: "gpt-image",
+            displayName: "GPT Image",
+            provider: "relay",
+            supportsOutputFormat: true,
+            supportsGifAnimation,
+            optionsProvider: "openai",
+            model: supportsGifAnimation
+              ? "gpt-image-2.6-flare"
+              : "gpt-image-1.5",
+          },
+        ],
+      });
+      render(
+        <ImageGeneratorPanel
+          accessToken="token"
+          projectId="project"
+          canvasId="canvas"
+          canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+          data={{ ...imageData, model: "gpt-image" }}
+          elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+          elementId="generator"
+          excalidrawApi={api()}
+          onClose={vi.fn()}
+        />,
+      );
+      await screen.findByText("GPT Image");
+      await user.click(screen.getByRole("button", { name: "图像设置" }));
+      const dialog = screen.getByRole("dialog", { name: "图像设置" });
+      for (const name of ["PNG", "JPEG", "WebP"]) {
+        expect(within(dialog).getByRole("button", { name })).toBeVisible();
+      }
+      expect(!!within(dialog).queryByRole("button", { name: "GIF" })).toBe(
+        supportsGifAnimation,
+      );
+      expect(!!within(dialog).queryByRole("group", { name: "复杂度" })).toBe(
+        supportsGifAnimation,
+      );
+      await user.click(within(dialog).getByRole("button", { name: "透明" }));
+      await user.click(within(dialog).getByRole("button", { name: "JPEG" }));
+      expect(
+        within(dialog).queryByRole("slider", { name: "GIF 帧数" }),
+      ).toBeNull();
+      expect(
+        within(within(dialog).getByRole("group", { name: "背景" })).getByRole(
+          "button",
+          { name: "自动" },
+        ),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.change(
+        within(dialog).getByRole("slider", { name: "输出压缩" }),
+        { target: { value: "0" } },
+      );
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "生成图片" }));
+      await waitFor(() => expect(generateImageDirect).toHaveBeenCalled());
+      const sent = generateImageDirect.mock.calls[0]?.[2];
+      expect(sent).toMatchObject({
+        outputFormat: "jpg",
+        providerOptions: { openai: { outputCompression: 0 } },
+      });
+      expect(sent).not.toHaveProperty("background");
+      expect(sent?.providerOptions?.openai ?? {}).not.toHaveProperty(
+        "complexity",
+      );
+      expect(sent?.providerOptions?.openai ?? {}).not.toHaveProperty(
+        "frameCount",
+      );
+    },
+  );
+
+  it("shows GIF controls for image 2.6 aliases and preserves their request parameters", async () => {
+    const user = userEvent.setup();
+    const model = "relay/image:zhenzhen-image-g-v2.6-lowprice";
+    fetchImageModels.mockResolvedValue({
+      models: [
+        {
+          id: model,
+          model: "zhenzhen-image-g-v2.6-lowprice",
+          displayName: "Lowprice",
+          provider: "relay/image",
+          supportsOutputFormat: true,
+          supportsGifAnimation: true,
+          optionsProvider: "openai",
+        },
+      ],
+    });
+    render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={{ ...imageData, model, resolution: "auto" }}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        elementId="generator"
+        excalidrawApi={api()}
+        onClose={vi.fn()}
+      />,
+    );
+    await screen.findByText("Lowprice");
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    const dialog = screen.getByRole("dialog", { name: "图像设置" });
+    await user.click(within(dialog).getByRole("button", { name: "GIF" }));
+    fireEvent.change(within(dialog).getByRole("slider", { name: "GIF 帧数" }), {
+      target: { value: "6" },
+    });
+    fireEvent.change(
+      within(dialog).getByRole("slider", { name: "GIF 每帧时长" }),
+      {
+        target: { value: "400" },
+      },
+    );
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "生成图片" }));
+    await waitFor(() => expect(generateImageDirect).toHaveBeenCalled());
+    expect(generateImageDirect.mock.calls[0]?.[2]).toMatchObject({
+      model,
+      outputFormat: "gif",
+      providerOptions: { openai: { frameCount: 6, frameDurationMs: 400 } },
+    });
+  });
+
+  it.each(["older-image", "gemini-image"])(
+    "clears unsupported GIF settings when switching to %s",
+    async (nextModel) => {
+      fetchImageModels.mockResolvedValue({
+        models: [
+          {
+            id: "gif-image",
+            supportsOutputFormat: true,
+            supportsGifAnimation: true,
+            optionsProvider: "openai",
+            model: "gpt-image-2.6-flare",
+          },
+          {
+            id: "older-image",
+            supportsOutputFormat: true,
+            optionsProvider: "openai",
+            model: "gpt-image-1.5",
+          },
+          { id: "gemini-image" },
+        ],
+      });
+      const { result } = renderHook(() =>
+        useImageGeneratorPanel({
+          elementId: "generator",
+          elementBounds: { x: 0, y: 0, width: 200, height: 200 },
+          data: {
+            ...imageData,
+            model: "gif-image",
+            outputFormat: "gif",
+            providerOptions: {
+              openai: {
+                frameCount: 6,
+                frameDurationMs: 150,
+                complexity: "low",
+              },
+            },
+          },
+          excalidrawApi: api(),
+          accessToken: "token",
+          canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+          onClose: vi.fn(),
+        }),
+      );
+      await waitFor(() =>
+        expect(result.current.currentModel?.id).toBe("gif-image"),
+      );
+      act(() => result.current.handleModelChange(nextModel));
+      await act(async () => result.current.handleGenerate());
+      const sent = generateImageDirect.mock.calls[0]?.[2];
+      expect(sent).toMatchObject({ model: nextModel });
+      if (nextModel === "older-image")
+        expect(sent).toHaveProperty("outputFormat", "png");
+      else expect(sent).not.toHaveProperty("outputFormat");
+      expect(sent?.providerOptions?.openai ?? {}).not.toHaveProperty(
+        "frameCount",
+      );
+      expect(sent).not.toHaveProperty("frameDurationMs");
+      expect(sent?.providerOptions?.openai ?? {}).not.toHaveProperty(
+        "complexity",
+      );
+    },
+  );
+
   it("opens compact image settings and keeps preset dimensions, quality and requests in sync", async () => {
     const user = userEvent.setup();
     const excalidrawApi = api();

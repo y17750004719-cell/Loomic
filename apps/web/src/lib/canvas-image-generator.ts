@@ -2,9 +2,11 @@ import {
   type ConnectionCustomData,
   IMAGE_RATIOS,
   type ImageGenerationOptions,
+  type ImageOutputOptions,
   type ImageRatio,
   type ImageResolution,
   mediaConnectionData,
+  normalizeLegacyImageOutputOptions,
   parseImageRatio,
   resolveImageOptions,
 } from "@loomic/shared";
@@ -17,6 +19,8 @@ export type ImageGeneratorStatus =
   | "completed"
   | "error";
 
+export type { ImageOutputFormat } from "@loomic/shared";
+
 export type ImageGeneratorReferenceInput =
   | string
   | { connectionId: string }
@@ -27,21 +31,22 @@ export type PersistedImageGeneratorReference = { id: string } & (
   | { connectionId: string; assetId?: never }
 );
 
-export type ImageGeneratorData = ConnectionCustomData & {
-  type: "image-generator";
-  status: ImageGeneratorStatus;
-  prompt: string;
-  model: string;
-  aspectRatio: string;
-  quality: string;
-  ratio?: ImageRatio;
-  resolution?: ImageResolution;
-  customRatio?: string;
-  apiVersion?: "v2";
-  inputImages?: string[];
-  referenceImages?: PersistedImageGeneratorReference[];
-  errorMessage?: string;
-};
+export type ImageGeneratorData = ConnectionCustomData &
+  ImageOutputOptions & {
+    type: "image-generator";
+    status: ImageGeneratorStatus;
+    prompt: string;
+    model: string;
+    aspectRatio: string;
+    quality: string;
+    ratio?: ImageRatio;
+    resolution?: ImageResolution;
+    customRatio?: string;
+    apiVersion?: "v2";
+    inputImages?: string[];
+    referenceImages?: PersistedImageGeneratorReference[];
+    errorMessage?: string;
+  };
 
 function generateId(): string {
   return (
@@ -196,7 +201,12 @@ export function updateImageGeneratorElement(
     if (el.id !== elementId || !isImageGeneratorElement(el)) return el;
     return {
       ...el,
-      customData: { ...el.customData, ...updates },
+      customData: {
+        ...(normalizeLegacyImageOutputOptions(
+          el.customData,
+        ) as ImageGeneratorData),
+        ...updates,
+      },
       version: ((el.version as number | undefined) ?? 1) + 1,
       versionNonce: Math.floor(Math.random() * 2_000_000_000),
       updated: Date.now(),
@@ -252,4 +262,14 @@ export function deleteImageGeneratorElement(
     return { ...el, isDeleted: true };
   });
   api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
+}
+
+export function getStoredImageOutputOptions(
+  data: ImageGeneratorData,
+): ImageOutputOptions {
+  const value = normalizeLegacyImageOutputOptions(data) as ImageOutputOptions;
+  return {
+    outputFormat: value.outputFormat,
+    providerOptions: value.providerOptions,
+  };
 }

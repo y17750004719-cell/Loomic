@@ -3,6 +3,8 @@ export * from "./contracts.js";
 export * from "./context.js";
 export * from "./session-stats.js";
 export * from "./image-generation.js";
+export * from "./providers/openai-image.js";
+export * from "./providers/image-options.js";
 export * from "./canvas-connections.js";
 export * from "./credits.js";
 export * from "./errors.js";

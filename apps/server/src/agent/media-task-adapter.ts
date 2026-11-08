@@ -4,6 +4,11 @@ import type { AuthenticatedUser, LocalClient } from "../database/user.js";
 import { insertVideoElement } from "../features/canvas/canvas-element-writer.js";
 import type { JobService } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
+import { assertImageOutputFormatSupported } from "../generation/image-generation.js";
+import {
+  getImageProvider,
+  resolveImageProviderName,
+} from "../generation/providers/registry.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import type {
@@ -71,6 +76,12 @@ export function createMediaTaskAdapterFactory(options: {
 
       submitImageJob = async (input) => {
         run.signal.throwIfAborted();
+        if (input.outputFormat === "gif") {
+          assertImageOutputFormatSupported(
+            getImageProvider(resolveImageProviderName(input.model)),
+            input,
+          );
+        }
         const jobT0 = Date.now();
         const jobLap = (label: string, extra?: Record<string, unknown>) => {
           structuredLogger.info("agent_image_job_step", {
@@ -123,6 +134,7 @@ export function createMediaTaskAdapterFactory(options: {
             custom_ratio: input.customRatio,
             api_version: input.apiVersion,
             output_format: input.outputFormat,
+            provider_options: input.providerOptions,
           },
         });
         jobLap("job_created", {
@@ -156,11 +168,15 @@ export function createMediaTaskAdapterFactory(options: {
               width?: number;
               height?: number;
               mime_type?: string;
+              canvas_element_id?: string;
             };
             jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
             return {
               jobId: job.id,
+              ...(result.canvas_element_id
+                ? { canvasElementId: result.canvas_element_id }
+                : {}),
               ...(result.asset_id != null ? { assetId: result.asset_id } : {}),
               imageUrl: result.signed_url ?? "",
               width: result.width ?? 1024,

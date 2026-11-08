@@ -341,15 +341,42 @@ describe("remaining HTTP routes", () => {
         })
       ).statusCode,
     ).toBe(201);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/jobs/image-generation",
-          payload: { prompt: "sunrise" },
-        })
-      ).statusCode,
-    ).toBe(201);
+    const imageJobResponse = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: {
+        prompt: "sunrise",
+        output_format: "gif",
+        frame_count: 8,
+        frame_duration_ms: 120,
+        background: "opaque",
+        complexity: "low",
+      },
+    });
+    expect(imageJobResponse.statusCode).toBe(201);
+    expect(jobService.createJob).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        jobType: "image_generation",
+        payload: expect.objectContaining({
+          output_format: "gif",
+          provider_options: {
+            openai: {
+              frameCount: 8,
+              frameDurationMs: 120,
+              background: "opaque",
+              complexity: "low",
+            },
+          },
+        }),
+      }),
+    );
+    const invalidImageJobResponse = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: { prompt: "sunrise", frame_count: 8 },
+    });
+    expect(invalidImageJobResponse.statusCode).toBe(400);
     expect(
       (
         await instance.inject({
@@ -370,6 +397,49 @@ describe("remaining HTTP routes", () => {
       (await instance.inject({ method: "POST", url: "/api/jobs/job-1/cancel" }))
         .statusCode,
     ).toBe(200);
+  });
+
+  it("validates scoped image options before creating a job", async () => {
+    const instance = app();
+    const jobService = { createJob: vi.fn(async () => job) };
+    await registerJobRoutes(instance, {
+      auth: auth(),
+      jobService: jobService as never,
+      viewerService: viewerService(),
+    });
+    for (const provider_options of [
+      { openai: [] },
+      { openai: { outputCompression: 101 } },
+      { openai: { unknownOption: true } },
+      { unknownProvider: {} },
+    ]) {
+      const response = await instance.inject({
+        method: "POST",
+        url: "/api/jobs/image-generation",
+        payload: { prompt: "sunrise", output_format: "webp", provider_options },
+      });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(jobService.createJob).not.toHaveBeenCalled();
+
+    const provider_options = {
+      openai: { background: "transparent", outputCompression: 80 },
+    };
+    const response = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: { prompt: "sunrise", output_format: "webp", provider_options },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(jobService.createJob).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          output_format: "webp",
+          provider_options,
+        }),
+      }),
+    );
   });
 
   it("covers upload, skill, marketplace, and generation boundary responses", async () => {

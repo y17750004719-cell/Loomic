@@ -1,14 +1,26 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { insertVideoElement } from "../features/canvas/canvas-element-writer.js";
+import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
+import {
+  clearProviders,
+  registerImageProvider,
+} from "../generation/providers/registry.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 import { createMediaTaskAdapterFactory } from "./media-task-adapter.js";
+import {
+  createImageGenerateTool,
+  runImageGenerate,
+} from "./tools/image-generate.js";
 
 vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
 vi.mock("../features/canvas/canvas-element-writer.js", () => ({
   insertVideoElement: vi.fn(),
 }));
-vi.mock("../generation/utils.js", () => ({ downloadImageBuffer: vi.fn() }));
+vi.mock("../generation/utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../generation/utils.js")>()),
+  downloadImageBuffer: vi.fn(),
+}));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -18,9 +30,79 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  clearProviders();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it("returns actionable GIF validation to the Agent before creating or polling a job", async () => {
+  const f = fixture();
+  const fetchMock = vi.fn<typeof fetch>();
+  const model = "relay:gpt-image-2.6-flare";
+  registerImageProvider(
+    new OpenAIImageProvider("key", "https://relay.example/v1", {
+      name: "relay",
+      models: [{ id: model, displayName: "Flare", description: "GIF model" }],
+      fetch: fetchMock,
+    }),
+  );
+  const result = await runImageGenerate(
+    {
+      ...f.input,
+      model,
+      outputFormat: "gif",
+      resolution: "1k",
+      providerOptions: { openai: { frameCount: 8 } },
+    },
+    undefined,
+    f.tasks.submitImageJob,
+  );
+  expect(result).toMatchObject({
+    errorCode: "invalid_gif_size",
+    error: expect.stringContaining("尚未向供应商发起生成"),
+  });
+  expect(result.error).toContain("先说明");
+  expect(f.createJob).not.toHaveBeenCalled();
+  expect(f.getJobAdmin).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("lets the Agent submit a GIF job with an inferred image 2.6 alias", async () => {
+  const f = fixture();
+  const model = "relay/image:zhenzhen-image-g-v2.6-lowprice";
+  registerImageProvider(
+    new OpenAIImageProvider("key", "https://relay.example/v1", {
+      name: "relay/image",
+      models: [
+        { id: model, displayName: "Lowprice", description: "Image model" },
+      ],
+      modelMap: { [model]: "zhenzhen-image-g-v2.6-lowprice" },
+    }),
+  );
+  const submitImageJob = f.tasks.submitImageJob;
+  if (!submitImageJob) throw new Error("Image job adapter unavailable");
+  const tool = createImageGenerateTool({ submitImageJob });
+
+  await tool.invoke({
+    ...f.input,
+    model,
+    outputFormat: "gif",
+    providerOptions: { openai: { frameCount: 6, frameDurationMs: 400 } },
+  });
+
+  expect(f.createJob).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        model,
+        output_format: "gif",
+        resolution: "auto",
+        quality: "high",
+        provider_options: { openai: { frameCount: 6, frameDurationMs: 400 } },
+      }),
+    }),
+  );
 });
 
 function fixture() {
@@ -30,6 +112,7 @@ function fixture() {
     status: "succeeded",
     result: {
       asset_id: "asset",
+      canvas_element_id: "element-1",
       signed_url: "https://media.test/result",
       width: 1200,
       height: 800,
@@ -82,10 +165,17 @@ it("preserves image idempotency, payload mapping and result metadata", async () 
       ...f.input,
       inputImages: ["reference"],
       outputFormat: "png",
+      providerOptions: {
+        openai: {
+          background: "transparent",
+          complexity: "medium",
+        },
+      },
     }),
   ).toEqual({
     jobId: "job",
     assetId: "asset",
+    canvasElementId: "element-1",
     imageUrl: "https://media.test/result",
     width: 1200,
     height: 800,
@@ -96,6 +186,12 @@ it("preserves image idempotency, payload mapping and result metadata", async () 
     title: "Different display title",
     inputImages: ["reference"],
     outputFormat: "png",
+    providerOptions: {
+      openai: {
+        background: "transparent",
+        complexity: "medium",
+      },
+    },
   });
   expect(f.createJob.mock.calls[0]?.[1].idempotencyKey).toBe(
     f.createJob.mock.calls[1]?.[1].idempotencyKey,
@@ -103,7 +199,16 @@ it("preserves image idempotency, payload mapping and result metadata", async () 
   expect(f.createJob.mock.calls[0]?.[1]).toMatchObject({
     workspaceId: "workspace",
     canvasId: "canvas",
-    payload: { input_images: ["reference"], output_format: "png" },
+    payload: {
+      input_images: ["reference"],
+      output_format: "png",
+      provider_options: {
+        openai: {
+          background: "transparent",
+          complexity: "medium",
+        },
+      },
+    },
   });
 });
 

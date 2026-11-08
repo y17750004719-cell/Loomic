@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   applicationErrorCodeSchema,
   applicationErrorResponseSchema,
+  normalizeLegacyImageOutputOptions,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
@@ -19,7 +20,9 @@ import { generateImage } from "../generation/image-generation.js";
 import {
   imageGenerationFields,
   imageOptionsSchema,
+  imageOutputFields,
   validateImageOptions,
+  validateImageOutputOptions,
 } from "../generation/image-options.js";
 import {
   getDefaultImageModelId,
@@ -40,17 +43,23 @@ const imageDataUrlSchema = z
     return (base64.length * 3) / 4 - padding <= 10 * 1024 * 1024;
   }, "Image exceeds 10MB");
 
-const generateImageRequestSchema = z
-  .object({
-    prompt: z.string().min(1),
-    model: z.string().optional(),
-    connectionId: z.string().min(1).optional(),
-    ...imageGenerationFields,
-    outputFormat: z.enum(["png", "jpg", "webp"]).optional(),
-    inputImages: z.array(imageDataUrlSchema).max(14).optional(),
-  })
-  .strict()
-  .superRefine(validateImageOptions);
+const generateImageRequestSchema = z.preprocess(
+  normalizeLegacyImageOutputOptions,
+  z
+    .object({
+      prompt: z.string().min(1),
+      model: z.string().optional(),
+      connectionId: z.string().min(1).optional(),
+      ...imageGenerationFields,
+      ...imageOutputFields,
+      inputImages: z.array(imageDataUrlSchema).max(14).optional(),
+    })
+    .strict()
+    .superRefine((payload, context) => {
+      validateImageOptions(payload, context);
+      validateImageOutputOptions(payload, context);
+    }),
+);
 
 const generateVideoRequestSchema = z
   .object({
@@ -139,6 +148,9 @@ export async function registerGenerateRoutes(
           model,
           ...(payload.outputFormat
             ? { outputFormat: payload.outputFormat }
+            : {}),
+          ...(payload.providerOptions
+            ? { providerOptions: payload.providerOptions }
             : {}),
           ...(payload.inputImages ? { inputImages: payload.inputImages } : {}),
         });
@@ -403,7 +415,14 @@ async function downloadAndUpload(
     );
   });
 
-  const ext = mimeType === "image/webp" ? "webp" : "png";
+  const ext =
+    mimeType === "image/gif"
+      ? "gif"
+      : mimeType === "image/webp"
+        ? "webp"
+        : mimeType === "image/jpeg"
+          ? "jpg"
+          : "png";
   const slug =
     prompt
       .slice(0, 40)

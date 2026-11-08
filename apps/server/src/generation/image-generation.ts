@@ -1,16 +1,28 @@
 import sharp from "sharp";
 
-import { imageOptionsSchema } from "./image-options.js";
+import {
+  imageOptionsSchema,
+  imageOutputOptionsSchema,
+} from "./image-options.js";
 import { getImageProvider } from "./providers/registry.js";
-import type { GeneratedImage, ImageGenerateParams } from "./types.js";
+import type {
+  GeneratedImage,
+  ImageGenerateParams,
+  ImageProvider,
+} from "./types.js";
 import { GenerationError, downloadImageBuffer } from "./utils.js";
 
 export async function generateImage(
   providerName: string,
-  params: ImageGenerateParams,
+  initialParams: ImageGenerateParams,
 ): Promise<GeneratedImage> {
-  imageOptionsSchema.parse(params);
+  const params = {
+    ...initialParams,
+    ...imageOptionsSchema.parse(initialParams),
+    ...imageOutputOptionsSchema.parse(initialParams),
+  };
   const provider = getImageProvider(providerName);
+  assertImageOutputFormatSupported(provider, params);
   const image = await provider.generate(params);
   let buffer: Buffer;
   try {
@@ -49,4 +61,32 @@ export async function generateImage(
     width,
     height,
   };
+}
+
+export function assertImageOutputFormatSupported(
+  provider: Pick<ImageProvider, "name" | "models" | "validateParams">,
+  params: ImageGenerateParams,
+): void {
+  const model = provider.models.find(
+    (candidate) => candidate.id === params.model,
+  );
+  if (params.outputFormat === "gif" && !model?.supportsGifAnimation) {
+    throw new GenerationError(
+      provider.name,
+      "unsupported_format",
+      `GIF animation is not enabled for ${params.model}.`,
+    );
+  }
+  if (
+    params.providerOptions &&
+    Object.keys(params.providerOptions).length > 0 &&
+    !provider.validateParams
+  ) {
+    throw new GenerationError(
+      provider.name,
+      "unsupported_option",
+      `Provider-specific options are not enabled for ${params.model}.`,
+    );
+  }
+  provider.validateParams?.(params);
 }
