@@ -72,6 +72,23 @@ describe("image size contract", () => {
     }
   });
 
+  it("defaults GIF size to auto and keeps explicit sizes and quality", () => {
+    expect(resolveImageOptions({ outputFormat: "gif" })).toMatchObject({
+      resolution: "auto",
+      quality: "high",
+    });
+    expect(
+      resolveImageOptions({
+        outputFormat: "gif",
+        resolution: "1k",
+        quality: "low",
+      }),
+    ).toMatchObject({
+      resolution: "1k",
+      quality: "low",
+    });
+  });
+
   it.each(["", "0", "-1", "1:0", "1:2:3", "Infinity", "9".repeat(400)])(
     "rejects invalid ratio %s",
     (value) => {

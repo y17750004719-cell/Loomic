@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeLegacyImageJobOptions } from "./providers/image-options.js";
 
 // --- Enums ---
 
@@ -20,11 +21,16 @@ export type BackgroundJobType = z.infer<typeof backgroundJobTypeSchema>;
 
 // --- Payloads ---
 
-export const imageGenerationPayloadSchema = z.object({
-  prompt: z.string().min(1),
-  model: z.string().optional(),
-  aspect_ratio: z.string().optional(),
-});
+export const imageGenerationPayloadSchema = z.preprocess(
+  normalizeLegacyImageJobOptions,
+  z.object({
+    prompt: z.string().min(1),
+    model: z.string().optional(),
+    aspect_ratio: z.string().optional(),
+    output_format: z.enum(["png", "jpg", "webp", "gif"]).optional(),
+    provider_options: z.record(z.string(), z.unknown()).optional(),
+  }),
+);
 export type ImageGenerationPayload = z.infer<
   typeof imageGenerationPayloadSchema
 >;
@@ -93,15 +99,20 @@ export type BackgroundJob = z.infer<typeof backgroundJobSchema>;
 
 // --- API Request schemas ---
 
-export const createImageJobRequestSchema = z.object({
-  project_id: z.string().uuid().optional(),
-  canvas_id: z.string().uuid().optional(),
-  session_id: z.string().uuid().optional(),
-  thread_id: z.string().optional(),
-  prompt: z.string().min(1),
-  model: z.string().optional(),
-  aspect_ratio: z.string().optional(),
-});
+export const createImageJobRequestSchema = z.preprocess(
+  normalizeLegacyImageJobOptions,
+  z.object({
+    project_id: z.string().uuid().optional(),
+    canvas_id: z.string().uuid().optional(),
+    session_id: z.string().uuid().optional(),
+    thread_id: z.string().optional(),
+    prompt: z.string().min(1),
+    model: z.string().optional(),
+    aspect_ratio: z.string().optional(),
+    output_format: z.enum(["png", "jpg", "webp", "gif"]).optional(),
+    provider_options: z.record(z.string(), z.unknown()).optional(),
+  }),
+);
 export type CreateImageJobRequest = z.infer<typeof createImageJobRequestSchema>;
 
 // --- API Response schemas ---

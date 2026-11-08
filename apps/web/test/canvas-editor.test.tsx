@@ -639,6 +639,67 @@ describe("canvas selection media bridge", () => {
     expect(mocks.save.mock.calls[1]?.[3]).toBe(6);
   });
 
+  it("saves merged edits with the new version after a background image arrives", async () => {
+    const original = {
+      id: "shape",
+      type: "rectangle",
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      version: 1,
+    };
+    const image = {
+      id: "generated",
+      type: "rectangle",
+      x: 40,
+      y: 0,
+      width: 10,
+      height: 10,
+      version: 1,
+    };
+    elements = [original];
+    const onSaved = vi.fn();
+    const view = render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialVersion={5}
+        initialContent={{ elements: [original], appState: {}, files: {} }}
+        onSaved={onSaved}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    const edited = { ...original, x: 50, version: 2 };
+    emitChange([edited], state);
+    emitChange([edited, image], state);
+    view.rerender(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialVersion={6}
+        initialContent={{
+          elements: [original, image],
+          appState: {},
+          files: {},
+        }}
+        onSaved={onSaved}
+      />,
+    );
+    mocks.save.mockResolvedValue({ version: 7 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.save.mock.calls[0]?.[2].elements).toEqual([edited, image]);
+    expect(mocks.save.mock.calls[0]?.[3]).toBe(6);
+    expect(onSaved).toHaveBeenCalledWith([edited, image], 7);
+  });
+
   it("preserves new image data on unmount before the autosave debounce", async () => {
     const view = render(
       <CanvasEditor
@@ -662,6 +723,76 @@ describe("canvas selection media bridge", () => {
     expect(mocks.save.mock.lastCall?.[2].files.file.dataURL).toBe(
       files.file.dataURL,
     );
+  });
+
+  it("never saves an old scene with a version received during file upload", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        blob: async () => new Blob(["image"], { type: "image/png" }),
+      }),
+    );
+    let finishUpload: ((value: unknown) => void) | undefined;
+    mocks.upload.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = resolve;
+        }),
+    );
+    const original = [...elements];
+    const view = render(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialVersion={5}
+        initialContent={{ elements: original, appState: {}, files: {} }}
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2);
+    });
+    files.file = {
+      id: "file",
+      dataURL: "data:image/png;base64,new",
+      mimeType: "image/png",
+      created: 0,
+    };
+    emitChange(elements, state);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    const added = {
+      id: "background",
+      type: "rectangle",
+      x: 40,
+      y: 0,
+      width: 10,
+      height: 10,
+    };
+    const merged = [...original, added];
+    emitChange(merged, state);
+    view.rerender(
+      <CanvasEditor
+        canvasId="canvas"
+        projectId="project"
+        accessToken="token"
+        initialVersion={6}
+        initialContent={{ elements: original, appState: {}, files: {} }}
+      />,
+    );
+    mocks.save.mockResolvedValue({ version: 7 });
+    await act(async () => {
+      if (!finishUpload) throw new Error("Upload did not start");
+      finishUpload({
+        asset: { bucket: "project-assets", objectPath: "workspace/upload.png" },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.save.mock.calls[0]?.[2].elements).toEqual(merged);
+    expect(mocks.save.mock.calls[0]?.[3]).toBe(6);
   });
 
   it("blocks incomplete autosaves when an image upload fails", async () => {

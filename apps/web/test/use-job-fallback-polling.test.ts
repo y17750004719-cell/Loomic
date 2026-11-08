@@ -59,6 +59,7 @@ describe("useJobFallbackPolling", () => {
         status: "succeeded",
         result: {
           asset_id: "asset-1",
+          canvas_element_id: "element-1",
           signed_url: "https://cdn.example/image.png",
           width: 640,
           height: 480,
@@ -103,6 +104,7 @@ describe("useJobFallbackPolling", () => {
       {
         type: "image",
         assetId: "asset-1",
+        canvasElementId: "element-1",
         jobId: "job-1",
         url: "https://cdn.example/image.png",
         mimeType: "image/webp",

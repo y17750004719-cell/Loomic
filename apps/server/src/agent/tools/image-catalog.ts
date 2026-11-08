@@ -1,4 +1,6 @@
+import type { ContentBlock } from "@loomic/shared";
 import type { LocalClient } from "../../database/user.js";
+import { reconcileImageJobBlocks } from "../../features/jobs/image-job-results.js";
 import { readLocalAsset } from "../../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../../generation/utils.js";
 import type { AgentConfigurable } from "../agent-config.js";
@@ -85,6 +87,18 @@ export async function collectImages(
   client: LocalClient,
   scope: Awaited<ReturnType<typeof loadImageScope>>,
 ): Promise<CatalogImage[]> {
+  const { data: jobs, error: jobError } = await client
+    .from("background_jobs")
+    .select("id, status, result, error_code, error_message")
+    .eq("session_id", scope.sessionId)
+    .eq("job_type", "image_generation");
+  if (jobError) throw new Error("Could not read image generation results.");
+  const imageJobs = new Map(
+    (jobs ?? []).map((job) => [
+      job.id,
+      job as unknown as Record<string, unknown>,
+    ]),
+  );
   const images: CatalogImage[] = [];
   // Read database pages so PostgREST's row limit cannot hide older images.
   for (let offset = 0; ; offset += 100) {
@@ -136,7 +150,14 @@ export async function collectImages(
         });
         ordinal++;
       };
-      for (const raw of [...blocks, ...tools]) {
+      const resolved = reconcileImageJobBlocks(
+        [
+          ...blocks,
+          ...tools.map((tool) => ({ ...record(tool), type: "tool" })),
+        ] as ContentBlock[],
+        imageJobs,
+      );
+      for (const raw of resolved ?? []) {
         const block = record(raw);
         if (block.type === "image")
           add(block, block.source === "canvas-ref" ? "canvas" : "upload");
@@ -147,7 +168,7 @@ export async function collectImages(
             add(artifact, "generated", text(record(block.input).prompt));
         }
         if (
-          block.toolName === "generate_image" &&
+          ["generate_image", "edit_image"].includes(String(block.toolName)) &&
           !artifacts.some((a) => record(a).type === "image")
         ) {
           add(

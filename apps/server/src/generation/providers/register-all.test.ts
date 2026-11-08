@@ -77,6 +77,152 @@ describe("registerAllProviders OpenAI connections", () => {
     ]);
   });
 
+  it("marks GPT Image 2.6 GIF support by model ID for official and relay connections", () => {
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "openai",
+              connectionId: "official",
+              protocol: "openai-image",
+              apiKey: "official-key",
+              baseUrl: "https://api.openai.com/v1",
+              capabilities: ["image"],
+              models: [
+                "gpt-image-2.6-sunburst",
+                "gpt-image-2.6-flare",
+                "gpt-image-1.5",
+              ],
+              enabled: true,
+            },
+            {
+              providerId: "openai",
+              connectionId: "relay",
+              protocol: "openai-image",
+              apiKey: "relay-key",
+              baseUrl: "https://relay.example/v1",
+              capabilities: ["image"],
+              models: ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      ),
+    );
+
+    const models = getAvailableImageModels();
+    for (const model of models) {
+      expect(model.supportsOutputFormat).toBe(true);
+      expect(model.optionsProvider).toBe("openai");
+    }
+    expect(
+      models.find(
+        (model) => model.id === "openai/official:gpt-image-2.6-sunburst",
+      )?.supportsGifAnimation,
+    ).toBe(true);
+    expect(
+      models.find((model) => model.id === "openai/official:gpt-image-1.5")
+        ?.supportsGifAnimation,
+    ).toBeUndefined();
+    expect(
+      models.find((model) => model.id === "openai/relay:gpt-image-2.6-sunburst")
+        ?.supportsGifAnimation,
+    ).toBe(true);
+    expect(
+      models.find((model) => model.id === "openai/relay:gpt-image-2.6-flare")
+        ?.supportsGifAnimation,
+    ).toBe(true);
+  });
+
+  it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
+    "recognizes image 2.6 aliases only through OpenAI adapters using %s",
+    (protocol) => {
+      registerAllProviders(
+        loadServerEnv(
+          {
+            providerConnections: [
+              {
+                providerId: "relay",
+                connectionId: "image",
+                protocol,
+                apiKey: "key",
+                baseUrl: "https://relay.example/v1",
+                capabilities: ["image"],
+                enabled: true,
+                models: ["zhenzhen-image-g-v2.6-lowprice"],
+              },
+            ],
+          },
+          {},
+        ),
+      );
+      expect(getAvailableImageModels()).toMatchObject([
+        {
+          id: "relay/image:zhenzhen-image-g-v2.6-lowprice",
+          model: "zhenzhen-image-g-v2.6-lowprice",
+        },
+      ]);
+      const model = getAvailableImageModels()[0];
+      expect(model?.supportsGifAnimation).toBe(
+        protocol === "gemini" ? undefined : true,
+      );
+      expect(model?.supportsOutputFormat).toBe(
+        protocol === "gemini" ? undefined : true,
+      );
+      expect(model?.optionsProvider).toBe(
+        protocol === "gemini" ? undefined : "openai",
+      );
+    },
+  );
+
+  it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
+    "advertises standard formats only for GPT Image models using %s",
+    (protocol) => {
+      registerAllProviders(
+        loadServerEnv(
+          {
+            providerConnections: [
+              {
+                providerId: "relay",
+                connectionId: "image",
+                protocol,
+                apiKey: "key",
+                baseUrl: "https://relay.example/v1",
+                capabilities: ["image"],
+                enabled: true,
+                models: [
+                  "gpt-image-1",
+                  "gpt-image-1-mini",
+                  "gpt-image-1.5",
+                  "gpt-image-2",
+                  "gpt-image-2.5",
+                  "dall-e-3",
+                  "gemini-2.5-flash-image",
+                ],
+              },
+            ],
+          },
+          {},
+        ),
+      );
+      for (const model of getAvailableImageModels()) {
+        expect(model.supportsOutputFormat).toBe(
+          protocol !== "gemini" && model.model?.startsWith("gpt-image-")
+            ? true
+            : undefined,
+        );
+        expect(model.supportsGifAnimation).toBeUndefined();
+        expect(model.optionsProvider).toBe(
+          protocol !== "gemini" && model.model?.startsWith("gpt-image-")
+            ? "openai"
+            : undefined,
+        );
+      }
+    },
+  );
+
   it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
     "registers only unique image models from a mixed %s connection",
     (protocol) => {

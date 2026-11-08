@@ -16,6 +16,9 @@ export async function registerImageModelRoutes(app: FastifyInstance) {
       ...(m.protocol ? { protocol: m.protocol } : {}),
       ...(m.model ? { model: m.model } : {}),
       ...(m.connectionId ? { capabilities: ["image"] } : {}),
+      ...(m.supportsOutputFormat ? { supportsOutputFormat: true } : {}),
+      ...(m.optionsProvider ? { optionsProvider: m.optionsProvider } : {}),
+      ...(m.supportsGifAnimation ? { supportsGifAnimation: true } : {}),
     }));
 
     return reply.code(200).send({ models: annotated });

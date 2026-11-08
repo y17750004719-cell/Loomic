@@ -19,6 +19,7 @@ type ImageInsertOpts = {
   canvasId: string;
   objectPath: string; // Storage path for oss:// marker (already uploaded by worker)
   assetId?: string;
+  jobId?: string;
   width: number;
   height: number;
   mimeType: string;
@@ -145,6 +146,7 @@ function buildImageElement(
       ...mediaConnectionData("image"),
       ...(opts.title ? { title: opts.title } : {}),
       ...(opts.assetId ? { assetId: opts.assetId } : {}),
+      ...(opts.jobId ? { jobId: opts.jobId } : {}),
       source: "generated" as const,
     },
   };
@@ -209,6 +211,7 @@ async function appendCanvasElement(
     element: CanvasElement;
     files?: CanvasContent["files"];
   },
+  findExisting?: (content: CanvasContent) => CanvasElement | undefined,
 ): Promise<InsertResult> {
   for (let attempt = 0; attempt < 50; attempt++) {
     const { data, error } = await client
@@ -224,6 +227,8 @@ async function appendCanvasElement(
         ? (data.content as Record<string, unknown>)
         : {};
     const content = parseCanvasContent(data.content ?? {});
+    const existing = findExisting?.(content);
+    if (existing) return { elementId: existing.id as string };
     const { element, files } = build(content);
     const { data: updated, error: writeError } = await client
       .from("canvases")
@@ -287,6 +292,15 @@ export async function insertImageElement(
         },
       },
     }),
+    opts.jobId
+      ? (content) =>
+          content.elements.find(
+            (element) =>
+              element.type === "image" &&
+              (element.customData as Record<string, unknown> | undefined)
+                ?.jobId === opts.jobId,
+          )
+      : undefined,
   );
 
   structuredLogger.info("canvas_image_element_inserted", {

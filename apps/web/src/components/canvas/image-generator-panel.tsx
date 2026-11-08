@@ -33,6 +33,8 @@ import {
 } from "../../lib/canvas-image-generator";
 import type { ExcalidrawApi } from "../../lib/excalidraw-types";
 import { getAssetUrl, uploadFile } from "../../lib/server-api";
+import { getImageOutputSummary } from "../../providers/image-options";
+import { ImageProviderSettings } from "../../providers/image-settings";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -159,6 +161,8 @@ export function ImageGeneratorPanel({
     sizeError,
     dimensions,
     quality,
+    outputFormat,
+    outputOptions,
     loading,
     error,
     models,
@@ -171,6 +175,8 @@ export function ImageGeneratorPanel({
     handleCustomRatioChange,
     handleResolutionChange,
     handleQualityChange,
+    handleOutputFormatChange,
+    handleOutputOptionsChange,
     handleModelChange,
     handleGenerate,
   } = useImageGeneratorPanel({
@@ -540,10 +546,8 @@ export function ImageGeneratorPanel({
             className="flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
           >
             <span className="truncate">
-              {QUALITIES.find((option) => option.value === quality)?.label} ·{" "}
-              {resolution === "auto"
-                ? "auto"
-                : `${ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio]} · ${resolution.toUpperCase()}`}
+              {getImageOutputSummary(currentModel, outputOptions) ??
+                `${QUALITIES.find((option) => option.value === quality)?.label} · ${resolution === "auto" ? "auto" : `${ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio]} · ${resolution.toUpperCase()}`}`}
             </span>
             <ChevronDown
               aria-hidden="true"
@@ -585,6 +589,44 @@ export function ImageGeneratorPanel({
                     ))}
                   </div>
                 </fieldset>
+                {currentModel?.supportsOutputFormat && (
+                  <>
+                    <fieldset className="mt-5">
+                      <legend className="mb-2 text-xs font-medium">
+                        输出格式
+                      </legend>
+                      <div
+                        className={`grid ${currentModel.supportsGifAnimation ? "grid-cols-4" : "grid-cols-3"} gap-1 rounded-lg bg-muted p-1`}
+                      >
+                        {(
+                          [
+                            ["png", "PNG"],
+                            ["jpg", "JPEG"],
+                            ["webp", "WebP"],
+                            ...(currentModel.supportsGifAnimation
+                              ? ([["gif", "GIF"]] as const)
+                              : []),
+                          ] as const
+                        ).map(([format, label]) => (
+                          <button
+                            key={format}
+                            type="button"
+                            aria-pressed={(outputFormat ?? "png") === format}
+                            onClick={() => handleOutputFormatChange(format)}
+                            className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${(outputFormat ?? "png") === format ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </fieldset>
+                    <ImageProviderSettings
+                      model={currentModel}
+                      value={outputOptions}
+                      onChange={handleOutputOptionsChange}
+                    />
+                  </>
+                )}
                 <div className="mt-5">
                   <p
                     className="mb-2 text-xs font-medium"

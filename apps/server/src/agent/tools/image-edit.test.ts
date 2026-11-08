@@ -12,6 +12,30 @@ vi.mock("./asset-service.js", () => ({
   })),
 }));
 
+it("defaults Agent GIF edits to auto size and high quality", async () => {
+  const submit = vi.fn(async () => ({ jobId: "job-1", pending: true }));
+  await runImageEdit(
+    {
+      sourceAssetId: "asset-1",
+      instruction: "Animate this",
+      model: "relay:gpt-image-2.6-flare",
+      outputFormat: "gif",
+    },
+    undefined,
+    submit,
+    {} as LocalClient,
+  );
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resolution: "auto",
+      quality: "high",
+      outputFormat: "gif",
+      ratio: "custom",
+      customRatio: "1600:900",
+    }),
+  );
+});
+
 it.each([undefined, "portrait"] as const)(
   "preserves the source ratio unless overridden by %s",
   async (ratio) => {
@@ -26,6 +50,14 @@ it.each([undefined, "portrait"] as const)(
         instruction: "Make it red",
         model: "image:model",
         resolution: "1k",
+        outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 80,
+            complexity: "medium",
+          },
+        },
         ...(ratio ? { ratio } : {}),
       },
       undefined,
@@ -38,6 +70,14 @@ it.each([undefined, "portrait"] as const)(
         ratio: ratio ?? "custom",
         ...(ratio ? {} : { customRatio: "1600:900" }),
         resolution: "1k",
+        outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 80,
+            complexity: "medium",
+          },
+        },
         quality: "high",
         inputImages: ["https://example.test/source.png"],
       }),

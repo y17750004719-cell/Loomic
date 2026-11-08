@@ -3,6 +3,25 @@ import { describe, expect, it } from "vitest";
 import { imageOptionsSchema } from "./image-options.js";
 
 describe("independent image size and quality", () => {
+  it.each([undefined, "png", "jpg", "webp", "gif"] as const)(
+    "resolves %s defaults without leaking the format into size options",
+    (outputFormat) => {
+      expect(imageOptionsSchema.parse({ outputFormat })).toEqual({
+        quality: "high",
+        resolution: outputFormat === "gif" ? "auto" : "2k",
+      });
+      expect(
+        imageOptionsSchema.parse({
+          outputFormat,
+          resolution: "1k",
+          quality: "medium",
+        }),
+      ).toEqual({
+        quality: "medium",
+        resolution: "1k",
+      });
+    },
+  );
   it.each([
     "",
     "0",

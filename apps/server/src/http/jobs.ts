@@ -17,6 +17,8 @@ import {
   JobServiceError,
 } from "../features/jobs/job-service.js";
 
+import { imageOutputOptionsSchema } from "../generation/image-options.js";
+
 export async function registerJobRoutes(
   app: FastifyInstance,
   options: {
@@ -32,6 +34,10 @@ export async function registerJobRoutes(
       if (!user) return sendUnauthenticated(reply);
 
       const payload = createImageJobRequestSchema.parse(request.body);
+      imageOutputOptionsSchema.parse({
+        outputFormat: payload.output_format,
+        providerOptions: payload.provider_options,
+      });
       const viewer = await options.viewerService.ensureViewer(user);
 
       const job = await options.jobService.createJob(user, {
@@ -54,6 +60,12 @@ export async function registerJobRoutes(
           ...(payload.model !== undefined ? { model: payload.model } : {}),
           ...(payload.aspect_ratio !== undefined
             ? { aspect_ratio: payload.aspect_ratio }
+            : {}),
+          ...(payload.output_format !== undefined
+            ? { output_format: payload.output_format }
+            : {}),
+          ...(payload.provider_options !== undefined
+            ? { provider_options: payload.provider_options }
             : {}),
         },
       });

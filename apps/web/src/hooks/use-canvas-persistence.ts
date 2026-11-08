@@ -8,10 +8,12 @@ import {
 } from "@loomic/shared";
 import { fetchAsDataURL } from "../lib/canvas-elements";
 import { normalizeCanvasElements } from "../lib/canvas-normalize";
+import { sameCanvasElements } from "../lib/canvas-sync";
 import {
   type CanvasSelectedElement,
   convertSelectedElements,
 } from "../lib/canvas-transform";
+import { parseCanvasElements } from "../lib/excalidraw-types";
 import type {
   ExcalidrawApi,
   ExcalidrawAppState,
@@ -144,6 +146,7 @@ export function useCanvasPersistence(options: {
   initialContent: InitialContent;
   connections?: readonly ElementConnection[];
   onApiReady?: (api: ExcalidrawApi) => void;
+  onSaved?: (elements: readonly ExcalidrawElement[], version: number) => void;
   onSelectionChange?: (elements: CanvasSelectedElement[]) => void;
 }) {
   const {
@@ -154,6 +157,7 @@ export function useCanvasPersistence(options: {
     initialContent,
     connections = [],
     onApiReady,
+    onSaved,
     onSelectionChange,
   } = options;
   const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawApi | null>(
@@ -171,6 +175,8 @@ export function useCanvasPersistence(options: {
     },
     [canvasId],
   );
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
   const accessTokenRef = useRef(accessToken);
   accessTokenRef.current = accessToken;
   const canvasIdRef = useRef(canvasId);
@@ -230,14 +236,34 @@ export function useCanvasPersistence(options: {
         initialVersion !== undefined &&
         (previousVersion === undefined || initialVersion > previousVersion)
       ) {
-        pendingSaveRef.current = null;
-        if (saveTimerRef.current) {
-          clearTimeout(saveTimerRef.current);
-          saveTimerRef.current = null;
+        const pending = pendingSaveRef.current;
+        const elements = excalidrawApi?.getSceneElements();
+        if (
+          pending &&
+          excalidrawApi &&
+          elements &&
+          !sameCanvasElements(
+            elements,
+            parseCanvasElements(initialContent.elements),
+          )
+        ) {
+          pendingSaveRef.current = {
+            ...pending,
+            elements: stripElementConnections(
+              elements.filter((element) => !element.isDeleted),
+            ),
+            files: excalidrawApi.getFiles(),
+          };
+        } else {
+          pendingSaveRef.current = null;
+          if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+          }
         }
       }
     }
-  }, [canvasId, initialVersion]);
+  }, [canvasId, initialVersion, initialContent.elements, excalidrawApi]);
   const uploadingFilesRef = useRef(new Set<string>());
   const storageFilesReadyRef = useRef(false);
   const prevSelectionRef = useRef<CanvasSelectedElement[]>([]);
@@ -361,8 +387,10 @@ export function useCanvasPersistence(options: {
     )
       return;
     savingRef.current = true;
+    let expectedVersion = versionRef.current;
     try {
       while (pendingSaveRef.current) {
+        expectedVersion = versionRef.current;
         const pending = pendingSaveRef.current;
         const files: Record<string, Record<string, unknown>> = {
           ...initialFilesRef.current,
@@ -376,6 +404,10 @@ export function useCanvasPersistence(options: {
             uploadingFilesRef,
           )),
         };
+        if (expectedVersion !== versionRef.current) {
+          initialFilesRef.current = { ...initialFilesRef.current, ...files };
+          continue;
+        }
         for (const element of pending.elements) {
           if (
             element.type === "image" &&
@@ -403,20 +435,25 @@ export function useCanvasPersistence(options: {
               accessTokenRef.current,
               canvasId,
               content,
-              versionRef.current,
+              expectedVersion,
               true,
             )
           : await saveCanvas(
               accessTokenRef.current,
               canvasId,
               content,
-              versionRef.current,
+              expectedVersion,
             );
-        if (result)
+        if (result) {
           versionRef.current = Math.max(
             versionRef.current ?? 0,
             result.version,
           );
+          onSavedRef.current?.(
+            parseCanvasElements(content.elements),
+            result.version,
+          );
+        }
         initialFilesRef.current = { ...initialFilesRef.current, ...files };
         for (const id of generatedImageIds) {
           savedGeneratedImagesRef.current.ids.add(id);
@@ -431,9 +468,13 @@ export function useCanvasPersistence(options: {
         error instanceof ApiApplicationError &&
         error.code === "canvas_version_conflict"
       ) {
-        setSaveError(
-          "画布已在其他位置更新。当前修改仍保留在页面，请先备份修改再刷新画布。",
-        );
+        if (expectedVersion !== versionRef.current) {
+          saveTimerRef.current = setTimeout(() => void savePending(), RETRY_MS);
+        } else {
+          setSaveError(
+            "画布已在其他位置更新。当前修改仍保留在页面，请先备份修改再刷新画布。",
+          );
+        }
       } else {
         saveTimerRef.current = setTimeout(() => void savePending(), RETRY_MS);
       }

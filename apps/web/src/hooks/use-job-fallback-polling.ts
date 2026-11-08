@@ -237,6 +237,9 @@ export function useJobFallbackPolling({
                 width: dimension(job.result.width),
                 height: dimension(job.result.height),
                 jobId,
+                ...(typeof job.result.canvas_element_id === "string"
+                  ? { canvasElementId: job.result.canvas_element_id }
+                  : {}),
               };
             }
 

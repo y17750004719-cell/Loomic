@@ -1,5 +1,13 @@
-import type { ImageGenerationOptions } from "@loomic/shared";
-export type { ImageQuality, ImageResolution, ImageRatio } from "@loomic/shared";
+import type {
+  ImageGenerationOptions,
+  ImageOutputFormat,
+  ImageOutputOptions,
+} from "@loomic/shared";
+export type {
+  ImageQuality,
+  ImageResolution,
+  ImageRatio,
+} from "@loomic/shared";
 
 /** Metadata describing a model supported by a provider. */
 export interface ModelInfo {
@@ -17,16 +25,22 @@ export interface ModelInfo {
   protocol?: string;
   /** Provider-native model ID when `id` contains a routing prefix. */
   model?: string;
+  /** Whether the adapter accepts an explicit output format. */
+  supportsOutputFormat?: boolean;
+  /** Selects the provider-owned settings UI. */
+  optionsProvider?: string;
+  /** GIF output is enabled only for verified provider/model combinations. */
+  supportsGifAnimation?: boolean;
 }
 
-export type OutputFormat = "png" | "jpg" | "webp";
+export type OutputFormat = ImageOutputFormat;
 
-export interface ImageGenerateParams extends ImageGenerationOptions {
+export interface ImageGenerateParams
+  extends ImageGenerationOptions,
+    ImageOutputOptions {
   prompt: string;
   model: string;
   inputImages?: string[];
-  /** Output format preference */
-  outputFormat?: OutputFormat;
   metadata?: Record<string, unknown>;
 }
 
@@ -47,6 +61,7 @@ export interface AsyncImagePrediction {
 export interface ImageProvider {
   readonly name: string;
   readonly models: readonly ModelInfo[];
+  validateParams?(params: ImageGenerateParams): void;
   generate(params: ImageGenerateParams): Promise<GeneratedImage>;
   createPrediction?(params: ImageGenerateParams): Promise<AsyncImagePrediction>;
   getPrediction?(predictionId: string): Promise<AsyncImagePrediction>;

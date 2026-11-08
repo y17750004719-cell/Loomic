@@ -38,6 +38,13 @@ describe("runImageGenerate direct persistence", () => {
         title: "Test image",
         prompt: "A test image",
         model: "test-image:model",
+        outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 80,
+          },
+        },
       },
       async () => ({
         url: "https://signed.example/image.png?token=test",
@@ -54,12 +61,52 @@ describe("runImageGenerate direct persistence", () => {
     });
     expect(generateImage).toHaveBeenCalledWith(
       "test-image",
-      expect.objectContaining({ quality: "high" }),
+      expect.objectContaining({
+        quality: "high",
+        outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 80,
+          },
+        },
+      }),
     );
   });
 });
 
 describe("generate_image schema", () => {
+  it.each([undefined, "1k", "auto"] as const)(
+    "uses the GIF default unless resolution=%s is supplied",
+    async (resolution) => {
+      const submit = vi.fn(async () => ({ jobId: "job-1", pending: true }));
+      const model = {
+        id: "relay:gpt-image-2.6-flare",
+        provider: "relay",
+        displayName: "Flare",
+        description: "GIF model",
+        supportsGifAnimation: true,
+      };
+      const tool = createImageGenerateTool({
+        availableModels: [model],
+        submitImageJob: submit,
+      });
+      await tool.invoke({
+        title: "Loop",
+        prompt: "A cat blinking",
+        model: model.id,
+        outputFormat: "gif",
+        ...(resolution ? { resolution } : {}),
+      });
+      expect(submit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resolution: resolution ?? "auto",
+          quality: "high",
+          outputFormat: "gif",
+        }),
+      );
+    },
+  );
   it("returns a background pending state without reporting a failure", async () => {
     const result = await runImageGenerate(
       {
@@ -93,7 +140,10 @@ describe("generate_image schema", () => {
         ...(quality ? { quality } : {}),
       });
       expect(submit).toHaveBeenCalledWith(
-        expect.objectContaining({ quality: quality ?? "high" }),
+        expect.objectContaining({
+          quality: quality ?? "high",
+          resolution: "2k",
+        }),
       );
     },
   );
@@ -114,6 +164,13 @@ describe("generate_image schema", () => {
         resolution: "1k",
         quality: "high",
         outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 0,
+            complexity: "low",
+          },
+        },
       },
       undefined,
       submit,
@@ -125,6 +182,13 @@ describe("generate_image schema", () => {
         resolution: "1k",
         quality: "high",
         outputFormat: "webp",
+        providerOptions: {
+          openai: {
+            background: "transparent",
+            outputCompression: 0,
+            complexity: "low",
+          },
+        },
       }),
     );
   });

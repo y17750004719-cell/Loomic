@@ -52,6 +52,7 @@ type CanvasEditorProps = {
     connections?: unknown[] | undefined;
   };
   onApiReady?: (api: ExcalidrawApi) => void;
+  onSaved?: (elements: readonly ExcalidrawElement[], version: number) => void;
   leftPanelOpen?: boolean;
   chatOpen?: boolean;
   sidebarWidth?: number;
@@ -65,6 +66,7 @@ export function CanvasEditor({
   initialVersion,
   initialContent,
   onApiReady,
+  onSaved,
   leftPanelOpen,
   chatOpen,
   sidebarWidth,
@@ -148,6 +150,7 @@ export function CanvasEditor({
     initialContent,
     connections,
     ...(onApiReady ? { onApiReady } : {}),
+    ...(onSaved ? { onSaved } : {}),
     ...(onSelectionChange ? { onSelectionChange } : {}),
   });
   const handleSceneChange = useCallback(

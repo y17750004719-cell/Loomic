@@ -13,6 +13,12 @@ export const IMAGE_RATIOS = {
 export type ImageRatio = keyof typeof IMAGE_RATIOS | "custom";
 export type ImageResolution = "1k" | "2k" | "4k" | "auto";
 export type ImageQuality = "auto" | "low" | "medium" | "high";
+export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif";
+
+export type ImageOutputOptions = {
+  outputFormat?: ImageOutputFormat | undefined;
+  providerOptions?: Record<string, unknown> | undefined;
+};
 
 export interface ImageGenerationOptions {
   apiVersion?: "v2" | undefined;
@@ -50,11 +56,14 @@ export function parseImageRatio(value: string): number {
   return ratio;
 }
 
-export function resolveImageOptions(options: ImageGenerationOptions) {
+export function resolveImageOptions(
+  options: ImageGenerationOptions & Pick<ImageOutputOptions, "outputFormat">,
+) {
   const ratio = options.ratio ?? "square";
   return {
     ratio,
-    resolution: options.resolution ?? "2k",
+    resolution:
+      options.resolution ?? (options.outputFormat === "gif" ? "auto" : "2k"),
     quality: options.quality ?? "high",
     aspectRatio:
       ratio === "custom" ? (options.customRatio ?? "") : IMAGE_RATIOS[ratio],

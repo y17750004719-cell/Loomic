@@ -1,9 +1,15 @@
 import {
   type ImageGenerationOptions,
   calculateImageSize,
+  normalizeLegacyImageOutputOptions,
   resolveImageOptions,
 } from "@loomic/shared";
 import { z } from "zod";
+import {
+  imageProviderOptionsSchema,
+  validateImageProviderOptions,
+} from "./providers/image-options.js";
+export type { ImageOutputOptions } from "@loomic/shared";
 
 export const imageGenerationFields = {
   apiVersion: z
@@ -31,7 +37,7 @@ export const imageGenerationFields = {
     .enum(["1k", "2k", "4k", "auto"])
     .optional()
     .describe(
-      "Output resolution, independent of quality. Defaults to 2k. Providers may cap unsupported sizes.",
+      "Output resolution, independent of quality. Static images default to 2k; GIF animations default to auto. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
     ),
   quality: z
     .enum(["auto", "low", "medium", "high"])
@@ -44,6 +50,17 @@ export const imageGenerationFields = {
     .optional()
     .describe("Required for ratio=custom, e.g. 16:9 or 1.78."),
 };
+
+export const imageOutputFields = {
+  outputFormat: z.enum(["png", "jpg", "webp", "gif"]).optional(),
+  providerOptions: imageProviderOptionsSchema.optional(),
+};
+
+export const validateImageOutputOptions = validateImageProviderOptions;
+export const imageOutputOptionsSchema = z.preprocess(
+  normalizeLegacyImageOutputOptions,
+  z.object(imageOutputFields).superRefine(validateImageOutputOptions),
+);
 
 export function validateImageOptions(
   options: ImageGenerationOptions,
@@ -65,5 +82,12 @@ export function validateImageOptions(
 }
 
 export const imageOptionsSchema = z
-  .object(imageGenerationFields)
-  .superRefine(validateImageOptions);
+  .object({
+    ...imageGenerationFields,
+    outputFormat: imageOutputFields.outputFormat,
+  })
+  .superRefine(validateImageOptions)
+  .transform(({ outputFormat, ...options }) => ({
+    ...options,
+    resolution: resolveImageOptions({ ...options, outputFormat }).resolution,
+  }));

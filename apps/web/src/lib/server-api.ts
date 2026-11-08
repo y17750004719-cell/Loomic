@@ -1,3 +1,4 @@
+import type { ImageOutputOptions } from "@loomic/shared";
 import type { ImageGenerationOptions } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
@@ -466,6 +467,9 @@ export type ImageModelInfo = {
   connectionId?: string;
   protocol?: string;
   capabilities?: string[];
+  supportsOutputFormat?: boolean;
+  optionsProvider?: string;
+  supportsGifAnimation?: boolean;
   iconUrl?: string;
 };
 
@@ -524,12 +528,13 @@ export async function fetchVideoModels(): Promise<{
 export async function generateImageDirect(
   accessToken: string,
   prompt: string,
-  options?: ImageGenerationOptions & {
-    model?: string;
-    connectionId?: string;
-    inputImages?: string[];
-    signal?: AbortSignal;
-  },
+  options?: ImageGenerationOptions &
+    ImageOutputOptions & {
+      model?: string;
+      connectionId?: string;
+      inputImages?: string[];
+      signal?: AbortSignal;
+    },
 ): Promise<GenerateImageResponse> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/agent/generate-image`,
@@ -548,6 +553,12 @@ export async function generateImageDirect(
         ...(options?.resolution ? { resolution: options.resolution } : {}),
         ...(options?.customRatio ? { customRatio: options.customRatio } : {}),
         ...(options?.apiVersion ? { apiVersion: options.apiVersion } : {}),
+        ...(options?.outputFormat
+          ? { outputFormat: options.outputFormat }
+          : {}),
+        ...(options?.providerOptions
+          ? { providerOptions: options.providerOptions }
+          : {}),
         ...(options?.inputImages?.length
           ? { inputImages: options.inputImages }
           : {}),

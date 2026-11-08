@@ -63,6 +63,37 @@ function clientFor({
 }
 
 describe("canvas element writer", () => {
+  it("inserts a job only once across concurrent retries, including after deletion", async () => {
+    const client = clientFor();
+    const options = {
+      canvasId,
+      jobId: "job-1",
+      assetId: "asset-1",
+      objectPath: "workspace/job-1.png",
+      width: 100,
+      height: 100,
+      mimeType: "image/png",
+    };
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => insertImageElement(client, options)),
+    );
+    expect(new Set(results.map((result) => result.elementId)).size).toBe(1);
+    const content = client.row.content as {
+      elements: Array<Record<string, unknown>>;
+      files: Record<string, unknown>;
+    };
+    expect(content.elements).toHaveLength(1);
+    expect(Object.keys(content.files)).toHaveLength(1);
+    expect(client.row.version).toBe(2);
+    const element = content.elements[0];
+    if (!element) throw new Error("Missing inserted image");
+    element.isDeleted = true;
+    await insertImageElement(client, options);
+    expect(content.elements).toHaveLength(1);
+    expect(content.elements[0]?.isDeleted).toBe(true);
+    expect(client.row.version).toBe(2);
+  });
+
   it.each([10, 50])(
     "preserves mixed media, files, and connections with %i concurrent inserts",
     async (count) => {

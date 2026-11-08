@@ -1,7 +1,13 @@
+import { normalizeLegacyImageJobOptions } from "@loomic/shared";
 import sharp from "sharp";
+import { insertImageElement } from "../../canvas/canvas-element-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 
-import { imageOptionsSchema } from "../../../generation/image-options.js";
+import { assertImageOutputFormatSupported } from "../../../generation/image-generation.js";
+import {
+  imageOptionsSchema,
+  imageOutputOptionsSchema,
+} from "../../../generation/image-options.js";
 import {
   getDefaultImageModelId,
   getImageProvider,
@@ -24,6 +30,7 @@ import {
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import {
   localAssetUrl,
+  readLocalAsset,
   writeLocalAsset,
 } from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
@@ -68,8 +75,16 @@ function isPersistedOutput(value: unknown): value is PersistedProviderOutput {
 function getMimeType(format: string | undefined, fallback: string) {
   if (format === "jpeg" || format === "jpg") return "image/jpeg";
   if (format === "webp") return "image/webp";
+  if (format === "gif") return "image/gif";
   if (format === "png") return "image/png";
   return fallback;
+}
+
+function getFileExtension(mimeType: string): string {
+  if (mimeType === "image/gif") return "gif";
+  if (mimeType === "image/webp") return "webp";
+  if (mimeType === "image/jpeg") return "jpg";
+  return "png";
 }
 
 registerExecutor(
@@ -100,7 +115,7 @@ registerExecutor(
       });
     lap("db_fetch");
 
-    const payload = (jobRow.payload ?? {}) as {
+    const payload = normalizeLegacyImageJobOptions(jobRow.payload ?? {}) as {
       prompt: string;
       model?: string;
       title?: string;
@@ -111,6 +126,7 @@ registerExecutor(
       custom_ratio?: string;
       api_version?: "v2";
       output_format?: OutputFormat;
+      provider_options?: Record<string, unknown>;
     };
     if (payload.input_images?.length) {
       payload.input_images = await restoreJobMedia(
@@ -139,10 +155,17 @@ registerExecutor(
     const providerName =
       (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
     const provider = getImageProvider(providerName);
+    const outputOptions = imageOutputOptionsSchema.parse({
+      ...(payload.output_format ? { outputFormat: payload.output_format } : {}),
+      ...(payload.provider_options
+        ? { providerOptions: payload.provider_options }
+        : {}),
+    });
     const params: ImageGenerateParams = {
       prompt: payload.prompt,
       model,
       ...imageOptionsSchema.parse({
+        ...outputOptions,
         ...(payload.quality ? { quality: payload.quality } : {}),
         ...(payload.ratio ? { ratio: payload.ratio } : {}),
         ...(payload.resolution ? { resolution: payload.resolution } : {}),
@@ -152,8 +175,9 @@ registerExecutor(
       ...(payload.input_images?.length
         ? { inputImages: payload.input_images }
         : {}),
-      ...(payload.output_format ? { outputFormat: payload.output_format } : {}),
+      ...outputOptions,
     };
+    assertImageOutputFormatSupported(provider, params);
 
     const heartbeatTimer = setInterval(() => {
       void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
@@ -290,11 +314,13 @@ registerExecutor(
             generated = {
               url,
               mimeType:
-                params.outputFormat === "jpg"
-                  ? "image/jpeg"
-                  : params.outputFormat === "webp"
-                    ? "image/webp"
-                    : "image/png",
+                params.outputFormat === "gif"
+                  ? "image/gif"
+                  : params.outputFormat === "jpg"
+                    ? "image/jpeg"
+                    : params.outputFormat === "webp"
+                      ? "image/webp"
+                      : "image/png",
               ...dimensions,
             };
             await persistProviderOutput(admin, jobId, generated);
@@ -374,15 +400,29 @@ registerExecutor(
       lap("image_download_done");
 
       const localMode = ctx.env.authMode === "local";
-      const objectPath = `${workspaceId}/generated/${jobId}.png`;
+      const objectPath = `${workspaceId}/generated/${jobId}.${getFileExtension(generated.mimeType)}`;
       try {
         if (localMode) {
-          await writeLocalAsset(
-            ctx.env.localStorageRoot,
-            "project-assets",
-            objectPath,
-            buffer,
-          );
+          try {
+            await writeLocalAsset(
+              ctx.env.localStorageRoot,
+              "project-assets",
+              objectPath,
+              buffer,
+            );
+          } catch (error) {
+            if (
+              (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+              !buffer.equals(
+                await readLocalAsset(
+                  ctx.env.localStorageRoot,
+                  "project-assets",
+                  objectPath,
+                ),
+              )
+            )
+              throw error;
+          }
         } else {
           const { error: uploadError } = await admin.storage
             .from("project-assets")
@@ -449,8 +489,34 @@ registerExecutor(
         );
       }
 
+      let canvasElementId: string | undefined;
+      if (jobRow.canvas_id) {
+        try {
+          const inserted = await insertImageElement(admin, {
+            canvasId: jobRow.canvas_id,
+            jobId,
+            objectPath,
+            assetId,
+            width: generated.width,
+            height: generated.height,
+            mimeType: generated.mimeType,
+            title:
+              typeof payload.title === "string"
+                ? payload.title
+                : payload.prompt,
+          });
+          canvasElementId = inserted.elementId;
+        } catch (error) {
+          throw new ImageJobError(
+            "canvas_update_failed",
+            "图片已保存，但画布写入失败。",
+            { cause: error },
+          );
+        }
+      }
       lap("total");
       return {
+        ...(canvasElementId ? { canvas_element_id: canvasElementId } : {}),
         asset_id: assetId,
         signed_url: signedUrl,
         object_path: objectPath,

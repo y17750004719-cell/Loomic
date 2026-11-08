@@ -23,6 +23,10 @@ import {
   insertVideoOnCanvas,
 } from "../../lib/canvas-elements";
 import {
+  canvasSceneElements,
+  mergeCanvasElements,
+} from "../../lib/canvas-sync";
+import {
   type CanvasImageItem,
   getCanvasImageItems,
 } from "../../lib/canvas-transform";
@@ -32,7 +36,6 @@ import type {
   ExcalidrawElement,
   ExcalidrawFile,
 } from "../../lib/excalidraw-types";
-import { parseCanvasElements } from "../../lib/excalidraw-types";
 import { fetchCanvas, fetchProject } from "../../lib/server-api";
 
 // ── Agent button animation variants ──
@@ -101,6 +104,19 @@ function CanvasPageContent() {
     CanvasSelectedElement[]
   >([]);
 
+  const savedSceneRef = useRef<{
+    canvasId: string;
+    version: number;
+    elements: readonly ExcalidrawElement[];
+  } | null>(null);
+  const handleCanvasSaved = useCallback(
+    (elements: readonly ExcalidrawElement[], version: number) => {
+      const previous = savedSceneRef.current;
+      if (previous && version >= previous.version)
+        savedSceneRef.current = { ...previous, elements, version };
+    },
+    [],
+  );
   const excalidrawApiRef = useRef<ExcalidrawApi | null>(null);
   const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawApi | null>(
     null,
@@ -135,16 +151,6 @@ function CanvasPageContent() {
     setExcalidrawApi(api);
   }, []);
 
-  const insertImageArtifact = useCallback(async (artifact: ImageArtifact) => {
-    const api = excalidrawApiRef.current;
-    if (!api) throw new Error("Canvas is not ready for image insertion");
-    await insertImageOnCanvas(
-      api,
-      artifact,
-      accessTokenRef.current ?? undefined,
-    );
-  }, []);
-
   const handleVideoGenerated = useCallback((artifact: VideoArtifact) => {
     const api = excalidrawApiRef.current;
     if (!api) return;
@@ -153,103 +159,138 @@ function CanvasPageContent() {
     });
   }, []);
 
-  const handleCanvasSync = useCallback(async () => {
-    const api = excalidrawApiRef.current;
-    const token = accessTokenRef.current;
-    if (!api || !token || !canvasData) return;
-    const sceneRevision = (elements: readonly ExcalidrawElement[]) =>
-      JSON.stringify(
-        elements.map(({ id, version, versionNonce, updated }) => [
-          id,
-          version,
-          versionNonce,
-          updated,
-        ]),
-      );
-    const previousRevision = sceneRevision(api.getSceneElements());
-    try {
-      const { canvas } = await fetchCanvas(token, canvasData.id);
-      const elements = parseCanvasElements(canvas.content.elements);
-      const files = (canvas.content as Record<string, unknown>).files as
-        | Record<
-            string,
-            {
-              id?: string;
-              dataURL?: string;
-              storageUrl?: string;
-              mimeType?: string;
-              created?: number;
-            }
-          >
-        | undefined;
-
-      // A private Storage file is returned as a short-lived storageUrl. Resolve
-      // it through the server proxy before handing it to Excalidraw; addFiles
-      // requires a dataURL and silently ignores entries without one.
-      if (files && Object.keys(files).length > 0) {
-        const resolvedFiles = await Promise.all(
-          Object.entries(files).map(async ([fileId, file]) => {
-            const loaded = api.getFiles()[fileId];
-            if (loaded) return loaded;
-            if (
-              typeof file.dataURL === "string" &&
-              file.dataURL.length > 0 &&
-              !file.dataURL.startsWith("oss://")
-            ) {
-              return {
-                id: file.id ?? fileId,
-                dataURL: file.dataURL,
-                mimeType: file.mimeType ?? "application/octet-stream",
-                created: file.created ?? Date.now(),
-              };
-            }
-
-            if (typeof file.storageUrl !== "string" || !file.storageUrl) {
-              return null;
-            }
-
-            try {
-              return {
-                id: file.id ?? fileId,
-                dataURL: await fetchAsDataURL(file.storageUrl),
-                mimeType: file.mimeType ?? "application/octet-stream",
-                created: file.created ?? Date.now(),
-              };
-            } catch (error) {
-              console.warn(
-                `[canvas] failed to resolve synced file ${fileId}:`,
-                error,
-              );
-              return null;
-            }
-          }),
-        );
-
-        const usableFiles = resolvedFiles.filter(
-          (
-            file,
-          ): file is {
-            id: string;
-            dataURL: string;
-            mimeType: string;
-            created: number;
-          } => file !== null,
-        );
-
-        if (sceneRevision(api.getSceneElements()) !== previousRevision) return;
-        if (usableFiles.length > 0) api.addFiles(usableFiles);
+  const handleCanvasSync = useCallback(
+    async (required = false) => {
+      const api = excalidrawApiRef.current;
+      const token = accessTokenRef.current;
+      if (!api || !token || !canvasData) {
+        if (required)
+          throw new Error("Canvas is not ready for synchronization");
+        return;
       }
+      try {
+        const { canvas } = await fetchCanvas(token, canvasData.id);
+        const elements = canvasSceneElements(canvas.content);
+        const files = (canvas.content as Record<string, unknown>).files as
+          | Record<
+              string,
+              {
+                id?: string;
+                dataURL?: string;
+                storageUrl?: string;
+                mimeType?: string;
+                created?: number;
+              }
+            >
+          | undefined;
 
-      // Do not replace edits made while the server snapshot was loading.
-      if (sceneRevision(api.getSceneElements()) !== previousRevision) return;
-      setCanvasData((current) =>
-        current ? { ...current, version: canvas.version } : current,
+        // A private Storage file is returned as a short-lived storageUrl. Resolve
+        // it through the server proxy before handing it to Excalidraw; addFiles
+        // requires a dataURL and silently ignores entries without one.
+        if (files && Object.keys(files).length > 0) {
+          const resolvedFiles = await Promise.all(
+            Object.entries(files).map(async ([fileId, file]) => {
+              const loaded = api.getFiles()[fileId];
+              if (loaded) return loaded;
+              if (
+                typeof file.dataURL === "string" &&
+                file.dataURL.length > 0 &&
+                !file.dataURL.startsWith("oss://")
+              ) {
+                return {
+                  id: file.id ?? fileId,
+                  dataURL: file.dataURL,
+                  mimeType: file.mimeType ?? "application/octet-stream",
+                  created: file.created ?? Date.now(),
+                };
+              }
+
+              if (typeof file.storageUrl !== "string" || !file.storageUrl) {
+                return null;
+              }
+
+              try {
+                return {
+                  id: file.id ?? fileId,
+                  dataURL: await fetchAsDataURL(file.storageUrl),
+                  mimeType: file.mimeType ?? "application/octet-stream",
+                  created: file.created ?? Date.now(),
+                };
+              } catch (error) {
+                console.warn(
+                  `[canvas] failed to resolve synced file ${fileId}:`,
+                  error,
+                );
+                throw error;
+              }
+            }),
+          );
+
+          const usableFiles = resolvedFiles.filter(
+            (
+              file,
+            ): file is {
+              id: string;
+              dataURL: string;
+              mimeType: string;
+              created: number;
+            } => file !== null,
+          );
+
+          if (usableFiles.length > 0) api.addFiles(usableFiles);
+        }
+
+        const saved = savedSceneRef.current;
+        if (
+          !saved ||
+          saved.canvasId !== canvas.id ||
+          saved.version > canvas.version
+        )
+          throw new Error("Canvas changed during synchronization");
+        const merged = mergeCanvasElements(
+          saved.elements,
+          api.getSceneElements(),
+          elements,
+        );
+        savedSceneRef.current = {
+          canvasId: canvas.id,
+          version: canvas.version,
+          elements,
+        };
+        setCanvasData((current) =>
+          current
+            ? {
+                ...current,
+                version: canvas.version,
+                content: { ...current.content, ...canvas.content },
+              }
+            : current,
+        );
+        api.updateScene({ elements: merged, captureUpdate: "IMMEDIATELY" });
+      } catch (err) {
+        console.warn("Failed to sync canvas:", err);
+        if (required) throw err;
+      }
+    },
+    [canvasData],
+  );
+
+  const insertImageArtifact = useCallback(
+    async (artifact: ImageArtifact) => {
+      if (artifact.canvasElementId) {
+        await handleCanvasSync(true);
+        return;
+      }
+      const api = excalidrawApiRef.current;
+      if (!api) throw new Error("Canvas is not ready for image insertion");
+      await insertImageOnCanvas(
+        api,
+        artifact,
+        accessTokenRef.current ?? undefined,
       );
-      api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
-    } catch (err) {
-      console.warn("Failed to sync canvas:", err);
-    }
-  }, [canvasData]);
+    },
+    [handleCanvasSync],
+  );
 
   const handleSessionChange = useCallback(
     (sessionId: string) => {
@@ -282,6 +323,11 @@ function CanvasPageContent() {
     fetchCanvas(token, canvasId)
       .then((data) => {
         const c = data.canvas;
+        savedSceneRef.current = {
+          canvasId: c.id,
+          version: c.version,
+          elements: canvasSceneElements(c.content),
+        };
         setCanvasData({
           id: c.id,
           name: c.name,
@@ -389,6 +435,7 @@ function CanvasPageContent() {
           initialContent={canvasData.content}
           initialVersion={canvasData.version}
           onApiReady={handleApiReady}
+          onSaved={handleCanvasSaved}
           leftPanelOpen={layersOpen || filesOpen}
           chatOpen={chatOpen}
           sidebarWidth={sidebarWidth}

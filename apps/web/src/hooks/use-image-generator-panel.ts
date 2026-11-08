@@ -1,6 +1,7 @@
 import {
   type ElementConnection,
   IMAGE_RATIOS,
+  type ImageOutputOptions,
   type ImageQuality,
   type ImageRatio,
   type ImageResolution,
@@ -17,7 +18,9 @@ import {
 import {
   type ImageGeneratorData,
   type ImageGeneratorReferenceInput,
+  type ImageOutputFormat,
   getStoredImageOptions,
+  getStoredImageOutputOptions,
   resizeImageGeneratorElement,
   updateImageGeneratorElement,
 } from "../lib/canvas-image-generator";
@@ -29,6 +32,7 @@ import {
   generateImageDirect,
   getAssetUrl,
 } from "../lib/server-api";
+import { normalizeImageOutputOptionsForModel } from "../providers/image-options";
 import { useGenerationErrorHandler } from "./use-generation-error-handler";
 import { useGeneratorPanel } from "./use-generator-panel";
 
@@ -71,6 +75,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
   );
   const [resolution, setResolution] = useState(initialOptions.resolution);
   const [quality, setQuality] = useState(initialOptions.quality);
+  const [outputOptions, setOutputOptions] = useState(() =>
+    getStoredImageOutputOptions(data),
+  );
+  const outputFormat = outputOptions.outputFormat;
   const aspectRatio = ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio];
   let sizeError: string | null = null;
   let dimensions: { width: number; height: number } | undefined;
@@ -221,14 +229,38 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     },
     [excalidrawApi, elementId, resolution, ratio, customRatio],
   );
-  const handleModelChange = useCallback(
-    (nextModel: string) => {
-      setModel(nextModel);
+  const handleOutputOptionsChange = useCallback(
+    (value: ImageOutputOptions) => {
+      const next = normalizeImageOutputOptionsForModel(currentModel, value);
+      setOutputOptions(next);
       updateImageGeneratorElement(excalidrawApi, elementId, {
-        model: nextModel,
+        outputFormat: next.outputFormat,
+        providerOptions: next.providerOptions,
       });
     },
-    [excalidrawApi, elementId],
+    [currentModel, excalidrawApi, elementId],
+  );
+  const handleModelChange = useCallback(
+    (nextModel: string) => {
+      const next = normalizeImageOutputOptionsForModel(
+        models.find((candidate) => candidate.id === nextModel),
+        outputOptions,
+      );
+      setModel(nextModel);
+      setOutputOptions(next);
+      updateImageGeneratorElement(excalidrawApi, elementId, {
+        model: nextModel,
+        outputFormat: next.outputFormat,
+        providerOptions: next.providerOptions,
+      });
+    },
+    [models, outputOptions, excalidrawApi, elementId],
+  );
+  const handleOutputFormatChange = useCallback(
+    (outputFormat: ImageOutputFormat) => {
+      handleOutputOptionsChange({ ...outputOptions, outputFormat });
+    },
+    [outputOptions, handleOutputOptionsChange],
   );
   const handleGenerate = useCallback(async () => {
     if (
@@ -249,6 +281,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     abortRef.current = controller;
     setLoading(true);
     setError(null);
+    const activeOutputOptions = normalizeImageOutputOptionsForModel(
+      currentModel,
+      outputOptions,
+    );
     updateImageGeneratorElement(excalidrawApi, elementId, {
       status: "generating",
       prompt: prompt.trim(),
@@ -259,6 +295,7 @@ export function useImageGeneratorPanel(options: PanelOptions) {
       resolution,
       customRatio,
       apiVersion: "v2",
+      ...activeOutputOptions,
     });
 
     try {
@@ -324,6 +361,7 @@ export function useImageGeneratorPanel(options: PanelOptions) {
           apiVersion: "v2",
           quality,
           signal: controller.signal,
+          ...activeOutputOptions,
           ...(resolvedInputImages.length
             ? { inputImages: resolvedInputImages }
             : {}),
@@ -398,9 +436,11 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     ratio,
     resolution,
     customRatio,
+    outputOptions,
     sizeError,
     quality,
     models,
+    currentModel,
     excalidrawApi,
     elementId,
     elementBounds,
@@ -436,6 +476,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     dimensions,
     handleQualityChange,
     handleModelChange,
+    outputFormat,
+    outputOptions,
+    handleOutputFormatChange,
+    handleOutputOptionsChange,
     handleGenerate,
   };
 }

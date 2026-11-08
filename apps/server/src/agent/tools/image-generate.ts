@@ -5,16 +5,20 @@ import { z } from "zod";
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
+  type ImageOutputOptions,
   imageGenerationFields,
   imageOptionsSchema,
+  imageOutputFields,
+  imageOutputOptionsSchema,
   validateImageOptions,
+  validateImageOutputOptions,
 } from "../../generation/image-options.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
   resolveImageProviderName,
 } from "../../generation/providers/registry.js";
-import type { OutputFormat } from "../../generation/types.js";
+import { GenerationError } from "../../generation/utils.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import type { ImageVision } from "../image-vision.js";
@@ -37,7 +41,7 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
     : (modelIds[0] ?? DEFAULT_MODEL);
 
   const modelDescription = models.length
-    ? `Model to use. Available:\n${models.map((m) => `- ${m.id}: ${m.displayName} — ${m.description}`).join("\n")}`
+    ? `Model to use. Available:\n${models.map((m) => `- ${m.id}: ${m.displayName} — ${m.description}${m.supportsGifAnimation ? " (supports animated GIF output)" : ""}`).join("\n")}`
     : "Model identifier (no providers currently registered)";
 
   // z.enum needs [string, ...string[]], but we may have 0 models at test time.
@@ -60,11 +64,11 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
       prompt: z.string().min(1).describe("Detailed image generation prompt"),
       model: modelField,
       ...imageGenerationFields,
-      outputFormat: z
-        .enum(["png", "jpg", "webp"])
+      ...imageOutputFields,
+      outputFormat: imageOutputFields.outputFormat
         .optional()
         .describe(
-          "Output image format. PNG for transparency, JPG for photos, WebP for web.",
+          "Output image format. Use GIF only with a model explicitly marked as supporting GIF animation.",
         ),
       inputImages: z
         .array(z.string())
@@ -74,16 +78,33 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
         ),
     })
     .strict()
-    .superRefine(validateImageOptions);
+    .superRefine((input, context) => {
+      validateImageOptions(input, context);
+      validateImageOutputOptions(input, context);
+      if (
+        input.outputFormat === "gif" &&
+        !models.some(
+          (model) =>
+            model.id === input.model && model.supportsGifAnimation === true,
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["outputFormat"],
+          message:
+            "Animated GIF output requires a model with GIF animation support.",
+        });
+      }
+    });
 }
 
-type ImageGenerateInput = ImageGenerationOptions & {
-  title: string;
-  prompt: string;
-  model: string;
-  outputFormat?: string;
-  inputImages?: string[];
-};
+type ImageGenerateInput = ImageGenerationOptions &
+  ImageOutputOptions & {
+    title: string;
+    prompt: string;
+    model: string;
+    inputImages?: string[];
+  };
 
 type ImageGenerateResult = {
   summary: string;
@@ -94,7 +115,9 @@ type ImageGenerateResult = {
   width?: number;
   height?: number;
   error?: string;
+  errorCode?: string;
   jobId?: string;
+  canvasElementId?: string;
   jobType?: "image_generation";
   jobPending?: boolean;
 };
@@ -114,15 +137,16 @@ export type PersistImageFn = (
  * Returns the final result: signed_url on success, error on failure.
  */
 export type SubmitImageJobFn = (
-  input: ImageGenerationOptions & {
-    prompt: string;
-    title: string;
-    model: string;
-    outputFormat?: string;
-    inputImages?: string[];
-  },
+  input: ImageGenerationOptions &
+    ImageOutputOptions & {
+      prompt: string;
+      title: string;
+      model: string;
+      inputImages?: string[];
+    },
 ) => Promise<{
   jobId: string;
+  canvasElementId?: string;
   assetId?: string;
   imageUrl?: string;
   width?: number;
@@ -198,7 +222,7 @@ export async function runImageGenerate(
         model: input.model,
         ...imageOptionsSchema.parse(input),
         ...(input.inputImages ? { inputImages: input.inputImages } : {}),
-        ...(input.outputFormat ? { outputFormat: input.outputFormat } : {}),
+        ...imageOutputOptionsSchema.parse(input),
       });
 
       if (jobResult.pending) {
@@ -228,6 +252,9 @@ export async function runImageGenerate(
         summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
         title: input.title,
         jobId: jobResult.jobId,
+        ...(jobResult.canvasElementId
+          ? { canvasElementId: jobResult.canvasElementId }
+          : {}),
         ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
         imageUrl: jobResult.imageUrl ?? "",
         mimeType: jobResult.mimeType ?? "image/png",
@@ -238,8 +265,9 @@ export async function runImageGenerate(
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       return {
-        summary: `Image generation failed with model ${input.model}: ${message}. Consider trying a different model or simplifying the prompt.`,
+        summary: `Image generation failed with model ${input.model}: ${message}`,
         error: message,
+        ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
       };
     }
   }
@@ -248,16 +276,13 @@ export async function runImageGenerate(
   try {
     lap("direct_generate_start", { model: input.model });
     const providerName = resolveImageProviderName(input.model);
-    const outputFormat = ["png", "jpg", "webp"].includes(
-      input.outputFormat ?? "",
-    )
-      ? (input.outputFormat as OutputFormat)
-      : undefined;
+    const outputOptions = imageOutputOptionsSchema.parse(input);
     const result = await generateImage(providerName, {
       prompt: input.prompt,
       model: input.model,
       ...imageOptionsSchema.parse(input),
-      ...(outputFormat ? { outputFormat } : {}),
+      ...outputOptions,
+
       ...(input.inputImages?.length ? { inputImages: input.inputImages } : {}),
     });
     lap("direct_generate_done", { width: result.width, height: result.height });
@@ -317,6 +342,7 @@ export async function runImageGenerate(
     return {
       summary: `Image generation failed: ${message}`,
       error: message,
+      ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
     };
   }
 }
