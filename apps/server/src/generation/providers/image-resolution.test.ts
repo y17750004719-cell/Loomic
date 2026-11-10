@@ -33,6 +33,7 @@ const resolutionCases: Array<{
   width: number;
   height: number;
   imageSize: string;
+  googleDimensions?: { width: number; height: number };
 }> = [
   {
     ratio: "square",
@@ -56,6 +57,7 @@ const resolutionCases: Array<{
     width: 2048,
     height: 1152,
     imageSize: "2K",
+    googleDimensions: { width: 2752, height: 1536 },
   },
   {
     resolution: "4k",
@@ -72,6 +74,7 @@ const resolutionCases: Array<{
     width: 3840,
     height: 2160,
     imageSize: "4K",
+    googleDimensions: { width: 5504, height: 3072 },
   },
 ];
 
@@ -80,7 +83,15 @@ describe.each(["google-official", "google-vertex"])(
   (name) => {
     it.each(resolutionCases)(
       "maps $resolution $aspectRatio to $imageSize",
-      async ({ resolution, ratio, aspectRatio, width, height, imageSize }) => {
+      async ({
+        resolution,
+        ratio,
+        aspectRatio,
+        width,
+        height,
+        imageSize,
+        googleDimensions,
+      }) => {
         vi.useFakeTimers();
         generateContent.mockResolvedValue({
           candidates: [
@@ -115,7 +126,11 @@ describe.each(["google-official", "google-vertex"])(
             }),
           }),
         );
-        expect(result).toMatchObject({ width, height });
+        expect(result).toMatchObject(
+          name === "google-official" && googleDimensions
+            ? googleDimensions
+            : { width, height },
+        );
       },
     );
   },

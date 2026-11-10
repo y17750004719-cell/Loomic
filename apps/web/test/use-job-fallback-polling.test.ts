@@ -44,6 +44,58 @@ async function tick(ms = 5000) {
 }
 
 describe("useJobFallbackPolling", () => {
+  it("recovers a pending video tool with its artifact after the worker inserts it", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue({
+      job: job({
+        job_type: "video_generation",
+        status: "succeeded",
+        result: {
+          signed_url: "https://cdn/video.mp4",
+          mime_type: "video/mp4",
+          width: 1280,
+          height: 720,
+          duration_seconds: 8,
+        },
+      }),
+    });
+    const onJobSucceeded = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        canvasId: "canvas-1",
+        onJobSucceeded,
+        onJobFailed: vi.fn(),
+        accessTokenRef: { current: "token" },
+      }),
+    );
+    act(() =>
+      result.current.checkForTimedOutJobs(
+        {
+          ...timeoutEvent,
+          toolName: "generate_video",
+          output: {
+            jobId: "job-1",
+            jobType: "video_generation",
+            jobPending: true,
+          },
+        },
+        "session-1",
+      ),
+    );
+    await tick();
+    expect(onJobSucceeded).toHaveBeenCalledWith(
+      "job-1",
+      "video_generation",
+      expect.objectContaining({
+        type: "video",
+        url: "https://cdn/video.mp4",
+        durationSeconds: 8,
+      }),
+      "session-1",
+    );
+    unmount();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();

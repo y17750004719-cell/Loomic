@@ -1,6 +1,6 @@
 "use client";
 
-import { classifyModel } from "@loomic/shared";
+import { type ModelRules, classifyConnectionModel } from "@loomic/shared";
 import { Image as ImageIcon, MessageSquare, Video } from "lucide-react";
 
 const categories = ["chat", "image", "video"] as const;
@@ -11,14 +11,17 @@ const labels = {
 };
 const icons = { chat: MessageSquare, image: ImageIcon, video: Video };
 
-export function ModelsList({ models }: { models: string[] }) {
+export function ModelsList({
+  models,
+  modelRules,
+}: { models: string[]; modelRules?: ModelRules | undefined }) {
   const grouped = {
     chat: [] as string[],
     image: [] as string[],
     video: [] as string[],
   };
   for (const model of new Set(models))
-    grouped[classifyModel(model)].push(model);
+    grouped[classifyConnectionModel(model, modelRules)].push(model);
 
   if (models.length === 0) {
     return (

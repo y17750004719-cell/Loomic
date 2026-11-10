@@ -15,9 +15,11 @@ import {
 import {
   BUILTIN_PROVIDERS,
   DEEPSEEK_BUILTIN_KEY,
+  ZHENZHEN_BUILTIN_KEY,
   customProviderKey,
 } from "@/providers/builtin-providers";
 import { DeepSeekSettingsForm } from "@/providers/deepseek/deepseek-settings-form";
+import { ZhenzhenSettingsForm } from "@/providers/zhenzhen/zhenzhen-settings-form";
 import {
   ConnectionForm,
   type ProviderFormData,
@@ -59,17 +61,17 @@ export function ProviderSection() {
 
   const { builtinSummaries, customSummaries } = useMemo(() => {
     const builtins = BUILTIN_PROVIDERS.map((definition) => {
-      const connection = connections.find(
+      const items = connections.filter(
         (item) => item.isBuiltin && item.providerId === definition.providerId,
       );
       return {
-        key: DEEPSEEK_BUILTIN_KEY,
+        key: definition.key,
         providerId: definition.providerId,
         displayName: definition.displayName,
-        connectionCount: connection ? 1 : 0,
-        hasAllKeys: connection?.hasKey ?? false,
-        enabled: connection?.enabled ?? false,
-        configured: Boolean(connection),
+        connectionCount: items.length,
+        hasAllKeys: items.some((connection) => connection.hasKey),
+        enabled: items.some((connection) => connection.enabled),
+        configured: items.length > 0,
       };
     });
     const grouped = new Map<string, ProviderSettingsConnection[]>();
@@ -95,8 +97,14 @@ export function ProviderSection() {
   }, [connections]);
 
   const selectedConnections = useMemo(() => {
-    if (selectedProviderId === DEEPSEEK_BUILTIN_KEY) {
-      return connections.filter((connection) => connection.isBuiltin);
+    const builtin = BUILTIN_PROVIDERS.find(
+      (provider) => provider.key === selectedProviderId,
+    );
+    if (builtin) {
+      return connections.filter(
+        (connection) =>
+          connection.isBuiltin && connection.providerId === builtin.providerId,
+      );
     }
     const providerId = selectedProviderId.replace(/^custom:/, "");
     return connections
@@ -117,7 +125,9 @@ export function ProviderSection() {
         const first = providers[0];
         setSelectedProviderId(
           first?.isBuiltin
-            ? DEEPSEEK_BUILTIN_KEY
+            ? (BUILTIN_PROVIDERS.find(
+                (provider) => provider.providerId === first.providerId,
+              )?.key ?? DEEPSEEK_BUILTIN_KEY)
             : first
               ? customProviderKey(first.providerId)
               : DEEPSEEK_BUILTIN_KEY,
@@ -175,6 +185,8 @@ export function ProviderSection() {
       clearApiKey: false,
       capabilities: connection.capabilities,
       models: connection.models.join(", "),
+      modelRules: connection.modelRules ?? {},
+      modelContexts: connection.modelContexts ?? {},
       enabled: connection.enabled,
     });
     setEditingConnectionId(connection.connectionId);
@@ -200,6 +212,10 @@ export function ProviderSection() {
       protocol: formData.protocol,
       capabilities: formData.capabilities,
       models,
+      modelRules: formData.modelRules ?? {},
+      ...(formData.modelContexts
+        ? { modelContexts: formData.modelContexts }
+        : {}),
       enabled: formData.enabled,
       ...(formData.apiKey.trim() ? { apiKey: formData.apiKey.trim() } : {}),
       ...(formData.clearApiKey ? { clearApiKey: true } : {}),
@@ -269,7 +285,7 @@ export function ProviderSection() {
         </div>
         <div className="mb-4">
           <h3 className="mb-2 text-xs uppercase tracking-[0.16em] text-muted-foreground">
-            Official
+            Built-in
           </h3>
           <div className="space-y-1">
             {builtinSummaries.map((summary) => (
@@ -341,6 +357,21 @@ export function ProviderSection() {
                   ...(values.clearApiKey ? { clearApiKey: true } : {}),
                 },
               ]);
+              setConnections(result.providers);
+              setSaved(true);
+              setError(null);
+            }}
+          />
+        ) : !loading &&
+          viewMode === "list" &&
+          selectedProviderId === ZHENZHEN_BUILTIN_KEY ? (
+          <ZhenzhenSettingsForm
+            key="zhenzhen"
+            connections={selectedConnections}
+            token={token}
+            onSave={async (values) => {
+              if (!token) throw new Error("Sign in to save provider settings.");
+              const result = await updateProviderSettings(token, values);
               setConnections(result.providers);
               setSaved(true);
               setError(null);
@@ -561,6 +592,7 @@ function protocolLabel(protocol: Protocol | undefined) {
   if (protocol === "responses") return "Chat responses";
   if (protocol === "chat-completions") return "Chat Completions";
   if (protocol === "openai-image") return "OpenAI image";
+  if (protocol === "openai-video") return "OpenAI video";
   if (protocol === "gemini") return "Gemini";
   return "Connection";
 }

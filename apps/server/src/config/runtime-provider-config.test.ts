@@ -13,6 +13,74 @@ describe("runtime provider config store", () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
+  it("migrates ZHENZHEN idempotently, preserves images and shares key rotation and clearing", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-zhenzhen-migration-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    const image = {
+      providerId: "ZHENZHEN",
+      connectionId: "z-image",
+      protocol: "openai-image" as const,
+      baseUrl: "https://api.seedance.nz/v1",
+      capabilities: ["image" as const],
+      models: ["zhenzhen-image-g-v2.6-flare"],
+      apiKey: "original-key",
+      enabled: true,
+    };
+    await store.initialize([image]);
+    expect(store.getConnections()).toHaveLength(3);
+    expect(store.getConnections()[0]).toEqual(image);
+    expect(store.getConnections().slice(1)).toMatchObject([
+      {
+        connectionId: "z-chat",
+        protocol: "chat-completions",
+        enabled: false,
+        apiKey: "original-key",
+      },
+      {
+        connectionId: "z-video",
+        protocol: "openai-video",
+        enabled: false,
+        apiKey: "original-key",
+      },
+    ]);
+    const before = await readFile(
+      join(directory, "provider_connections.json"),
+      "utf8",
+    );
+    const restarted = createRuntimeProviderConfigStore(directory);
+    await restarted.initialize([]);
+    expect(
+      await readFile(join(directory, "provider_connections.json"), "utf8"),
+    ).toBe(before);
+    await restarted.upsert([
+      {
+        connectionId: "z-chat",
+        baseUrl: image.baseUrl,
+        models: ["zhenzhen/gk-4.6"],
+        enabled: true,
+        apiKey: "rotated-key",
+      },
+    ]);
+    expect(
+      (await restarted.reload()).every(
+        (connection) => connection.apiKey === "rotated-key",
+      ),
+    ).toBe(true);
+    await restarted.upsert([
+      { connectionId: "z-image", baseUrl: image.baseUrl, clearApiKey: true },
+    ]);
+    expect(
+      (await restarted.reload()).every(
+        (connection) => !connection.apiKey && !connection.enabled,
+      ),
+    ).toBe(true);
+    expect(restarted.getConnections()[0]?.models).toEqual(image.models);
+    expect(restarted.getConnections()[1]?.models).toEqual(["zhenzhen/gk-4.6"]);
+    expect(
+      await readFile(join(directory, "provider_connections.json"), "utf8"),
+    ).not.toContain("rotated-key");
+  });
+
   it("round-trips mixed models and API capabilities including video", async () => {
     directory = await mkdtemp(join(tmpdir(), "loomic-mixed-provider-"));
     const store = createRuntimeProviderConfigStore(directory);
@@ -33,7 +101,9 @@ describe("runtime provider config store", () => {
       },
     ]);
     const reloaded = await store.reload();
-    expect(reloaded[0]).toMatchObject({
+    expect(
+      reloaded.find((connection) => connection.connectionId === "openai-all"),
+    ).toMatchObject({
       protocol: "chat-completions",
       capabilities: ["chat", "image", "video"],
       models: ["gpt-4", "dall-e-3", "sora-2"],
@@ -72,7 +142,11 @@ describe("runtime provider config store", () => {
         modelContexts: {},
       },
     ]);
-    expect((await store.reload())[0]?.modelContexts).toEqual({});
+    expect(
+      (await store.reload()).find(
+        (connection) => connection.connectionId === "openai-all",
+      )?.modelContexts,
+    ).toEqual({});
   });
 
   it("keeps API keys out of JSON and reloads them from a private env file", async () => {
@@ -163,14 +237,20 @@ describe("runtime provider config store", () => {
         apiKey: "openai-secret",
       },
     ]);
-    expect(store.getConnections()).toMatchObject([
-      { providerId: "openai", connectionId: "image-backup" },
-    ]);
+    expect(
+      store
+        .getConnections()
+        .filter((connection) => connection.providerId !== "ZHENZHEN"),
+    ).toMatchObject([{ providerId: "openai", connectionId: "image-backup" }]);
 
     await store.deleteConnection("image-backup");
     expect(await readFile(join(directory, ".env"), "utf8")).not.toContain(
       "openai-secret",
     );
-    expect(store.getConnections()).toEqual([]);
+    expect(
+      store
+        .getConnections()
+        .filter((connection) => connection.providerId !== "ZHENZHEN"),
+    ).toEqual([]);
   });
 });

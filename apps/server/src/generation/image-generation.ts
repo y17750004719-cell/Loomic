@@ -1,9 +1,6 @@
 import sharp from "sharp";
 
-import {
-  imageOptionsSchema,
-  imageOutputOptionsSchema,
-} from "./image-options.js";
+import { parseImageRequestOptions } from "./image-request.js";
 import { getImageProvider } from "./providers/registry.js";
 import type {
   GeneratedImage,
@@ -18,8 +15,7 @@ export async function generateImage(
 ): Promise<GeneratedImage> {
   const params = {
     ...initialParams,
-    ...imageOptionsSchema.parse(initialParams),
-    ...imageOutputOptionsSchema.parse(initialParams),
+    ...parseImageRequestOptions(initialParams),
   };
   const provider = getImageProvider(providerName);
   assertImageOutputFormatSupported(provider, params);

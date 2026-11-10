@@ -11,14 +11,18 @@ export function getOpenAIImageOutputSummary(
   const input = value.providerOptions?.openai as OpenAIImageOptions | undefined;
   return value.outputFormat === "gif"
     ? `GIF · ${input?.frameCount ?? 9} 帧 · ${input?.frameDurationMs ?? 200}ms`
-    : undefined;
+    : input?.size
+      ? `${value.outputFormat?.toUpperCase() ?? "图片"} · ${input.size}`
+      : undefined;
 }
 
 export function normalizeOpenAIImageOutputOptions(
   model: ImageModelInfo,
   value: ImageOutputOptions,
 ): ImageOutputOptions {
-  const capabilities = getOpenAIImageCapabilities(model.model ?? model.id);
+  const capabilities = getOpenAIImageCapabilities(
+    model.capabilityModel ?? model.model ?? model.id,
+  );
   const outputFormat =
     value.outputFormat === "gif" && !capabilities.supportsGifAnimation
       ? "png"
@@ -53,6 +57,13 @@ export function normalizeOpenAIImageOutputOptions(
     (input.complexity === "low" || input.complexity === "medium")
   )
     openai.complexity = input.complexity;
+  if (input.size) openai.size = input.size;
+  if (input.moderation === "low") openai.moderation = input.moderation;
+  if (
+    input.inputFidelity &&
+    capabilities.inputFidelities.includes(input.inputFidelity)
+  )
+    openai.inputFidelity = input.inputFidelity;
   if (outputFormat === "gif") {
     if (
       typeof input.frameCount === "number" &&

@@ -27,7 +27,7 @@ export const imageGenerationPayloadSchema = z.preprocess(
     prompt: z.string().min(1),
     model: z.string().optional(),
     aspect_ratio: z.string().optional(),
-    output_format: z.enum(["png", "jpg", "webp", "gif"]).optional(),
+    output_format: z.string().optional(),
     provider_options: z.record(z.string(), z.unknown()).optional(),
   }),
 );
@@ -109,7 +109,7 @@ export const createImageJobRequestSchema = z.preprocess(
     prompt: z.string().min(1),
     model: z.string().optional(),
     aspect_ratio: z.string().optional(),
-    output_format: z.enum(["png", "jpg", "webp", "gif"]).optional(),
+    output_format: z.string().optional(),
     provider_options: z.record(z.string(), z.unknown()).optional(),
   }),
 );

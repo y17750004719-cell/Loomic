@@ -458,6 +458,7 @@ export type GenerateImageResponse = {
 };
 
 export type ImageModelInfo = {
+  capabilityModel?: string;
   id: string;
   model?: string;
   displayName: string;
@@ -498,6 +499,10 @@ export type VideoModelInfo = {
   limits?: {
     maxDuration: number;
     allowedDurations?: number[];
+    defaultDuration?: number;
+    durationMode?: "auto";
+    allowedResolutions?: string[];
+    allowedAspectRatios?: string[];
     maxResolution: "480p" | "720p" | "1080p" | "2160p";
     maxInputImages: number;
   };
@@ -566,7 +571,70 @@ export async function generateImageDirect(
     },
   );
   if (!response.ok) return handleErrorResponse(response);
+  if (response.status === 202) {
+    const { jobId } = (await response.json()) as { jobId: string };
+    const deadline = Date.now() + 30 * 60 * 1000;
+    while (Date.now() < deadline) {
+      options?.signal?.throwIfAborted();
+      const { job } = await fetchJob(accessToken, jobId, options?.signal);
+      if (job.status === "succeeded") {
+        const result = job.result;
+        if (
+          !result ||
+          typeof result.signed_url !== "string" ||
+          typeof result.asset_id !== "string" ||
+          typeof result.mime_type !== "string" ||
+          typeof result.width !== "number" ||
+          typeof result.height !== "number"
+        ) {
+          throw new ApiApplicationError(
+            "provider_result_missing",
+            "图片任务已完成，但结果不完整。",
+          );
+        }
+        return {
+          url: result.signed_url,
+          assetId: result.asset_id,
+          prompt,
+          mimeType: result.mime_type,
+          width: result.width,
+          height: result.height,
+        };
+      }
+      if (
+        job.status === "dead_letter" ||
+        job.status === "canceled" ||
+        (job.status === "failed" && job.attempt_count >= job.max_attempts)
+      ) {
+        throw new ApiApplicationError(
+          job.error_code ?? "provider_generation_failed",
+          job.error_message ??
+            `图片任务${job.status === "canceled" ? "已取消" : "失败"}`,
+        );
+      }
+      await waitForJobPoll(options?.signal);
+    }
+    throw new ApiApplicationError(
+      "provider_timeout",
+      "图片任务在 30 分钟内未完成，请在任务记录中查看状态。",
+    );
+  }
   return (await response.json()) as GenerateImageResponse;
+}
+
+function waitForJobPoll(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, 5_000);
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 export type GenerateVideoResponse = {
@@ -588,6 +656,7 @@ export async function generateVideoDirect(
     resolution?: string;
     aspectRatio?: string;
     inputImages?: string[];
+    inputVideo?: string;
     signal?: AbortSignal;
   },
 ): Promise<GenerateVideoResponse> {
@@ -603,6 +672,7 @@ export async function generateVideoDirect(
         ...(options?.duration != null ? { duration: options.duration } : {}),
         ...(options?.resolution ? { resolution: options.resolution } : {}),
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
+        ...(options?.inputVideo ? { inputVideo: options.inputVideo } : {}),
         ...(options?.inputImages?.length
           ? { inputImages: options.inputImages }
           : {}),
@@ -610,6 +680,52 @@ export async function generateVideoDirect(
     },
   );
   if (!response.ok) return handleErrorResponse(response);
+  if (response.status === 202) {
+    const { jobId } = (await response.json()) as { jobId: string };
+    const deadline = Date.now() + 30 * 60_000;
+    while (Date.now() < deadline) {
+      options?.signal?.throwIfAborted();
+      const { job } = await fetchJob(accessToken, jobId, options?.signal);
+      if (job.status === "succeeded") {
+        const result = job.result;
+        if (
+          !result ||
+          typeof result.signed_url !== "string" ||
+          typeof result.asset_id !== "string" ||
+          typeof result.mime_type !== "string" ||
+          typeof result.width !== "number" ||
+          typeof result.height !== "number"
+        )
+          throw new ApiApplicationError(
+            "provider_result_missing",
+            "视频任务已完成，但结果不完整。",
+          );
+        return {
+          url: result.signed_url,
+          assetId: result.asset_id,
+          mimeType: result.mime_type,
+          width: result.width,
+          height: result.height,
+          durationSeconds: Number(result.duration_seconds ?? 0),
+          prompt,
+        };
+      }
+      if (
+        job.status === "dead_letter" ||
+        job.status === "canceled" ||
+        (job.status === "failed" && job.attempt_count >= job.max_attempts)
+      )
+        throw new ApiApplicationError(
+          job.error_code ?? "provider_generation_failed",
+          job.error_message ?? "视频生成失败。",
+        );
+      await waitForJobPoll(options?.signal);
+    }
+    throw new ApiApplicationError(
+      "provider_timeout",
+      "视频仍在后台生成，请在任务记录中查看状态。",
+    );
+  }
   return (await response.json()) as GenerateVideoResponse;
 }
 
@@ -618,9 +734,11 @@ export async function generateVideoDirect(
 export async function fetchJob(
   accessToken: string,
   jobId: string,
+  signal?: AbortSignal,
 ): Promise<JobResponse> {
   const response = await fetch(`${getServerBaseUrl()}/api/jobs/${jobId}`, {
     headers: authHeaders(accessToken),
+    ...(signal ? { signal } : {}),
   });
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as JobResponse;

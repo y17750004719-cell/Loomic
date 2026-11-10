@@ -1,4 +1,8 @@
-import { classifyModel } from "@loomic/shared";
+import {
+  type ModelRules,
+  classifyConnectionModel,
+  classifyModel,
+} from "@loomic/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
@@ -8,14 +12,19 @@ import {
   type RuntimeProviderConfigStore,
   isHttpUrl,
   modelContextSettingSchema,
+  modelRulesSettingSchema,
 } from "../config/runtime-provider-config.js";
 import type { RequestAuthenticator } from "../database/user.js";
-import { isBuiltinProvider } from "../providers/builtin-registry.js";
+import { isBuiltinConnection } from "../providers/builtin-registry.js";
 import { fetchDeepSeekModels } from "../providers/deepseek/deepseek-adapter.js";
 import {
   DEEPSEEK_CONFIG,
   isDeepSeekConnection,
 } from "../providers/deepseek/deepseek-config.js";
+import {
+  getZhenzhenConnectionConfig,
+  isZhenzhenConnection,
+} from "../providers/zhenzhen/zhenzhen-config.js";
 
 const updateSchema = z.object({
   providers: z.array(
@@ -35,10 +44,17 @@ const updateSchema = z.object({
           .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
           .optional(),
         protocol: z
-          .enum(["responses", "chat-completions", "openai-image", "gemini"])
+          .enum([
+            "responses",
+            "chat-completions",
+            "openai-image",
+            "openai-video",
+            "gemini",
+          ])
           .optional(),
         capabilities: z.array(z.enum(["chat", "image", "video"])).optional(),
         models: z.array(z.string().trim().min(1)).optional(),
+        modelRules: modelRulesSettingSchema.optional(),
         enabled: z.boolean().optional(),
         webToolsEnabled: z.boolean().optional(),
         apiKey: z.string().trim().min(1).max(4096).optional(),
@@ -52,7 +68,11 @@ const updateSchema = z.object({
 });
 
 const importModelsSchema = z
-  .object({ models: z.array(z.string().trim().min(1)).min(1) })
+  .object({
+    models: z.array(z.string().trim().min(1)).min(1),
+    modelRules: modelRulesSettingSchema.optional(),
+    modelContexts: z.record(z.string(), modelContextSettingSchema).optional(),
+  })
   .strict();
 
 const fetchModelsQuerySchema = z
@@ -69,6 +89,7 @@ const temporaryConnectionSchema = z
       "responses",
       "chat-completions",
       "openai-image",
+      "openai-video",
       "gemini",
     ]),
     baseUrl: z.string().url().refine(isHttpUrl),
@@ -81,10 +102,16 @@ const temporaryConnectionSchema = z
   })
   .strict();
 
+type ModelDiscoveryResult = {
+  models: string[];
+  error?: string;
+  metadata?: DiscoveredModelMetadata[];
+};
+
 async function fetchModelsFromProvider(
   connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey"> &
     Partial<Pick<ProviderConnection, "providerId" | "connectionId">>,
-) {
+): Promise<ModelDiscoveryResult> {
   if (
     connection.providerId === DEEPSEEK_CONFIG.providerId &&
     (connection.connectionId === DEEPSEEK_CONFIG.connectionId ||
@@ -100,54 +127,114 @@ async function fetchModelsFromProvider(
     ? `${baseUrl.replace(/\/v1(?:beta)?$/, "")}/v1beta/models`
     : `${baseUrl}${/\/v\d+(?:beta\d*)?$/.test(baseUrl) ? "" : "/v1"}/models`;
   const signal = AbortSignal.timeout(10_000);
+  const models: string[] = [];
+  const metadata: DiscoveredModelMetadata[] = [];
+  const tokens = new Set<string>();
+  let pageUrl = url;
   try {
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${connection.apiKey}`,
-        ...(isGemini ? { "x-goog-api-key": connection.apiKey ?? "" } : {}),
-      },
-      signal,
-      redirect: "error",
-    });
-    if (!response.ok) {
-      return { models: [], error: `HTTP ${response.status}` };
+    for (let page = 0; page < 100; page++) {
+      const response = await fetch(pageUrl, {
+        headers: {
+          Authorization: `Bearer ${connection.apiKey}`,
+          ...(isGemini ? { "x-goog-api-key": connection.apiKey ?? "" } : {}),
+        },
+        signal,
+        redirect: "error",
+      });
+      if (!response.ok) return { models: [], error: `HTTP ${response.status}` };
+      const body = z
+        .object({
+          data: z.array(z.unknown()).optional(),
+          models: z.array(z.unknown()).optional(),
+          nextPageToken: z.string().optional(),
+        })
+        .parse(await response.json());
+      const entries = body.data ?? body.models;
+      if (!entries)
+        return { models: [], error: "Invalid model list response." };
+      for (const entry of entries) {
+        const parsed = z
+          .object({ id: z.string().optional(), name: z.string().optional() })
+          .passthrough()
+          .safeParse(typeof entry === "string" ? { id: entry } : entry);
+        if (!parsed.success) continue;
+        const rawId = parsed.data.id ?? parsed.data.name;
+        if (!rawId) continue;
+        const id = isGemini
+          ? rawId.trim().replace(/^models\//, "")
+          : rawId.trim();
+        if (!id) continue;
+        models.push(id);
+        if (isGemini) {
+          const details = z
+            .object({
+              displayName: z.string().optional().catch(undefined),
+              inputTokenLimit: z
+                .number()
+                .int()
+                .positive()
+                .optional()
+                .catch(undefined),
+              outputTokenLimit: z
+                .number()
+                .int()
+                .positive()
+                .optional()
+                .catch(undefined),
+              supportedGenerationMethods: z
+                .array(z.string())
+                .optional()
+                .catch(undefined),
+              thinking: z.boolean().optional().catch(undefined),
+            })
+            .parse(parsed.data);
+          const present = Object.fromEntries(
+            Object.entries(details).filter(([, value]) => value !== undefined),
+          );
+          if (Object.keys(present).length)
+            metadata.push({
+              id,
+              connectionId: connection.connectionId ?? "temp-preview",
+              ...present,
+            });
+        }
+      }
+      const token = isGemini ? body.nextPageToken : undefined;
+      if (!token) return { models, ...(metadata.length ? { metadata } : {}) };
+      if (tokens.has(token))
+        return {
+          models: [],
+          error: "Provider repeated a model pagination token.",
+        };
+      tokens.add(token);
+      pageUrl = `${url}?pageToken=${encodeURIComponent(token)}`;
     }
-    const body = z
-      .object({
-        data: z.array(z.unknown()).optional(),
-        models: z.array(z.unknown()).optional(),
-      })
-      .parse(await response.json());
-    // shortcut: Read one catalog page; follow cursors when a provider requires pagination.
-    const entries = body.data ?? body.models;
-    if (!entries) return { models: [], error: "Invalid model list response." };
-    const models = entries.flatMap((entry) => {
-      const id =
-        typeof entry === "string"
-          ? entry
-          : entry && typeof entry === "object" && "id" in entry
-            ? entry.id
-            : entry && typeof entry === "object" && "name" in entry
-              ? entry.name
-              : null;
-      if (typeof id !== "string") return [];
-      const model = isGemini ? id.trim().replace(/^models\//, "") : id.trim();
-      return model ? [model] : [];
-    });
-    return { models };
+    return { models: [], error: "Provider model catalog exceeded 100 pages." };
   } catch {
     return {
       models: [],
       error: signal.aborted
-        ? "Request timed out after 10 seconds."
-        : "Failed to fetch models. Check the connection URL and API key.",
+        ? "Model discovery timed out after 10 seconds."
+        : "Failed to fetch models.",
     };
   }
 }
 
+type DiscoveredModelMetadata = {
+  id: string;
+  connectionId: string;
+  displayName?: string | undefined;
+  inputTokenLimit?: number | undefined;
+  outputTokenLimit?: number | undefined;
+  supportedGenerationMethods?: string[] | undefined;
+  thinking?: boolean | undefined;
+};
+
 function modelDiscoveryResponse(
   rawModels: string[],
   failures: Array<{ connectionId: string; message: string }>,
+  metadata: DiscoveredModelMetadata[] = [],
+  rules?: ModelRules,
 ) {
   const raw = [...new Set(rawModels)];
   const models = {
@@ -155,9 +242,16 @@ function modelDiscoveryResponse(
     image: [] as string[],
     video: [] as string[],
   };
-  for (const model of raw) models[classifyModel(model)].push(model);
+  for (const model of raw)
+    models[classifyConnectionModel(model, rules)].push(model);
   for (const category of Object.values(models)) category.sort();
-  return { total: raw.length, models, raw, failures };
+  return {
+    total: raw.length,
+    models,
+    raw,
+    failures,
+    ...(metadata.length ? { metadata } : {}),
+  };
 }
 
 export async function registerProviderSettingsRoutes(
@@ -190,7 +284,7 @@ export async function registerProviderSettingsRoutes(
       .getConnections()
       .filter(
         (connection) =>
-          (connection.enabled || isDeepSeekConnection(connection)) &&
+          (connection.enabled || isBuiltinConnection(connection)) &&
           connection.apiKey &&
           (connectionId === undefined ||
             connection.connectionId === connectionId),
@@ -210,6 +304,7 @@ export async function registerProviderSettingsRoutes(
       connections.map(fetchModelsFromProvider),
     );
     const rawModels: string[] = [];
+    const metadata: DiscoveredModelMetadata[] = [];
     const failures: Array<{ connectionId: string; message: string }> = [];
     for (const [index, connection] of connections.entries()) {
       const result = results[index];
@@ -224,6 +319,8 @@ export async function registerProviderSettingsRoutes(
         });
       } else if (result?.status === "fulfilled") {
         rawModels.push(...result.value.models);
+        if ("metadata" in result.value)
+          metadata.push(...(result.value.metadata ?? []));
       }
     }
     if (rawModels.length === 0) {
@@ -239,7 +336,14 @@ export async function registerProviderSettingsRoutes(
           failures,
         });
     }
-    return reply.send(modelDiscoveryResponse(rawModels, failures));
+    return reply.send(
+      modelDiscoveryResponse(
+        rawModels,
+        failures,
+        metadata,
+        Object.assign({}, ...connections.map((item) => item.modelRules)),
+      ),
+    );
   });
 
   app.post<{ Body: unknown }>(
@@ -268,7 +372,13 @@ export async function registerProviderSettingsRoutes(
           ),
         });
       }
-      return reply.send(modelDiscoveryResponse(result.models, []));
+      return reply.send(
+        modelDiscoveryResponse(
+          result.models,
+          [],
+          "metadata" in result ? result.metadata : [],
+        ),
+      );
     },
   );
 
@@ -291,12 +401,41 @@ export async function registerProviderSettingsRoutes(
           .code(404)
           .send({ message: "Provider connection not found." });
       }
+      if (
+        isBuiltinConnection(connection) &&
+        Object.keys(parsed.data.modelRules ?? {}).length
+      )
+        return reply
+          .code(400)
+          .send({
+            message:
+              "Built-in model rules are owned by their dedicated provider.",
+          });
+      if (
+        isZhenzhenConnection(connection) &&
+        parsed.data.models.some(
+          (model) =>
+            classifyModel(model) !==
+            getZhenzhenConnectionConfig(connection.connectionId)
+              ?.capabilities[0],
+        )
+      ) {
+        return reply.code(400).send({
+          message: "Model category does not match this ZHENZHEN connection.",
+        });
+      }
       try {
         const connections = await options.store.update([
           {
             connectionId: connection.connectionId,
             baseUrl: connection.baseUrl,
             models: [...new Set(parsed.data.models)],
+            ...(parsed.data.modelRules
+              ? { modelRules: parsed.data.modelRules }
+              : {}),
+            ...(parsed.data.modelContexts
+              ? { modelContexts: parsed.data.modelContexts }
+              : {}),
           },
         ]);
         options.onChange(connections);
@@ -323,7 +462,7 @@ export async function registerProviderSettingsRoutes(
       ) {
         return reply.code(400).send({
           message:
-            "DeepSeek official provider settings cannot change provider or URL.",
+            "Built-in provider settings cannot change provider, endpoint, or supported capabilities.",
         });
       }
 
@@ -361,10 +500,9 @@ export async function registerProviderSettingsRoutes(
       const connection = options.store
         .getConnections()
         .find((item) => item.connectionId === request.params.connectionId);
-      if (connection && isDeepSeekConnection(connection)) {
+      if (connection && isBuiltinConnection(connection)) {
         return reply.code(400).send({
-          message:
-            "DeepSeek is built in and cannot be deleted. Clear its API key to deactivate it.",
+          message: `${connection.providerId} is built in and cannot be deleted. Clear its API key to deactivate it.`,
         });
       }
       try {
@@ -395,14 +533,36 @@ function publicProvider(provider: ProviderConnection) {
     ...settings,
     hasKey: Boolean(apiKey),
     keyPreview: maskSecret(apiKey),
-    isBuiltin:
-      isBuiltinProvider(provider.providerId) && isDeepSeekConnection(provider),
+    isBuiltin: isBuiltinConnection(provider),
   };
 }
 
 function isValidBuiltinPatch(
   patch: z.infer<typeof updateSchema>["providers"][number],
 ) {
+  if (
+    (getZhenzhenConnectionConfig(patch.connectionId) ||
+      patch.connectionId === DEEPSEEK_CONFIG.connectionId) &&
+    Object.keys(patch.modelRules ?? {}).length
+  )
+    return false;
+  const zhenzhen = getZhenzhenConnectionConfig(patch.connectionId);
+  if (zhenzhen) {
+    return (
+      (patch.providerId === undefined ||
+        patch.providerId === zhenzhen.providerId) &&
+      (patch.protocol === undefined || patch.protocol === zhenzhen.protocol) &&
+      patch.baseUrl === zhenzhen.baseUrl &&
+      (patch.capabilities === undefined ||
+        (patch.capabilities.length === 1 &&
+          patch.capabilities[0] === zhenzhen.capabilities[0])) &&
+      !patch.webToolsEnabled &&
+      (patch.models === undefined ||
+        patch.models.every(
+          (model) => classifyModel(model) === zhenzhen.capabilities[0],
+        ))
+    );
+  }
   if (patch.connectionId !== DEEPSEEK_CONFIG.connectionId) return true;
   return (
     patch.providerId === DEEPSEEK_CONFIG.providerId &&

@@ -1,3 +1,4 @@
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
 import { describe, expect, it } from "vitest";
 
@@ -35,6 +36,77 @@ function testEnv(providerConnections: ProviderConnection[]): ServerEnv {
 }
 
 describe("DeepSeek Agent routing", () => {
+  it.each([
+    ["gemini-2.0-flash", undefined],
+    ["gemini-2.5-flash", { includeThoughts: true, thinkingBudget: -1 }],
+    ["gemini-3.1-pro-preview", { includeThoughts: true }],
+  ] as const)("uses the Gemini thinking contract for %s", (name, expected) => {
+    const connection: ProviderConnection = {
+      providerId: "relay",
+      connectionId: "chat",
+      protocol: "gemini",
+      apiKey: "key",
+      baseUrl: "https://relay.test",
+      capabilities: ["chat"],
+      models: [name],
+      enabled: true,
+    };
+    const model = createStreamingChatModel(
+      `relay/chat:${name}`,
+      testEnv([connection]),
+    );
+    expect(model).toBeInstanceOf(ChatGoogleGenerativeAI);
+    expect((model as ChatGoogleGenerativeAI).thinkingConfig).toEqual(expected);
+  });
+  it("resolves a chat alias with explicit category and thinking overrides", () => {
+    const connection: ProviderConnection = {
+      providerId: "relay",
+      connectionId: "chat",
+      protocol: "gemini",
+      apiKey: "key",
+      baseUrl: "https://relay.test",
+      capabilities: ["chat"],
+      models: ["image-named-chat"],
+      enabled: true,
+      modelRules: {
+        "image-named-chat": {
+          category: "chat",
+          baseModel: "gemini-2.5-flash",
+          supportsThinking: false,
+        },
+      },
+    };
+    const model = createStreamingChatModel(
+      "relay/chat:image-named-chat",
+      testEnv([connection]),
+    ) as ChatGoogleGenerativeAI;
+    expect(model.model).toBe("image-named-chat");
+    expect(model.thinkingConfig).toBeUndefined();
+  });
+  it("keeps ZHENZHEN-hosted DeepSeek models on the ZHENZHEN Chat Completions route", () => {
+    const model = createStreamingChatModel(
+      "ZHENZHEN/z-chat:deepseek/deepseek-v4.1-flash",
+      testEnv([
+        {
+          providerId: "ZHENZHEN",
+          connectionId: "z-chat",
+          protocol: "chat-completions",
+          apiKey: "z-key",
+          baseUrl: "https://api.seedance.nz/v1",
+          capabilities: ["chat"],
+          models: ["deepseek/deepseek-v4.1-flash"],
+          enabled: true,
+        },
+      ]),
+    );
+    expect(model).toBeInstanceOf(ChatOpenAICompletions);
+    expect((model as ChatOpenAICompletions).model).toBe(
+      "deepseek/deepseek-v4.1-flash",
+    );
+    expect((model as ChatOpenAICompletions).clientConfig.baseURL).toBe(
+      "https://api.seedance.nz/v1",
+    );
+  });
   it("uses Responses by default for the canonical official connection", () => {
     const model = createStreamingChatModel(
       "deepseek/deepseek-official:deepseek-flash",

@@ -38,7 +38,8 @@ vi.mock("sharp", () => ({
     })),
   })),
 }));
-vi.mock("../../generation/utils.js", () => ({
+vi.mock("../../generation/utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../generation/utils.js")>()),
   downloadImageBuffer: mocks.downloadImageBuffer,
   getImageDimensions: () => ({ width: 10, height: 20 }),
 }));
@@ -47,13 +48,21 @@ vi.mock("../../generation/video-generation.js", () => ({
   generateVideo: mocks.generateVideo,
 }));
 vi.mock("../../generation/providers/registry.js", () => ({
+  getAvailableImageModels: () => [],
+  getVideoProvider: vi.fn(() => ({ generate: mocks.generateVideo })),
   getDefaultImageModelId: () => "image-model",
   getImageProvider: vi.fn(() => ({ generate: mocks.imageProviderGenerate })),
   resolveImageProviderName: () => "image-provider",
   resolveVideoProviderName: () => "video-provider",
 }));
 
-import { getImageProvider } from "../../generation/providers/registry.js";
+import {
+  getImageProvider,
+  getVideoProvider,
+} from "../../generation/providers/registry.js";
+import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
+import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
+import { getZhenzhenVideoModel } from "../../providers/zhenzhen/zhenzhen-video-models.js";
 import { getExecutor } from "./job-executor.js";
 import "./executors/image-generation.js";
 import "./executors/video-generation.js";
@@ -121,6 +130,112 @@ function context(admin: unknown, env: Record<string, unknown> = {}) {
 }
 
 describe("generation job executors", () => {
+  it("persists a ZHENZHEN task before polling, retries 503, and resumes without another paid submission", async () => {
+    vi.useFakeTimers();
+    const previousFormat = mocks.imageMetadataFormat;
+    mocks.imageMetadataFormat = "gif";
+    try {
+      const model = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare";
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          Response.json({ task_id: "z-task-1", status: "queued" }),
+        )
+        .mockResolvedValueOnce(
+          new Response("temporary outage", { status: 503 }),
+        )
+        .mockImplementation(async () =>
+          Response.json({
+            data: {
+              status: "SUCCESS",
+              result_url: "https://provider/original.gif",
+            },
+          }),
+        );
+      const provider = new ZhenzhenImageProvider("existing-key", {
+        name: "ZHENZHEN/z-image",
+        models: [
+          {
+            id: model,
+            model: "zhenzhen-image-g-v2.6-flare",
+            displayName: "Flare",
+            description: "test",
+          },
+        ],
+        fetch: fetchImpl,
+      });
+      const generate = vi.spyOn(provider, "generate");
+      vi.mocked(getImageProvider).mockReturnValueOnce(provider);
+      const admin = adminClient({
+        prompt: "A red ball",
+        model,
+        output_format: "gif",
+        resolution: "auto",
+        provider_options: { openai: { frameCount: 6, frameDurationMs: 300 } },
+      });
+      const executor = getExecutor("image_generation");
+      assert(executor);
+      const pending = executor(jobId, {}, context(admin));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(
+        JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)),
+      ).toMatchObject({ frame_count: 6, frame_duration_ms: 300 });
+      const writes = (
+        admin as { from: ReturnType<typeof vi.fn> }
+      ).from.mock.results.flatMap((call) =>
+        (
+          call.value as { update: ReturnType<typeof vi.fn> }
+        ).update.mock.calls.map((args) => args[0]),
+      );
+      expect(writes).toContainEqual(
+        expect.objectContaining({ vendor_prediction_id: "z-task-1" }),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(pending).resolves.toMatchObject({
+        asset_id: "asset-1",
+        mime_type: "image/gif",
+        object_path: `${workspaceId}/generated/${jobId}.gif`,
+      });
+      expect(generate).not.toHaveBeenCalled();
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      vi.mocked(getImageProvider).mockReturnValueOnce(provider);
+      const resumed = await executor(
+        jobId,
+        {},
+        context(
+          adminClient(
+            {
+              prompt: "A red ball",
+              model,
+              output_format: "gif",
+              resolution: "auto",
+              provider_options: {
+                zhenzhen: {
+                  size: "512x512",
+                  frameCount: 6,
+                  frameDurationMs: 3000,
+                },
+              },
+            },
+            {
+              attempt_count: 2,
+              vendor_name: "ZHENZHEN/z-image",
+              vendor_prediction_id: "z-task-1",
+              vendor_prediction_created_at: new Date().toISOString(),
+            },
+          ),
+        ),
+      );
+      expect(resumed).toMatchObject({ mime_type: "image/gif" });
+      expect(
+        fetchImpl.mock.calls.filter((call) => call[1]?.method === "POST"),
+      ).toHaveLength(1);
+    } finally {
+      mocks.imageMetadataFormat = previousFormat;
+      vi.useRealTimers();
+    }
+  });
   it("resumes the same provider prediction after a worker restart", async () => {
     const createPrediction = vi.fn();
     const getPrediction = vi.fn(async () => ({
@@ -432,6 +547,147 @@ describe("generation job executors", () => {
       await rm(root, { force: true, recursive: true });
     }
   });
+});
+
+it("resumes a persisted video download after restart without resubmission or duplicate canvas elements", async () => {
+  const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import("@loomic/shared");
+  const { loadServerEnv } = await import("../../config/env.js");
+  const { createLocalClient } = await import("../../local-client.js");
+  const { createJobService } = await import("./job-service.js");
+  const { createFileQueue } = await import("../../queue/file-queue.js");
+  const { processMessage } = await import("../../worker.js");
+  const root = await mkdtemp(join(tmpdir(), "loomic-video-restart-"));
+  const env = loadServerEnv(
+    { dataRoot: root, localStorageRoot: join(root, "storage") },
+    {},
+  );
+  const profile = getZhenzhenVideoModel("zhenzhen-video-v31-fast");
+  assert(profile);
+  const model = `ZHENZHEN/z-video:${profile.model}`;
+  const vendorFetch = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ id: "video-task" }))
+    .mockResolvedValueOnce(
+      Response.json({
+        status: "completed",
+        metadata: { url: "https://cdn/video.mp4" },
+      }),
+    );
+  const provider = new ZhenzhenVideoProvider("key", {
+    name: "ZHENZHEN/z-video",
+    models: [{ ...profile, id: model }],
+    fetch: vendorFetch,
+  });
+  vi.mocked(getVideoProvider).mockReturnValue(provider);
+  const download = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error("Connection reset"))
+    .mockImplementation(async () => new Response(Buffer.from("video")));
+  vi.stubGlobal("fetch", download);
+  const queue = createFileQueue(root);
+  try {
+    const client = createLocalClient(env);
+    await client.operation("bootstrap_local_viewer");
+    const created = await client.operation("create_project_with_canvas_local", {
+      p_user_id: LOCAL_USER_ID,
+      p_workspace_id: LOCAL_WORKSPACE_ID,
+      p_name: "Video",
+      p_slug: "video",
+    });
+    const { canvas } = created.data as { canvas: { id: string } };
+    const service = createJobService({
+      createUserClient: () => client,
+      getAdminClient: () => client,
+    });
+    const job = await service.createJob(
+      {
+        id: LOCAL_USER_ID,
+        accessToken: "local",
+        email: "local@user",
+        userMetadata: {},
+      },
+      {
+        workspaceId: LOCAL_WORKSPACE_ID,
+        canvasId: canvas.id,
+        jobType: "video_generation",
+        payload: { prompt: "A cat walks", model, duration: 8 },
+      },
+    );
+    const [message] = await queue.read("video_generation_jobs", 300, 1);
+    assert(message);
+    const ctx = {
+      env,
+      jobService: service,
+      queueClient: queue,
+      getAdminClient: () => client,
+      queue: "video_generation_jobs",
+      msgId: message.msg_id,
+      renewVt: async () => {},
+    };
+    await processMessage("video_generation_jobs", message, ctx, "test");
+    const interrupted = await service.getJobAdmin(job.id);
+    expect(interrupted).toMatchObject({
+      status: "failed",
+      vendor_prediction_id: "video-task",
+    });
+    const persisted = await client
+      .from("background_jobs")
+      .select("vendor_output")
+      .eq("id", job.id)
+      .single();
+    expect(persisted.data?.vendor_output).toMatchObject({
+      url: "https://cdn/video.mp4",
+    });
+    closeSqlite(root);
+    const reopened = createLocalClient(env);
+    const resumedService = createJobService({
+      createUserClient: () => reopened,
+      getAdminClient: () => reopened,
+    });
+    const resumedContext = {
+      ...ctx,
+      jobService: resumedService,
+      getAdminClient: () => reopened,
+    };
+    await processMessage(
+      "video_generation_jobs",
+      message,
+      resumedContext,
+      "test",
+    );
+    const completed = await resumedService.getJobAdmin(job.id);
+    expect(completed).toMatchObject({ status: "succeeded", attempt_count: 2 });
+    expect(vendorFetch).toHaveBeenCalledTimes(2);
+    expect(download).toHaveBeenCalledTimes(2);
+    const executor = getExecutor("video_generation");
+    assert(executor);
+    await executor(job.id, {}, resumedContext);
+    expect(vendorFetch).toHaveBeenCalledTimes(2);
+    expect(reopened.database.rows("asset_objects")).toHaveLength(1);
+    const stored = await reopened
+      .from("canvases")
+      .select("content")
+      .eq("id", canvas.id)
+      .single();
+    expect(stored.data?.content).toMatchObject({
+      elements: [
+        expect.objectContaining({
+          type: "embeddable",
+          customData: expect.objectContaining({ jobId: job.id }),
+        }),
+      ],
+    });
+    const content = stored.data?.content as { elements: unknown[] };
+    expect(content.elements).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.mocked(getVideoProvider).mockImplementation(
+      () => ({ generate: mocks.generateVideo }) as never,
+    );
+    await queue.shutdown();
+    closeSqlite(root);
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("persists a queued image job, its media and result across client restarts", async () => {

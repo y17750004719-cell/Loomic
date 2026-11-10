@@ -1,16 +1,113 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
+import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
+import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
+import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { registerAllProviders } from "./register-all.js";
 import {
   clearProviders,
   getAvailableImageModels,
   getAvailableVideoModels,
+  getImageProvider,
+  getVideoProvider,
   resolveVideoProviderName,
 } from "./registry.js";
 
 describe("registerAllProviders OpenAI connections", () => {
   afterEach(() => clearProviders());
+
+  it("keeps ZHENZHEN chat, image and supported video models on separate connections", () => {
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: ZHENZHEN_CONNECTIONS.map((config) => ({
+            ...config,
+            capabilities: [...config.capabilities],
+            apiKey: "shared-key",
+            enabled: true,
+            models:
+              config.connectionId === "z-chat"
+                ? ["zhenzhen/gk-4.6"]
+                : config.connectionId === "z-image"
+                  ? ["zhenzhen-image-g-v2.6-flare"]
+                  : ["zhenzhen-video-v31-quality", "minimax-h3"],
+          })),
+        },
+        {},
+      ),
+    );
+    expect(getImageProvider("ZHENZHEN/z-image")).toBeInstanceOf(
+      ZhenzhenImageProvider,
+    );
+    expect(getVideoProvider("ZHENZHEN/z-video")).toBeInstanceOf(
+      ZhenzhenVideoProvider,
+    );
+    expect(getAvailableImageModels().map((model) => model.id)).toEqual([
+      "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+    ]);
+    expect(getAvailableVideoModels()).toMatchObject([
+      {
+        id: "ZHENZHEN/z-video:zhenzhen-video-v31-quality",
+        limits: { maxInputImages: 2, allowedDurations: [8] },
+      },
+    ]);
+    expect(getAvailableVideoModels()).toHaveLength(1);
+  });
+
+  it("routes the existing ZHENZHEN connection to async without changing historical model IDs", () => {
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "ZHENZHEN",
+              connectionId: "z-image",
+              protocol: "openai-image",
+              apiKey: "existing-key",
+              baseUrl: "https://api.seedance.nz/v1",
+              capabilities: ["image"],
+              models: [
+                "zhenzhen-image-g-v2.6-sunburst",
+                "zhenzhen-image-nb-2.1",
+                "gpt-4",
+                "sora-2",
+              ],
+              enabled: true,
+            },
+            {
+              providerId: "ZHENZHEN",
+              connectionId: "custom-relay",
+              protocol: "openai-image",
+              apiKey: "relay-key",
+              baseUrl: "https://relay.test/v1",
+              capabilities: ["image"],
+              models: ["gpt-image-2.6-flare"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      ),
+    );
+    expect(getImageProvider("ZHENZHEN/z-image")).toBeInstanceOf(
+      ZhenzhenImageProvider,
+    );
+    expect(getImageProvider("ZHENZHEN/custom-relay")).not.toBeInstanceOf(
+      ZhenzhenImageProvider,
+    );
+    expect(getAvailableImageModels()).toMatchObject([
+      {
+        id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
+        supportsGifAnimation: true,
+        connectionId: "z-image",
+      },
+      { id: "ZHENZHEN/z-image:zhenzhen-image-nb-2.1" },
+      { id: "ZHENZHEN/custom-relay:gpt-image-2.6-flare" },
+    ]);
+    expect(getAvailableImageModels()[1]?.supportsOutputFormat).toBeUndefined();
+    expect(getAvailableVideoModels()).toEqual([]);
+  });
 
   it("does not register an image provider from the retired generic OpenAI variables", () => {
     registerAllProviders(
@@ -172,7 +269,7 @@ describe("registerAllProviders OpenAI connections", () => {
         protocol === "gemini" ? undefined : true,
       );
       expect(model?.optionsProvider).toBe(
-        protocol === "gemini" ? undefined : "openai",
+        protocol === "gemini" ? "gemini" : "openai",
       );
     },
   );
@@ -217,7 +314,9 @@ describe("registerAllProviders OpenAI connections", () => {
         expect(model.optionsProvider).toBe(
           protocol !== "gemini" && model.model?.startsWith("gpt-image-")
             ? "openai"
-            : undefined,
+            : protocol === "gemini"
+              ? "gemini"
+              : undefined,
         );
       }
     },

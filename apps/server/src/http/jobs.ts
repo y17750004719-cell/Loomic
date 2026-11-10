@@ -17,7 +17,8 @@ import {
   JobServiceError,
 } from "../features/jobs/job-service.js";
 
-import { imageOutputOptionsSchema } from "../generation/image-options.js";
+import { parseImageRequestOptions } from "../generation/image-request.js";
+import { getDefaultImageModelId } from "../generation/providers/registry.js";
 
 export async function registerJobRoutes(
   app: FastifyInstance,
@@ -34,10 +35,31 @@ export async function registerJobRoutes(
       if (!user) return sendUnauthenticated(reply);
 
       const payload = createImageJobRequestSchema.parse(request.body);
-      imageOutputOptionsSchema.parse({
-        outputFormat: payload.output_format,
-        providerOptions: payload.provider_options,
-      });
+      const model = payload.model ?? getDefaultImageModelId();
+      let imageOptions: ReturnType<typeof parseImageRequestOptions>;
+      try {
+        imageOptions = parseImageRequestOptions({
+          model,
+          ...(payload.aspect_ratio
+            ? { ratio: "custom", customRatio: payload.aspect_ratio }
+            : {}),
+          outputFormat: payload.output_format,
+          providerOptions: payload.provider_options,
+        });
+      } catch (error) {
+        if (isZodError(error)) throw error;
+        return reply.code(400).send(
+          applicationErrorResponseSchema.parse({
+            error: {
+              code: "invalid_request",
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "Invalid image options.",
+            },
+          }),
+        );
+      }
       const viewer = await options.viewerService.ensureViewer(user);
 
       const job = await options.jobService.createJob(user, {
@@ -57,7 +79,9 @@ export async function registerJobRoutes(
         jobType: "image_generation",
         payload: {
           prompt: payload.prompt,
-          ...(payload.model !== undefined ? { model: payload.model } : {}),
+          ...(model !== undefined ? { model } : {}),
+          quality: imageOptions.quality,
+          resolution: imageOptions.resolution,
           ...(payload.aspect_ratio !== undefined
             ? { aspect_ratio: payload.aspect_ratio }
             : {}),

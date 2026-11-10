@@ -184,7 +184,7 @@ export function ChatSidebar({
     accessTokenRef,
     onJobSucceeded: async (jobId, jobType, artifact, sessionId) => {
       // Await insertion so a download failure remains recoverable on the next poll.
-      if (jobType === "image_generation" && artifact)
+      if (jobType === "image_generation" && artifact?.type === "image")
         await onImageGenerated?.(artifact);
       else await onCanvasSync?.();
       updateJobTool(sessionId, jobId, (block) => ({

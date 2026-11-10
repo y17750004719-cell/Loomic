@@ -26,6 +26,11 @@ const VIDEO_RESOLUTIONS = ["720p", "1080p", "4k"] as const;
 export function supportedResolutions(
   model?: VideoModelInfo,
 ): readonly VideoResolution[] {
+  if (model?.limits?.allowedResolutions)
+    return model.limits.allowedResolutions.filter(
+      (resolution): resolution is VideoResolution =>
+        ["360p", "480p", "720p", "1080p", "4k"].includes(resolution),
+    );
   const max = model?.limits?.maxResolution;
   if (max === "2160p") return VIDEO_RESOLUTIONS;
   if (max === "1080p") return VIDEO_RESOLUTIONS.slice(0, 2);
@@ -171,23 +176,54 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
         ? duration
         : (nextDurations[0] ?? duration);
       const nextResolutions = supportedResolutions(selected);
+      const nextRatios = selected?.limits?.allowedAspectRatios ?? [
+        "16:9",
+        "9:16",
+      ];
+      const nextRatio = nextRatios.includes(aspectRatio)
+        ? aspectRatio
+        : (nextRatios[0] ?? "16:9");
       const nextResolution = nextResolutions.includes(
         resolution as VideoResolution,
       )
         ? (resolution as VideoResolution)
         : (nextResolutions[0] ?? "720p");
+      setAspectRatio(nextRatio);
+      resizeVideoGeneratorElement(excalidrawApi, elementId, nextRatio);
       setModel(nextModel);
       setDuration(nextDuration);
       setResolution(nextResolution);
       setShowModelDropdown(false);
       updateVideoGeneratorElement(excalidrawApi, elementId, {
         model: nextModel,
+        aspectRatio: nextRatio,
         duration: nextDuration,
         resolution: nextResolution,
       });
     },
-    [duration, excalidrawApi, elementId, models, resolution],
+    [duration, excalidrawApi, elementId, models, resolution, aspectRatio],
   );
+
+  useEffect(() => {
+    if (!currentModel) return;
+    if (
+      (!currentModel.limits?.durationMode &&
+        !durationOptions.some((allowed) => allowed === duration)) ||
+      !resolutionOptions.includes(resolution as VideoResolution) ||
+      (currentModel.limits?.allowedAspectRatios &&
+        !currentModel.limits.allowedAspectRatios.includes(aspectRatio))
+    )
+      handleModelChange(model);
+  }, [
+    currentModel,
+    durationOptions,
+    duration,
+    resolutionOptions,
+    resolution,
+    aspectRatio,
+    handleModelChange,
+    model,
+  ]);
 
   const handleGenerate = useCallback(
     async (
@@ -241,7 +277,9 @@ export function useVideoGeneratorPanel(options: PanelOptions) {
           prompt.trim(),
           {
             model,
-            duration,
+            ...(currentModel?.limits?.durationMode === "auto"
+              ? {}
+              : { duration }),
             resolution,
             aspectRatio,
             ...(resolvedInputImages.length

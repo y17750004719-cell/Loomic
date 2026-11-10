@@ -1,5 +1,6 @@
 "use client";
 
+import type { ModelContext, ModelRules } from "@loomic/shared";
 import { ArrowLeft, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -21,6 +22,8 @@ type Protocol = ProviderSettingsConnection["protocol"];
 type Capability = ProviderSettingsConnection["capabilities"][number];
 
 export type ProviderFormData = {
+  modelRules?: ModelRules;
+  modelContexts?: Record<string, ModelContext>;
   providerId: string;
   connectionId: string;
   protocol: Protocol;
@@ -129,19 +132,58 @@ export function ConnectionForm({
   }
 
   async function importModels(models: string[]) {
+    const modelRules = { ...data.modelRules };
+    const modelContexts = { ...data.modelContexts };
+    for (const item of fetchedModels?.metadata ?? []) {
+      if (
+        models.includes(item.id) &&
+        !modelContexts[item.id] &&
+        (item.inputTokenLimit || item.outputTokenLimit)
+      )
+        modelContexts[item.id] = {
+          ...(item.inputTokenLimit
+            ? { maxInputTokens: item.inputTokenLimit }
+            : {}),
+          ...(item.outputTokenLimit
+            ? { maxOutputTokens: item.outputTokenLimit }
+            : {}),
+        };
+      if (
+        models.includes(item.id) &&
+        item.thinking !== undefined &&
+        modelRules[item.id]?.supportsThinking === undefined
+      )
+        modelRules[item.id] = {
+          ...modelRules[item.id],
+          supportsThinking: item.thinking,
+        };
+    }
     if (mode === "create") {
-      set("models", models.join(", "));
+      onChange({
+        ...data,
+        models: models.join(", "),
+        modelRules,
+        modelContexts,
+      });
       return;
     }
     if (!token || !editingConnectionId)
       throw new Error("Save this connection first.");
     const result = await updateProviderConnection(token, editingConnectionId, {
       models,
+      ...(Object.keys(modelRules).length ? { modelRules } : {}),
+      ...(Object.keys(modelContexts).length ? { modelContexts } : {}),
     });
     const updated = result.providers.find(
       (connection) => connection.connectionId === editingConnectionId,
     );
-    if (updated) onChange({ ...data, models: updated.models.join(", ") });
+    if (updated)
+      onChange({
+        ...data,
+        models: updated.models.join(", "),
+        modelRules: updated.modelRules ?? {},
+        modelContexts: updated.modelContexts ?? {},
+      });
     onModelsSaved(result.providers);
     success("Models saved successfully.");
   }
@@ -248,7 +290,7 @@ export function ConnectionForm({
           <option value="chat,image,video">Chat, image and video</option>
         </select>
         <p className="text-xs text-muted-foreground">
-          API capabilities. Each model is categorized automatically by name.
+          API capabilities. Model categories can be overridden below.
         </p>
       </div>
       <section aria-labelledby="models-heading" className="space-y-2">
@@ -310,7 +352,7 @@ export function ConnectionForm({
           </div>
         </div>
         <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3">
-          <ModelsList models={models} />
+          <ModelsList models={models} modelRules={data.modelRules} />
         </div>
         <p className="text-xs text-muted-foreground">
           {mode === "create"
@@ -338,6 +380,118 @@ export function ConnectionForm({
             </p>
           </div>
         </details>
+        <details>
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            模型规则与别名
+          </summary>
+          <p className="my-2 text-xs text-muted-foreground">
+            参考模型决定参数能力，请求仍发送原始模型 ID。留空使用自动识别。
+          </p>
+          <div className="space-y-3">
+            {models.map((id) => (
+              <div
+                key={id}
+                className="space-y-1 rounded-lg border border-border p-2"
+              >
+                <p className="break-all font-mono text-xs">{id}</p>
+                <div className="flex gap-2">
+                  <select
+                    aria-label={`${id} 模型类别`}
+                    value={data.modelRules?.[id]?.category ?? ""}
+                    onChange={(event) =>
+                      set("modelRules", {
+                        ...data.modelRules,
+                        [id]: {
+                          ...data.modelRules?.[id],
+                          category: event.target.value
+                            ? (event.target.value as "chat" | "image" | "video")
+                            : undefined,
+                        },
+                      })
+                    }
+                    className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+                  >
+                    <option value="">自动分类</option>
+                    <option value="chat">聊天</option>
+                    <option value="image">图片</option>
+                    <option value="video">视频</option>
+                  </select>
+                  <Input
+                    aria-label={`${id} 参考模型`}
+                    value={data.modelRules?.[id]?.baseModel ?? ""}
+                    placeholder="如 gpt-image-2.6-flare"
+                    onChange={(event) =>
+                      set("modelRules", {
+                        ...data.modelRules,
+                        [id]: {
+                          ...data.modelRules?.[id],
+                          baseModel: event.target.value || undefined,
+                        },
+                      })
+                    }
+                    className="h-8 min-w-0 flex-1 font-mono text-xs"
+                  />
+                </div>
+                {data.protocol === "gemini" && (
+                  <label className="block text-xs">
+                    思考能力
+                    <select
+                      aria-label={`${id} 思考能力`}
+                      value={
+                        data.modelRules?.[id]?.supportsThinking === undefined
+                          ? ""
+                          : String(data.modelRules[id]?.supportsThinking)
+                      }
+                      onChange={(event) =>
+                        set("modelRules", {
+                          ...data.modelRules,
+                          [id]: {
+                            ...data.modelRules?.[id],
+                            supportsThinking:
+                              event.target.value === ""
+                                ? undefined
+                                : event.target.value === "true",
+                          },
+                        })
+                      }
+                      className="ml-2 h-8 rounded-md border border-input bg-transparent px-2"
+                    >
+                      <option value="">自动识别</option>
+                      <option value="true">支持</option>
+                      <option value="false">不支持</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+        {fetchedModels?.metadata?.length ? (
+          <details>
+            <summary className="cursor-pointer text-xs text-muted-foreground">
+              供应商返回的模型信息
+            </summary>
+            <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
+              {fetchedModels.metadata.map((item) => (
+                <li key={`${item.connectionId}:${item.id}`}>
+                  <span className="font-mono">{item.id}</span>
+                  {item.inputTokenLimit
+                    ? ` · 输入 ${item.inputTokenLimit.toLocaleString()} tokens`
+                    : ""}
+                  {item.outputTokenLimit
+                    ? ` · 输出 ${item.outputTokenLimit.toLocaleString()} tokens`
+                    : ""}
+                  {item.thinking !== undefined
+                    ? ` · ${item.thinking ? "支持思考" : "不支持思考"}`
+                    : ""}
+                  {item.supportedGenerationMethods?.length
+                    ? ` · ${item.supportedGenerationMethods.join(", ")}`
+                    : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
         {fetchError && (
           <p role="alert" className="text-sm text-destructive">
             {fetchError}

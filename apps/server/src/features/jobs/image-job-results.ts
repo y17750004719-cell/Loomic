@@ -1,4 +1,8 @@
-import { type ContentBlock, imageArtifactSchema } from "@loomic/shared";
+import {
+  type ContentBlock,
+  imageArtifactSchema,
+  videoArtifactSchema,
+} from "@loomic/shared";
 
 export function reconcileImageJobBlocks(
   blocks: ContentBlock[] | null,
@@ -12,21 +16,29 @@ export function reconcileImageJobBlocks(
     if (!job) return block;
 
     const output = { ...block.output, jobStatus: job.status };
+    const isVideo =
+      job.job_type === "video_generation" ||
+      block.output.jobType === "video_generation";
     if (job.status === "succeeded") {
       const result =
         typeof job.result === "object" && job.result !== null
           ? (job.result as Record<string, unknown>)
           : {};
-      const artifact = imageArtifactSchema.safeParse({
-        type: "image",
+      const artifact = (
+        isVideo ? videoArtifactSchema : imageArtifactSchema
+      ).safeParse({
+        type: isVideo ? "video" : "image",
         jobId: block.output.jobId,
         assetId: result.asset_id,
         url: result.signed_url,
         mimeType: result.mime_type,
         width: result.width,
         height: result.height,
+        ...(isVideo ? { durationSeconds: result.duration_seconds } : {}),
         canvasElementId: result.canvas_element_id,
-        title: block.artifacts?.find((item) => item.type === "image")?.title,
+        title: block.artifacts?.find(
+          (item) => item.type === (isVideo ? "video" : "image"),
+        )?.title,
       });
       return {
         ...block,
@@ -46,7 +58,7 @@ export function reconcileImageJobBlocks(
             ? { assetId: result.asset_id }
             : {}),
           ...(typeof result.signed_url === "string"
-            ? { imageUrl: result.signed_url }
+            ? { [isVideo ? "videoUrl" : "imageUrl"]: result.signed_url }
             : {}),
           ...(typeof result.mime_type === "string"
             ? { mimeType: result.mime_type }
@@ -55,12 +67,19 @@ export function reconcileImageJobBlocks(
           ...(typeof result.height === "number"
             ? { height: result.height }
             : {}),
+          ...(isVideo && typeof result.duration_seconds === "number"
+            ? { durationSeconds: result.duration_seconds }
+            : {}),
         },
         outputSummary: "生成完成",
       };
     }
 
-    if (["failed", "dead_letter", "canceled"].includes(String(job.status))) {
+    if (
+      ["dead_letter", "canceled"].includes(String(job.status)) ||
+      (job.status === "failed" &&
+        (!isVideo || Number(job.attempt_count) >= Number(job.max_attempts)))
+    ) {
       const error =
         typeof job.error_message === "string"
           ? job.error_message

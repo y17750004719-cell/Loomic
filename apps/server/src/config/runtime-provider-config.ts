@@ -3,17 +3,95 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { resolveDataRoot } from "./data-root.js";
 
-import { type ModelContext, modelContextSchema } from "@loomic/shared";
+import {
+  type ModelContext,
+  type ModelRules,
+  modelContextSchema,
+  modelRulesSchema,
+} from "@loomic/shared";
 import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
 
+import {
+  ZHENZHEN_CONFIG,
+  ZHENZHEN_CONNECTIONS,
+  isZhenzhenConnection,
+} from "../providers/zhenzhen/zhenzhen-config.js";
 import type { ProviderConnection } from "./env.js";
+
+export function initializeZhenzhenConnections(
+  current: ProviderConnection[],
+): ProviderConnection[] {
+  const next = [...current];
+  const sharedKey = current.find(
+    (connection) => isZhenzhenConnection(connection) && connection.apiKey,
+  )?.apiKey;
+  for (const config of ZHENZHEN_CONNECTIONS) {
+    const existing = next.find(
+      (connection) => connection.connectionId === config.connectionId,
+    );
+    if (existing) {
+      if (!isZhenzhenConnection(existing))
+        throw new Error(
+          `ZHENZHEN connection ID is already in use: ${config.connectionId}`,
+        );
+      continue;
+    }
+    next.push({
+      ...config,
+      capabilities: [...config.capabilities],
+      models: [],
+      enabled: false,
+      ...(sharedKey ? { apiKey: sharedKey } : {}),
+    });
+  }
+  return next;
+}
+
+function synchronizeZhenzhenKeys(
+  next: ProviderConnection[],
+  patches: ProviderSettingsPatch[],
+) {
+  const keyPatches = patches.filter(
+    (patch) =>
+      next.some(
+        (connection) =>
+          connection.connectionId === patch.connectionId &&
+          isZhenzhenConnection(connection),
+      ) &&
+      (patch.apiKey !== undefined || patch.clearApiKey),
+  );
+  if (!keyPatches.length) return;
+  const keys = new Set(
+    keyPatches.map((patch) =>
+      patch.clearApiKey ? undefined : patch.apiKey?.trim(),
+    ),
+  );
+  if (keys.size !== 1)
+    throw new Error(
+      "Invalid provider settings: ZHENZHEN uses one shared API key.",
+    );
+  const apiKey = [...keys][0];
+  for (const [index, connection] of next.entries()) {
+    if (!isZhenzhenConnection(connection)) continue;
+    if (apiKey) connection.apiKey = apiKey;
+    else {
+      const { apiKey: _apiKey, ...settings } = connection;
+      next[index] = { ...settings, enabled: false };
+    }
+  }
+}
 
 export const modelContextSettingSchema = z.custom<ModelContext>(
   (value) => modelContextSchema.safeParse(value).success,
 );
 
+export const modelRulesSettingSchema = z
+  .custom<ModelRules>((value) => modelRulesSchema.safeParse(value).success)
+  .transform((value) => modelRulesSchema.parse(value));
+
 const providerConnectionSchema = z.object({
+  modelRules: modelRulesSettingSchema.optional(),
   modelContexts: z.record(z.string(), modelContextSettingSchema).optional(),
   providerId: z
     .string()
@@ -23,7 +101,13 @@ const providerConnectionSchema = z.object({
     .string()
     .min(1)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  protocol: z.enum(["responses", "chat-completions", "openai-image", "gemini"]),
+  protocol: z.enum([
+    "responses",
+    "chat-completions",
+    "openai-image",
+    "openai-video",
+    "gemini",
+  ]),
   baseUrl: z.string().url().refine(isHttpUrl),
   capabilities: z
     .array(z.enum(["chat", "image", "video"]))
@@ -36,6 +120,7 @@ const providerConnectionSchema = z.object({
 const storedConnectionsSchema = z.array(providerConnectionSchema);
 
 export type ProviderSettingsPatch = {
+  modelRules?: ProviderConnection["modelRules"];
   modelContexts?: ProviderConnection["modelContexts"];
   connectionId: string;
   baseUrl: string;
@@ -109,7 +194,11 @@ export function createRuntimeProviderConfigStore(
     const envKeys = parseDotenv(envText);
     await fs.chmod(envFile, 0o600);
     return stored.map((connection) => {
-      const apiKey = envKeys[apiKeyEnvName(connection)];
+      const apiKey =
+        envKeys[apiKeyEnvName(connection)] ??
+        (isZhenzhenConnection(connection)
+          ? envKeys[apiKeyEnvName(ZHENZHEN_CONFIG)]
+          : undefined);
       return { ...connection, ...(apiKey ? { apiKey } : {}) };
     });
   }
@@ -146,6 +235,16 @@ export function createRuntimeProviderConfigStore(
       }
       await writeEnv({});
       connections = await readConnections();
+      const expanded = initializeZhenzhenConnections(connections);
+      if (expanded.length !== connections.length) {
+        await fs
+          .copyFile(configFile, `${configFile}.before-zhenzhen-chat-video`, 1)
+          .catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "EEXIST") throw error;
+          });
+        await writeConnections(expanded);
+        connections = expanded;
+      }
       return this.getConnections();
     },
 
@@ -159,6 +258,9 @@ export function createRuntimeProviderConfigStore(
         ...connection,
         capabilities: [...connection.capabilities],
         models: [...connection.models],
+        ...(connection.modelRules
+          ? { modelRules: structuredClone(connection.modelRules) }
+          : {}),
       }));
     },
 
@@ -175,6 +277,11 @@ export function createRuntimeProviderConfigStore(
       const ids = new Set<string>();
       const next = this.getConnections();
       for (const patch of patches) {
+        if (
+          patch.modelRules &&
+          !modelRulesSchema.safeParse(patch.modelRules).success
+        )
+          throw new Error("Invalid provider settings: model rules.");
         if (
           patch.modelContexts &&
           !providerConnectionSchema.shape.modelContexts.safeParse(
@@ -224,6 +331,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelRules
+              ? { modelRules: modelRulesSchema.parse(patch.modelRules) }
+              : {}),
             ...(patch.modelContexts
               ? { modelContexts: patch.modelContexts }
               : {}),
@@ -240,6 +350,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelRules
+              ? { modelRules: modelRulesSchema.parse(patch.modelRules) }
+              : {}),
             ...(patch.modelContexts
               ? { modelContexts: patch.modelContexts }
               : {}),
@@ -253,6 +366,7 @@ export function createRuntimeProviderConfigStore(
           };
         }
       }
+      synchronizeZhenzhenKeys(next, patches);
       await writeConnections(next);
       connections = next;
       return this.getConnections();
@@ -262,6 +376,11 @@ export function createRuntimeProviderConfigStore(
       const ids = new Set<string>();
       const next = this.getConnections();
       for (const patch of patches) {
+        if (
+          patch.modelRules &&
+          !modelRulesSchema.safeParse(patch.modelRules).success
+        )
+          throw new Error("Invalid provider settings: model rules.");
         if (
           patch.modelContexts &&
           !providerConnectionSchema.shape.modelContexts.safeParse(
@@ -290,6 +409,9 @@ export function createRuntimeProviderConfigStore(
             capabilities:
               patch.capabilities ?? defaultCapabilities(patch.protocol),
             models: patch.models ?? [],
+            ...(patch.modelRules
+              ? { modelRules: modelRulesSchema.parse(patch.modelRules) }
+              : {}),
             ...(patch.modelContexts
               ? { modelContexts: patch.modelContexts }
               : {}),
@@ -312,6 +434,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelRules
+              ? { modelRules: modelRulesSchema.parse(patch.modelRules) }
+              : {}),
             ...(patch.modelContexts
               ? { modelContexts: patch.modelContexts }
               : {}),
@@ -328,6 +453,9 @@ export function createRuntimeProviderConfigStore(
             ...(patch.protocol ? { protocol: patch.protocol } : {}),
             ...(patch.capabilities ? { capabilities: patch.capabilities } : {}),
             ...(patch.models ? { models: patch.models } : {}),
+            ...(patch.modelRules
+              ? { modelRules: modelRulesSchema.parse(patch.modelRules) }
+              : {}),
             ...(patch.modelContexts
               ? { modelContexts: patch.modelContexts }
               : {}),
@@ -344,6 +472,7 @@ export function createRuntimeProviderConfigStore(
       storedConnectionsSchema.parse(
         next.map(({ apiKey: _apiKey, ...connection }) => connection),
       );
+      synchronizeZhenzhenKeys(next, patches);
       await writeConnections(next);
       connections = next;
       return this.getConnections();
@@ -396,7 +525,11 @@ function apiKeyEnvName(
 function defaultCapabilities(
   protocol: ProviderSettingsPatch["protocol"],
 ): ProviderConnection["capabilities"] {
-  return protocol === "openai-image" ? ["image"] : ["chat"];
+  return protocol === "openai-image"
+    ? ["image"]
+    : protocol === "openai-video"
+      ? ["video"]
+      : ["chat"];
 }
 
 function isValidPatch(patch: ProviderSettingsPatch) {
@@ -406,9 +539,13 @@ function isValidPatch(patch: ProviderSettingsPatch) {
     (!patch.providerId ||
       /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(patch.providerId)) &&
     (!patch.protocol ||
-      ["responses", "chat-completions", "openai-image", "gemini"].includes(
-        patch.protocol,
-      )) &&
+      [
+        "responses",
+        "chat-completions",
+        "openai-image",
+        "openai-video",
+        "gemini",
+      ].includes(patch.protocol)) &&
     (!patch.capabilities ||
       (patch.capabilities.length > 0 &&
         patch.capabilities.every((capability) =>

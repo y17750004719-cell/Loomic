@@ -3,9 +3,6 @@
 import { Popover } from "@base-ui/react/popover";
 import {
   type ElementConnection,
-  IMAGE_RATIOS,
-  type ImageRatio,
-  type ImageResolution,
   filterCanvasConnections,
   getCanvasConnections,
 } from "@loomic/shared";
@@ -62,16 +59,14 @@ type ImageGeneratorPanelProps = {
 
 const QUALITIES = [
   { value: "auto", label: "自动" },
+  { value: "max", label: "最高" },
+  { value: "xhigh", label: "超高" },
   { value: "high", label: "高" },
   { value: "medium", label: "中" },
   { value: "low", label: "低" },
 ] as const;
 
-const SIZE_PRESETS: readonly [
-  Exclude<ImageRatio, "custom">,
-  ImageResolution,
-  string,
-][] = [
+const SIZE_PRESETS: readonly [string, string, string][] = [
   ["square", "1k", "1:1"],
   ["landscape", "1k", "3:2"],
   ["portrait", "1k", "2:3"],
@@ -167,6 +162,7 @@ export function ImageGeneratorPanel({
     error,
     models,
     currentModel,
+    choices,
     panelRef,
     textareaRef,
     screenX,
@@ -402,6 +398,12 @@ export function ImageGeneratorPanel({
     };
   }, [portalContainer, hidden, panelRef, screenX, screenY]);
 
+  const exactSize = (
+    outputOptions.providerOptions?.openai as { size?: string } | undefined
+  )?.size;
+  const automaticSize = exactSize
+    ? exactSize === "auto"
+    : resolution === "auto";
   if (!portalContainer || hidden) return null;
 
   return createPortal(
@@ -546,8 +548,8 @@ export function ImageGeneratorPanel({
             className="flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
           >
             <span className="truncate">
-              {getImageOutputSummary(currentModel, outputOptions) ??
-                `${QUALITIES.find((option) => option.value === quality)?.label} · ${resolution === "auto" ? "auto" : `${ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio]} · ${resolution.toUpperCase()}`}`}
+              {getImageOutputSummary(currentModel, outputOptions, quality) ??
+                `${choices.qualities.length ? `${QUALITIES.find((option) => option.value === quality)?.label ?? quality} · ` : ""}${resolution === "auto" ? "auto" : `${ratio === "custom" ? customRatio : (choices.ratios[ratio] ?? ratio)} · ${resolution.toUpperCase()}`}`}
             </span>
             <ChevronDown
               aria-hidden="true"
@@ -573,41 +575,42 @@ export function ImageGeneratorPanel({
                     <X aria-hidden="true" className="h-3.5 w-3.5" />
                   </Popover.Close>
                 </div>
-                <fieldset>
-                  <legend className="mb-2 text-xs font-medium">质量</legend>
-                  <div className="grid grid-cols-4 gap-2">
-                    {QUALITIES.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={quality === option.value}
-                        onClick={() => handleQualityChange(option.value)}
-                        className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${quality === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
+                {currentModel?.optionsProvider !== "zhenzhen" &&
+                  choices.qualities.length > 0 && (
+                    <fieldset>
+                      <legend className="mb-2 text-xs font-medium">质量</legend>
+                      <div className="grid grid-cols-4 gap-2">
+                        {QUALITIES.filter((option) =>
+                          choices.qualities.includes(option.value),
+                        ).map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={quality === option.value}
+                            onClick={() => handleQualityChange(option.value)}
+                            className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${quality === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
                 {currentModel?.supportsOutputFormat && (
-                  <>
-                    <fieldset className="mt-5">
-                      <legend className="mb-2 text-xs font-medium">
-                        输出格式
-                      </legend>
-                      <div
-                        className={`grid ${currentModel.supportsGifAnimation ? "grid-cols-4" : "grid-cols-3"} gap-1 rounded-lg bg-muted p-1`}
-                      >
-                        {(
-                          [
-                            ["png", "PNG"],
-                            ["jpg", "JPEG"],
-                            ["webp", "WebP"],
-                            ...(currentModel.supportsGifAnimation
-                              ? ([["gif", "GIF"]] as const)
-                              : []),
-                          ] as const
-                        ).map(([format, label]) => (
+                  <fieldset className="mt-5">
+                    <legend className="mb-2 text-xs font-medium">
+                      输出格式
+                    </legend>
+                    <div
+                      className={`grid ${currentModel.supportsGifAnimation ? "grid-cols-4" : "grid-cols-3"} gap-1 rounded-lg bg-muted p-1`}
+                    >
+                      {choices.formats
+                        .filter(
+                          (format) =>
+                            format !== "gif" ||
+                            currentModel.supportsGifAnimation,
+                        )
+                        .map((format) => (
                           <button
                             key={format}
                             type="button"
@@ -615,18 +618,22 @@ export function ImageGeneratorPanel({
                             onClick={() => handleOutputFormatChange(format)}
                             className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${(outputFormat ?? "png") === format ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
                           >
-                            {label}
+                            {format === "jpg"
+                              ? "JPEG"
+                              : format === "webp"
+                                ? "WebP"
+                                : format.toUpperCase()}
                           </button>
                         ))}
-                      </div>
-                    </fieldset>
-                    <ImageProviderSettings
-                      model={currentModel}
-                      value={outputOptions}
-                      onChange={handleOutputOptionsChange}
-                    />
-                  </>
+                    </div>
+                  </fieldset>
                 )}
+                <ImageProviderSettings
+                  model={currentModel}
+                  value={outputOptions}
+                  quality={quality}
+                  onChange={handleOutputOptionsChange}
+                />
                 <div className="mt-5">
                   <p
                     className="mb-2 text-xs font-medium"
@@ -646,9 +653,7 @@ export function ImageGeneratorPanel({
                         aria-label="宽度"
                         readOnly
                         value={
-                          resolution === "auto"
-                            ? "auto"
-                            : (dimensions?.width ?? "—")
+                          automaticSize ? "auto" : (dimensions?.width ?? "—")
                         }
                         className="h-9 w-full min-w-0 bg-transparent text-xs outline-none"
                       />
@@ -668,9 +673,7 @@ export function ImageGeneratorPanel({
                         aria-label="高度"
                         readOnly
                         value={
-                          resolution === "auto"
-                            ? "auto"
-                            : (dimensions?.height ?? "—")
+                          automaticSize ? "auto" : (dimensions?.height ?? "—")
                         }
                         className="h-9 w-full min-w-0 bg-transparent text-xs outline-none"
                       />
@@ -680,12 +683,31 @@ export function ImageGeneratorPanel({
                 <fieldset className="mt-5">
                   <legend className="mb-2 text-xs font-medium">宽高比</legend>
                   <div className="grid grid-cols-4 gap-2">
-                    {SIZE_PRESETS.map(
-                      ([presetRatio, presetResolution, label]) => {
+                    {(currentModel?.optionsProvider === "zhenzhen" ||
+                    currentModel?.optionsProvider === "gemini"
+                      ? Object.entries(choices.ratios).map(
+                          ([key, value]): [string, string, string] => [
+                            key,
+                            resolution,
+                            value,
+                          ],
+                        )
+                      : SIZE_PRESETS.filter(
+                          ([presetRatio, presetResolution]) =>
+                            presetRatio in choices.ratios &&
+                            choices.resolutions.includes(presetResolution),
+                        )
+                    )
+                      .filter(([, value]) =>
+                        choices.resolutions.includes(value),
+                      )
+                      .map(([presetRatio, presetResolution, label]) => {
                         const selected =
                           resolution === presetResolution &&
                           (resolution === "auto" || ratio === presetRatio);
-                        const [w = 1, h = 1] = IMAGE_RATIOS[presetRatio]
+                        const [w = 1, h = 1] = (
+                          choices.ratios[presetRatio] ?? presetRatio
+                        )
                           .split(":")
                           .map(Number);
                         return (
@@ -714,8 +736,7 @@ export function ImageGeneratorPanel({
                             {label}
                           </button>
                         );
-                      },
-                    )}
+                      })}
                   </div>
                 </fieldset>
                 <details
@@ -740,16 +761,15 @@ export function ImageGeneratorPanel({
                       aria-label="分辨率"
                       value={resolution}
                       onChange={(event) =>
-                        handleResolutionChange(
-                          event.target.value as ImageResolution,
-                        )
+                        handleResolutionChange(event.target.value)
                       }
                       className="h-8 rounded-md border border-border bg-popover px-2 text-xs text-foreground"
                     >
-                      <option value="1k">1K</option>
-                      <option value="2k">2K</option>
-                      <option value="4k">4K</option>
-                      <option value="auto">auto</option>
+                      {choices.resolutions.map((value) => (
+                        <option key={value} value={value}>
+                          {value === "auto" ? "auto" : value.toUpperCase()}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </details>

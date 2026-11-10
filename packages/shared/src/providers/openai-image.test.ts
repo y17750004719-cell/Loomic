@@ -65,17 +65,19 @@ describe("OpenAI image contracts", () => {
   it("keeps capability decisions with the model family, including routed relay model IDs", () => {
     expect(
       getOpenAIImageCapabilities("relay/images:gpt-image-2.6-flare"),
-    ).toEqual({
+    ).toMatchObject({
       supportsOutputFormat: true,
       supportsGifAnimation: true,
       supportsComplexity: true,
     });
-    expect(getOpenAIImageCapabilities("gpt-image-1.5")).toEqual({
+    expect(getOpenAIImageCapabilities("gpt-image-1.5")).toMatchObject({
       supportsOutputFormat: true,
       supportsGifAnimation: false,
       supportsComplexity: false,
     });
-    expect(getOpenAIImageCapabilities("gemini-3-pro-image-preview")).toEqual({
+    expect(
+      getOpenAIImageCapabilities("gemini-3-pro-image-preview"),
+    ).toMatchObject({
       supportsOutputFormat: false,
       supportsGifAnimation: false,
       supportsComplexity: false,

@@ -149,6 +149,104 @@ function api(): ExcalidrawApi {
 }
 
 describe("generator hooks", () => {
+  it("uses ZHENZHEN settings, restores old parameters and sends the selected model quality", async () => {
+    const user = userEvent.setup();
+    const model = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst";
+    fetchImageModels.mockResolvedValue({
+      models: [
+        {
+          id: model,
+          model: "zhenzhen-image-g-v2.6-sunburst",
+          displayName: "Sunburst",
+          provider: "ZHENZHEN/z-image",
+          supportsOutputFormat: true,
+          supportsGifAnimation: true,
+          optionsProvider: "zhenzhen",
+        },
+      ],
+    });
+    render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={{
+          ...imageData,
+          model,
+          providerOptions: {
+            openai: { complexity: "medium", background: "opaque" },
+          },
+        }}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        elementId="generator"
+        excalidrawApi={api()}
+        onClose={vi.fn()}
+      />,
+    );
+    await screen.findByText("Sunburst");
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    const dialog = screen.getByRole("dialog", { name: "图像设置" });
+    const quality = within(dialog).getByRole("group", { name: "质量" });
+    expect(within(quality).getAllByRole("button")).toHaveLength(6);
+    await user.click(within(quality).getByRole("button", { name: "最高" }));
+    const complexity = within(dialog).getByRole("group", { name: "复杂度" });
+    expect(
+      within(complexity)
+        .getByRole("button", { name: "中" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    await user.click(within(complexity).getByRole("button", { name: "低" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "生成图片" }));
+    await waitFor(() => expect(generateImageDirect).toHaveBeenCalled());
+    const sent = generateImageDirect.mock.calls[0]?.[2];
+    expect(sent).toMatchObject({
+      model,
+      providerOptions: {
+        zhenzhen: { quality: "max", complexity: "low", background: "opaque" },
+      },
+    });
+    expect(sent?.providerOptions).not.toHaveProperty("openai");
+  });
+
+  it("keeps ZHENZHEN native size editable and clears it when choosing a ratio", async () => {
+    const user = userEvent.setup();
+    const model = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst";
+    fetchImageModels.mockResolvedValue({
+      models: [
+        {
+          id: model,
+          model: "zhenzhen-image-g-v2.6-sunburst",
+          displayName: "Sunburst",
+          provider: "ZHENZHEN/z-image",
+          optionsProvider: "zhenzhen",
+          supportsOutputFormat: true,
+        },
+      ],
+    });
+    render(
+      <ImageGeneratorPanel
+        accessToken="token"
+        projectId="project"
+        canvasId="canvas"
+        canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
+        data={{ ...imageData, model }}
+        elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
+        elementId="generator"
+        excalidrawApi={api()}
+        onClose={vi.fn()}
+      />,
+    );
+    await screen.findByText("Sunburst");
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    const size = screen.getByRole("textbox", { name: "ZHENZHEN 指定尺寸" });
+    await user.type(size, "1600x1200");
+    expect(screen.getByRole("textbox", { name: "宽度" })).toHaveValue("1600");
+    expect(screen.getByRole("textbox", { name: "高度" })).toHaveValue("1200");
+    await user.click(screen.getByRole("button", { name: "5:4" }));
+    expect(size).toHaveValue("");
+  });
   it.each([false, true])(
     "shows standard image formats with GIF support=%s",
     async (supportsGifAnimation) => {
@@ -174,7 +272,7 @@ describe("generator hooks", () => {
           projectId="project"
           canvasId="canvas"
           canvasScrollZoom={{ scrollX: 0, scrollY: 0, zoom: 1 }}
-          data={{ ...imageData, model: "gpt-image" }}
+          data={{ ...imageData, model: "gpt-image", resolution: "1k" }}
           elementBounds={{ x: 0, y: 0, width: 200, height: 200 }}
           elementId="generator"
           excalidrawApi={api()}
@@ -1562,6 +1660,57 @@ describe("generator hooks", () => {
       expect(excalidrawApi.addFiles).not.toHaveBeenCalled();
       expect(excalidrawApi.updateScene).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "normalizes ZHENZHEN video defaults after loading and respects automatic duration: %s",
+    async (automatic) => {
+      fetchVideoModels.mockResolvedValue({
+        models: [
+          {
+            id: "z-video",
+            displayName: "ZHENZHEN video",
+            provider: "ZHENZHEN/z-video",
+            limits: {
+              allowedDurations: [8],
+              defaultDuration: 8,
+              allowedResolutions: ["480p"],
+              allowedAspectRatios: ["9:16"],
+              ...(automatic ? { durationMode: "auto" } : {}),
+            },
+          },
+        ],
+      });
+      generateVideoDirect.mockRejectedValueOnce(
+        new Error("stop after inspecting request"),
+      );
+      const excalidrawApi = api();
+      const { result } = renderHook(() =>
+        useVideoGeneratorPanel({
+          accessToken: "token",
+          canvasScrollZoom: { scrollX: 0, scrollY: 0, zoom: 1 },
+          data: videoData,
+          elementBounds: { x: 0, y: 0, width: 200, height: 200 },
+          elementId: "generator",
+          excalidrawApi,
+          onClose: vi.fn(),
+        }),
+      );
+      await waitFor(() => expect(result.current.resolution).toBe("480p"));
+      expect(result.current.aspectRatio).toBe("9:16");
+      expect(result.current.duration).toBe(8);
+      await act(async () => {
+        await result.current.handleGenerate(null, null);
+      });
+      expect(generateVideoDirect.mock.calls[0]?.[2]).toMatchObject({
+        model: "z-video",
+        resolution: "480p",
+        aspectRatio: "9:16",
+      });
+      expect(generateVideoDirect.mock.calls[0]?.[2].duration).toBe(
+        automatic ? undefined : 8,
+      );
     },
   );
 

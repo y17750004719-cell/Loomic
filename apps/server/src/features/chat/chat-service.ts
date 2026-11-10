@@ -218,9 +218,10 @@ export function createChatService(options: {
 
       const { data: jobRows, error: jobError } = await client
         .from("background_jobs")
-        .select("id, status, result, error_code, error_message")
-        .eq("session_id", sessionId)
-        .eq("job_type", "image_generation");
+        .select(
+          "id, job_type, status, result, error_code, error_message, attempt_count, max_attempts",
+        )
+        .eq("session_id", sessionId);
       if (jobError) {
         throw new ChatServiceError(
           "chat_error",

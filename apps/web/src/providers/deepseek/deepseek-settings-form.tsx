@@ -4,6 +4,7 @@ import { Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { ModelPicker } from "@/components/model-picker";
+import { ModelsList } from "@/components/models-list";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -43,7 +44,17 @@ export function DeepSeekSettingsForm({
       ? "chat-completions"
       : "responses",
   );
-  const [models, setModels] = useState(connection?.models ?? DEFAULT_MODELS);
+  const [modelText, setModelText] = useState(
+    (connection?.models ?? DEFAULT_MODELS).join(", "),
+  );
+  const models = [
+    ...new Set(
+      modelText
+        .split(",")
+        .map((model) => model.trim())
+        .filter(Boolean),
+    ),
+  ];
   const [enabled, setEnabled] = useState(connection?.enabled ?? true);
   const [webToolsEnabled, setWebToolsEnabled] = useState(
     connection?.webToolsEnabled ?? false,
@@ -228,37 +239,57 @@ export function DeepSeekSettingsForm({
           <h3 id="deepseek-models-heading" className="text-sm font-medium">
             Models
           </h3>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={fetchingModels || saving || !token}
-            onClick={fetchModels}
-          >
-            {fetchingModels ? (
-              <Loader2 aria-hidden="true" className="animate-spin" />
-            ) : (
-              <RefreshCw aria-hidden="true" />
-            )}
-            {fetchingModels ? "Fetching..." : "Fetch models"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Clear all models"
+              title="Clear all models"
+              disabled={saving || fetchingModels || models.length === 0}
+              onClick={() => setModelText("")}
+            >
+              <Trash2 aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={fetchingModels || saving || !token}
+              onClick={fetchModels}
+            >
+              {fetchingModels ? (
+                <Loader2 aria-hidden="true" className="animate-spin" />
+              ) : (
+                <RefreshCw aria-hidden="true" />
+              )}
+              {fetchingModels ? "Fetching..." : "Fetch models"}
+            </Button>
+          </div>
         </div>
-        <Input
-          aria-label="DeepSeek model IDs"
-          value={models.join(", ")}
-          onChange={(event) =>
-            setModels(
-              event.target.value
-                .split(",")
-                .map((model) => model.trim())
-                .filter(Boolean),
-            )
-          }
-        />
+        <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3">
+          <ModelsList models={models} />
+        </div>
         <p className="text-xs text-muted-foreground">
-          Separate model IDs with commas. Live model discovery is available
-          after adding an API key.
+          Live model discovery is available after adding an API key.
         </p>
+        <details>
+          <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Advanced: Edit models manually
+          </summary>
+          <div className="mt-2 space-y-1">
+            <Input
+              aria-label="DeepSeek model IDs"
+              value={modelText}
+              onChange={(event) => setModelText(event.target.value)}
+              className="font-mono text-xs"
+            />
+            <p className="text-xs text-muted-foreground">
+              Separate model IDs with commas. Save to apply manual edits or
+              clearing.
+            </p>
+          </div>
+        </details>
       </section>
 
       <label className="flex items-center gap-2 text-sm">
@@ -295,7 +326,9 @@ export function DeepSeekSettingsForm({
           connectionId={DEEPSEEK_BUILTIN_KEY}
           saveToForm
           onClose={() => setFetchedModels(null)}
-          onSave={async (selectedModels) => setModels(selectedModels)}
+          onSave={async (selectedModels) =>
+            setModelText(selectedModels.join(", "))
+          }
         />
       )}
     </form>

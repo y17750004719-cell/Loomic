@@ -255,6 +255,15 @@ it.each(["canceled", "dead_letter", "failed"])(
 
 it("inserts a completed video and notifies through the injected callback", async () => {
   const f = fixture();
+  f.getJobAdmin.mockResolvedValue({
+    status: "succeeded",
+    result: {
+      signed_url: "https://media.test/result",
+      width: 1200,
+      height: 800,
+      mime_type: "video/mp4",
+    },
+  });
   vi.mocked(insertVideoElement).mockResolvedValue({
     elementId: "video-element",
   } as never);
@@ -278,6 +287,15 @@ it("inserts a completed video and notifies through the injected callback", async
 
 it("still returns generated video when canvas insertion fails", async () => {
   const f = fixture();
+  f.getJobAdmin.mockResolvedValue({
+    status: "succeeded",
+    result: {
+      signed_url: "https://media.test/result",
+      width: 1200,
+      height: 800,
+      mime_type: "video/mp4",
+    },
+  });
   vi.mocked(insertVideoElement).mockRejectedValue(
     new Error("Canvas unavailable"),
   );
@@ -285,6 +303,27 @@ it("still returns generated video when canvas insertion fails", async () => {
     await f.tasks.submitVideoJob?.({ prompt: "Video", model: "video-model" }),
   ).toMatchObject({ videoUrl: "https://media.test/result" });
   expect(f.onCanvasSync).not.toHaveBeenCalled();
+});
+
+it("reuses a video already inserted by the worker and only refreshes the canvas", async () => {
+  const f = fixture();
+  const result = await f.tasks.submitVideoJob?.({
+    prompt: "Video",
+    model: "ZHENZHEN/z-video:zhenzhen-video-v31-fast",
+    title: "A cat",
+  });
+  expect(result).toMatchObject({
+    elementId: "element-1",
+    videoUrl: "https://media.test/result",
+  });
+  expect(insertVideoElement).not.toHaveBeenCalled();
+  expect(f.onCanvasSync).toHaveBeenCalledWith("canvas", "run");
+  expect(f.createJob).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      payload: expect.objectContaining({ title: "A cat" }),
+    }),
+  );
 });
 
 it("aborts polling promptly without canceling the worker's independent job", async () => {

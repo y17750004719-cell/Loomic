@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { AvailableVideoModel } from "../../generation/providers/registry.js";
+import { getZhenzhenVideoModel } from "../../providers/zhenzhen/zhenzhen-video-models.js";
 import {
   type SubmitVideoJobFn,
   createVideoGenerateTool,
@@ -85,6 +86,42 @@ describe("runVideoGenerate capability enforcement", () => {
 });
 
 describe("generate_video schema", () => {
+  it.each([
+    ["zhenzhen-video-gk-v15", 6],
+    ["zhenzhen-video-v31-fast", 8],
+    ["zhenzhen-video-g-omni-flash", undefined],
+  ])(
+    "uses the selected %s default and reports pending jobs without failure",
+    async (model, duration) => {
+      const profile = getZhenzhenVideoModel(model);
+      if (!profile) throw new Error("Missing test model");
+      const available = [
+        {
+          ...profile,
+          id: `ZHENZHEN/z-video:${model}`,
+          provider: "ZHENZHEN/z-video",
+        },
+      ];
+      const tool = createVideoGenerateTool({ availableModels: available });
+      const parsed = tool.schema.parse({
+        title: "A cat",
+        prompt: "A cat walks",
+      });
+      const submit = vi.fn<SubmitVideoJobFn>().mockResolvedValue({
+        jobId: "job-video",
+        error: "Job timed out after 600s",
+      });
+      const result = await runVideoGenerate(parsed, submit, available);
+      expect(submit.mock.calls[0]?.[0].duration).toBe(duration);
+      expect(result).toMatchObject({
+        jobId: "job-video",
+        jobType: "video_generation",
+        jobPending: true,
+      });
+      expect(result.error).toBeUndefined();
+    },
+  );
+
   it("does not expose canvas placement controls", () => {
     const tool = createVideoGenerateTool({ availableModels: [] });
     const shape = (tool.schema as { shape: Record<string, unknown> }).shape;

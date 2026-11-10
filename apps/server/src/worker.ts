@@ -319,6 +319,10 @@ export async function processMessage(
       "model_not_found",
       "provider_not_found",
       "safety_filter",
+      "provider_submit_failed",
+      "provider_recovery_unavailable",
+      "provider_generation_failed",
+      "provider_result_missing",
     ]);
     const shouldDeadLetter =
       attempt_count >= max_attempts || NON_RETRYABLE_CODES.has(errorCode);

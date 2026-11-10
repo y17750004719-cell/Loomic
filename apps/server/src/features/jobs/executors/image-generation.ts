@@ -4,10 +4,7 @@ import { insertImageElement } from "../../canvas/canvas-element-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 
 import { assertImageOutputFormatSupported } from "../../../generation/image-generation.js";
-import {
-  imageOptionsSchema,
-  imageOutputOptionsSchema,
-} from "../../../generation/image-options.js";
+import { parseImageRequestOptions } from "../../../generation/image-request.js";
 import {
   getDefaultImageModelId,
   getImageProvider,
@@ -18,15 +15,12 @@ import type {
   AsyncImagePrediction,
   GeneratedImage,
   ImageGenerateParams,
-  ImageQuality,
-  ImageRatio,
-  ImageResolution,
-  OutputFormat,
 } from "../../../generation/types.js";
 import {
   downloadImageBuffer,
   getImageDimensions,
 } from "../../../generation/utils.js";
+import { getZhenzhenImageDimensions } from "../../../providers/zhenzhen/zhenzhen-image-options.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import {
   localAssetUrl,
@@ -120,12 +114,13 @@ registerExecutor(
       model?: string;
       title?: string;
       input_images?: string[];
-      quality?: ImageQuality;
-      ratio?: ImageRatio;
-      resolution?: ImageResolution;
+      quality?: string;
+      ratio?: string;
+      resolution?: string;
       custom_ratio?: string;
+      aspect_ratio?: string;
       api_version?: "v2";
-      output_format?: OutputFormat;
+      output_format?: string;
       provider_options?: Record<string, unknown>;
     };
     if (payload.input_images?.length) {
@@ -155,27 +150,23 @@ registerExecutor(
     const providerName =
       (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
     const provider = getImageProvider(providerName);
-    const outputOptions = imageOutputOptionsSchema.parse({
-      ...(payload.output_format ? { outputFormat: payload.output_format } : {}),
-      ...(payload.provider_options
-        ? { providerOptions: payload.provider_options }
-        : {}),
-    });
     const params: ImageGenerateParams = {
       prompt: payload.prompt,
       model,
-      ...imageOptionsSchema.parse({
-        ...outputOptions,
-        ...(payload.quality ? { quality: payload.quality } : {}),
-        ...(payload.ratio ? { ratio: payload.ratio } : {}),
-        ...(payload.resolution ? { resolution: payload.resolution } : {}),
-        ...(payload.custom_ratio ? { customRatio: payload.custom_ratio } : {}),
-        ...(payload.api_version ? { apiVersion: payload.api_version } : {}),
+      ...parseImageRequestOptions({
+        model,
+        outputFormat: payload.output_format,
+        providerOptions: payload.provider_options,
+        quality: payload.quality,
+        ratio: payload.ratio ?? (payload.aspect_ratio ? "custom" : undefined),
+        resolution: payload.resolution,
+        customRatio: payload.custom_ratio ?? payload.aspect_ratio,
+        apiVersion: payload.api_version,
+        inputImages: payload.input_images,
       }),
       ...(payload.input_images?.length
         ? { inputImages: payload.input_images }
         : {}),
-      ...outputOptions,
     };
     assertImageOutputFormatSupported(provider, params);
 
@@ -310,7 +301,9 @@ registerExecutor(
                 "供应商返回成功状态，但没有返回图片地址。",
               );
             }
-            const dimensions = getImageDimensions(params);
+            const dimensions = model.startsWith("ZHENZHEN/z-image:")
+              ? getZhenzhenImageDimensions(params)
+              : getImageDimensions(params);
             generated = {
               url,
               mimeType:

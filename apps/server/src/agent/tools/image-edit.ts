@@ -1,18 +1,17 @@
-import type { ImageGenerationOptions } from "@loomic/shared";
+import type {
+  ImageGenerationOptions,
+  ImageOutputOptions,
+} from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
-  type ImageOutputOptions,
-  imageGenerationFields,
-  imageOptionsSchema,
-  imageOutputFields,
-  imageOutputOptionsSchema,
-  validateImageOptions,
-  validateImageOutputOptions,
-} from "../../generation/image-options.js";
+  imageRequestFields,
+  parseImageRequestOptions,
+  validateImageRequestOptions,
+} from "../../generation/image-request.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
@@ -79,12 +78,12 @@ function buildImageEditSchema(models: AvailableModel[]) {
           "Optional title for the edited image. If not provided, will use the source image title with ' (edited)' suffix.",
         ),
       model: modelField,
-      ...imageGenerationFields,
-      ratio: imageGenerationFields.ratio.describe(
+      ...imageRequestFields,
+      ratio: imageRequestFields.ratio.describe(
         "Aspect ratio preset; omit to preserve the source image ratio.",
       ),
-      ...imageOutputFields,
-      outputFormat: imageOutputFields.outputFormat.describe(
+
+      outputFormat: imageRequestFields.outputFormat.describe(
         "Output image format. Defaults to source image format.",
       ),
       placementX: z
@@ -110,8 +109,7 @@ function buildImageEditSchema(models: AvailableModel[]) {
     })
     .strict()
     .superRefine((input, context) => {
-      validateImageOptions(input, context);
-      validateImageOutputOptions(input, context);
+      validateImageRequestOptions(input, context);
       if (
         input.outputFormat === "gif" &&
         !editModels.some(
@@ -253,16 +251,19 @@ export async function runImageEdit(
     (sourceAsset.title ? `${sourceAsset.title} (edited)` : "Edited image");
 
   // Edits preserve the source ratio unless the caller selects another ratio.
-  const imageOptions: ImageGenerationOptions = initialInput.ratio
-    ? imageOptionsSchema.parse(initialInput)
-    : {
-        ...imageOptionsSchema.parse(initialInput),
-        ratio: "custom",
-        customRatio:
-          sourceAsset.width && sourceAsset.height
-            ? `${sourceAsset.width}:${sourceAsset.height}`
-            : "1:1",
-      };
+  const requestInput = {
+    ...initialInput,
+    inputImages: [sourceImageUrl],
+    ...(!initialInput.ratio
+      ? {
+          ratio: "custom",
+          customRatio:
+            sourceAsset.width && sourceAsset.height
+              ? `${sourceAsset.width}:${sourceAsset.height}`
+              : "1:1",
+        }
+      : {}),
+  };
 
   // Job mode: submit to the local queue
   if (submitImageJob) {
@@ -272,9 +273,8 @@ export async function runImageEdit(
         prompt: editPrompt,
         title: editedTitle,
         model: initialInput.model,
-        ...imageOptions,
+        ...parseImageRequestOptions(requestInput),
         inputImages: [sourceImageUrl],
-        ...imageOutputOptionsSchema.parse(initialInput),
         ...(initialInput.placementX !== undefined
           ? { placementX: initialInput.placementX }
           : {}),
@@ -351,12 +351,11 @@ export async function runImageEdit(
   try {
     lap("direct_edit_start", { model: initialInput.model });
     const providerName = resolveImageProviderName(initialInput.model);
-    const outputOptions = imageOutputOptionsSchema.parse(initialInput);
+    const outputOptions = parseImageRequestOptions(requestInput);
 
     const result = await generateImage(providerName, {
       prompt: editPrompt,
       model: initialInput.model,
-      ...imageOptions,
       ...outputOptions,
 
       inputImages: [sourceImageUrl],

@@ -1,15 +1,15 @@
 import {
   type ConnectionCustomData,
-  IMAGE_RATIOS,
   type ImageGenerationOptions,
   type ImageOutputOptions,
-  type ImageRatio,
-  type ImageResolution,
   mediaConnectionData,
   normalizeLegacyImageOutputOptions,
   parseImageRatio,
-  resolveImageOptions,
 } from "@loomic/shared";
+import {
+  getImageParameterChoices,
+  resolveImageOptionsForModel,
+} from "../providers/image-options";
 import { getViewportCenter } from "./canvas-elements";
 import type { ExcalidrawApi, ExcalidrawElement } from "./excalidraw-types";
 
@@ -39,8 +39,8 @@ export type ImageGeneratorData = ConnectionCustomData &
     model: string;
     aspectRatio: string;
     quality: string;
-    ratio?: ImageRatio;
-    resolution?: ImageResolution;
+    ratio?: string;
+    resolution?: string;
     customRatio?: string;
     apiVersion?: "v2";
     inputImages?: string[];
@@ -78,10 +78,10 @@ export function getDisplayDimensions(
 
 /** Convert stored canvas settings once; legacy names never cross the API boundary. */
 export function getStoredImageOptions(data: ImageGeneratorData) {
-  const preset = Object.entries(IMAGE_RATIOS).find(
-    ([, value]) => value === data.aspectRatio,
-  )?.[0] as Exclude<ImageRatio, "custom"> | undefined;
-  const legacyResolution: Record<string, ImageResolution> = {
+  const preset = Object.entries(
+    getImageParameterChoices(data.model).ratios,
+  ).find(([, value]) => value === data.aspectRatio)?.[0];
+  const legacyResolution: Record<string, string> = {
     standard: "1k",
     hd: "2k",
     ultra: "4k",
@@ -89,12 +89,32 @@ export function getStoredImageOptions(data: ImageGeneratorData) {
   const quality = ["auto", "low", "medium", "high"].includes(data.quality)
     ? (data.quality as NonNullable<ImageGenerationOptions["quality"]>)
     : undefined;
-  return resolveImageOptions({
+  const saved = {
+    model: data.model,
+    outputFormat: data.outputFormat,
+    resolution: data.resolution ?? legacyResolution[data.quality],
+    quality:
+      data.quality === "xhigh" || data.quality === "max"
+        ? data.quality
+        : quality,
+  };
+  let resolved: ReturnType<typeof resolveImageOptionsForModel>;
+  try {
+    resolved = resolveImageOptionsForModel(saved);
+  } catch {
+    // Keep older canvas parameters editable until model metadata arrives.
+    resolved = {
+      ...resolveImageOptionsForModel({ model: data.model }),
+      ...(saved.resolution ? { resolution: saved.resolution } : {}),
+      ...(saved.quality ? { quality: saved.quality } : {}),
+    };
+  }
+  return {
+    ...resolved,
     ratio: data.ratio ?? preset ?? "custom",
-    resolution: data.resolution ?? legacyResolution[data.quality] ?? "2k",
-    quality,
     customRatio: data.customRatio ?? data.aspectRatio,
-  });
+    aspectRatio: data.aspectRatio,
+  };
 }
 
 /**
@@ -108,7 +128,7 @@ export function createImageGeneratorElement(
   },
   options?: ImageGenerationOptions & { model?: string },
 ): string {
-  const resolved = resolveImageOptions(options ?? {});
+  const resolved = resolveImageOptionsForModel(options ?? {});
   const aspectRatio = resolved.aspectRatio;
   const { width, height } = getDisplayDimensions(aspectRatio);
   const center = getViewportCenter(api.getAppState());

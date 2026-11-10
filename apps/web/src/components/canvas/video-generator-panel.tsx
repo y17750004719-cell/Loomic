@@ -77,7 +77,7 @@ export function VideoGeneratorPanel({
   });
 
   const resolutionLabel = currentPriceRate?.displayResolution ?? resolution;
-  const paramsLabel = `${aspectRatio} \u00B7 ${duration}s \u00B7 ${resolutionLabel}`;
+  const paramsLabel = `${aspectRatio} \u00B7 ${currentModel?.limits?.durationMode === "auto" ? "Auto duration" : `${duration}s`} \u00B7 ${resolutionLabel}`;
 
   return createPortal(
     <div
@@ -157,7 +157,9 @@ export function VideoGeneratorPanel({
                   Aspect Ratio
                 </div>
                 <div className="flex gap-1">
-                  {ASPECT_RATIOS.map((r) => (
+                  {(
+                    currentModel?.limits?.allowedAspectRatios ?? ASPECT_RATIOS
+                  ).map((r) => (
                     <button
                       key={r}
                       type="button"
@@ -178,7 +180,10 @@ export function VideoGeneratorPanel({
                   Duration
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {durationOptions.map((d) => (
+                  {(currentModel?.limits?.durationMode === "auto"
+                    ? []
+                    : durationOptions
+                  ).map((d) => (
                     <button
                       key={d}
                       type="button"

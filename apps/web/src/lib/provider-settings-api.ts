@@ -1,9 +1,17 @@
+import type { ModelContext, ModelRules } from "@loomic/shared";
 import { getServerBaseUrl } from "./env";
 
 export type ProviderSettingsConnection = {
+  modelRules?: ModelRules;
+  modelContexts?: Record<string, ModelContext>;
   providerId: string;
   connectionId: string;
-  protocol: "responses" | "chat-completions" | "openai-image" | "gemini";
+  protocol:
+    | "responses"
+    | "chat-completions"
+    | "openai-image"
+    | "openai-video"
+    | "gemini";
   baseUrl: string;
   /** API capabilities; model categories are inferred separately. */
   capabilities: Array<"chat" | "image" | "video">;
@@ -16,6 +24,8 @@ export type ProviderSettingsConnection = {
 };
 
 export type ProviderSettingsPatch = {
+  modelRules?: ModelRules;
+  modelContexts?: Record<string, ModelContext>;
   connectionId: string;
   baseUrl: string;
   providerId?: string;
@@ -29,6 +39,15 @@ export type ProviderSettingsPatch = {
 };
 
 export type FetchModelsResponse = {
+  metadata?: Array<{
+    id: string;
+    connectionId: string;
+    displayName?: string;
+    inputTokenLimit?: number;
+    outputTokenLimit?: number;
+    supportedGenerationMethods?: string[];
+    thinking?: boolean;
+  }>;
   total: number;
   models: Record<"chat" | "image" | "video", string[]>;
   raw: string[];
@@ -102,7 +121,11 @@ export function fetchModelsFromTemporaryConnection(
 export function updateProviderConnection(
   accessToken: string,
   connectionId: string,
-  updates: { models: string[] },
+  updates: {
+    models: string[];
+    modelRules?: ModelRules;
+    modelContexts?: Record<string, ModelContext>;
+  },
 ) {
   return requestProviderSettings(
     accessToken,

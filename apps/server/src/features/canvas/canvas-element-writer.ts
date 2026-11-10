@@ -27,6 +27,8 @@ type ImageInsertOpts = {
 };
 
 type VideoInsertOpts = {
+  jobId?: string;
+  assetId?: string;
   canvasId: string;
   signedUrl: string; // Public URL for embeddable link
   width: number;
@@ -185,6 +187,8 @@ function buildVideoElement(
     locked: false,
     customData: {
       ...mediaConnectionData("video"),
+      ...(opts.jobId ? { jobId: opts.jobId } : {}),
+      ...(opts.assetId ? { assetId: opts.assetId } : {}),
       isVideo: true,
       mimeType: opts.mimeType,
       ...(opts.durationSeconds != null
@@ -332,6 +336,15 @@ export async function insertVideoElement(
         opts,
       ),
     }),
+    opts.jobId
+      ? (content) =>
+          content.elements.find(
+            (element) =>
+              element.type === "embeddable" &&
+              (element.customData as Record<string, unknown> | undefined)
+                ?.jobId === opts.jobId,
+          )
+      : undefined,
   );
 
   structuredLogger.info("canvas_video_element_inserted", {

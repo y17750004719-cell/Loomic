@@ -110,10 +110,320 @@ describe("ProviderSection", () => {
     );
     expect(
       screen.getByText(
-        "API capabilities. Each model is categorized automatically by name.",
+        "API capabilities. Model categories can be overridden below.",
       ),
     ).toBeInTheDocument();
   });
+
+  it("keeps ZHENZHEN visible and saves image settings with disabled chat and video connections", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+    );
+    expect(
+      screen.getByRole("heading", { name: "ZHENZHEN" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Chat protocol")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("API base URL: https://api.seedance.nz/v1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Enable ZHENZHEN for images"),
+    ).not.toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: "Delete" }),
+    ).not.toBeInTheDocument();
+    for (const name of ["Async image generation", "Async video generation"]) {
+      expect(screen.getByLabelText(name)).toBeChecked();
+      expect(screen.getByLabelText(name)).toBeDisabled();
+    }
+    await user.type(screen.getByLabelText("API key"), "new-zhenzhen-key");
+    await user.click(screen.getByLabelText("Enable ZHENZHEN for images"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
+    expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
+      {
+        providerId: "ZHENZHEN",
+        connectionId: "z-image",
+        protocol: "openai-image",
+        baseUrl: "https://api.seedance.nz/v1",
+        capabilities: ["image"],
+        enabled: true,
+        models: [
+          "zhenzhen-image-g-v2.6-sunburst",
+          "zhenzhen-image-g-v2.6-lowprice",
+          "zhenzhen-image-g-v2.6-flare",
+        ],
+        apiKey: "new-zhenzhen-key",
+      },
+      {
+        providerId: "ZHENZHEN",
+        connectionId: "z-chat",
+        protocol: "chat-completions",
+        baseUrl: "https://api.seedance.nz/v1",
+        capabilities: ["chat"],
+        models: [],
+        enabled: false,
+        apiKey: "new-zhenzhen-key",
+      },
+      {
+        providerId: "ZHENZHEN",
+        connectionId: "z-video",
+        protocol: "openai-video",
+        baseUrl: "https://api.seedance.nz/v1",
+        capabilities: ["video"],
+        models: [],
+        enabled: false,
+        apiKey: "new-zhenzhen-key",
+      },
+    ]);
+  });
+
+  it("saves all three ZHENZHEN model groups with independent enable switches and one shared key", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+    );
+    await user.type(screen.getByLabelText("API key"), "shared-key");
+    await user.click(screen.getByText("Advanced: Edit models manually"));
+    const models = screen.getByLabelText("ZHENZHEN model IDs");
+    await user.clear(models);
+    await user.type(
+      models,
+      "zhenzhen/gk-4.6, zhenzhen-image-g-v2.6-flare, zhenzhen-video-gk-v15",
+    );
+    await user.click(screen.getByLabelText("Enable ZHENZHEN for chat"));
+    await user.click(screen.getByLabelText("Enable ZHENZHEN for video"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
+    expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
+      expect.objectContaining({
+        connectionId: "z-image",
+        models: ["zhenzhen-image-g-v2.6-flare"],
+        enabled: false,
+        apiKey: "shared-key",
+      }),
+      expect.objectContaining({
+        connectionId: "z-chat",
+        models: ["zhenzhen/gk-4.6"],
+        enabled: true,
+        apiKey: "shared-key",
+      }),
+      expect.objectContaining({
+        connectionId: "z-video",
+        models: ["zhenzhen-video-gk-v15"],
+        enabled: true,
+        apiKey: "shared-key",
+      }),
+    ]);
+  });
+
+  it("separates the two built-in forms and preserves the existing ZHENZHEN models and saved key", async () => {
+    const user = userEvent.setup();
+    const zhenzhen = {
+      providerId: "ZHENZHEN",
+      connectionId: "z-image",
+      protocol: "openai-image",
+      baseUrl: "https://api.seedance.nz/v1",
+      capabilities: ["image"],
+      enabled: true,
+      models: ["zhenzhen-image-g-v2.6-flare"],
+      hasKey: true,
+      keyPreview: "existing********key",
+      isBuiltin: true,
+    };
+    fetchProviderSettings.mockResolvedValue({
+      providers: [
+        {
+          providerId: "deepseek",
+          connectionId: "deepseek-official",
+          protocol: "responses",
+          baseUrl: "https://api.deepseek.com",
+          capabilities: ["chat"],
+          models: ["deepseek-flash"],
+          enabled: true,
+          hasKey: true,
+          keyPreview: "deepseek********key",
+          isBuiltin: true,
+        },
+        zhenzhen,
+      ],
+    });
+    render(<ProviderSection />);
+    expect(await screen.findByLabelText("DeepSeek model IDs")).toHaveValue(
+      "deepseek-flash",
+    );
+    await user.click(screen.getByRole("button", { name: /ZHENZHEN Active/ }));
+    expect(screen.getByLabelText("ZHENZHEN model IDs")).toHaveValue(
+      "zhenzhen-image-g-v2.6-flare",
+    );
+    expect(screen.getByLabelText("API key")).toHaveAttribute(
+      "placeholder",
+      zhenzhen.keyPreview,
+    );
+    expect(screen.queryByText("z-image")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    expect(fetchAvailableModels).toHaveBeenCalledWith(expect.any(String), {
+      connectionId: "z-image",
+    });
+    expect(fetchModelsFromTemporaryConnection).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
+    expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
+      connectionId: "z-image",
+      models: zhenzhen.models,
+      enabled: true,
+    });
+    expect(updateProviderSettings.mock.calls[0]?.[1][0]).not.toHaveProperty(
+      "apiKey",
+    );
+    updateProviderSettings.mockClear();
+    await user.click(
+      screen.getByRole("button", { name: "Clear saved API key" }),
+    );
+    expect(
+      screen.getByLabelText("Enable ZHENZHEN for images"),
+    ).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
+    expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
+      connectionId: "z-image",
+      enabled: false,
+      clearApiKey: true,
+    });
+    expect(deleteProviderConnection).not.toHaveBeenCalled();
+  });
+
+  it("previews ZHENZHEN with an unsaved key without persisting it", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+    );
+    await user.type(screen.getByLabelText("API key"), "temporary-key");
+    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    await waitFor(() =>
+      expect(fetchModelsFromTemporaryConnection).toHaveBeenCalledWith(
+        expect.any(String),
+        {
+          providerId: "ZHENZHEN",
+          protocol: "openai-image",
+          baseUrl: "https://api.seedance.nz/v1",
+          apiKey: "temporary-key",
+        },
+      ),
+    );
+    expect(updateProviderSettings).not.toHaveBeenCalled();
+    expect(fetchAvailableModels).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "DeepSeek",
+      providerId: "deepseek",
+      connectionId: "deepseek-official",
+      protocol: "responses",
+      baseUrl: "https://api.deepseek.com",
+      capability: "chat",
+      listName: "Chat Models",
+      models: ["deepseek-flash", "deepseek-v4-pro"],
+      extraModel: "deepseek-chat",
+    },
+    {
+      name: "ZHENZHEN",
+      providerId: "ZHENZHEN",
+      connectionId: "z-image",
+      protocol: "openai-image",
+      baseUrl: "https://api.seedance.nz/v1",
+      capability: "image",
+      listName: "Image Models",
+      models: ["zhenzhen-image-g-v2.6-sunburst", "zhenzhen-image-g-v2.6-flare"],
+      extraModel: "zhenzhen-image-g-v2.6-lowprice",
+    },
+  ])(
+    "lists, edits and clears $name models like custom providers",
+    async (provider) => {
+      const user = userEvent.setup();
+      fetchProviderSettings.mockResolvedValue({
+        providers: [
+          {
+            providerId: provider.providerId,
+            connectionId: provider.connectionId,
+            protocol: provider.protocol,
+            baseUrl: provider.baseUrl,
+            capabilities: [provider.capability],
+            models: provider.models,
+            enabled: false,
+            hasKey: true,
+            keyPreview: "saved********key",
+            isBuiltin: true,
+          },
+        ],
+      });
+      render(<ProviderSection />);
+      await user.click(
+        await screen.findByRole("button", {
+          name: new RegExp(`^${provider.name} Inactive`),
+        }),
+      );
+
+      const modelItems = () =>
+        within(
+          screen.getByRole("list", {
+            name: provider.listName,
+          }),
+        )
+          .getAllByRole("listitem")
+          .map((item) => item.textContent);
+      expect(modelItems()).toEqual(provider.models);
+      expect(
+        screen.getByText("Advanced: Edit models manually").closest("details"),
+      ).not.toHaveAttribute("open");
+      await user.click(screen.getByText("Advanced: Edit models manually"));
+      const editor = screen.getByLabelText(`${provider.name} model IDs`);
+      await user.clear(editor);
+      await user.type(
+        editor,
+        `${provider.extraModel}, ${provider.models[0]}, ${provider.extraModel}`,
+      );
+      expect(modelItems()).toEqual([provider.extraModel, provider.models[0]]);
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(updateProviderSettings).toHaveBeenCalledOnce(),
+      );
+      expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
+        models: [provider.extraModel, provider.models[0]],
+        enabled: false,
+      });
+      expect(updateProviderSettings.mock.calls[0]?.[1][0]).not.toHaveProperty(
+        "apiKey",
+      );
+      updateProviderSettings.mockClear();
+      await user.click(
+        screen.getByRole("button", { name: "Clear all models" }),
+      );
+      expect(
+        screen.queryByRole("list", { name: provider.listName }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText(/No models configured/)).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Clear all models" }),
+      ).toBeDisabled();
+      expect(updateProviderSettings).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(updateProviderSettings).toHaveBeenCalledOnce(),
+      );
+      expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
+        models: [],
+        enabled: false,
+      });
+    },
+  );
 
   afterEach(cleanup);
 

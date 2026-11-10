@@ -5,12 +5,25 @@ const generateImage = vi.hoisted(() => vi.fn());
 const downloadImageBuffer = vi.hoisted(() => vi.fn());
 const getDefaultImageModelId = vi.hoisted(() => vi.fn(() => "image-model"));
 const resolveImageProviderName = vi.hoisted(() => vi.fn(() => "test-provider"));
+const getImageProvider = vi.hoisted(() => vi.fn(() => ({})));
+const getVideoProvider = vi.hoisted(() => vi.fn());
+const resolveVideoProviderName = vi.hoisted(() =>
+  vi.fn(() => "ZHENZHEN/z-video"),
+);
+const assertImageOutputFormatSupported = vi.hoisted(() => vi.fn());
 
-vi.mock("../generation/image-generation.js", () => ({ generateImage }));
+vi.mock("../generation/image-generation.js", () => ({
+  generateImage,
+  assertImageOutputFormatSupported,
+}));
 vi.mock("../generation/utils.js", () => ({ downloadImageBuffer }));
 vi.mock("../generation/providers/registry.js", () => ({
   getDefaultImageModelId,
+  getAvailableImageModels: () => [],
   resolveImageProviderName,
+  getImageProvider,
+  getVideoProvider,
+  resolveVideoProviderName,
 }));
 
 import { registerGenerateRoutes } from "./generate.js";
@@ -259,7 +272,7 @@ describe("generation routes", () => {
       ["http://127.0.0.1/private"],
       [42],
       ["data:text/html;base64,AQID"],
-      Array(15).fill("data:image/png;base64,AQID"),
+      Array(17).fill("data:image/png;base64,AQID"),
     ]) {
       const result = await app.inject({
         method: "POST",
@@ -268,7 +281,7 @@ describe("generation routes", () => {
       });
       expect(result.statusCode).toBe(400);
       expect(result.json()).toMatchObject({
-        error: { code: "invalid_request", message: "Invalid request body." },
+        error: { code: "invalid_request", message: expect.any(String) },
       });
     }
     expect(generateImage).not.toHaveBeenCalled();
@@ -309,6 +322,60 @@ describe("generation routes", () => {
     expect(failed.statusCode).toBe(502);
   });
 
+  it("accepts up to 16 reference images for GPT Image routes and rejects larger requests", async () => {
+    const createJob = vi.fn(async () => ({ id: "image-job" }));
+    getImageProvider.mockReturnValueOnce({
+      createPrediction: vi.fn(),
+      getPrediction: vi.fn(),
+    });
+    const app = await createApp({ jobService: { createJob } });
+    const payload = {
+      prompt: "A cat",
+      model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
+      quality: "xhigh",
+      inputImages: Array(16).fill("data:image/png;base64,AQID"),
+      providerOptions: { zhenzhen: { size: "1600x1200" } },
+    };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload,
+    });
+    expect(response.statusCode).toBe(202);
+    expect(createJob).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          quality: "xhigh",
+          input_images: payload.inputImages,
+          provider_options: payload.providerOptions,
+        }),
+      }),
+    );
+    for (const invalid of [
+      {
+        ...payload,
+        inputImages: [...payload.inputImages, payload.inputImages[0]],
+      },
+      {
+        ...payload,
+        model: "custom:gpt-image-2",
+        inputImages: Array(17).fill("data:image/png;base64,AQID"),
+        quality: "high",
+        providerOptions: undefined,
+      },
+    ])
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/agent/generate-image",
+            payload: invalid,
+          })
+        ).statusCode,
+      ).toBe(400);
+    expect(createJob).toHaveBeenCalledOnce();
+  });
   it("handles video route validation and unavailable services", async () => {
     const unauthenticated = services({
       auth: { authenticate: vi.fn(async () => null) },
@@ -334,6 +401,55 @@ describe("generation routes", () => {
         })
       ).statusCode,
     ).toBe(503);
+  });
+
+  it("returns an asynchronous video job immediately and validates before enqueueing", async () => {
+    const validateParams = vi.fn();
+    getVideoProvider.mockReturnValue({
+      createPrediction: vi.fn(),
+      validateParams,
+    });
+    const jobService = {
+      createJob: vi.fn(async () => ({ id: "video-job" })),
+      getJobAdmin: vi.fn(),
+    };
+    const app = await createApp({ jobService });
+    const payload = {
+      prompt: "Animate a cat",
+      model: "ZHENZHEN/z-video:zhenzhen-video-g-omni-1.2-flash-lowprice",
+      duration: 6,
+      resolution: "360p",
+      aspectRatio: "16:9",
+      inputVideo: "https://cdn/input.mp4",
+    };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-video",
+      payload,
+    });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ jobId: "video-job" });
+    expect(jobService.getJobAdmin).not.toHaveBeenCalled();
+    expect(jobService.createJob).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({
+        jobType: "video_generation",
+        payload: expect.objectContaining({
+          input_video: payload.inputVideo,
+          resolution: "360p",
+        }),
+      }),
+    );
+    validateParams.mockImplementationOnce(() => {
+      throw new Error("Invalid duration");
+    });
+    const invalid = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-video",
+      payload,
+    });
+    expect(invalid.statusCode).toBe(502);
+    expect(jobService.createJob).toHaveBeenCalledOnce();
   });
 });
 
@@ -428,4 +544,74 @@ describe("generation input boundary", () => {
       fileName: expect.stringMatching(/^gen-untitled-/),
     });
   });
+});
+
+it.each(["openai", "zhenzhen"])(
+  "queues async canvas images with %s settings without submitting inline",
+  async (scope) => {
+    const createPrediction = vi.fn();
+    getImageProvider.mockReturnValueOnce({
+      createPrediction,
+      getPrediction: vi.fn(),
+    });
+    const jobService = {
+      createJob: vi.fn(async () => ({ id: "image-job-1" })),
+    };
+    const app = await createApp({ jobService });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload: {
+        prompt: "A red ball bouncing",
+        model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+        outputFormat: "gif",
+        resolution: "auto",
+        quality: "high",
+        providerOptions: {
+          [scope]: {
+            frameCount: 4,
+            frameDurationMs: scope === "zhenzhen" ? 3000 : 200,
+          },
+        },
+      },
+    });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ jobId: "image-job-1" });
+    expect(jobService.createJob).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({
+        workspaceId: viewer.workspace.id,
+        jobType: "image_generation",
+        payload: expect.objectContaining({
+          model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+          resolution: "auto",
+          quality: "high",
+          output_format: "gif",
+          provider_options: {
+            zhenzhen: {
+              frameCount: 4,
+              frameDurationMs: scope === "zhenzhen" ? 3000 : 200,
+            },
+          },
+        }),
+      }),
+    );
+    expect(createPrediction).not.toHaveBeenCalled();
+    expect(generateImage).not.toHaveBeenCalled();
+  },
+);
+
+it("requires the background job service for asynchronous image providers", async () => {
+  getImageProvider.mockReturnValueOnce({
+    createPrediction: vi.fn(),
+    getPrediction: vi.fn(),
+  });
+  const app = await createApp();
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/agent/generate-image",
+    payload: { prompt: "A red ball" },
+  });
+  expect(response.statusCode).toBe(503);
+  expect(generateImage).not.toHaveBeenCalled();
 });

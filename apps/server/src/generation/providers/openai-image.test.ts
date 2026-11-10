@@ -1,12 +1,120 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import sharp from "sharp";
+
 import type { GenerationError } from "../utils.js";
 import { OpenAIImageProvider } from "./openai-image.js";
 
 describe("OpenAIImageProvider", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
-  beforeEach(() => fetchMock.mockReset());
+  beforeEach(() => {
+    fetchMock.mockReset();
+  });
+
+  it("uploads every reference with its real MIME type and preserves edit-only fields", async () => {
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    const jpeg = await sharp(png).jpeg().toBuffer();
+    let fields: FormData | undefined;
+    fetchMock.mockImplementation(async (url, init) => {
+      fields = await new Request(url, init).formData();
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    await new OpenAIImageProvider("key", "https://relay.test/v1", {
+      fetch: fetchMock,
+    }).generate({
+      model: "gpt-image-1.5",
+      prompt: "Combine both",
+      inputImages: [
+        `data:image/png;base64,${png.toString("base64")}`,
+        `data:image/png;base64,${jpeg.toString("base64")}`,
+      ],
+      providerOptions: { openai: { moderation: "low", inputFidelity: "high" } },
+    });
+    const files = [...(fields?.values() ?? [])].filter(
+      (value) => typeof value !== "string",
+    );
+    expect(files.map((file) => file.type)).toEqual(["image/png", "image/jpeg"]);
+    expect(files.map((file) => file.name)).toEqual([
+      "input-0.png",
+      "input-1.jpg",
+    ]);
+    expect(fields?.get("input_fidelity")).toBe("high");
+    expect(fields?.get("moderation")).toBe("low");
+  });
+
+  it("uses the reference model for rules while sending the original relay alias", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.test/image.png" }] }),
+    );
+    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
+      fetch: fetchMock,
+      modelMap: { "relay/image:premium": "premium" },
+      models: [
+        {
+          id: "relay/image:premium",
+          capabilityModel: "gpt-image-2.6-flare",
+          displayName: "premium",
+          description: "",
+        },
+      ],
+    });
+    await provider.generate({
+      model: "relay/image:premium",
+      prompt: "A cat",
+      quality: "max",
+      providerOptions: { openai: { size: "1536x864", moderation: "low" } },
+      outputFormat: "webp",
+    });
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({
+      model: "premium",
+      size: "1536x864",
+      quality: "max",
+      output_format: "webp",
+      moderation: "low",
+    });
+  });
+
+  it("does not send unsupported fidelity or silently resize explicit dimensions", async () => {
+    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
+      fetch: fetchMock,
+    });
+    await expect(
+      provider.generate({
+        model: "gpt-image-2",
+        prompt: "edit",
+        inputImages: ["data:image/png;base64,aW1hZ2U="],
+        providerOptions: { openai: { inputFidelity: "high" } },
+      }),
+    ).rejects.toThrow("input_fidelity");
+    await expect(
+      provider.generate({
+        model: "gpt-image-2",
+        prompt: "A cat",
+        providerOptions: { openai: { size: "4096x4096" } },
+      }),
+    ).rejects.toThrow("3840");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects ZHENZHEN options on a generic OpenAI connection before sending", async () => {
+    await expect(
+      new OpenAIImageProvider("key", "https://example.test/v1", {
+        fetch: fetchMock,
+      }).generate({
+        model: "gpt-image-2.6-flare",
+        prompt: "A cat",
+        providerOptions: { zhenzhen: { quality: "max" } },
+      }),
+    ).rejects.toThrow("zhenzhen");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it("never retries a failed generation inside the SDK", async () => {
     fetchMock.mockImplementation(async () =>

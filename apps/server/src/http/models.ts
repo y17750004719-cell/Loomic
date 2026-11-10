@@ -4,7 +4,7 @@ import { resolveModelContext } from "../config/model-profiles.js";
 
 import {
   type ModelInfo,
-  classifyModel,
+  classifyConnectionModel,
   modelListResponseSchema,
 } from "@loomic/shared";
 import { type ServerEnv, providerConnectionRoute } from "../config/env.js";
@@ -52,7 +52,10 @@ export async function registerModelRoutes(
       if (!connection.enabled || !connection.apiKey) continue;
       models.push(
         ...connection.models
-          .filter((model) => classifyModel(model) === "chat")
+          .filter(
+            (model) =>
+              classifyConnectionModel(model, connection.modelRules) === "chat",
+          )
           .map((model) => ({
             id: `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`,
             name: model,
