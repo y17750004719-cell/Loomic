@@ -1,8 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 import {
-  IMAGE_RATIOS,
-  nearestImageAspectRatio,
-  resolveImageOptions,
+  calculateGeminiImageSize,
+  getGeminiImageCapabilities,
+  resolveGeminiImageOptions,
 } from "@loomic/shared";
 
 import type {
@@ -11,11 +11,7 @@ import type {
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import {
-  GenerationError,
-  fetchAsBase64,
-  getImageDimensions,
-} from "../utils.js";
+import { GenerationError, fetchAsBase64 } from "../utils.js";
 
 // ── Constants ────────────────────────────────────────────────────────────
 
@@ -88,7 +84,10 @@ export class GoogleImageProvider implements ImageProvider {
 
   constructor(apiKey: string, options: GoogleImageProviderOptions = {}) {
     this.name = options.name ?? PROVIDER_NAME;
-    this.models = options.models ?? GOOGLE_IMAGE_MODELS;
+    this.models = (options.models ?? GOOGLE_IMAGE_MODELS).map((model) => ({
+      ...model,
+      optionsProvider: "gemini",
+    }));
     this.modelMap = options.modelMap ?? MODEL_MAP;
     this.apiKey = apiKey;
     this.client = new GoogleGenAI({
@@ -100,6 +99,45 @@ export class GoogleImageProvider implements ImageProvider {
         ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
       },
     });
+  }
+
+  validateParams(params: ImageGenerateParams): void {
+    const model =
+      this.models.find((item) => item.id === params.model)?.capabilityModel ??
+      this.modelMap[params.model] ??
+      params.model;
+    try {
+      resolveGeminiImageOptions({ ...params, model });
+    } catch (error) {
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        error instanceof Error
+          ? error.message
+          : "Invalid Gemini image options.",
+      );
+    }
+    if (params.providerOptions && Object.keys(params.providerOptions).length)
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "Gemini images do not accept OpenAI provider options.",
+      );
+    if (params.outputFormat && params.outputFormat !== "png")
+      throw new GenerationError(
+        this.name,
+        "unsupported_format",
+        "This Gemini generateContent route does not support choosing this output format.",
+      );
+    if (
+      (params.inputImages?.length ?? 0) >
+      getGeminiImageCapabilities(model).maxInputImages
+    )
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "此 Gemini 模型最多支持 14 张参考图。",
+      );
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
@@ -114,17 +152,19 @@ export class GoogleImageProvider implements ImageProvider {
       );
     }
 
-    const options = resolveImageOptions(params);
-    const aspectRatio = nearestImageAspectRatio(
-      options.aspectRatio,
-      Object.values(IMAGE_RATIOS).filter((ratio) => ratio !== "9:21"),
-    );
+    this.validateParams(params);
+    const ruleModel =
+      this.models.find((item) => item.id === params.model)?.capabilityModel ??
+      apiModel;
+    const options = resolveGeminiImageOptions({ ...params, model: ruleModel });
+    const aspectRatio = options.aspectRatio;
     const imageSize =
-      options.resolution === "auto"
+      options.resolution === "auto" ||
+      !getGeminiImageCapabilities(ruleModel).supportsImageSize
         ? undefined
-        : options.resolution.toUpperCase();
-    // Note: outputFormat is ignored — Gemini API does not support output format
-    // selection; it always returns PNG via inlineData.
+        : options.resolution === "0.5k"
+          ? "512"
+          : options.resolution.toUpperCase();
 
     // Build content parts: text prompt + optional input images.
     const parts: Array<
@@ -202,7 +242,10 @@ export class GoogleImageProvider implements ImageProvider {
 
     const mimeType = inlineData.mimeType ?? "image/png";
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
-    const { width, height } = getImageDimensions(params);
+    const { width, height } = calculateGeminiImageSize({
+      ...params,
+      model: ruleModel,
+    });
 
     return { url: dataUri, mimeType, width, height };
   }

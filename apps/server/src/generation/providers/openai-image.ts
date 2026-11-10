@@ -1,8 +1,10 @@
 import {
   type OpenAIImageOptions,
+  calculateOpenAIImageSize,
   getOpenAIImageCapabilities,
-  resolveImageOptions,
+  resolveOpenAIImageOptions,
 } from "@loomic/shared";
+import { fileTypeFromBuffer } from "file-type";
 import OpenAI, { toFile } from "openai";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
@@ -13,11 +15,7 @@ import type {
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import {
-  GenerationError,
-  downloadImageBuffer,
-  getImageDimensions,
-} from "../utils.js";
+import { GenerationError, downloadImageBuffer } from "../utils.js";
 import {
   openAIImageOptionsSchema,
   validateOpenAIGifSize,
@@ -44,7 +42,10 @@ export class OpenAIImageProvider implements ImageProvider {
     this.name = options?.name ?? "openai";
     this.models = (options?.models ?? []).map((model) => {
       const capabilities = getOpenAIImageCapabilities(
-        options?.modelMap?.[model.id] ?? model.model ?? model.id,
+        model.capabilityModel ??
+          options?.modelMap?.[model.id] ??
+          model.model ??
+          model.id,
       );
       return {
         ...model,
@@ -68,8 +69,19 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   validateParams(params: ImageGenerateParams): void {
+    if (
+      Object.keys(params.providerOptions ?? {}).some((key) => key !== "openai")
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "OpenAI image connections require providerOptions.openai.",
+      );
     const model = this.modelMap[params.model] ?? params.model;
-    const capabilities = getOpenAIImageCapabilities(model);
+    const ruleModel =
+      this.models.find((item) => item.id === params.model)?.capabilityModel ??
+      model;
+    const capabilities = getOpenAIImageCapabilities(ruleModel);
     const openai = openAIImageOptionsSchema.parse(
       params.providerOptions?.openai ?? {},
     );
@@ -97,7 +109,35 @@ export class OpenAIImageProvider implements ImageProvider {
         `Image complexity is not enabled for ${model}.`,
       );
     }
-    validateOpenAIGifSize(params, this.name);
+    if (
+      openai.inputFidelity &&
+      (!params.inputImages?.length ||
+        !capabilities.inputFidelities.includes(openai.inputFidelity))
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `input_fidelity is not supported for ${ruleModel} in this mode.`,
+      );
+    if ((params.inputImages?.length ?? 0) > capabilities.maxInputImages)
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        `此模型最多支持 ${capabilities.maxInputImages} 张参考图。`,
+      );
+    try {
+      calculateOpenAIImageSize({ ...params, model: ruleModel });
+      validateOpenAIGifSize({ ...params, model: ruleModel }, this.name);
+    } catch (error) {
+      if (error instanceof GenerationError) throw error;
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        error instanceof Error
+          ? error.message
+          : "Invalid OpenAI image options.",
+      );
+    }
   }
 
   async generate(initialParams: ImageGenerateParams): Promise<GeneratedImage> {
@@ -105,14 +145,16 @@ export class OpenAIImageProvider implements ImageProvider {
       ...initialParams,
       ...imageOutputOptionsSchema.parse(initialParams),
     };
-    const options = resolveImageOptions(params);
-    const { width, height } = getImageDimensions(
-      params,
-      params.outputFormat !== "gif",
-    );
-    const size = options.resolution === "auto" ? "auto" : `${width}x${height}`;
     const model = this.modelMap[params.model] ?? params.model;
+    const ruleModel =
+      this.models.find((item) => item.id === params.model)?.capabilityModel ??
+      model;
     this.validateParams(params);
+    const options = resolveOpenAIImageOptions({ ...params, model: ruleModel });
+    const { width, height, size } = calculateOpenAIImageSize({
+      ...params,
+      model: ruleModel,
+    });
     const openai = params.providerOptions?.openai as
       | OpenAIImageOptions
       | undefined;
@@ -132,31 +174,36 @@ export class OpenAIImageProvider implements ImageProvider {
           provider: this.name,
         });
 
-        // Download first input image and convert to Uploadable
-        const imageUrl = params.inputImages[0];
-        if (!imageUrl) {
-          throw new GenerationError(
-            this.name,
-            "invalid_input",
-            "inputImages array is empty",
-          );
-        }
-        const buffer = await downloadImageBuffer(
-          imageUrl,
-          `${this.name}: failed to download input image for editing`,
+        const images = await Promise.all(
+          params.inputImages.map(async (imageUrl, index) => {
+            const buffer = await downloadImageBuffer(
+              imageUrl,
+              `${this.name}: failed to download input image for editing`,
+            );
+            const detected = await fileTypeFromBuffer(buffer);
+            const mime =
+              detected?.mime ??
+              /^data:([^;]+);base64,/.exec(imageUrl)?.[1] ??
+              "application/octet-stream";
+            return toFile(
+              buffer,
+              `input-${index}.${detected?.ext ?? mime.split("/")[1] ?? "bin"}`,
+              { type: mime },
+            );
+          }),
         );
-        const imageFile = await toFile(buffer, "input.png", {
-          type: "image/png",
-        });
 
         const editParams = {
-          image: imageFile,
+          image: images,
           prompt: params.prompt,
           model,
           size: size as "1024x1024",
           quality: options.quality,
           n: 1,
-          ...getOpenAIImageRequestOptions(params, model),
+          ...getOpenAIImageRequestOptions(params, ruleModel),
+          ...(openai?.inputFidelity
+            ? { input_fidelity: openai.inputFidelity }
+            : {}),
         };
         const response = await this.client.images.edit(
           editParams as unknown as Parameters<
@@ -192,7 +239,7 @@ export class OpenAIImageProvider implements ImageProvider {
         size: size as "1024x1024",
         quality: options.quality,
         n: 1,
-        ...getOpenAIImageRequestOptions(params, model),
+        ...getOpenAIImageRequestOptions(params, ruleModel),
       };
       const response = await this.client.images.generate(
         generateParams as unknown as Parameters<
@@ -251,6 +298,7 @@ function getOpenAIImageRequestOptions(
       ? { output_compression: openai?.outputCompression }
       : {}),
     ...(openai?.complexity ? { complexity: openai?.complexity } : {}),
+    ...(openai?.moderation ? { moderation: openai.moderation } : {}),
     ...(format === "gif" && openai?.frameCount !== undefined
       ? { frame_count: openai.frameCount }
       : {}),

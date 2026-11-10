@@ -16,17 +16,21 @@ import type { ViewerService } from "../features/bootstrap/ensure-user-foundation
 import type { JobService } from "../features/jobs/job-service.js";
 import { JobServiceError } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
-import { generateImage } from "../generation/image-generation.js";
 import {
-  imageGenerationFields,
-  imageOptionsSchema,
-  imageOutputFields,
-  validateImageOptions,
-  validateImageOutputOptions,
-} from "../generation/image-options.js";
+  assertImageOutputFormatSupported,
+  generateImage,
+} from "../generation/image-generation.js";
+import {
+  imageRequestFields,
+  parseImageRequestOptions,
+  validateImageRequestOptions,
+} from "../generation/image-request.js";
 import {
   getDefaultImageModelId,
+  getImageProvider,
+  getVideoProvider,
   resolveImageProviderName,
+  resolveVideoProviderName,
 } from "../generation/providers/registry.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 
@@ -50,14 +54,22 @@ const generateImageRequestSchema = z.preprocess(
       prompt: z.string().min(1),
       model: z.string().optional(),
       connectionId: z.string().min(1).optional(),
-      ...imageGenerationFields,
-      ...imageOutputFields,
-      inputImages: z.array(imageDataUrlSchema).max(14).optional(),
+      ...imageRequestFields,
+      inputImages: z.array(imageDataUrlSchema).optional(),
     })
     .strict()
     .superRefine((payload, context) => {
-      validateImageOptions(payload, context);
-      validateImageOutputOptions(payload, context);
+      validateImageRequestOptions(payload, context);
+      if (
+        !payload.model?.startsWith("ZHENZHEN/z-image:") &&
+        (payload.inputImages?.length ?? 0) > 16
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["inputImages"],
+          message:
+            "At most 16 reference images are allowed; the selected model may allow fewer.",
+        });
     }),
 );
 
@@ -65,10 +77,13 @@ const generateVideoRequestSchema = z
   .object({
     prompt: z.string().min(1),
     model: z.string().optional(),
-    duration: z.number().int().min(3).max(16).optional(),
-    resolution: z.enum(["720p", "1080p", "4k"]).optional(),
-    aspectRatio: z.enum(["16:9", "9:16"]).optional(),
-    inputImages: z.array(imageDataUrlSchema).max(3).optional(),
+    duration: z.number().int().min(3).max(30).optional(),
+    resolution: z.enum(["360p", "480p", "720p", "1080p", "4k"]).optional(),
+    aspectRatio: z
+      .enum(["16:9", "9:16", "1:1", "3:2", "2:3", "21:9"])
+      .optional(),
+    inputImages: z.array(imageDataUrlSchema).max(16).optional(),
+    inputVideo: z.string().url().optional(),
     keyframes: z
       .array(
         z.object({
@@ -82,7 +97,7 @@ const generateVideoRequestSchema = z
   .superRefine((payload, context) => {
     if (
       (payload.inputImages?.length ?? 0) + (payload.keyframes?.length ?? 0) >
-      3
+      (payload.model?.startsWith("ZHENZHEN/z-video:") ? 16 : 3)
     ) {
       context.addIssue({
         code: "custom",
@@ -118,13 +133,28 @@ export async function registerGenerateRoutes(
 
       let payload: z.infer<typeof generateImageRequestSchema>;
       try {
-        payload = generateImageRequestSchema.parse(request.body);
-      } catch {
+        const body =
+          typeof request.body === "object" &&
+          request.body !== null &&
+          !Array.isArray(request.body)
+            ? (request.body as Record<string, unknown>)
+            : {};
+        payload = generateImageRequestSchema.parse({
+          ...body,
+          model:
+            body.model ??
+            getDefaultImageModelId() ??
+            "black-forest-labs/flux-kontext-pro",
+        });
+      } catch (error) {
         return reply.code(400).send(
           applicationErrorResponseSchema.parse({
             error: {
               code: "invalid_request",
-              message: "Invalid request body.",
+              message:
+                error instanceof z.ZodError
+                  ? error.issues.map((issue) => issue.message).join("; ")
+                  : "Invalid request body.",
             },
           }),
         );
@@ -142,9 +172,9 @@ export async function registerGenerateRoutes(
           model,
           payload.connectionId,
         );
-        const result = await generateImage(providerName, {
+        const params = {
           prompt: payload.prompt,
-          ...imageOptionsSchema.parse(payload),
+          ...parseImageRequestOptions({ ...payload, model }),
           model,
           ...(payload.outputFormat
             ? { outputFormat: payload.outputFormat }
@@ -153,7 +183,40 @@ export async function registerGenerateRoutes(
             ? { providerOptions: payload.providerOptions }
             : {}),
           ...(payload.inputImages ? { inputImages: payload.inputImages } : {}),
-        });
+        };
+        const provider = getImageProvider(providerName);
+        if (provider.createPrediction && provider.getPrediction) {
+          if (!options.jobService) {
+            return reply.code(503).send({
+              error: {
+                code: "service_unavailable",
+                message: "Background image generation is not available.",
+              },
+            });
+          }
+          assertImageOutputFormatSupported(provider, params);
+          const viewer = await options.viewerService.ensureViewer(user);
+          const job = await options.jobService.createJob(user, {
+            workspaceId: viewer.workspace.id,
+            jobType: "image_generation",
+            payload: {
+              prompt: params.prompt,
+              model: params.model,
+              quality: params.quality,
+              ratio: params.ratio,
+              resolution: params.resolution,
+              custom_ratio: params.customRatio,
+              api_version: params.apiVersion,
+              output_format: params.outputFormat,
+              provider_options: params.providerOptions,
+              ...(params.inputImages?.length
+                ? { input_images: params.inputImages }
+                : {}),
+            },
+          });
+          return reply.code(202).send({ jobId: job.id });
+        }
+        const result = await generateImage(providerName, params);
 
         // Download and persist through the configured upload service.
         const { signedUrl, assetId } = await downloadAndUpload(
@@ -250,6 +313,21 @@ export async function registerGenerateRoutes(
       const model = payload.model ?? "google-official/veo-3.1-generate-preview";
 
       try {
+        const provider = model.startsWith("ZHENZHEN/z-video:")
+          ? getVideoProvider(resolveVideoProviderName(model))
+          : undefined;
+        provider?.validateParams?.({
+          model,
+          prompt: payload.prompt,
+          ...(payload.duration != null ? { duration: payload.duration } : {}),
+          ...(payload.resolution ? { resolution: payload.resolution } : {}),
+          ...(payload.aspectRatio ? { aspectRatio: payload.aspectRatio } : {}),
+          inputImages: [
+            ...(payload.inputImages ?? []),
+            ...(payload.keyframes ?? []).map((keyframe) => keyframe.image),
+          ],
+          ...(payload.inputVideo ? { inputVideo: payload.inputVideo } : {}),
+        });
         const viewer = await options.viewerService.ensureViewer(user);
         const workspaceId = viewer.workspace.id;
 
@@ -276,8 +354,13 @@ export async function registerGenerateRoutes(
                   ],
                 }
               : {}),
+            ...(payload.inputVideo ? { input_video: payload.inputVideo } : {}),
           },
         });
+
+        if (provider?.createPrediction) {
+          return reply.code(202).send({ jobId: job.id });
+        }
 
         // ── Poll until terminal state ──
         const POLL_INTERVAL = 3_000;

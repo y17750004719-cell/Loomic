@@ -259,6 +259,7 @@ export function createMediaTaskAdapterFactory(options: {
           payload: {
             prompt: input.prompt,
             model: input.model,
+            ...(input.title ? { title: input.title } : {}),
             ...(input.duration != null ? { duration: input.duration } : {}),
             ...(input.resolution ? { resolution: input.resolution } : {}),
             ...(input.aspectRatio ? { aspect_ratio: input.aspectRatio } : {}),
@@ -298,6 +299,7 @@ export function createMediaTaskAdapterFactory(options: {
             const result = current.result as {
               signed_url?: string;
               duration_seconds?: number;
+              canvas_element_id?: string;
               width?: number;
               height?: number;
               mime_type?: string;
@@ -305,12 +307,14 @@ export function createMediaTaskAdapterFactory(options: {
             jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
             // Write element directly to canvas (backend-driven insertion)
-            let elementId: string | undefined;
-            if (canvasId && result.signed_url) {
+            let elementId = result.canvas_element_id;
+            if (elementId && canvasId) options.onCanvasSync?.(canvasId, runId);
+            if (canvasId && result.signed_url && !elementId) {
               try {
                 const writerClient = createClient(accessToken) as LocalClient;
                 const insertResult = await insertVideoElement(writerClient, {
                   canvasId,
+                  jobId: job.id,
                   signedUrl: result.signed_url,
                   width: result.width ?? 1280,
                   height: result.height ?? 720,

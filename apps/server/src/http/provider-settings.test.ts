@@ -223,15 +223,23 @@ describe("provider settings routes", () => {
       "chat-completions",
     );
     expect(changedProtocol.json().providers[0].webToolsEnabled).toBe(true);
-    expect(store.getConnections()[0]?.protocol).toBe("chat-completions");
-    expect(store.getConnections()[0]?.webToolsEnabled).toBe(true);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN")[0]
+        ?.protocol,
+    ).toBe("chat-completions");
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN")[0]
+        ?.webToolsEnabled,
+    ).toBe(true);
 
     const remove = await app.inject({
       method: "DELETE",
       url: "/api/provider-settings/deepseek-official",
     });
     expect(remove.statusCode).toBe(400);
-    expect(store.getConnections()).toHaveLength(1);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+    ).toHaveLength(1);
   });
 
   it.each(["", "tiny", "123456789012"])(
@@ -471,7 +479,9 @@ describe("provider model discovery and import", () => {
         }),
       );
       expect(response.body).not.toContain("temporary-secret");
-      expect(store.getConnections()).toEqual([]);
+      expect(
+        store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      ).toEqual([]);
       expect(
         await Promise.all(
           files.map((file) => readFile(join(directory, file), "utf8")),
@@ -505,7 +515,9 @@ describe("provider model discovery and import", () => {
         redirect: "error",
       }),
     );
-    expect(store.getConnections()).toEqual([connection]);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+    ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
     expect(response.body).not.toContain("temporary-secret");
   });
@@ -532,7 +544,9 @@ describe("provider model discovery and import", () => {
         headers: { Authorization: "Bearer temporary-secret" },
       }),
     );
-    expect(store.getConnections()).toEqual([connection]);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+    ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -597,7 +611,9 @@ describe("provider model discovery and import", () => {
     });
     expect(empty.statusCode).toBe(200);
     expect(empty.json()).toMatchObject({ total: 0, raw: [], failures: [] });
-    expect(store.getConnections()).toEqual([connection]);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+    ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -876,6 +892,123 @@ describe("provider model discovery and import", () => {
     },
   );
 
+  it("follows Gemini catalog pages and preserves useful metadata without leaking credentials", async () => {
+    await store.update([
+      {
+        connectionId: connection.connectionId,
+        baseUrl: connection.baseUrl,
+        protocol: "gemini",
+      },
+    ]);
+    fetchModels.mockResolvedValueOnce(
+      Response.json({
+        models: [
+          {
+            name: "models/gemini-3.1-flash-image",
+            inputTokenLimit: 32768,
+            outputTokenLimit: 8192,
+            supportedGenerationMethods: ["generateContent"],
+            thinking: true,
+            apiKey: "must-not-leak",
+          },
+        ],
+        nextPageToken: "next+page",
+      }),
+    );
+    fetchModels.mockResolvedValueOnce(
+      Response.json({ models: [{ name: "models/gemini-2.5-flash" }] }),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/provider-settings/models?connectionId=${connection.connectionId}`,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().raw).toEqual([
+      "gemini-3.1-flash-image",
+      "gemini-2.5-flash",
+    ]);
+    expect(response.json().metadata).toEqual([
+      {
+        id: "gemini-3.1-flash-image",
+        connectionId: connection.connectionId,
+        inputTokenLimit: 32768,
+        outputTokenLimit: 8192,
+        supportedGenerationMethods: ["generateContent"],
+        thinking: true,
+      },
+    ]);
+    expect(fetchModels.mock.calls[1]?.[0]).toBe(
+      "https://api.example.test/v1beta/models?pageToken=next%2Bpage",
+    );
+    expect(response.body).not.toContain("must-not-leak");
+  });
+
+  it("fails a catalog with repeated pagination tokens instead of hanging or showing partial success", async () => {
+    await store.update([
+      {
+        connectionId: connection.connectionId,
+        baseUrl: connection.baseUrl,
+        protocol: "gemini",
+      },
+    ]);
+    fetchModels.mockImplementation(async () =>
+      Response.json({ models: [{ name: "models/a" }], nextPageToken: "same" }),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/provider-settings/models?connectionId=${connection.connectionId}`,
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.json().message).toContain("pagination token");
+    expect(fetchModels).toHaveBeenCalledTimes(2);
+  });
+
+  it("persists category and reference model overrides through discovery and reload", async () => {
+    const patch = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            connectionId: connection.connectionId,
+            baseUrl: connection.baseUrl,
+            models: ["premium"],
+            modelRules: {
+              premium: { category: "image", baseModel: "gpt-image-2.6-flare" },
+            },
+          },
+        ],
+      },
+    });
+    expect(patch.statusCode).toBe(200);
+    await store.reload();
+    expect(store.getConnections()[0]?.modelRules).toEqual({
+      premium: { category: "image", baseModel: "gpt-image-2.6-flare" },
+    });
+    fetchModels.mockResolvedValueOnce(
+      Response.json({ data: [{ id: "premium" }] }),
+    );
+    const result = await app.inject({
+      method: "GET",
+      url: `/api/provider-settings/models?connectionId=${connection.connectionId}`,
+    });
+    expect(result.json().models.image).toEqual(["premium"]);
+    const invalid = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            connectionId: connection.connectionId,
+            baseUrl: connection.baseUrl,
+            modelRules: { premium: { category: "wrong" } },
+          },
+        ],
+      },
+    });
+    expect(invalid.statusCode).toBe(400);
+  });
+
   it("bounds requests to ten seconds and reports timeouts without exposing upstream errors", async () => {
     const signal = AbortSignal.abort(
       new DOMException("provider-secret-key", "TimeoutError"),
@@ -903,9 +1036,9 @@ describe("provider model discovery and import", () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).not.toContain(connection.apiKey);
     expect(response.json().providers[0].models).toEqual(["gpt-4", "dall-e-3"]);
-    expect(store.getConnections()).toEqual([
-      { ...connection, models: ["gpt-4", "dall-e-3"] },
-    ]);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+    ).toEqual([{ ...connection, models: ["gpt-4", "dall-e-3"] }]);
     expect(onChange).toHaveBeenCalledWith(store.getConnections());
     const reloaded = createRuntimeProviderConfigStore(directory);
     await reloaded.initialize([]);
@@ -932,7 +1065,9 @@ describe("provider model discovery and import", () => {
         payload,
       });
       expect(response.statusCode).toBe(400);
-      expect(store.getConnections()).toEqual([connection]);
+      expect(
+        store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      ).toEqual([connection]);
       expect(onChange).not.toHaveBeenCalled();
     },
   );
@@ -952,7 +1087,291 @@ describe("provider model discovery and import", () => {
     });
     expect(failed.statusCode).toBe(500);
     expect(failed.json().message).toBe("Failed to save models.");
-    expect(store.getConnections()).toEqual([connection]);
+    expect(
+      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+    ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("ZHENZHEN built-in settings", () => {
+  let directory = "";
+  let app: ReturnType<typeof Fastify>;
+  let store: ReturnType<typeof createRuntimeProviderConfigStore>;
+  const connection: ProviderConnection = {
+    providerId: "ZHENZHEN",
+    connectionId: "z-image",
+    protocol: "openai-image",
+    baseUrl: "https://api.seedance.nz/v1",
+    capabilities: ["image"],
+    apiKey: "existing-zhenzhen-key",
+    models: ["zhenzhen-image-g-v2.6-sunburst"],
+    enabled: true,
+  };
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-zhenzhen-settings-"));
+    store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([connection]);
+    app = Fastify();
+    await registerProviderSettingsRoutes(app, {
+      auth: {
+        authenticate: async () => ({
+          id: "local",
+          email: "local@test",
+          accessToken: "local",
+          userMetadata: {},
+        }),
+      },
+      store,
+      onChange: vi.fn(),
+    });
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  it("saves chat and video independently while keeping all three connections built in", async () => {
+    const response = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            providerId: "ZHENZHEN",
+            connectionId: "z-chat",
+            baseUrl: connection.baseUrl,
+            protocol: "chat-completions",
+            capabilities: ["chat"],
+            models: ["deepseek/deepseek-v4.1-flash"],
+            enabled: true,
+          },
+          {
+            providerId: "ZHENZHEN",
+            connectionId: "z-video",
+            baseUrl: connection.baseUrl,
+            protocol: "openai-video",
+            capabilities: ["video"],
+            models: ["zhenzhen-video-gk-v15"],
+            enabled: true,
+          },
+        ],
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().providers).toHaveLength(3);
+    expect(
+      response
+        .json()
+        .providers.every(
+          (item: { isBuiltin: boolean; hasKey: boolean }) =>
+            item.isBuiltin && item.hasKey,
+        ),
+    ).toBe(true);
+    expect(
+      store.getConnections().find((item) => item.connectionId === "z-image"),
+    ).toEqual(connection);
+    for (const id of ["z-chat", "z-video"]) {
+      expect(
+        (
+          await app.inject({
+            method: "DELETE",
+            url: `/api/provider-settings/${id}`,
+          })
+        ).statusCode,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: "/api/provider-settings/connections/z-chat",
+          payload: { models: ["zhenzhen-video-gk-v15"] },
+        })
+      ).statusCode,
+    ).toBe(400);
+  });
+  it("recognizes the existing connection with zero writes and masks its key", async () => {
+    const files = ["provider_connections.json", ".env"];
+    const before = await Promise.all(
+      files.map((name) => readFile(join(directory, name), "utf8")),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/provider-settings",
+    });
+    expect(
+      response
+        .json()
+        .providers.filter(
+          (item: { connectionId: string }) => item.connectionId === "z-image",
+        ),
+    ).toMatchObject([
+      {
+        isBuiltin: true,
+        connectionId: "z-image",
+        models: connection.models,
+        hasKey: true,
+      },
+    ]);
+    expect(response.body).not.toContain(connection.apiKey);
+    expect(
+      await Promise.all(
+        files.map((name) => readFile(join(directory, name), "utf8")),
+      ),
+    ).toEqual(before);
+    expect(
+      store.getConnections().filter((item) => item.connectionId === "z-image"),
+    ).toEqual([connection]);
+  });
+  it.each([
+    { providerId: "other" },
+    { baseUrl: "https://other.test/v1" },
+    { protocol: "gemini" },
+    { capabilities: ["chat"] },
+    { models: ["gpt-4"] },
+    { webToolsEnabled: true },
+  ])(
+    "protects the built-in identity and image-only contract: %j",
+    async (changes) => {
+      const { apiKey: _key, ...settings } = connection;
+      const response = await app.inject({
+        method: "PUT",
+        url: "/api/provider-settings",
+        payload: { providers: [{ ...settings, ...changes }] },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(
+        store
+          .getConnections()
+          .filter((item) => item.connectionId === "z-image"),
+      ).toEqual([connection]);
+    },
+  );
+  it("prevents deletion and non-image model imports", async () => {
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: "/api/provider-settings/z-image",
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: "/api/provider-settings/connections/z-image",
+          payload: { models: ["sora-2"] },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      store.getConnections().filter((item) => item.connectionId === "z-image"),
+    ).toEqual([connection]);
+  });
+  it("preserves the old API-key variable through updates, reload, clearing and recreation", async () => {
+    const saved = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            connectionId: "z-image",
+            baseUrl: connection.baseUrl,
+            enabled: false,
+          },
+        ],
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+    await store.reload();
+    expect(
+      store.getConnections().filter((item) => item.connectionId === "z-image"),
+    ).toEqual([{ ...connection, enabled: false }]);
+    expect(await readFile(join(directory, ".env"), "utf8")).toContain(
+      "LOOMIC_PROVIDER_ZHENZHEN_Z_IMAGE_API_KEY",
+    );
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: "/api/provider-settings",
+          payload: {
+            providers: [
+              {
+                connectionId: "z-image",
+                baseUrl: connection.baseUrl,
+                clearApiKey: true,
+                enabled: false,
+              },
+            ],
+          },
+        })
+      ).statusCode,
+    ).toBe(200);
+    await store.reload();
+    expect(
+      store
+        .getConnections()
+        .filter((item) => item.connectionId === "z-image")[0]?.apiKey,
+    ).toBeUndefined();
+    expect(
+      store
+        .getConnections()
+        .filter((item) => item.connectionId === "z-image")[0]?.models,
+    ).toEqual(connection.models);
+    expect(
+      (
+        await app.inject({ method: "GET", url: "/api/provider-settings" })
+      ).json().providers[0],
+    ).toMatchObject({ isBuiltin: true, hasKey: false });
+    await store.deleteConnection("z-image");
+    const recreated = await app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: { providers: [connection] },
+    });
+    expect(recreated.statusCode).toBe(200);
+    expect(
+      (await store.reload()).find((item) => item.connectionId === "z-image"),
+    ).toEqual(connection);
+  });
+  it("discovers chat, image and video models using the saved key while disabled", async () => {
+    await store.update([
+      { connectionId: "z-image", baseUrl: connection.baseUrl, enabled: false },
+    ]);
+    const fetchImpl = vi.fn().mockResolvedValue(
+      Response.json({
+        data: [
+          { id: "zhenzhen-image-g-v2.6-flare" },
+          { id: "zhenzhen-image-nb-2.1" },
+          { id: "gpt-4" },
+          { id: "sora-2" },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchImpl);
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/provider-settings/models?connectionId=z-image",
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().models).toEqual({
+      chat: ["gpt-4"],
+      image: ["zhenzhen-image-g-v2.6-flare", "zhenzhen-image-nb-2.1"],
+      video: ["sora-2"],
+    });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "https://api.seedance.nz/v1/models",
+      expect.objectContaining({
+        headers: { Authorization: `Bearer ${connection.apiKey}` },
+      }),
+    );
+    expect(
+      store
+        .getConnections()
+        .filter((item) => item.connectionId === "z-image")[0]?.models,
+    ).toEqual(connection.models);
   });
 });

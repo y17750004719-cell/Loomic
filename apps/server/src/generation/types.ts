@@ -25,6 +25,8 @@ export interface ModelInfo {
   protocol?: string;
   /** Provider-native model ID when `id` contains a routing prefix. */
   model?: string;
+  /** Official model whose parameter rules apply to this relay alias. */
+  capabilityModel?: string;
   /** Whether the adapter accepts an explicit output format. */
   supportsOutputFormat?: boolean;
   /** Selects the provider-owned settings UI. */
@@ -79,7 +81,7 @@ export interface LLMProvider {
 export interface VideoGenerateParams {
   prompt: string;
   model: string;
-  resolution?: "480p" | "720p" | "1080p";
+  resolution?: "360p" | "480p" | "720p" | "1080p" | "4k";
   duration?: number;
   aspectRatio?: string;
   inputImages?: string[];
@@ -100,6 +102,20 @@ export interface VideoProvider {
   readonly name: string;
   readonly models: readonly VideoModelInfo[];
   generate(params: VideoGenerateParams): Promise<GeneratedVideo>;
+  validateParams?(params: VideoGenerateParams): void;
+  createPrediction?(params: VideoGenerateParams): Promise<AsyncVideoPrediction>;
+  getPrediction?(predictionId: string): Promise<AsyncVideoPrediction>;
+}
+
+export interface AsyncVideoPrediction {
+  id: string;
+  status: "starting" | "processing" | "succeeded" | "failed" | "canceled";
+  output?: string | null;
+  error?: string | null;
+  progress?: number;
+  width?: number;
+  height?: number;
+  durationSeconds?: number;
 }
 
 export interface VideoPriceRate {
@@ -133,6 +149,10 @@ export interface VideoModelInfo extends ModelInfo {
   limits: {
     maxDuration: number;
     allowedDurations?: number[];
+    defaultDuration?: number;
+    durationMode?: "auto";
+    allowedResolutions?: string[];
+    allowedAspectRatios?: string[];
     maxResolution: "480p" | "720p" | "1080p" | "2160p";
     maxInputImages: number;
   };

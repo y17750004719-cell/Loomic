@@ -422,6 +422,19 @@ describe("remaining HTTP routes", () => {
     }
     expect(jobService.createJob).not.toHaveBeenCalled();
 
+    const unsupportedRatio = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: {
+        prompt: "sunrise",
+        model: "gpt-image-2",
+        aspect_ratio: "invalid",
+      },
+    });
+    expect(unsupportedRatio.statusCode).toBe(400);
+    expect(unsupportedRatio.json().error.message).toContain("宽高比");
+    expect(jobService.createJob).not.toHaveBeenCalled();
+
     const provider_options = {
       openai: { background: "transparent", outputCompression: 80 },
     };

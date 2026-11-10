@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import type { BackgroundJob, ImageArtifact, StreamEvent } from "@loomic/shared";
+import type { BackgroundJob, StreamEvent, ToolArtifact } from "@loomic/shared";
 
 import { clientLogger } from "../lib/client-logger";
 import { fetchJob, getAssetUrl } from "../lib/server-api";
@@ -71,11 +71,11 @@ function forgetJob(canvasId: string, jobId: string) {
 
 type UseJobFallbackPollingOptions = {
   canvasId: string;
-  /** Receives the image artifact for frontend insertion, or signals other job completion. */
+  /** Receives the generated artifact; videos are already inserted by the worker. */
   onJobSucceeded: (
     jobId: string,
     jobType: string,
-    artifact: ImageArtifact | undefined,
+    artifact: ToolArtifact | undefined,
     sessionId: string,
   ) => void | Promise<void>;
   onJobFailed: (job: BackgroundJob, sessionId: string) => void | Promise<void>;
@@ -202,8 +202,12 @@ export function useJobFallbackPolling({
           if (!activePollsRef.current.has(jobId)) return;
 
           if (job.status === "succeeded" && job.result) {
-            let artifact: ImageArtifact | undefined;
-            if (job.job_type === "image_generation") {
+            let artifact: ToolArtifact | undefined;
+            if (
+              job.job_type === "image_generation" ||
+              job.job_type === "video_generation"
+            ) {
+              const isVideo = job.job_type === "video_generation";
               const assetId =
                 typeof job.result.asset_id === "string"
                   ? job.result.asset_id
@@ -228,15 +232,18 @@ export function useJobFallbackPolling({
                   ? Math.max(1, Math.round(value))
                   : 1024;
               artifact = {
-                type: "image",
+                type: isVideo ? "video" : "image",
                 url,
                 ...(assetId ? { assetId } : {}),
                 ...(typeof job.result.mime_type === "string"
                   ? { mimeType: job.result.mime_type }
-                  : { mimeType: "image/png" }),
+                  : { mimeType: isVideo ? "video/mp4" : "image/png" }),
                 width: dimension(job.result.width),
                 height: dimension(job.result.height),
                 jobId,
+                ...(isVideo && typeof job.result.duration_seconds === "number"
+                  ? { durationSeconds: job.result.duration_seconds }
+                  : {}),
                 ...(typeof job.result.canvas_element_id === "string"
                   ? { canvasElementId: job.result.canvas_element_id }
                   : {}),

@@ -6,7 +6,10 @@ import type {
   BaseStore,
 } from "@langchain/langgraph-checkpoint";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
-import { classifyModel } from "@loomic/shared";
+import {
+  classifyConnectionModel,
+  getGeminiThinkingConfig,
+} from "@loomic/shared";
 import {
   createFilesystemMiddleware,
   createPatchToolCallsMiddleware,
@@ -28,6 +31,8 @@ import {
 import type { LocalClient } from "../database/user.js";
 import { createDeepSeekChatModel } from "../providers/deepseek/deepseek-adapter.js";
 import { isDeepSeekConnection } from "../providers/deepseek/deepseek-config.js";
+import { createZhenzhenChatModel } from "../providers/zhenzhen/zhenzhen-chat-adapter.js";
+import { isZhenzhenConnection } from "../providers/zhenzhen/zhenzhen-config.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import {
   type AgentBackendResult,
@@ -236,11 +241,25 @@ export function createStreamingChatModel(
       (candidate) =>
         candidate.providerId === providerId &&
         candidate.enabled &&
-        classifyModel(modelName) === "chat" &&
+        classifyConnectionModel(modelName, candidate.modelRules) === "chat" &&
         candidate.models.includes(modelName) &&
         (candidate.connectionId === route || candidate.protocol === route),
     );
     provider = connection?.protocol ?? route ?? provider;
+  }
+
+  if (
+    connection &&
+    isZhenzhenConnection(connection) &&
+    connection.protocol === "chat-completions"
+  ) {
+    if (!connection.apiKey)
+      throw new Error("ZHENZHEN API key is not configured.");
+    return createZhenzhenChatModel({
+      apiKey: connection.apiKey,
+      modelName,
+      maxTokens: outputReserve,
+    });
   }
 
   if (connection && isDeepSeekConnection(connection)) {
@@ -265,6 +284,11 @@ export function createStreamingChatModel(
       "Google route is not configured. Set GOOGLE_API_KEY or Vertex AI credentials.",
     );
   }
+
+  const geminiThinking = getGeminiThinkingConfig(
+    connection?.modelRules?.[modelName]?.baseModel ?? modelName,
+    connection?.modelRules?.[modelName]?.supportsThinking,
+  );
 
   switch (provider) {
     case "google":
@@ -296,10 +320,7 @@ export function createStreamingChatModel(
         apiKey: env.googleApiKey,
         streaming: true,
         maxOutputTokens: outputReserve,
-        thinkingConfig: {
-          includeThoughts: true,
-          thinkingBudget: -1, // dynamic — let the model decide
-        },
+        ...(geminiThinking ? { thinkingConfig: geminiThinking } : {}),
       });
     case "openai-image":
     case "responses":
@@ -349,7 +370,7 @@ export function createStreamingChatModel(
         maxOutputTokens: outputReserve,
         apiVersion: "v1beta",
         streaming: true,
-        thinkingConfig: { includeThoughts: true, thinkingBudget: -1 },
+        ...(geminiThinking ? { thinkingConfig: geminiThinking } : {}),
       });
     default:
       throw new Error(`Unsupported model route: ${provider}`);

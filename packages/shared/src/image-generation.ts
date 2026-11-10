@@ -16,15 +16,15 @@ export type ImageQuality = "auto" | "low" | "medium" | "high";
 export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif";
 
 export type ImageOutputOptions = {
-  outputFormat?: ImageOutputFormat | undefined;
+  outputFormat?: string | undefined;
   providerOptions?: Record<string, unknown> | undefined;
 };
 
 export interface ImageGenerationOptions {
   apiVersion?: "v2" | undefined;
-  ratio?: ImageRatio | undefined;
-  resolution?: ImageResolution | undefined;
-  quality?: ImageQuality | undefined;
+  ratio?: string | undefined;
+  resolution?: string | undefined;
+  quality?: string | undefined;
   customRatio?: string | undefined;
 }
 
@@ -60,13 +60,23 @@ export function resolveImageOptions(
   options: ImageGenerationOptions & Pick<ImageOutputOptions, "outputFormat">,
 ) {
   const ratio = options.ratio ?? "square";
+  const resolution =
+    options.resolution ?? (options.outputFormat === "gif" ? "auto" : "2k");
+  const quality = options.quality ?? "high";
+  if (ratio !== "custom" && !Object.hasOwn(IMAGE_RATIOS, ratio))
+    throw new Error("Unsupported image ratio preset.");
+  if (!["1k", "2k", "4k", "auto"].includes(resolution))
+    throw new Error("Unsupported image resolution.");
+  if (!["auto", "low", "medium", "high"].includes(quality))
+    throw new Error("Unsupported image quality.");
   return {
-    ratio,
-    resolution:
-      options.resolution ?? (options.outputFormat === "gif" ? "auto" : "2k"),
-    quality: options.quality ?? "high",
+    ratio: ratio as ImageRatio,
+    resolution: resolution as ImageResolution,
+    quality: quality as ImageQuality,
     aspectRatio:
-      ratio === "custom" ? (options.customRatio ?? "") : IMAGE_RATIOS[ratio],
+      ratio === "custom"
+        ? (options.customRatio ?? "")
+        : IMAGE_RATIOS[ratio as keyof typeof IMAGE_RATIOS],
     ...(options.customRatio !== undefined
       ? { customRatio: options.customRatio }
       : {}),

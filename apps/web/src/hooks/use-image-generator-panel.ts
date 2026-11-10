@@ -1,11 +1,7 @@
 import {
   type ElementConnection,
-  IMAGE_RATIOS,
   type ImageOutputOptions,
-  type ImageQuality,
-  type ImageRatio,
-  type ImageResolution,
-  calculateImageSize,
+  isZhenzhenImageModel,
 } from "@loomic/shared";
 import { useCallback, useEffect, useState } from "react";
 
@@ -18,7 +14,6 @@ import {
 import {
   type ImageGeneratorData,
   type ImageGeneratorReferenceInput,
-  type ImageOutputFormat,
   getStoredImageOptions,
   getStoredImageOutputOptions,
   resizeImageGeneratorElement,
@@ -32,7 +27,12 @@ import {
   generateImageDirect,
   getAssetUrl,
 } from "../lib/server-api";
-import { normalizeImageOutputOptionsForModel } from "../providers/image-options";
+import {
+  calculateImageSizeForModel,
+  getImageParameterChoices,
+  normalizeImageOutputOptionsForModel,
+  resolveImageOptionsForModel,
+} from "../providers/image-options";
 import { useGenerationErrorHandler } from "./use-generation-error-handler";
 import { useGeneratorPanel } from "./use-generator-panel";
 
@@ -79,17 +79,40 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     getStoredImageOutputOptions(data),
   );
   const outputFormat = outputOptions.outputFormat;
-  const aspectRatio = ratio === "custom" ? customRatio : IMAGE_RATIOS[ratio];
+  const [models, setModels] = useState<ImageModelInfo[]>([]);
+  const currentModel = models.find((candidate) => candidate.id === model);
+  const choices = getImageParameterChoices(model, currentModel);
+  let aspectRatio =
+    ratio === "custom" ? customRatio : (choices.ratios[ratio] ?? ratio);
   let sizeError: string | null = null;
   let dimensions: { width: number; height: number } | undefined;
   try {
-    dimensions = calculateImageSize(ratio, resolution, customRatio);
+    aspectRatio = resolveImageOptionsForModel(
+      {
+        model,
+        ratio,
+        resolution,
+        customRatio,
+        ...outputOptions,
+      },
+      currentModel,
+    ).aspectRatio;
+    dimensions = calculateImageSizeForModel(
+      {
+        model,
+        ratio,
+        resolution,
+        customRatio,
+        outputFormat,
+        providerOptions: outputOptions.providerOptions,
+      },
+      currentModel,
+    );
   } catch (error) {
     sizeError = error instanceof Error ? error.message : "宽高比无效";
   }
   const [loading, setLoading] = useState(data.status === "generating");
   const [error, setError] = useState<string | null>(data.errorMessage ?? null);
-  const [models, setModels] = useState<ImageModelInfo[]>([]);
   const { handleGenerationError } = useGenerationErrorHandler();
   const {
     panelRef,
@@ -151,7 +174,18 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     };
   }, [elementId, excalidrawApi, model]);
 
-  const currentModel = models.find((candidate) => candidate.id === model);
+  const clearNativeSize = useCallback(() => {
+    const owner = isZhenzhenImageModel(model) ? "zhenzhen" : "openai";
+    const native = outputOptions.providerOptions?.[owner];
+    if (!native || typeof native !== "object" || !("size" in native)) return;
+    const { size: _, ...providerOptions } = native;
+    const next = {
+      ...outputOptions,
+      providerOptions: { [owner]: providerOptions },
+    };
+    setOutputOptions(next);
+    updateImageGeneratorElement(excalidrawApi, elementId, next);
+  }, [model, outputOptions, excalidrawApi, elementId]);
   const setPrompt = useCallback(
     (nextPrompt: string) => {
       setPromptState(nextPrompt);
@@ -165,11 +199,15 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     [excalidrawApi, elementId],
   );
   const handleAspectRatioChange = useCallback(
-    (nextRatio: ImageRatio, nextResolution: ImageResolution = resolution) => {
+    (nextRatio: string, nextResolution: string = resolution) => {
+      clearNativeSize();
       setRatio(nextRatio);
       setResolution(nextResolution);
       const nextAspect =
-        nextRatio === "custom" ? customRatio : IMAGE_RATIOS[nextRatio];
+        nextRatio === "custom"
+          ? customRatio
+          : (getImageParameterChoices(model, currentModel).ratios[nextRatio] ??
+            nextRatio);
       resizeImageGeneratorElement(excalidrawApi, elementId, nextAspect);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         ratio: nextRatio,
@@ -180,10 +218,20 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         apiVersion: "v2",
       });
     },
-    [excalidrawApi, elementId, customRatio, resolution, quality],
+    [
+      excalidrawApi,
+      elementId,
+      customRatio,
+      resolution,
+      quality,
+      model,
+      currentModel,
+      clearNativeSize,
+    ],
   );
   const handleCustomRatioChange = useCallback(
     (value: string) => {
+      clearNativeSize();
       setRatio("custom");
       setCustomRatio(value);
       updateImageGeneratorElement(excalidrawApi, elementId, {
@@ -195,16 +243,31 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         apiVersion: "v2",
       });
       try {
-        calculateImageSize("custom", resolution, value);
+        calculateImageSizeForModel({
+          model,
+          ratio: "custom",
+          resolution,
+          customRatio: value,
+          ...outputOptions,
+        });
         resizeImageGeneratorElement(excalidrawApi, elementId, value);
       } catch {
         /* Keep invalid input editable. */
       }
     },
-    [excalidrawApi, elementId, resolution, quality],
+    [
+      excalidrawApi,
+      elementId,
+      resolution,
+      quality,
+      model,
+      outputOptions,
+      clearNativeSize,
+    ],
   );
   const handleResolutionChange = useCallback(
-    (value: ImageResolution) => {
+    (value: string) => {
+      clearNativeSize();
       setResolution(value);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         resolution: value,
@@ -214,10 +277,10 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         apiVersion: "v2",
       });
     },
-    [excalidrawApi, elementId, ratio, quality, customRatio],
+    [excalidrawApi, elementId, ratio, quality, customRatio, clearNativeSize],
   );
   const handleQualityChange = useCallback(
-    (nextQuality: ImageQuality) => {
+    (nextQuality: string) => {
       setQuality(nextQuality);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         quality: nextQuality,
@@ -246,18 +309,65 @@ export function useImageGeneratorPanel(options: PanelOptions) {
         models.find((candidate) => candidate.id === nextModel),
         outputOptions,
       );
+      let base: ReturnType<typeof resolveImageOptionsForModel>;
+      try {
+        base = resolveImageOptionsForModel(
+          {
+            model: nextModel,
+            ratio,
+            resolution,
+            quality,
+            customRatio,
+            ...next,
+          },
+          models.find((item) => item.id === nextModel),
+        );
+      } catch {
+        base = resolveImageOptionsForModel(
+          { model: nextModel },
+          models.find((item) => item.id === nextModel),
+        );
+      }
+      if (
+        !getImageParameterChoices(
+          nextModel,
+          models.find((item) => item.id === nextModel),
+        ).resolutions.includes(base.resolution)
+      )
+        base = resolveImageOptionsForModel(
+          { model: nextModel, ...next },
+          models.find((item) => item.id === nextModel),
+        );
+      const providerChanged =
+        isZhenzhenImageModel(model) || isZhenzhenImageModel(nextModel);
+      if (providerChanged || nextModel !== model) {
+        setRatio(base.ratio);
+        setResolution(base.resolution);
+        setQuality(base.quality);
+      }
       setModel(nextModel);
       setOutputOptions(next);
       updateImageGeneratorElement(excalidrawApi, elementId, {
         model: nextModel,
+        ...base,
         outputFormat: next.outputFormat,
         providerOptions: next.providerOptions,
       });
     },
-    [models, outputOptions, excalidrawApi, elementId],
+    [
+      models,
+      outputOptions,
+      excalidrawApi,
+      elementId,
+      ratio,
+      resolution,
+      quality,
+      customRatio,
+      model,
+    ],
   );
   const handleOutputFormatChange = useCallback(
-    (outputFormat: ImageOutputFormat) => {
+    (outputFormat: string) => {
       handleOutputOptionsChange({ ...outputOptions, outputFormat });
     },
     [outputOptions, handleOutputOptionsChange],
@@ -466,6 +576,7 @@ export function useImageGeneratorPanel(options: PanelOptions) {
     error,
     models,
     currentModel,
+    choices,
     panelRef,
     textareaRef,
     screenX,

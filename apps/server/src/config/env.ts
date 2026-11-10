@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { classifyModel } from "@loomic/shared";
+import { type ModelRules, classifyConnectionModel } from "@loomic/shared";
 import type { ModelContext } from "@loomic/shared";
 import {
   DEFAULT_DATA_ROOT,
@@ -27,7 +27,9 @@ export function resolveDefaultAgentModel(env: {
 }): string {
   for (const connection of env.providerConnections ?? []) {
     if (!connection.enabled || !connection.apiKey) continue;
-    const model = connection.models.find((id) => classifyModel(id) === "chat");
+    const model = connection.models.find(
+      (id) => classifyConnectionModel(id, connection.modelRules) === "chat",
+    );
     if (model)
       return `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`;
   }
@@ -53,10 +55,12 @@ export type ProviderProtocol =
   | "responses"
   | "chat-completions"
   | "openai-image"
+  | "openai-video"
   | "gemini";
 export type ProviderCapability = "chat" | "image" | "video";
 
 export type ProviderConnection = {
+  modelRules?: ModelRules | undefined;
   modelContexts?: Record<string, ModelContext> | undefined;
   providerId: string;
   connectionId: string;

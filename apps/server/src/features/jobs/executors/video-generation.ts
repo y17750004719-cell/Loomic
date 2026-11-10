@@ -1,12 +1,18 @@
-import { resolveVideoProviderName } from "../../../generation/providers/registry.js";
+import {
+  getVideoProvider,
+  resolveVideoProviderName,
+} from "../../../generation/providers/registry.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
+import { insertVideoElement } from "../../canvas/canvas-element-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 import {
   localAssetUrl,
+  readLocalAsset,
   writeLocalAsset,
 } from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
+import { readMp4Metadata, resolveAsyncVideo } from "./async-video.js";
 
 registerExecutor(
   "video_generation",
@@ -16,7 +22,9 @@ registerExecutor(
     const admin = ctx.getAdminClient();
     const { data: jobRow } = await admin
       .from("background_jobs")
-      .select("created_by, workspace_id, canvas_id, session_id, payload")
+      .select(
+        "created_by, workspace_id, canvas_id, session_id, payload, attempt_count, vendor_prediction_id, vendor_name, vendor_prediction_created_at, generation_started_at, vendor_output",
+      )
       .eq("id", jobId)
       .single();
 
@@ -37,6 +45,7 @@ registerExecutor(
 
     const payload = (jobRow.payload ?? {}) as {
       prompt: string;
+      title?: string;
       model?: string;
       duration?: number;
       resolution?: string;
@@ -61,6 +70,21 @@ registerExecutor(
         },
       );
     }
+    if (payload.input_video) {
+      payload.input_video = await restoreJobMedia(
+        payload.input_video,
+        ctx.env.localStorageRoot,
+        (id) => {
+          const row = ctx
+            .getAdminClient()
+            .database.sqlite.prepare(
+              "SELECT data FROM asset_objects WHERE id=?",
+            )
+            .get(id) as { data: string } | undefined;
+          return row ? JSON.parse(row.data) : undefined;
+        },
+      );
+    }
     if (!payload.prompt)
       throw new Error(`Job ${jobId} has no prompt in payload`);
 
@@ -68,7 +92,20 @@ registerExecutor(
     const workspaceId: string = jobRow.workspace_id ?? jobId;
 
     const model = payload.model ?? "wan-video/wan-2.6";
-    const providerName = resolveVideoProviderName(model);
+    const providerName =
+      (jobRow.vendor_name as string | null) ?? resolveVideoProviderName(model);
+    const provider = getVideoProvider(providerName);
+    const persist = async (fields: Record<string, unknown>) => {
+      const { error } = await admin
+        .from("background_jobs")
+        .update(fields)
+        .eq("id", jobId);
+      if (error)
+        throw Object.assign(
+          new Error(`Failed to save video task state: ${error.message}`),
+          { code: "job_state_persist_failed" },
+        );
+    };
 
     // Renew VT every 120s (roughly half of the 300s video queue VT) to prevent
     // the message from becoming visible during long video generation.
@@ -79,12 +116,19 @@ registerExecutor(
 
     try {
       lap("replicate_call_start");
-      const generated = await generateVideo(providerName, {
+      const params = {
         prompt: payload.prompt,
         model,
         ...(payload.duration != null ? { duration: payload.duration } : {}),
         ...(payload.resolution
-          ? { resolution: payload.resolution as "480p" | "720p" | "1080p" }
+          ? {
+              resolution: payload.resolution as
+                | "360p"
+                | "480p"
+                | "720p"
+                | "1080p"
+                | "4k",
+            }
           : {}),
         ...(payload.aspect_ratio ? { aspectRatio: payload.aspect_ratio } : {}),
         ...(payload.input_images?.length
@@ -94,7 +138,11 @@ registerExecutor(
         ...(payload.enable_audio != null
           ? { enableAudio: payload.enable_audio }
           : {}),
-      });
+      };
+      let generated =
+        provider.createPrediction && provider.getPrediction
+          ? await resolveAsyncVideo(provider, params, jobRow, persist)
+          : await generateVideo(providerName, params);
       lap("replicate_call_done");
 
       // Vertex AI returns inline base64 data URIs; Developer API returns HTTP URLs.
@@ -105,35 +153,69 @@ registerExecutor(
           throw new Error("Invalid data URI: no comma separator");
         buffer = Buffer.from(generated.url.slice(commaIdx + 1), "base64");
       } else {
-        const response = await fetch(generated.url);
+        const response = await fetch(generated.url, {
+          signal: AbortSignal.timeout(60_000),
+        });
         if (!response.ok) {
           throw new Error(
             `Failed to download video: ${response.status} ${response.statusText}`,
           );
         }
-        const arrayBuffer = await response.arrayBuffer();
-        buffer = Buffer.from(arrayBuffer);
+        if (!response.body) throw new Error("Video download returned no body");
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            total += value.length;
+            if (total > 500 * 1024 * 1024)
+              throw new Error("Video download exceeds 500MB");
+            chunks.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+        buffer = Buffer.concat(chunks);
       }
+      generated = { ...generated, ...readMp4Metadata(buffer) };
+      if (provider.createPrediction)
+        await persist({ download_completed_at: new Date().toISOString() });
       lap("video_download_done");
 
       const ext = generated.mimeType === "video/webm" ? "webm" : "mp4";
-      const timestamp = Date.now();
-      const objectPath = `${workspaceId}/generated/${timestamp}-${jobId}.${ext}`;
+      const objectPath = `${workspaceId}/generated/${jobId}.${ext}`;
 
       const localMode = ctx.env.authMode === "local";
       if (localMode) {
-        await writeLocalAsset(
-          ctx.env.localStorageRoot,
-          "project-assets",
-          objectPath,
-          buffer,
-        );
+        try {
+          await writeLocalAsset(
+            ctx.env.localStorageRoot,
+            "project-assets",
+            objectPath,
+            buffer,
+          );
+        } catch (error) {
+          if (
+            (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+            !buffer.equals(
+              await readLocalAsset(
+                ctx.env.localStorageRoot,
+                "project-assets",
+                objectPath,
+              ),
+            )
+          )
+            throw error;
+        }
       } else {
         const { error: uploadError } = await admin.storage
           .from("project-assets")
           .upload(objectPath, buffer, {
             contentType: generated.mimeType ?? "video/mp4",
-            upsert: false,
+            upsert: true,
           });
 
         if (uploadError) {
@@ -142,39 +224,68 @@ registerExecutor(
       }
       lap("storage_upload_done");
 
-      const { data: assetRow, error: assetError } = await admin
+      const { data: existingAsset, error: lookupError } = await admin
         .from("asset_objects")
-        .insert({
-          workspace_id: workspaceId,
-          bucket: "project-assets",
-          object_path: objectPath,
-          mime_type: generated.mimeType ?? "video/mp4",
-          byte_size: buffer.length,
-          ...(createdBy ? { created_by: createdBy } : {}),
-        })
         .select("id")
-        .single();
-
-      if (assetError || !assetRow) {
+        .eq("bucket", "project-assets")
+        .eq("object_path", objectPath)
+        .maybeSingle();
+      if (lookupError)
         throw new Error(
-          `Failed to create asset record: ${assetError?.message ?? "unknown error"}`,
+          `Failed to look up video asset: ${lookupError.message}`,
         );
+      let assetId = existingAsset?.id as string | undefined;
+      if (!assetId) {
+        const { data: assetRow, error: assetError } = await admin
+          .from("asset_objects")
+          .insert({
+            workspace_id: workspaceId,
+            bucket: "project-assets",
+            object_path: objectPath,
+            mime_type: generated.mimeType ?? "video/mp4",
+            byte_size: buffer.length,
+            ...(createdBy ? { created_by: createdBy } : {}),
+          })
+          .select("id")
+          .single();
+
+        if (assetError || !assetRow) {
+          throw new Error(
+            `Failed to create asset record: ${assetError?.message ?? "unknown error"}`,
+          );
+        }
+
+        assetId = assetRow.id as string;
       }
       lap("asset_record_done");
 
       const signedUrl = localMode
-        ? localAssetUrl(
-            `http://localhost:${ctx.env.port}`,
-            (assetRow as { id: string }).id,
-          )
+        ? localAssetUrl(`http://localhost:${ctx.env.port}`, assetId)
         : await createSignedUrl(admin, objectPath);
       if (!signedUrl) {
         throw new Error("Storage signed URL failed: no URL returned");
       }
 
       lap("total");
+      const canvasElementId = jobRow.canvas_id
+        ? (
+            await insertVideoElement(admin, {
+              canvasId: jobRow.canvas_id,
+              jobId,
+              assetId,
+              signedUrl,
+              width: generated.width,
+              height: generated.height,
+              mimeType: generated.mimeType,
+              durationSeconds: generated.durationSeconds,
+              prompt: payload.prompt,
+              ...(payload.title ? { title: payload.title } : {}),
+            })
+          ).elementId
+        : undefined;
       return {
-        asset_id: (assetRow as { id: string }).id,
+        ...(canvasElementId ? { canvas_element_id: canvasElementId } : {}),
+        asset_id: assetId,
         signed_url: signedUrl,
         object_path: objectPath,
         width: generated.width,

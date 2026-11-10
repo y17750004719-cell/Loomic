@@ -84,3 +84,29 @@ it.each([undefined, "portrait"] as const)(
     );
   },
 );
+
+it("keeps ZHENZHEN editing options and source aspect ratio on its independent path", async () => {
+  const submit = vi.fn(async () => ({ jobId: "job-native", pending: true }));
+  const result = await runImageEdit(
+    {
+      sourceAssetId: "asset-1",
+      instruction: "Make it blue",
+      model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
+      quality: "xhigh",
+      providerOptions: { zhenzhen: { size: "1600x1200", complexity: "high" } },
+    },
+    undefined,
+    submit,
+    {} as LocalClient,
+  );
+  expect(result.error).toBeUndefined();
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ratio: "custom",
+      customRatio: "1600:900",
+      quality: "xhigh",
+      providerOptions: { zhenzhen: { size: "1600x1200", complexity: "high" } },
+      inputImages: ["https://example.test/source.png"],
+    }),
+  );
+});

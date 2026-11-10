@@ -34,6 +34,86 @@ function createClient(messages: unknown[], jobs: unknown[] = []) {
 }
 
 describe("chat service", () => {
+  it("reconciles late video results while keeping retryable video jobs pending", async () => {
+    const client = createClient(
+      [
+        {
+          id: "m-video",
+          role: "assistant",
+          content: "",
+          tool_activities: null,
+          content_blocks: ["complete", "retry", "failed"].map((id) => ({
+            type: "tool",
+            toolCallId: `call-${id}`,
+            toolName: "generate_video",
+            status: "completed",
+            output: {
+              jobId: id,
+              jobType: "video_generation",
+              jobPending: true,
+            },
+          })),
+          created_at: "2026-11-09T00:00:00Z",
+        },
+      ],
+      [
+        {
+          id: "complete",
+          job_type: "video_generation",
+          status: "succeeded",
+          result: {
+            signed_url: "https://cdn/video.mp4",
+            width: 1280,
+            height: 720,
+            mime_type: "video/mp4",
+            duration_seconds: 8,
+          },
+        },
+        {
+          id: "retry",
+          job_type: "video_generation",
+          status: "failed",
+          attempt_count: 1,
+          max_attempts: 3,
+          error_message: "download interrupted",
+        },
+        {
+          id: "failed",
+          job_type: "video_generation",
+          status: "dead_letter",
+          error_message: "vendor rejected",
+        },
+      ],
+    );
+    const service = createChatService({
+      createUserClient: () => client as never,
+      threadService: { createThreadId: () => "thread-1" },
+    });
+    const [message] = await service.listMessages(user, "session-1");
+    expect(message?.contentBlocks).toEqual([
+      expect.objectContaining({
+        output: expect.objectContaining({
+          success: true,
+          jobPending: false,
+          videoUrl: "https://cdn/video.mp4",
+        }),
+        artifacts: [
+          expect.objectContaining({ type: "video", durationSeconds: 8 }),
+        ],
+      }),
+      expect.objectContaining({
+        output: expect.objectContaining({ jobPending: true, error: undefined }),
+      }),
+      expect.objectContaining({
+        output: expect.objectContaining({
+          success: false,
+          jobPending: false,
+          error: "vendor rejected",
+        }),
+      }),
+    ]);
+  });
+
   it("checks session access before reading statistics through the admin service", async () => {
     const getSessionStats = vi.fn();
     const single = vi

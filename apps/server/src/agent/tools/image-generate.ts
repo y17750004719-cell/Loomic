@@ -1,18 +1,17 @@
-import type { ImageGenerationOptions } from "@loomic/shared";
+import type {
+  ImageGenerationOptions,
+  ImageOutputOptions,
+} from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
 import {
-  type ImageOutputOptions,
-  imageGenerationFields,
-  imageOptionsSchema,
-  imageOutputFields,
-  imageOutputOptionsSchema,
-  validateImageOptions,
-  validateImageOutputOptions,
-} from "../../generation/image-options.js";
+  imageRequestFields,
+  parseImageRequestOptions,
+  validateImageRequestOptions,
+} from "../../generation/image-request.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
@@ -41,7 +40,7 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
     : (modelIds[0] ?? DEFAULT_MODEL);
 
   const modelDescription = models.length
-    ? `Model to use. Available:\n${models.map((m) => `- ${m.id}: ${m.displayName} — ${m.description}${m.supportsGifAnimation ? " (supports animated GIF output)" : ""}`).join("\n")}`
+    ? `Model to use. Available:\n${models.map((m) => `- ${m.id}: ${m.displayName} — ${m.description}${m.supportsGifAnimation ? " (supports animated GIF output)" : ""}${m.optionsProvider ? `; use providerOptions.${m.optionsProvider} for model-specific settings` : ""}`).join("\n")}`
     : "Model identifier (no providers currently registered)";
 
   // z.enum needs [string, ...string[]], but we may have 0 models at test time.
@@ -63,9 +62,9 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
         ),
       prompt: z.string().min(1).describe("Detailed image generation prompt"),
       model: modelField,
-      ...imageGenerationFields,
-      ...imageOutputFields,
-      outputFormat: imageOutputFields.outputFormat
+      ...imageRequestFields,
+
+      outputFormat: imageRequestFields.outputFormat
         .optional()
         .describe(
           "Output image format. Use GIF only with a model explicitly marked as supporting GIF animation.",
@@ -74,13 +73,12 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
         .array(z.string())
         .optional()
         .describe(
-          "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
+          "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. GPT Image accepts up to 16 (v2.5 Lowprice: 15), ZHENZHEN Nano Banana and Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
         ),
     })
     .strict()
     .superRefine((input, context) => {
-      validateImageOptions(input, context);
-      validateImageOutputOptions(input, context);
+      validateImageRequestOptions(input, context);
       if (
         input.outputFormat === "gif" &&
         !models.some(
@@ -220,9 +218,8 @@ export async function runImageGenerate(
         prompt: input.prompt,
         title: input.title,
         model: input.model,
-        ...imageOptionsSchema.parse(input),
+        ...parseImageRequestOptions(input),
         ...(input.inputImages ? { inputImages: input.inputImages } : {}),
-        ...imageOutputOptionsSchema.parse(input),
       });
 
       if (jobResult.pending) {
@@ -276,11 +273,10 @@ export async function runImageGenerate(
   try {
     lap("direct_generate_start", { model: input.model });
     const providerName = resolveImageProviderName(input.model);
-    const outputOptions = imageOutputOptionsSchema.parse(input);
+    const outputOptions = parseImageRequestOptions(input);
     const result = await generateImage(providerName, {
       prompt: input.prompt,
       model: input.model,
-      ...imageOptionsSchema.parse(input),
       ...outputOptions,
 
       ...(input.inputImages?.length ? { inputImages: input.inputImages } : {}),

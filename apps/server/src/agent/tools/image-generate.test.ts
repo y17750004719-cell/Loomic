@@ -76,6 +76,66 @@ describe("runImageGenerate direct persistence", () => {
 });
 
 describe("generate_image schema", () => {
+  it("accepts vendor-owned root options through the Agent schema", async () => {
+    const model = {
+      id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+      provider: "ZHENZHEN/z-image",
+      displayName: "Flare",
+      description: "editing",
+    };
+    const submit = vi.fn(async () => ({ jobId: "job-native", pending: true }));
+    const generate = createImageGenerateTool({
+      availableModels: [model],
+      submitImageJob: submit,
+    });
+    const references = Array(16).fill("https://cdn.test/ref.png");
+    await generate.invoke({
+      title: "Cat",
+      prompt: "A cat",
+      model: model.id,
+      quality: "max",
+      ratio: "5:4",
+      inputImages: references,
+      providerOptions: { zhenzhen: { size: "1600x1200" } },
+    });
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        quality: "max",
+        ratio: "5:4",
+        inputImages: references,
+        providerOptions: { zhenzhen: { size: "1600x1200" } },
+      }),
+    );
+  });
+  it("forwards ZHENZHEN-owned settings through Agent job submission", async () => {
+    const submit = vi.fn(async () => ({ jobId: "job-1", pending: true }));
+    const model = {
+      id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
+      provider: "ZHENZHEN/z-image",
+      displayName: "Sunburst",
+      description: "ZHENZHEN",
+      optionsProvider: "zhenzhen",
+    };
+    const tool = createImageGenerateTool({
+      availableModels: [model],
+      submitImageJob: submit,
+    });
+    await tool.invoke({
+      title: "Cat",
+      prompt: "A cat",
+      model: model.id,
+      providerOptions: {
+        zhenzhen: { quality: "max", complexity: "low", moderation: "auto" },
+      },
+    });
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerOptions: {
+          zhenzhen: { quality: "max", complexity: "low", moderation: "auto" },
+        },
+      }),
+    );
+  });
   it.each([undefined, "1k", "auto"] as const)(
     "uses the GIF default unless resolution=%s is supplied",
     async (resolution) => {

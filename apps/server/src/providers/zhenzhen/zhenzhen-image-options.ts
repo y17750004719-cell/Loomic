@@ -1,0 +1,200 @@
+import {
+  type ImageOutputOptions,
+  ZHENZHEN_IMAGE_OUTPUT_FORMATS,
+  calculateZhenzhenImageSize,
+  getZhenzhenImageCapabilities,
+  normalizeLegacyZhenzhenImageOptions,
+  resolveZhenzhenImageOptions,
+} from "@loomic/shared";
+import { z } from "zod";
+import type { ImageGenerateParams } from "../../generation/types.js";
+import { GenerationError } from "../../generation/utils.js";
+
+export function getZhenzhenImageDimensions(params: ImageGenerateParams) {
+  return calculateZhenzhenImageSize(params);
+}
+
+export const zhenzhenImageOptionsSchema = z
+  .object({
+    size: z
+      .string()
+      .regex(/^(?:auto|\d+x\d+|\d+(?:\.\d+)?(?::\d+(?:\.\d+)?)?)$/)
+      .optional()
+      .describe(
+        "ZHENZHEN native size: auto, ratio (16:9), or exact pixels (1024x1024). Exact pixels override ratio and resolution.",
+      ),
+    quality: z
+      .enum(["auto", "low", "medium", "high", "xhigh", "max"])
+      .optional()
+      .describe(
+        "ZHENZHEN sampling quality; overrides the common quality field.",
+      ),
+    background: z.enum(["auto", "opaque", "transparent"]).optional(),
+    outputCompression: z.number().int().min(0).max(100).optional(),
+    complexity: z.enum(["low", "medium", "high"]).optional(),
+    moderation: z.enum(["low", "auto"]).optional(),
+    frameCount: z.number().int().min(2).max(16).optional(),
+    frameDurationMs: z.number().int().min(20).multipleOf(10).optional(),
+  })
+  .strict();
+
+export function validateZhenzhenImageOutputOptions(
+  options: ImageOutputOptions,
+  context: z.RefinementCtx,
+) {
+  const input = options.providerOptions?.zhenzhen as
+    | z.infer<typeof zhenzhenImageOptionsSchema>
+    | undefined;
+  if (!input) return;
+  const issue = (field: string, message: string) =>
+    context.addIssue({
+      code: "custom",
+      path: ["providerOptions", "zhenzhen", field],
+      message,
+    });
+  if (
+    options.outputFormat !== "gif" &&
+    (input.frameCount !== undefined || input.frameDurationMs !== undefined)
+  )
+    issue("frameCount", "GIF frame options require outputFormat=gif");
+  if (
+    input.outputCompression !== undefined &&
+    options.outputFormat !== "jpg" &&
+    options.outputFormat !== "webp"
+  )
+    issue(
+      "outputCompression",
+      "ZHENZHEN compression requires JPEG or WebP output",
+    );
+  if (
+    input.background === "transparent" &&
+    options.outputFormat !== undefined &&
+    options.outputFormat !== "png" &&
+    options.outputFormat !== "webp"
+  )
+    issue(
+      "background",
+      "ZHENZHEN transparent backgrounds require PNG or WebP output",
+    );
+  if (input.complexity !== undefined && options.outputFormat === "gif")
+    issue(
+      "complexity",
+      "ZHENZHEN complexity is available for static images only",
+    );
+  if (
+    options.outputFormat === "gif" &&
+    input.size &&
+    input.size !== "auto" &&
+    !/^\d+x\d+$/.test(input.size)
+  )
+    issue(
+      "size",
+      "ZHENZHEN GIF size must be auto or exact pixels, such as 512x512.",
+    );
+}
+
+export function validateZhenzhenGifSize(
+  params: ImageGenerateParams,
+  provider: string,
+) {
+  if (
+    params.outputFormat !== "gif" ||
+    (params.providerOptions?.zhenzhen as { size?: string } | undefined)
+      ?.size === "auto" ||
+    (resolveZhenzhenImageOptions(params).resolution === "auto" &&
+      !(params.providerOptions?.zhenzhen as { size?: string } | undefined)
+        ?.size)
+  )
+    return;
+  const { width, height } = getZhenzhenImageDimensions(params);
+  const input = zhenzhenImageOptionsSchema.parse(
+    params.providerOptions?.zhenzhen ?? {},
+  );
+  const frames = input.frameCount ?? 9;
+  const [columns, rows]: [number, number] =
+    frames <= 8
+      ? [4, 2]
+      : frames === 9
+        ? [3, 3]
+        : frames <= 12
+          ? [4, 3]
+          : [4, 4];
+  const layouts: [number, number][] = [
+    [columns, rows],
+    [rows, columns],
+  ];
+  const fits = layouts.some(([x, y]) => {
+    const w = width * x;
+    const h = height * y;
+    return (
+      Math.max(w, h) <= 3840 &&
+      w * h <= 8_294_400 &&
+      Math.max(w / h, h / w) <= 3
+    );
+  });
+  if (!fits)
+    throw new GenerationError(
+      provider,
+      "invalid_gif_size",
+      `ZHENZHEN GIF 每帧 ${width}×${height}、${frames} 帧超出固定拼帧布局限制（长边 ≤3840px、面积 ≤8294400px、长宽比 ≤3:1）。请先向用户说明，再调整为 resolution=auto、减少帧数或缩小尺寸。`,
+    );
+}
+
+export const zhenzhenImageRequestSchema = z.preprocess(
+  (value) => normalizeLegacyZhenzhenImageOptions(value),
+  z
+    .object({
+      model: z.string(),
+      apiVersion: z.literal("v2").optional(),
+      ratio: z.string().optional(),
+      customRatio: z.string().optional(),
+      resolution: z.string().optional(),
+      quality: z.string().optional(),
+      outputFormat: z.enum(ZHENZHEN_IMAGE_OUTPUT_FORMATS).optional(),
+      providerOptions: z
+        .object({ zhenzhen: zhenzhenImageOptionsSchema.optional() })
+        .strict()
+        .optional(),
+      inputImages: z.array(z.string()).optional(),
+    })
+    .superRefine((input, context) => {
+      validateZhenzhenImageOutputOptions(input, context);
+      try {
+        const options = resolveZhenzhenImageOptions(input);
+        const capabilities = getZhenzhenImageCapabilities(input.model);
+        const nativeSize = input.providerOptions?.zhenzhen?.size;
+        if (
+          !nativeSize?.includes("x") &&
+          nativeSize !== "auto" &&
+          !capabilities.resolutions.includes(options.resolution)
+        )
+          throw new Error(
+            `ZHENZHEN model supports resolutions: ${capabilities.resolutions.join(", ")}.`,
+          );
+        const { width, height } = calculateZhenzhenImageSize(input);
+        if (Math.min(width, height) < 16)
+          throw new Error("ZHENZHEN preview size is too small for this ratio.");
+        if ((input.inputImages?.length ?? 0) > capabilities.maxInputImages)
+          context.addIssue({
+            code: "custom",
+            path: ["inputImages"],
+            message: `ZHENZHEN model accepts at most ${capabilities.maxInputImages} reference images.`,
+          });
+      } catch (error) {
+        context.addIssue({
+          code: "custom",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Invalid ZHENZHEN image options",
+        });
+      }
+    })
+    .transform(({ model, inputImages, ...input }) => {
+      const { ratio, resolution, quality } = resolveZhenzhenImageOptions({
+        ...input,
+        model,
+      });
+      return { ...input, ratio, resolution, quality };
+    }),
+);

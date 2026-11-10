@@ -1,22 +1,19 @@
 import {
   type ImageOutputOptions,
   type OpenAIImageOptions,
-  resolveImageOptions,
+  calculateOpenAIImageSize,
 } from "@loomic/shared";
 import { z } from "zod";
 import type { ImageGenerateParams } from "../types.js";
-import { GenerationError, getImageDimensions } from "../utils.js";
+import { GenerationError } from "../utils.js";
 
 export function validateOpenAIGifSize(
   params: ImageGenerateParams,
   provider: string,
 ): void {
-  if (
-    params.outputFormat !== "gif" ||
-    resolveImageOptions(params).resolution === "auto"
-  )
-    return;
-  const { width, height } = getImageDimensions(params);
+  if (params.outputFormat !== "gif") return;
+  const { width, height, size } = calculateOpenAIImageSize(params);
+  if (size === "auto") return;
   const frameCount =
     (params.providerOptions?.openai as OpenAIImageOptions | undefined)
       ?.frameCount ?? 9;
@@ -44,6 +41,12 @@ export const openAIImageOptionsSchema = z
     background: z.enum(["auto", "opaque", "transparent"]).optional(),
     outputCompression: z.number().int().min(0).max(100).optional(),
     complexity: z.enum(["low", "medium", "high"]).optional(),
+    size: z
+      .string()
+      .regex(/^(?:auto|[1-9]\d{1,4}x[1-9]\d{1,4})$/)
+      .optional(),
+    moderation: z.enum(["auto", "low"]).optional(),
+    inputFidelity: z.enum(["high", "low"]).optional(),
   })
   .strict();
 
