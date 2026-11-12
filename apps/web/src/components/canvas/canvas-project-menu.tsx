@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useCreateProject } from "@/hooks/use-create-project";
 import { deleteProject } from "@/lib/server-api";
-import type { CanvasType } from "@loomic/shared";
 import {
   Copy,
   FolderOpen,
@@ -44,13 +43,11 @@ export function CanvasProjectMenu({
   accessToken,
   projectId,
   actions,
-  canvasType = "excalidraw",
   beforeLeave,
 }: {
   accessToken: string;
   projectId: string;
   actions: CanvasMenuActions;
-  canvasType?: CanvasType;
   beforeLeave?: () => Promise<void>;
 }) {
   const router = useRouter();
@@ -108,7 +105,7 @@ export function CanvasProjectMenu({
           {/* Group 2 — Project actions */}
           <DropdownMenuGroup>
             <DropdownMenuItem
-              onClick={() => void guard(() => createNewProject({ canvasType }))}
+              onClick={() => void guard(() => createNewProject())}
             >
               <Plus className="size-4" />
               新建项目

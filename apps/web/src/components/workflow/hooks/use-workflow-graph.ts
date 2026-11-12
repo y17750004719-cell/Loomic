@@ -1,5 +1,5 @@
-import { getDisplayDimensions as getImageDisplayDimensions } from "@/lib/canvas-image-generator";
-import { getDisplayDimensions as getVideoDisplayDimensions } from "@/lib/canvas-video-generator";
+import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
+import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import {
   type WorkflowCanvasDetail,
   isValidWorkflowConnection,

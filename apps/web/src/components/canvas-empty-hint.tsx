@@ -1,48 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { ExcalidrawApi } from "../lib/excalidraw-types";
+import { useEffect, useRef } from "react";
 
 type CanvasEmptyHintProps = {
-  excalidrawApi?: ExcalidrawApi | null;
-  empty?: boolean;
+  empty: boolean;
   onOpenChat: () => void;
 };
 
-/**
- * Floating overlay hint shown when the Excalidraw canvas has no visible
- * elements. Pressing the `C` key opens the chat sidebar and focuses the
- * chat input textarea.
- */
-export function CanvasEmptyHint({
-  excalidrawApi,
-  empty,
-  onOpenChat,
-}: CanvasEmptyHintProps) {
-  const [hasElements, setHasElements] = useState(false);
+export function CanvasEmptyHint({ empty, onOpenChat }: CanvasEmptyHintProps) {
+  const hasElements = !empty;
   const onOpenChatRef = useRef(onOpenChat);
   onOpenChatRef.current = onOpenChat;
-
-  // Poll the Excalidraw API every 500ms to determine if the canvas contains
-  // any non-deleted elements.
-  useEffect(() => {
-    if (empty !== undefined) {
-      setHasElements(!empty);
-      return;
-    }
-    function check() {
-      if (!excalidrawApi) {
-        setHasElements(false);
-        return;
-      }
-      const elements = excalidrawApi.getSceneElements?.() ?? [];
-      setHasElements(elements.some((el) => !el.isDeleted));
-    }
-
-    check();
-    const id = setInterval(check, 500);
-    return () => clearInterval(id);
-  }, [excalidrawApi, empty]);
 
   // Global keydown listener for the `C` shortcut.
   useEffect(() => {

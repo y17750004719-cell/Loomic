@@ -59,7 +59,7 @@ export async function createAsset(
     title?: string;
     prompt?: string;
     model?: string;
-    canvasElementId?: string;
+
     createdBy?: string;
   },
 ): Promise<string> {
@@ -79,9 +79,6 @@ export async function createAsset(
       ...(params.title ? { title: params.title } : {}),
       ...(params.prompt ? { prompt: params.prompt } : {}),
       ...(params.model ? { model: params.model } : {}),
-      ...(params.canvasElementId
-        ? { canvas_element_id: params.canvasElementId }
-        : {}),
       ...(params.createdBy ? { created_by: params.createdBy } : {}),
     })
     .select("id")

@@ -1,3 +1,7 @@
+import {
+  thumbnailAssetId,
+  useWorkflowThumbnail,
+} from "@/hooks/use-workflow-thumbnail";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
 import type { Edge } from "@xyflow/react";
@@ -73,6 +77,11 @@ export function useWorkflowPersistence(
       ),
     [nodesRef, edgesRef, viewportRef, backgroundColorRef],
   );
+  const generateThumbnail = useWorkflowThumbnail(
+    canvas.projectId,
+    accessToken,
+    nodes,
+  );
   const sync = useCallback(async () => {
     const { canvas: remote } = await fetchWorkflowCanvas(
       accessToken,
@@ -134,7 +143,7 @@ export function useWorkflowPersistence(
     queue.current = next;
     return next;
   }, []);
-  const persistNow = useCallback(
+  const persistContent = useCallback(
     () =>
       enqueue(async () => {
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -167,6 +176,10 @@ export function useWorkflowPersistence(
       }),
     [enqueue, snapshot, accessToken, canvas.id, sync],
   );
+  const persistNow = useCallback(async () => {
+    await persistContent();
+    await generateThumbnail(thumbnailAssetId(snapshot().nodes));
+  }, [persistContent, generateThumbnail, snapshot]);
   const syncRemote = useCallback(() => enqueue(sync), [enqueue, sync]);
   const flush = useCallback(async () => {
     if (nodesRef.current.some((node) => node.data.uploading)) {
@@ -180,11 +193,11 @@ export function useWorkflowPersistence(
   useEffect(() => {
     if (!dirty) return;
     const timer = window.setTimeout(
-      () => void persistNow().catch(() => undefined),
+      () => void persistContent().catch(() => undefined),
       1500,
     );
     return () => window.clearTimeout(timer);
-  }, [snapshotKey, dirty, persistNow]);
+  }, [snapshotKey, dirty, persistContent]);
   useEffect(() => {
     if (beforeLeaveRef) beforeLeaveRef.current = flush;
     return () => {

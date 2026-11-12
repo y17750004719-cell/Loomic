@@ -9,7 +9,7 @@ import {
 } from "@loomic/shared";
 
 import type { RequestAuthenticator } from "../database/user.js";
-import { CanvasServiceError } from "../features/canvas/canvas-service.js";
+import { CanvasServiceError } from "../features/canvas/canvas-service-error.js";
 import type { WorkflowCanvasService } from "../features/canvas/workflow-canvas-service.js";
 
 export async function registerWorkflowCanvasRoutes(

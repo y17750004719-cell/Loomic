@@ -88,7 +88,7 @@ export function runOperation(
       description: args.p_description || null,
     });
     const canvas = insertRecord(state, "canvases", {
-      canvas_type: args.p_canvas_type ?? "excalidraw",
+      canvas_type: "workflow",
       ...(args.p_canvas_content ? { content: args.p_canvas_content } : {}),
       project_id: project.id,
       created_by: args.p_user_id,

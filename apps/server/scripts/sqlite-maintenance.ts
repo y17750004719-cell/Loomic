@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import lockfile from "proper-lockfile";
 import { loadServerEnv } from "../src/config/env.js";
+import { clearProjectData } from "../src/database/maintenance/clear-projects.js";
 import {
   backupData,
   migrateFromJson,
@@ -34,11 +35,13 @@ try {
     result = await verifySqlite(root, undefined, storageRoot);
   else if (command === "backup")
     result = { backup: await backupData(root, undefined, storageRoot) };
+  else if (command === "clear-projects")
+    result = await clearProjectData(root, storageRoot);
   else if (command === "restore" && process.argv[3])
     result = await restoreData(root, resolve(process.argv[3]), storageRoot);
   else
     throw new Error(
-      "Usage: sqlite-maintenance.ts migrate|verify|backup|restore <backup-directory>",
+      "Usage: sqlite-maintenance.ts migrate|verify|backup|clear-projects|restore <backup-directory>",
     );
   console.log(JSON.stringify(result, null, 2));
 } finally {

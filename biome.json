@@ -10,7 +10,9 @@
       "**/out/**",
       "**/coverage/**",
       "data/**",
-      "packages/shared/src/supabase/database.ts"
+      "packages/shared/src/supabase/database.ts",
+      "data-backups/**",
+      "output/**"
     ],
     "include": [
       "**/*.js",

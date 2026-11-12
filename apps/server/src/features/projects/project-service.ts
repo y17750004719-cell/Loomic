@@ -12,6 +12,7 @@ import {
   type ViewerService,
 } from "../bootstrap/ensure-user-foundation.js";
 import { emptyWorkflowContent } from "../canvas/workflow-canvas-service.js";
+import { workflowThumbnailAssetId } from "../canvas/workflow-thumbnail.js";
 import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 import {
   localStorageObjectUrl,
@@ -159,7 +160,7 @@ export function createProjectService(options: {
       const normalizedName = input.name.trim();
       const slug = slugify(normalizedName);
 
-      const canvasType: CanvasType = input.canvasType ?? "excalidraw";
+      const canvasType: CanvasType = "workflow";
       const rpcInput = {
         p_workspace_id: workspace.id,
         p_name: normalizedName,
@@ -168,9 +169,7 @@ export function createProjectService(options: {
           "") as string,
         p_canvas_name: "Main Canvas",
         p_canvas_type: canvasType,
-        ...(canvasType === "workflow"
-          ? { p_canvas_content: emptyWorkflowContent }
-          : {}),
+        p_canvas_content: emptyWorkflowContent,
       };
       const { data, error } = await client.operation(
         "create_project_with_canvas_local",
@@ -247,7 +246,7 @@ export function createProjectService(options: {
 
       const { data: canvases, error: canvasQueryError } = await client
         .from("canvases")
-        .select("id, name, is_primary, project_id, canvas_type")
+        .select("id, name, is_primary, project_id, canvas_type, content")
         .in(
           "project_id",
           projects.map((project) => project.id),
@@ -287,7 +286,15 @@ export function createProjectService(options: {
         return mapProjectSummary({
           canvas,
           project,
-          thumbnailUrl: thumbnailUrls.get(project.id) ?? null,
+          thumbnailUrl: (() => {
+            const assetId = workflowThumbnailAssetId(canvas.content);
+            return (
+              thumbnailUrls.get(project.id) ??
+              (assetId
+                ? `${options.localBaseUrl ?? "http://localhost:3001"}/api/uploads/${encodeURIComponent(assetId)}/file`
+                : null)
+            );
+          })(),
           workspace,
         });
       });
@@ -509,8 +516,7 @@ function mapProjectSummary(options: {
       id: options.canvas.id,
       isPrimary: options.canvas.is_primary,
       name: options.canvas.name,
-      canvasType:
-        options.canvas.canvas_type === "workflow" ? "workflow" : "excalidraw",
+      canvasType: "workflow",
     },
     slug: options.project.slug,
     ...(options.thumbnailUrl ? { thumbnailUrl: options.thumbnailUrl } : {}),

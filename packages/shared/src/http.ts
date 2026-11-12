@@ -2,8 +2,6 @@ import { z } from "zod";
 
 import {
   assetObjectSchema,
-  canvasContentSchema,
-  canvasDetailSchema,
   canvasTypeSchema,
   chatMessageSchema,
   chatSessionSummarySchema,
@@ -58,7 +56,6 @@ export const unauthenticatedErrorResponseSchema = z.object({
 
 export const applicationErrorCodeSchema = z.enum([
   "application_error",
-  "canvas_type_mismatch",
   "invalid_request",
   "provider_not_configured",
   "service_unavailable",
@@ -133,16 +130,6 @@ export const applicationErrorResponseSchema = z.object({
   }),
 });
 
-export const canvasGetResponseSchema = z.object({
-  canvas: canvasDetailSchema,
-});
-
-export const canvasSaveRequestSchema = z.object({
-  content: canvasContentSchema,
-  expectedVersion: z.number().int().positive().optional(),
-  notifySync: z.boolean().optional(),
-});
-
 export const canvasSaveResponseSchema = z.object({
   ok: z.literal(true),
   version: z.number().int().positive(),
@@ -205,8 +192,6 @@ export type SessionListResponse = z.infer<typeof sessionListResponseSchema>;
 export type SessionCreateResponse = z.infer<typeof sessionCreateResponseSchema>;
 export type MessageListResponse = z.infer<typeof messageListResponseSchema>;
 export type MessageCreateResponse = z.infer<typeof messageCreateResponseSchema>;
-export type CanvasGetResponse = z.infer<typeof canvasGetResponseSchema>;
-export type CanvasSaveRequest = z.infer<typeof canvasSaveRequestSchema>;
 export type CanvasSaveResponse = z.infer<typeof canvasSaveResponseSchema>;
 export type WorkflowCanvasGetResponse = z.infer<
   typeof workflowCanvasGetResponseSchema

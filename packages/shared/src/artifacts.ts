@@ -9,14 +9,12 @@ export const imageArtifactSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   jobId: z.string().optional(),
-  canvasElementId: z.string().optional(),
   canvasNodeId: z.string().optional(),
   canvasInsertError: z.string().optional(),
 });
 
 export const videoArtifactSchema = z.object({
   type: z.literal("video"),
-  canvasElementId: z.string().optional(),
   assetId: z.string().min(1).optional(),
   canvasNodeId: z.string().optional(),
   canvasInsertError: z.string().optional(),

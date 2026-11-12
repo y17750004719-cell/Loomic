@@ -242,7 +242,6 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           syncRemote={syncRemote}
         />
         <CanvasToolbar
-          workflow
           activeTool={activeTool}
           onToolChange={onToolChange}
           onCreateImage={() => {

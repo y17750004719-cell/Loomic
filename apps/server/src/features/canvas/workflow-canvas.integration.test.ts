@@ -7,9 +7,94 @@ import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
+import { writeLocalAsset } from "../uploads/upload-service.js";
 import { emptyWorkflowContent } from "./workflow-canvas-service.js";
 
-it("persists both canvas formats separately and recovers an enqueued workflow task after reopening", async () => {
+it("serves the saved workflow's first image as its project thumbnail and clears it when removed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-workflow-thumbnail-"));
+  const env = loadServerEnv(
+    {
+      dataRoot: join(root, "database"),
+      localStorageRoot: join(root, "storage"),
+    },
+    {},
+  );
+  const app = buildApp({ env });
+  try {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { name: "Thumbnail" },
+    });
+    const project = created.json().project;
+    const client = createLocalClient(env);
+    const objectPath = `${project.workspace.id}/${project.id}/image.png`;
+    const inserted = await client
+      .from("asset_objects")
+      .insert({
+        workspace_id: project.workspace.id,
+        project_id: project.id,
+        bucket: "project-assets",
+        object_path: objectPath,
+      })
+      .select()
+      .single();
+    if (inserted.error) throw inserted.error;
+    await writeLocalAsset(
+      env.localStorageRoot,
+      "project-assets",
+      objectPath,
+      Buffer.from("pixels"),
+    );
+    const url = `/api/workflow-canvases/${project.primaryCanvas.id}`;
+    const content = {
+      ...emptyWorkflowContent,
+      nodes: [
+        {
+          id: "image",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: { label: "Image", assetId: inserted.data.id },
+        },
+      ],
+    };
+    expect(
+      (await app.inject({ method: "PUT", url, payload: { content } }))
+        .statusCode,
+    ).toBe(200);
+    const listed = (
+      await app.inject({ method: "GET", url: "/api/projects" })
+    ).json().projects[0];
+    expect(listed.thumbnailUrl).toContain(
+      `/api/uploads/${inserted.data.id}/file`,
+    );
+    const image = await app.inject({
+      method: "GET",
+      url: new URL(listed.thumbnailUrl).pathname,
+    });
+    expect(image.statusCode).toBe(200);
+    expect(image.rawPayload).toEqual(Buffer.from("pixels"));
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url,
+          payload: { content: emptyWorkflowContent },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: "GET", url: "/api/projects" })).json()
+        .projects[0].thumbnailUrl,
+    ).toBeUndefined();
+  } finally {
+    await app.close();
+    closeSqlite(env.dataRoot);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("creates workflow projects by default and recovers an enqueued workflow task after reopening", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-workflow-"));
   const env = loadServerEnv(
     {
@@ -34,7 +119,7 @@ it("persists both canvas formats separately and recovers an enqueued workflow ta
     expect(workflowResponse.statusCode, workflowResponse.body).toBe(201);
     const legacy = legacyResponse.json().project;
     const workflow = workflowResponse.json().project;
-    expect(legacy.primaryCanvas.canvasType).toBe("excalidraw");
+    expect(legacy.primaryCanvas.canvasType).toBe("workflow");
     expect(workflow.primaryCanvas.canvasType).toBe("workflow");
     const canvasId = workflow.primaryCanvas.id;
     const url = `/api/workflow-canvases/${canvasId}`;
@@ -114,31 +199,25 @@ it("persists both canvas formats separately and recovers an enqueued workflow ta
     expect(
       (await app.inject({ method: "GET", url: `/api/canvases/${canvasId}` }))
         .statusCode,
-    ).toBe(409);
+    ).toBe(404);
     expect(
       (
         await app.inject({
           method: "PUT",
           url: `/api/canvases/${canvasId}`,
-          payload: { content: { elements: [], files: {}, appState: {} } },
+          payload: { content: graph },
         })
       ).statusCode,
-    ).toBe(409);
+    ).toBe(404);
     expect(
       (
         await app.inject({
           method: "PUT",
-          url: `/api/workflow-canvases/${legacy.primaryCanvas.id}`,
-          payload: { content: graph },
+          url,
+          payload: { content: { elements: [], files: {}, appState: {} } },
         })
       ).statusCode,
-    ).toBe(409);
-    const legacyLoaded = await app.inject({
-      method: "GET",
-      url: `/api/canvases/${legacy.primaryCanvas.id}`,
-    });
-    expect(legacyLoaded.statusCode, legacyLoaded.body).toBe(200);
-    expect(legacyLoaded.json().canvas.content.elements).toEqual([]);
+    ).toBe(400);
 
     const request = {
       project_id: workflow.id,

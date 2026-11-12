@@ -8,7 +8,7 @@
  *
  * Example:
  *   tsx scripts/debug-session.ts c6f649a2-3223-4d05-a8a6-0b7dd1cb51cf
- *   tsx scripts/debug-session.ts "http://localhost:3000/canvas?id=xxx&session=yyy"
+ *   tsx scripts/debug-session.ts "http://localhost:3000/workflow?id=xxx&session=yyy"
  */
 
 const SERVER_URL = `http://127.0.0.1:${process.env.LOOMIC_SERVER_PORT ?? "3001"}`;

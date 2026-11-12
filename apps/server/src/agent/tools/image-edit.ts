@@ -86,26 +86,6 @@ function buildImageEditSchema(models: AvailableModel[]) {
       outputFormat: imageRequestFields.outputFormat.describe(
         "Output image format. Defaults to source image format.",
       ),
-      placementX: z
-        .number()
-        .optional()
-        .describe(
-          "Optional left edge x coordinate on canvas. If not provided, will place near the source image.",
-        ),
-      placementY: z
-        .number()
-        .optional()
-        .describe(
-          "Optional top edge y coordinate on canvas. If not provided, will place near the source image.",
-        ),
-      placementWidth: z
-        .number()
-        .optional()
-        .describe("Display width on canvas. Defaults to source image width."),
-      placementHeight: z
-        .number()
-        .optional()
-        .describe("Display height on canvas. Defaults to source image height."),
     })
     .strict()
     .superRefine((input, context) => {
@@ -140,10 +120,6 @@ type ImageEditInput = ImageGenerationOptions &
     instruction: string;
     title?: string;
     model: string;
-    placementX?: number;
-    placementY?: number;
-    placementWidth?: number;
-    placementHeight?: number;
   };
 
 type ImageEditResult = {
@@ -159,10 +135,10 @@ type ImageEditResult = {
   error?: string;
   errorCode?: string;
   jobId?: string;
-  canvasElementId?: string;
+  canvasNodeId?: string;
+  canvasInsertError?: string;
   jobType?: "image_generation";
   jobPending?: boolean;
-  placement?: { x: number; y: number; width: number; height: number };
 };
 
 /**
@@ -275,21 +251,6 @@ export async function runImageEdit(
         model: initialInput.model,
         ...parseImageRequestOptions(requestInput),
         inputImages: [sourceImageUrl],
-        ...(initialInput.placementX !== undefined
-          ? { placementX: initialInput.placementX }
-          : {}),
-        ...(initialInput.placementY !== undefined
-          ? { placementY: initialInput.placementY }
-          : {}),
-        ...(initialInput.placementWidth || sourceAsset.width
-          ? { placementWidth: initialInput.placementWidth || sourceAsset.width }
-          : {}),
-        ...(initialInput.placementHeight || sourceAsset.height
-          ? {
-              placementHeight:
-                initialInput.placementHeight || sourceAsset.height,
-            }
-          : {}),
       });
 
       if (jobResult.pending) {
@@ -319,8 +280,11 @@ export async function runImageEdit(
         parentAssetId: initialInput.sourceAssetId,
         version: sourceAsset.version + 1,
         jobId: jobResult.jobId,
-        ...(jobResult.canvasElementId
-          ? { canvasElementId: jobResult.canvasElementId }
+        ...(jobResult.canvasNodeId
+          ? { canvasNodeId: jobResult.canvasNodeId }
+          : {}),
+        ...(jobResult.canvasInsertError
+          ? { canvasInsertError: jobResult.canvasInsertError }
           : {}),
         ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
         imageUrl: jobResult.imageUrl ?? "",
@@ -328,14 +292,7 @@ export async function runImageEdit(
         ...(jobResult.width != null ? { width: jobResult.width } : {}),
         ...(jobResult.height != null ? { height: jobResult.height } : {}),
       };
-      if (initialInput.placementX != null && initialInput.placementY != null) {
-        result.placement = {
-          x: initialInput.placementX,
-          y: initialInput.placementY,
-          width: initialInput.placementWidth ?? sourceAsset.width ?? 512,
-          height: initialInput.placementHeight ?? sourceAsset.height ?? 512,
-        };
-      }
+
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -390,14 +347,6 @@ export async function runImageEdit(
       width: result.width,
       height: result.height,
     };
-    if (initialInput.placementX != null && initialInput.placementY != null) {
-      directResult.placement = {
-        x: initialInput.placementX,
-        y: initialInput.placementY,
-        width: initialInput.placementWidth ?? sourceAsset.width ?? 512,
-        height: initialInput.placementHeight ?? sourceAsset.height ?? 512,
-      };
-    }
     return directResult;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

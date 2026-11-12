@@ -11,7 +11,6 @@
     "test:workspace": "node --test tests/*.test.mjs",
     "test:packages": "turbo run test",
     "test": "pnpm run test:workspace && pnpm run test:packages",
-    "migrate:connections": "pnpm --filter @loomic/server migrate:connections",
     "cleanup:checkpoints": "pnpm --filter @loomic/server exec tsx ../../scripts/cleanup-checkpoint-assets.ts",
     "sync:home-assets": "node scripts/sync-home-assets.mjs",
     "probe:providers": "node --env-file=.env.local scripts/probe-provider-models.mjs",
@@ -22,7 +21,8 @@
     "verify:sqlite": "pnpm --filter @loomic/server verify:sqlite",
     "backup:data": "pnpm --filter @loomic/server backup:data",
     "restore:data": "pnpm --filter @loomic/server restore:data",
-    "benchmark:sqlite": "pnpm --filter @loomic/server benchmark:sqlite"
+    "benchmark:sqlite": "pnpm --filter @loomic/server benchmark:sqlite",
+    "clear:projects": "pnpm --filter @loomic/server clear:projects"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

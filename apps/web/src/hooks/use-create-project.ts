@@ -1,7 +1,6 @@
 "use client";
 
 import type {
-  CanvasType,
   ImageGenerationPreference,
   VideoGenerationPreference,
 } from "@loomic/shared";
@@ -41,7 +40,6 @@ export function useCreateProject() {
       imageGenerationPreference?: ImageGenerationPreference;
       videoGenerationPreference?: VideoGenerationPreference;
       model?: string;
-      canvasType?: CanvasType;
     }) => {
       const token = session?.access_token;
       if (!token || creating) return;
@@ -105,19 +103,9 @@ export function useCreateProject() {
 
       setCreating(true);
       try {
-        const canvasType = opts?.canvasType ?? "excalidraw";
-        const result = await createProject(token, {
-          name: "Untitled",
-          canvasType,
-        });
+        const result = await createProject(token, { name: "Untitled" });
         const canvasId = result.project.primaryCanvas.id;
-
-        const url =
-          canvasType === "workflow"
-            ? `/workflow?id=${canvasId}${opts?.prompt ? `&prompt=${encodeURIComponent(opts.prompt)}` : ""}`
-            : opts?.prompt
-              ? `/canvas?id=${canvasId}&prompt=${encodeURIComponent(opts.prompt)}`
-              : `/canvas?id=${canvasId}`;
+        const url = `/workflow?id=${canvasId}${opts?.prompt ? `&prompt=${encodeURIComponent(opts.prompt)}` : ""}`;
 
         if (newTab) {
           newTab.location.href = url;

@@ -1,7 +1,9 @@
 "use client";
 import { Popover } from "@base-ui/react/popover";
+import type { ImageOutputOptions } from "@loomic/shared";
 import { Check, ChevronDown, Link2, X } from "lucide-react";
-import type { useImageGeneratorPanel } from "../../hooks/use-image-generator-panel";
+import type { ImageModelInfo } from "../../lib/server-api";
+import type { getImageParameterChoices } from "../../providers/image-options";
 import { getImageOutputSummary } from "../../providers/image-options";
 import { ImageProviderSettings } from "../../providers/image-settings";
 import {
@@ -21,30 +23,28 @@ const QUALITIES = [
   { value: "low", label: "低" },
 ] as const;
 
-export type ImageGeneratorControlsProps = Pick<
-  ReturnType<typeof useImageGeneratorPanel>,
-  | "model"
-  | "ratio"
-  | "resolution"
-  | "customRatio"
-  | "sizeError"
-  | "dimensions"
-  | "quality"
-  | "outputFormat"
-  | "outputOptions"
-  | "loading"
-  | "prompt"
-  | "models"
-  | "currentModel"
-  | "choices"
-  | "handleAspectRatioChange"
-  | "handleCustomRatioChange"
-  | "handleResolutionChange"
-  | "handleQualityChange"
-  | "handleOutputFormatChange"
-  | "handleOutputOptionsChange"
-  | "handleModelChange"
-> & {
+export type ImageGeneratorControlsProps = {
+  model: string;
+  ratio: string;
+  resolution: string;
+  customRatio: string;
+  sizeError: string | null;
+  dimensions: { width: number; height: number } | undefined;
+  quality: string;
+  outputFormat: ImageOutputOptions["outputFormat"];
+  outputOptions: ImageOutputOptions;
+  loading: boolean;
+  prompt: string;
+  models: ImageModelInfo[];
+  currentModel: ImageModelInfo | undefined;
+  choices: ReturnType<typeof getImageParameterChoices>;
+  handleAspectRatioChange: (ratio: string, resolution?: string) => void;
+  handleCustomRatioChange: (ratio: string) => void;
+  handleResolutionChange: (resolution: string) => void;
+  handleQualityChange: (quality: string) => void;
+  handleOutputFormatChange: (format: string) => void;
+  handleOutputOptionsChange: (options: ImageOutputOptions) => void;
+  handleModelChange: (model: string) => void;
   uploading: boolean;
   handleGenerate: () => void;
   portalContainer?: HTMLElement | null;

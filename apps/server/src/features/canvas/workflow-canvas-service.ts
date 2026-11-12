@@ -9,7 +9,7 @@ import {
 } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
-import { CanvasServiceError } from "./canvas-service.js";
+import { CanvasServiceError } from "./canvas-service-error.js";
 import { recoverWorkflowJobs } from "./workflow-job-recovery.js";
 
 const emptyWorkflowContent = {
@@ -55,8 +55,8 @@ export function createWorkflowCanvasService(options: {
       }
       if (data.canvas_type !== "workflow") {
         throw new CanvasServiceError(
-          "canvas_type_mismatch",
-          "This is an Excalidraw canvas.",
+          "invalid_content",
+          "Unsupported canvas format.",
           409,
         );
       }
@@ -108,8 +108,8 @@ export function createWorkflowCanvasService(options: {
       }
       if (canvas.canvas_type !== "workflow") {
         throw new CanvasServiceError(
-          "canvas_type_mismatch",
-          "Workflow data cannot be saved to an Excalidraw canvas.",
+          "invalid_content",
+          "Unsupported canvas format.",
           409,
         );
       }

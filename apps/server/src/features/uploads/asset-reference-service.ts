@@ -30,55 +30,6 @@ function record(value: unknown): RecordData {
     : {};
 }
 
-/** Deleted Excalidraw elements and their stale files map must not retain media. */
-export function canvasReferenceContent(canvas: RecordData): unknown {
-  const content = record(canvas.content);
-  const elements = Array.isArray(content.elements)
-    ? content.elements.map(record)
-    : [];
-  const active = elements.filter((element) => !element.isDeleted);
-  const fileIds = new Set(active.map((element) => element.fileId));
-  const files = { ...record(content.files), ...record(canvas.recovered_files) };
-  return {
-    ...content,
-    elements: active,
-    // Legacy files-only saves are still loadable until their next scene save.
-    files: Object.fromEntries(
-      Object.entries(files).filter(
-        ([id]) => elements.length === 0 || fileIds.has(id),
-      ),
-    ),
-  };
-}
-
-export function pruneDeletedCanvasFiles(
-  canvas: RecordData,
-  previous?: RecordData,
-) {
-  const content = record(canvas.content);
-  const elements = Array.isArray(content.elements)
-    ? content.elements.map(record)
-    : [];
-  const oldElements = record(previous?.content).elements;
-  if (!elements.length && (!Array.isArray(oldElements) || !oldElements.length))
-    return;
-  const fileIds = new Set(
-    elements
-      .filter((element) => !element.isDeleted)
-      .map((element) => element.fileId),
-  );
-  if (content.files)
-    content.files = Object.fromEntries(
-      Object.entries(record(content.files)).filter(([id]) => fileIds.has(id)),
-    );
-  if (canvas.recovered_files)
-    canvas.recovered_files = Object.fromEntries(
-      Object.entries(record(canvas.recovered_files)).filter(([id]) =>
-        fileIds.has(id),
-      ),
-    );
-}
-
 function strings(value: unknown): string[] {
   if (typeof value === "string") {
     if (value.startsWith("data:")) return [];
@@ -128,7 +79,7 @@ export function collectReferenceDocuments(
     documents.push({ type, row, values: strings(value), projectId });
   };
   for (const row of state.canvases ?? [])
-    add("canvas", row, canvasReferenceContent(row), row.project_id);
+    add("canvas", row, row.content, row.project_id);
   for (const row of state.chat_messages ?? []) add("chat", row, row);
   for (const row of state.agent_runs ?? []) add("agent_run", row, row);
   for (const row of state.checkpoint_assets ?? [])

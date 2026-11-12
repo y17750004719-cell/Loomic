@@ -250,9 +250,6 @@ export function useJobFallbackPolling({
                 ...(isVideo && typeof job.result.duration_seconds === "number"
                   ? { durationSeconds: job.result.duration_seconds }
                   : {}),
-                ...(typeof job.result.canvas_element_id === "string"
-                  ? { canvasElementId: job.result.canvas_element_id }
-                  : {}),
               };
             }
 

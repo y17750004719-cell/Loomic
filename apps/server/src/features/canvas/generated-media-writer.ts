@@ -3,63 +3,16 @@ import { tableRows } from "../../database/file-store.js";
 import type { LocalClient } from "../../database/user.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import {
-  insertImageElement,
-  insertVideoElement,
-} from "./canvas-element-writer.js";
-import {
   type MediaResult,
   createGeneratedWorkflowNode,
 } from "./generated-workflow-node.js";
 
 type Placement = {
-  canvas_element_id?: string;
   canvas_node_id?: string;
   canvas_insert_error?: string;
 };
 
-/** The database canvas type owns dispatch; callers never choose a storage format. */
 export async function insertGeneratedMedia(
-  client: LocalClient,
-  canvasId: string,
-  jobId: string,
-  result: MediaResult,
-  payload: Record<string, unknown>,
-): Promise<Placement> {
-  const { data: canvas, error } = await client
-    .from("canvases")
-    .select("canvas_type")
-    .eq("id", canvasId)
-    .maybeSingle();
-  if (error || !canvas)
-    return { canvas_insert_error: "素材已保存，画布已不可用。" };
-  if (canvas.canvas_type === "workflow")
-    return insertWorkflowMedia(client, canvasId, jobId, result, payload);
-  const common = {
-    canvasId,
-    jobId,
-    assetId: result.asset_id,
-    width: result.width,
-    height: result.height,
-    mimeType: result.mime_type,
-    title: String(payload.title ?? payload.prompt ?? "生成结果"),
-  };
-  const inserted = result.mime_type.startsWith("video/")
-    ? await insertVideoElement(client, {
-        ...common,
-        signedUrl: result.signed_url,
-        ...(result.duration_seconds !== undefined
-          ? { durationSeconds: result.duration_seconds }
-          : {}),
-        prompt: String(payload.prompt ?? ""),
-      })
-    : await insertImageElement(client, {
-        ...common,
-        objectPath: result.object_path,
-      });
-  return { canvas_element_id: inserted.elementId };
-}
-
-async function insertWorkflowMedia(
   client: LocalClient,
   canvasId: string,
   jobId: string,

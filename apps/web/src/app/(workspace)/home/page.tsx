@@ -307,12 +307,12 @@ export default function HomePage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => void createNewProject({ canvasType: "workflow" })}
+              onClick={() => void createNewProject()}
               disabled={creating}
               className="inline-flex min-h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
             >
               <Workflow size={16} aria-hidden="true" />
-              创建工作流画布
+              新建项目
             </button>
             <Link
               href="/projects"
@@ -385,9 +385,7 @@ export default function HomePage() {
                 whileHover={{ y: -4 }}
                 className="group relative aspect-[286/208] cursor-pointer rounded-lg bg-card p-2 text-left shadow-card transition-shadow duration-300 hover:shadow-md sm:p-3"
                 onClick={() =>
-                  router.push(
-                    `/${project.primaryCanvas.canvasType === "workflow" ? "workflow" : "canvas"}?id=${project.primaryCanvas.id}`,
-                  )
+                  router.push(`/workflow?id=${project.primaryCanvas.id}`)
                 }
               >
                 {/* Trash icon -- hover reveal */}
@@ -404,18 +402,19 @@ export default function HomePage() {
                 </button>
                 {/* Thumbnail */}
                 <div className="aspect-[395/227] w-full overflow-hidden rounded-lg bg-muted">
-                  {project.thumbnailUrl && (
+                  {
                     <img
-                      src={project.thumbnailUrl}
+                      src={project.thumbnailUrl ?? "/workflow-placeholder.png"}
                       alt=""
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       loading="lazy"
                       onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.display =
-                          "none";
+                        const image = e.currentTarget;
+                        if (!image.src.endsWith("/workflow-placeholder.png"))
+                          image.src = "/workflow-placeholder.png";
                       }}
                     />
-                  )}
+                  }
                 </div>
                 {/* Info */}
                 <div className="mt-2 flex items-center justify-between sm:mt-3">
@@ -424,10 +423,7 @@ export default function HomePage() {
                   </div>
                 </div>
                 <div className="mt-0.5 text-[10px] text-muted-foreground sm:text-[11px]">
-                  {project.primaryCanvas.canvasType === "workflow"
-                    ? "工作流"
-                    : "自由画布"}{" "}
-                  · 更新于 {formatDate(project.updatedAt)}
+                  工作流 · 更新于 {formatDate(project.updatedAt)}
                 </div>
               </motion.div>
             ))}

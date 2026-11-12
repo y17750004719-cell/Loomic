@@ -1,28 +1,32 @@
 "use client";
-import type { useVideoGeneratorPanel } from "../../hooks/use-video-generator-panel";
+import type { Dispatch, SetStateAction } from "react";
+import type { VideoModelInfo } from "../../lib/server-api";
 const ASPECT_RATIOS = ["16:9", "9:16"] as const;
-export type VideoGeneratorControlsProps = Pick<
-  ReturnType<typeof useVideoGeneratorPanel>,
-  | "model"
-  | "aspectRatio"
-  | "duration"
-  | "resolution"
-  | "loading"
-  | "error"
-  | "models"
-  | "currentModel"
-  | "durationOptions"
-  | "resolutionOptions"
-  | "currentPriceRate"
-  | "showModelDropdown"
-  | "setShowModelDropdown"
-  | "showParamsPopover"
-  | "setShowParamsPopover"
-  | "handleAspectRatioChange"
-  | "handleDurationChange"
-  | "handleResolutionChange"
-  | "handleModelChange"
-> & { disabled: boolean; onGenerate: () => void };
+export type VideoGeneratorControlsProps = {
+  model: string;
+  aspectRatio: string;
+  duration: number;
+  resolution: string;
+  loading: boolean;
+  error: string | null;
+  models: VideoModelInfo[];
+  currentModel: VideoModelInfo | undefined;
+  durationOptions: readonly number[];
+  resolutionOptions: readonly string[];
+  currentPriceRate:
+    | NonNullable<VideoModelInfo["pricing"]>["rates"][number]
+    | undefined;
+  showModelDropdown: boolean;
+  setShowModelDropdown: Dispatch<SetStateAction<boolean>>;
+  showParamsPopover: boolean;
+  setShowParamsPopover: Dispatch<SetStateAction<boolean>>;
+  handleAspectRatioChange: (ratio: string) => void;
+  handleDurationChange: (duration: number) => void;
+  handleResolutionChange: (resolution: string) => void;
+  handleModelChange: (model: string) => void;
+  disabled: boolean;
+  onGenerate: () => void;
+};
 export function VideoGeneratorControls({
   model,
   aspectRatio,

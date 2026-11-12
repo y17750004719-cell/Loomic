@@ -194,6 +194,11 @@ describe("Projects page", () => {
     await waitFor(() =>
       expect(window.open).toHaveBeenCalledWith("/loading-preview", "_blank"),
     );
+    await waitFor(() =>
+      expect(
+        vi.mocked(window.open).mock.results.at(-1)?.value?.location.href,
+      ).toBe("/workflow?id=c3"),
+    );
   });
 
   it("shows a retryable error on 401 from fetchViewer without leaving local mode", async () => {
