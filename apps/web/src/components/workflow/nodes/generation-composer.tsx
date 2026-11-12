@@ -1,0 +1,268 @@
+import { GeneratorComposer } from "@/components/canvas/generator-composer";
+import { ImageGeneratorControls } from "@/components/canvas/image-generator-controls";
+import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
+import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
+import { supportedResolutions } from "@/hooks/use-video-generator-panel";
+import { sanitizeErrorMessage } from "@/lib/error-message";
+import {
+  calculateImageSizeForModel,
+  getImageParameterChoices,
+  normalizeImageOutputOptionsForModel,
+  resolveImageOptionsForModel,
+} from "@/providers/image-options";
+import type { ImageOutputOptions } from "@loomic/shared";
+import { ImageUp } from "lucide-react";
+import { useRef, useState } from "react";
+import type { WorkflowNodeData } from "../types";
+import { useWorkflowCanvas } from "../workflow-context";
+
+export function GenerationComposer({
+  id,
+  data,
+  isVideo,
+  panelPosition,
+}: {
+  id: string;
+  data: WorkflowNodeData;
+  isVideo: boolean;
+  panelPosition: { x: number; y: number };
+}) {
+  const {
+    viewportBounds,
+    imageModels,
+    videoModels,
+    updateNodeData,
+    resolveIncomingImages,
+    runNode,
+    uploadImage,
+  } = useWorkflowCanvas();
+  const models = isVideo ? videoModels : imageModels;
+  const model = data.model ?? models[0]?.id ?? "";
+  const imageModel = imageModels.find((item) => item.id === model);
+  const videoModel = videoModels.find((item) => item.id === model);
+  const loading = data.status === "queued" || data.status === "running";
+  const incoming = resolveIncomingImages(id);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [showParamsPopover, setShowParamsPopover] = useState(false);
+  const patch = (value: Partial<WorkflowNodeData>) => updateNodeData(id, value);
+  const choices = getImageParameterChoices(model, imageModel);
+  const ratio =
+    Object.entries(choices.ratios).find(
+      ([, value]) => value === (data.aspectRatio ?? "1:1"),
+    )?.[0] ?? "custom";
+  const customRatio = data.aspectRatio ?? "1:1";
+  const resolution = data.resolution ?? (isVideo ? "720p" : "2k");
+  const quality = data.quality ?? "high";
+  const outputOptions: ImageOutputOptions = {
+    outputFormat: data.outputFormat,
+    providerOptions: data.providerOptions,
+  };
+  let dimensions: { width: number; height: number } | undefined;
+  let sizeError: string | null = null;
+  if (!isVideo) {
+    try {
+      dimensions = calculateImageSizeForModel(
+        { model, ratio, customRatio, resolution, ...outputOptions },
+        imageModel,
+      );
+    } catch (error) {
+      sizeError = sanitizeErrorMessage(error, "图像参数无效");
+    }
+  }
+  const changeImageModel = (nextModel: string) => {
+    const info = imageModels.find((item) => item.id === nextModel);
+    const output = normalizeImageOutputOptionsForModel(info, outputOptions);
+    const options = resolveImageOptionsForModel(
+      { model: nextModel, ...output },
+      info,
+    );
+    patch({
+      model: nextModel,
+      aspectRatio: options.aspectRatio,
+      resolution: options.resolution,
+      quality: options.quality,
+      ...output,
+    });
+  };
+  const changeVideoModel = (nextModel: string) => {
+    const info = videoModels.find((item) => item.id === nextModel);
+    patch({
+      model: nextModel,
+      aspectRatio: info?.limits?.allowedAspectRatios?.[0] ?? "16:9",
+      duration:
+        info?.limits?.defaultDuration ??
+        info?.limits?.allowedDurations?.[0] ??
+        5,
+      resolution: supportedResolutions(info)[0] ?? "720p",
+    });
+    setShowModelDropdown(false);
+  };
+  return (
+    <GeneratorComposer
+      kind={isVideo ? "video" : "image"}
+      position={panelPosition}
+      viewportBounds={viewportBounds}
+      prompt={data.prompt ?? ""}
+      onPromptChange={(prompt) => patch({ prompt })}
+      onGenerate={() => runNode(id)}
+      loading={loading}
+      uploading={data.uploading === true}
+      references={
+        isVideo ? (
+          <fieldset disabled={loading || data.uploading}>
+            <VideoGeneratorFrames
+              firstFrame={
+                data.firstFrameUrl
+                  ? {
+                      dataUrl: data.firstFrameUrl,
+                      file: new File([], "first-frame.png"),
+                    }
+                  : null
+              }
+              lastFrame={
+                data.lastFrameUrl
+                  ? {
+                      dataUrl: data.lastFrameUrl,
+                      file: new File([], "last-frame.png"),
+                    }
+                  : null
+              }
+              onFirstFrame={(frame) => {
+                if (frame) uploadImage(id, frame.file, "first");
+              }}
+              onLastFrame={(frame) => {
+                if (frame) uploadImage(id, frame.file, "last");
+              }}
+            />
+          </fieldset>
+        ) : (
+          <div className="mb-1 flex gap-2 overflow-x-auto px-1 py-1">
+            {incoming.map(
+              (image) =>
+                image.imageUrl && (
+                  <img
+                    key={image.assetId}
+                    src={image.imageUrl}
+                    alt={image.label}
+                    className="h-16 w-16 shrink-0 rounded-xl object-cover"
+                  />
+                ),
+            )}
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) uploadImage(id, file);
+                event.currentTarget.value = "";
+              }}
+            />
+            <button
+              type="button"
+              disabled={data.uploading || loading || incoming.length >= 14}
+              onClick={() => inputRef.current?.click()}
+              aria-label="上传参考图"
+              className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted/60 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <ImageUp size={16} />
+              上传图片
+            </button>
+          </div>
+        )
+      }
+      notice={
+        <>
+          {data.uploading && (
+            <output className="block px-2 py-1 text-xs text-muted-foreground">
+              正在上传参考图…
+            </output>
+          )}
+          {data.error && (
+            <p
+              role="alert"
+              className="mb-2 rounded-lg bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+            >
+              {data.error}
+            </p>
+          )}
+        </>
+      }
+    >
+      {isVideo ? (
+        <VideoGeneratorControls
+          model={model}
+          aspectRatio={data.aspectRatio ?? "16:9"}
+          duration={data.duration ?? videoModel?.limits?.defaultDuration ?? 5}
+          resolution={resolution}
+          loading={loading}
+          error={null}
+          models={videoModels}
+          currentModel={videoModel}
+          durationOptions={videoModel?.limits?.allowedDurations ?? [4, 5, 6, 8]}
+          resolutionOptions={supportedResolutions(videoModel)}
+          currentPriceRate={videoModel?.pricing?.rates.find(
+            (rate) => rate.resolution === resolution,
+          )}
+          showModelDropdown={showModelDropdown}
+          setShowModelDropdown={setShowModelDropdown}
+          showParamsPopover={showParamsPopover}
+          setShowParamsPopover={setShowParamsPopover}
+          handleAspectRatioChange={(aspectRatio) => patch({ aspectRatio })}
+          handleDurationChange={(duration) => patch({ duration })}
+          handleResolutionChange={(resolution) => patch({ resolution })}
+          handleModelChange={changeVideoModel}
+          disabled={
+            !data.prompt?.trim() ||
+            loading ||
+            data.uploading === true ||
+            !videoModel
+          }
+          onGenerate={() => runNode(id)}
+        />
+      ) : (
+        <ImageGeneratorControls
+          model={model}
+          ratio={ratio}
+          customRatio={customRatio}
+          resolution={resolution}
+          quality={quality}
+          outputFormat={data.outputFormat}
+          outputOptions={outputOptions}
+          dimensions={dimensions}
+          sizeError={sizeError}
+          loading={loading}
+          prompt={data.prompt ?? ""}
+          models={imageModels}
+          currentModel={imageModel}
+          choices={choices}
+          uploading={data.uploading === true}
+          handleAspectRatioChange={(nextRatio, nextResolution = resolution) =>
+            patch({
+              aspectRatio: choices.ratios[nextRatio] ?? customRatio,
+              resolution: nextResolution,
+            })
+          }
+          handleCustomRatioChange={(aspectRatio) => patch({ aspectRatio })}
+          handleResolutionChange={(resolution) => patch({ resolution })}
+          handleQualityChange={(quality) => patch({ quality })}
+          handleOutputFormatChange={(outputFormat) =>
+            patch(
+              normalizeImageOutputOptionsForModel(imageModel, {
+                ...outputOptions,
+                outputFormat,
+              }),
+            )
+          }
+          handleOutputOptionsChange={(value) =>
+            patch(normalizeImageOutputOptionsForModel(imageModel, value))
+          }
+          handleModelChange={changeImageModel}
+          handleGenerate={() => runNode(id)}
+        />
+      )}
+    </GeneratorComposer>
+  );
+}

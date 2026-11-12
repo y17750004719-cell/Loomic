@@ -1,6 +1,19 @@
 import { z } from "zod";
 import { normalizeLegacyImageJobOptions } from "./providers/image-options.js";
 
+const imageDataUrlSchema = z
+  .string()
+  .regex(/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/)
+  .refine(
+    (value) => value.slice(value.indexOf(",") + 1).length % 4 === 0,
+    "Invalid base64 image data",
+  )
+  .refine((value) => {
+    const base64 = value.slice(value.indexOf(",") + 1);
+    const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+    return (base64.length * 3) / 4 - padding <= 10 * 1024 * 1024;
+  }, "Image exceeds 10MB");
+
 // --- Enums ---
 
 export const backgroundJobStatusSchema = z.enum([
@@ -26,9 +39,13 @@ export const imageGenerationPayloadSchema = z.preprocess(
   z.object({
     prompt: z.string().min(1),
     model: z.string().optional(),
+    quality: z.string().optional(),
+    resolution: z.string().optional(),
     aspect_ratio: z.string().optional(),
     output_format: z.string().optional(),
     provider_options: z.record(z.string(), z.unknown()).optional(),
+    input_images: z.array(imageDataUrlSchema).max(16).optional(),
+    node_id: z.string().min(1).max(200).optional(),
   }),
 );
 export type ImageGenerationPayload = z.infer<
@@ -36,6 +53,7 @@ export type ImageGenerationPayload = z.infer<
 >;
 
 export const videoGenerationPayloadSchema = z.object({
+  node_id: z.string().min(1).max(200).optional(),
   prompt: z.string().min(1),
   model: z.string().optional(),
   duration: z.number().int().optional(),
@@ -50,6 +68,8 @@ export type VideoGenerationPayload = z.infer<
 >;
 
 export const createVideoJobRequestSchema = z.object({
+  node_id: z.string().min(1).max(200).optional(),
+  idempotency_key: z.string().min(1).max(200).optional(),
   project_id: z.string().uuid().optional(),
   canvas_id: z.string().uuid().optional(),
   session_id: z.string().uuid().optional(),
@@ -108,9 +128,14 @@ export const createImageJobRequestSchema = z.preprocess(
     thread_id: z.string().optional(),
     prompt: z.string().min(1),
     model: z.string().optional(),
+    quality: z.string().optional(),
+    resolution: z.string().optional(),
     aspect_ratio: z.string().optional(),
     output_format: z.string().optional(),
     provider_options: z.record(z.string(), z.unknown()).optional(),
+    input_images: z.array(imageDataUrlSchema).max(16).optional(),
+    node_id: z.string().min(1).max(200).optional(),
+    idempotency_key: z.string().min(1).max(200).optional(),
   }),
 );
 export type CreateImageJobRequest = z.infer<typeof createImageJobRequestSchema>;

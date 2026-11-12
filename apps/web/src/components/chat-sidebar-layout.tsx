@@ -65,6 +65,7 @@ export function ChatSidebarLayout({
 }: ChatSidebarLayoutProps) {
   const isolation = eventIsolationProps();
   if (breakpoint !== "desktop") {
+    if (!open) return null;
     return (
       <>
         <button

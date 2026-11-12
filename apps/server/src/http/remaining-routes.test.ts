@@ -341,6 +341,7 @@ describe("remaining HTTP routes", () => {
         })
       ).statusCode,
     ).toBe(201);
+    const workflowReference = `data:image/png;base64,${"a".repeat(1_400_000)}`;
     const imageJobResponse = await instance.inject({
       method: "POST",
       url: "/api/jobs/image-generation",
@@ -351,15 +352,21 @@ describe("remaining HTTP routes", () => {
         frame_duration_ms: 120,
         background: "opaque",
         complexity: "low",
+        input_images: [workflowReference],
+        node_id: "workflow-node-1",
+        idempotency_key: "workflow-run-1",
       },
     });
     expect(imageJobResponse.statusCode).toBe(201);
     expect(jobService.createJob).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        idempotencyKey: "workflow-run-1",
         jobType: "image_generation",
         payload: expect.objectContaining({
           output_format: "gif",
+          input_images: [workflowReference],
+          node_id: "workflow-node-1",
           provider_options: {
             openai: {
               frameCount: 8,

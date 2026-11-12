@@ -116,6 +116,8 @@ type ImageGenerateResult = {
   errorCode?: string;
   jobId?: string;
   canvasElementId?: string;
+  canvasNodeId?: string;
+  canvasInsertError?: string;
   jobType?: "image_generation";
   jobPending?: boolean;
 };
@@ -145,6 +147,8 @@ export type SubmitImageJobFn = (
 ) => Promise<{
   jobId: string;
   canvasElementId?: string;
+  canvasNodeId?: string;
+  canvasInsertError?: string;
   assetId?: string;
   imageUrl?: string;
   width?: number;
@@ -227,6 +231,12 @@ export async function runImageGenerate(
           summary:
             "Image generation continues in the background. It will appear on the canvas when ready. Do not resubmit this request; the user can keep chatting.",
           jobId: jobResult.jobId,
+          ...(jobResult.canvasNodeId
+            ? { canvasNodeId: jobResult.canvasNodeId }
+            : {}),
+          ...(jobResult.canvasInsertError
+            ? { canvasInsertError: jobResult.canvasInsertError }
+            : {}),
           jobType: "image_generation",
           jobPending: true,
         };
@@ -240,6 +250,12 @@ export async function runImageGenerate(
           // Expose jobId so frontend can poll for late-arriving results
           // (worker may still succeed after agent poll timeout)
           jobId: jobResult.jobId,
+          ...(jobResult.canvasNodeId
+            ? { canvasNodeId: jobResult.canvasNodeId }
+            : {}),
+          ...(jobResult.canvasInsertError
+            ? { canvasInsertError: jobResult.canvasInsertError }
+            : {}),
           jobType: "image_generation" as const,
         };
       }
@@ -249,6 +265,12 @@ export async function runImageGenerate(
         summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
         title: input.title,
         jobId: jobResult.jobId,
+        ...(jobResult.canvasNodeId
+          ? { canvasNodeId: jobResult.canvasNodeId }
+          : {}),
+        ...(jobResult.canvasInsertError
+          ? { canvasInsertError: jobResult.canvasInsertError }
+          : {}),
         ...(jobResult.canvasElementId
           ? { canvasElementId: jobResult.canvasElementId }
           : {}),

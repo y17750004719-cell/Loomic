@@ -29,6 +29,7 @@ import {
   type CanvasService,
   createCanvasService,
 } from "./features/canvas/canvas-service.js";
+import { createWorkflowCanvasService } from "./features/canvas/workflow-canvas-service.js";
 import {
   type ChatService,
   createChatService,
@@ -76,6 +77,7 @@ import { registerTrashRoutes } from "./http/trash.js";
 import { registerUploadRoutes } from "./http/uploads.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
 import { registerViewerRoutes } from "./http/viewer.js";
+import { registerWorkflowCanvasRoutes } from "./http/workflow-canvases.js";
 import { createLocalClient } from "./local-client.js";
 import { createLocalClientFactory } from "./local-client.js";
 import { ConnectionManager } from "./ws/connection-manager.js";
@@ -318,6 +320,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     auth,
     canvasService,
     connectionManager,
+  });
+  void registerWorkflowCanvasRoutes(app, {
+    auth,
+    workflowCanvasService: createWorkflowCanvasService({ createUserClient }),
   });
   void registerSettingsRoutes(app, {
     auth,

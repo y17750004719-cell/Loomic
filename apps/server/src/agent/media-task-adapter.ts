@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthenticatedUser, LocalClient } from "../database/user.js";
-import { insertVideoElement } from "../features/canvas/canvas-element-writer.js";
+
 import type { JobService } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
 import { assertImageOutputFormatSupported } from "../generation/image-generation.js";
@@ -162,18 +162,26 @@ export function createMediaTaskAdapterFactory(options: {
 
           if (current.status === "succeeded" && current.result) {
             const result = current.result as {
-              asset_id?: string;
               signed_url?: string;
               object_path?: string;
               width?: number;
               height?: number;
               mime_type?: string;
               canvas_element_id?: string;
+              canvas_node_id?: string;
+              canvas_insert_error?: string;
+              asset_id?: string;
             };
             jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
             return {
               jobId: job.id,
+              ...(result.canvas_node_id
+                ? { canvasNodeId: result.canvas_node_id }
+                : {}),
+              ...(result.canvas_insert_error
+                ? { canvasInsertError: result.canvas_insert_error }
+                : {}),
               ...(result.canvas_element_id
                 ? { canvasElementId: result.canvas_element_id }
                 : {}),
@@ -300,47 +308,29 @@ export function createMediaTaskAdapterFactory(options: {
               signed_url?: string;
               duration_seconds?: number;
               canvas_element_id?: string;
+              canvas_node_id?: string;
+              canvas_insert_error?: string;
+              asset_id?: string;
               width?: number;
               height?: number;
               mime_type?: string;
             };
             jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
-            // Write element directly to canvas (backend-driven insertion)
-            let elementId = result.canvas_element_id;
-            if (elementId && canvasId) options.onCanvasSync?.(canvasId, runId);
-            if (canvasId && result.signed_url && !elementId) {
-              try {
-                const writerClient = createClient(accessToken) as LocalClient;
-                const insertResult = await insertVideoElement(writerClient, {
-                  canvasId,
-                  jobId: job.id,
-                  signedUrl: result.signed_url,
-                  width: result.width ?? 1280,
-                  height: result.height ?? 720,
-                  mimeType: result.mime_type ?? "video/mp4",
-                  ...(result.duration_seconds != null
-                    ? { durationSeconds: result.duration_seconds }
-                    : {}),
-                  ...(input.title ? { title: input.title } : {}),
-                  prompt: input.prompt,
-                });
-                elementId = insertResult.elementId;
-
-                // Notify connected frontends to refresh canvas
-                options.onCanvasSync?.(canvasId, runId);
-                jobLap("canvas_element_inserted", { elementId });
-              } catch (insertErr) {
-                // Graceful degradation: log error but still return result
-                structuredLogger.error("video_job_canvas_insert_failed", {
-                  canvasId,
-                  error: insertErr,
-                });
-              }
-            }
+            // Workers own placement for both formats; never fall back to an Excalidraw writer here.
+            const elementId = result.canvas_element_id;
+            if (canvasId && (elementId || result.canvas_node_id))
+              options.onCanvasSync?.(canvasId, runId);
 
             return {
               jobId: job.id,
+              ...(result.asset_id ? { assetId: result.asset_id } : {}),
+              ...(result.canvas_node_id
+                ? { canvasNodeId: result.canvas_node_id }
+                : {}),
+              ...(result.canvas_insert_error
+                ? { canvasInsertError: result.canvas_insert_error }
+                : {}),
               ...(elementId != null ? { elementId } : {}),
               videoUrl: result.signed_url ?? "",
               width: result.width ?? 1280,

@@ -168,6 +168,58 @@ function fluent(result: unknown) {
 }
 
 describe("project lifecycle", () => {
+  it("creates workflow projects with an isolated workflow canvas", async () => {
+    const workspaceQuery = fluent({
+      data: {
+        id: "workspace-1",
+        name: "Workspace",
+        owner_user_id: user.id,
+        type: "personal",
+      },
+      error: null,
+    });
+    const operation = vi.fn().mockResolvedValue({
+      data: {
+        project: {
+          id: "project-1",
+          name: "Workflow",
+          slug: "workflow",
+          description: null,
+          created_at: "2026-10-18T00:00:00.000Z",
+          updated_at: "2026-10-18T00:00:00.000Z",
+          workspace_id: "workspace-1",
+        },
+        canvas: { id: "canvas-1", name: "Main Canvas", is_primary: true },
+      },
+      error: null,
+    });
+    const client = {
+      from: vi.fn().mockReturnValue(workspaceQuery),
+      operation,
+    };
+    const service = createProjectService({
+      createUserClient: () => client as never,
+      viewerService: {
+        ensureViewer: vi.fn().mockResolvedValue({ profile: { id: user.id } }),
+      } as never,
+    });
+
+    await expect(
+      service.createProject(user, { name: "Workflow", canvasType: "workflow" }),
+    ).resolves.toMatchObject({
+      primaryCanvas: { id: "canvas-1", canvasType: "workflow" },
+    });
+    expect(operation).toHaveBeenCalledWith(
+      "create_project_with_canvas_local",
+      expect.objectContaining({
+        p_canvas_type: "workflow",
+        p_canvas_content: expect.objectContaining({
+          format: "loomic-workflow",
+        }),
+      }),
+    );
+  });
+
   it("creates, updates, archives and lists projects through the service contract", async () => {
     const workspace = {
       id: "workspace-1",

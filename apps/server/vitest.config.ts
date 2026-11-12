@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 // and Supabase-only integration paths are exercised by their dedicated tests.
 export default defineConfig({
   test: {
+    maxWorkers: 4,
     coverage: {
       provider: "v8",
       include: [

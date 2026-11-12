@@ -29,140 +29,164 @@ export async function registerJobRoutes(
   },
 ) {
   // POST /api/jobs/image-generation — create image generation job
-  app.post("/api/jobs/image-generation", async (request, reply) => {
-    try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
-
-      const payload = createImageJobRequestSchema.parse(request.body);
-      const model = payload.model ?? getDefaultImageModelId();
-      let imageOptions: ReturnType<typeof parseImageRequestOptions>;
+  app.post(
+    "/api/jobs/image-generation",
+    { bodyLimit: 32 * 1024 * 1024 },
+    async (request, reply) => {
       try {
-        imageOptions = parseImageRequestOptions({
-          model,
-          ...(payload.aspect_ratio
-            ? { ratio: "custom", customRatio: payload.aspect_ratio }
+        const user = await options.auth.authenticate(request);
+        if (!user) return sendUnauthenticated(reply);
+
+        const payload = createImageJobRequestSchema.parse(request.body);
+        const model = payload.model ?? getDefaultImageModelId();
+        let imageOptions: ReturnType<typeof parseImageRequestOptions>;
+        try {
+          imageOptions = parseImageRequestOptions({
+            model,
+            quality: payload.quality,
+            resolution: payload.resolution,
+            inputImages: payload.input_images,
+            ...(payload.aspect_ratio
+              ? { ratio: "custom", customRatio: payload.aspect_ratio }
+              : {}),
+            outputFormat: payload.output_format,
+            providerOptions: payload.provider_options,
+          });
+        } catch (error) {
+          if (isZodError(error)) throw error;
+          return reply.code(400).send(
+            applicationErrorResponseSchema.parse({
+              error: {
+                code: "invalid_request",
+                message:
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid image options.",
+              },
+            }),
+          );
+        }
+        const viewer = await options.viewerService.ensureViewer(user);
+
+        const job = await options.jobService.createJob(user, {
+          ...(payload.idempotency_key
+            ? { idempotencyKey: payload.idempotency_key }
             : {}),
-          outputFormat: payload.output_format,
-          providerOptions: payload.provider_options,
+          workspaceId: viewer.workspace.id,
+          ...(payload.project_id !== undefined
+            ? { projectId: payload.project_id }
+            : {}),
+          ...(payload.canvas_id !== undefined
+            ? { canvasId: payload.canvas_id }
+            : {}),
+          ...(payload.session_id !== undefined
+            ? { sessionId: payload.session_id }
+            : {}),
+          ...(payload.thread_id !== undefined
+            ? { threadId: payload.thread_id }
+            : {}),
+          jobType: "image_generation",
+          payload: {
+            prompt: payload.prompt,
+            ...(model !== undefined ? { model } : {}),
+            quality: imageOptions.quality,
+            resolution: imageOptions.resolution,
+            ...(payload.aspect_ratio !== undefined
+              ? { aspect_ratio: payload.aspect_ratio }
+              : {}),
+            ...(payload.output_format !== undefined
+              ? { output_format: payload.output_format }
+              : {}),
+            ...(payload.provider_options !== undefined
+              ? { provider_options: payload.provider_options }
+              : {}),
+            ...(payload.input_images !== undefined
+              ? { input_images: payload.input_images }
+              : {}),
+            ...(payload.node_id !== undefined
+              ? { node_id: payload.node_id }
+              : {}),
+          },
         });
+
+        return reply.code(201).send(jobResponseSchema.parse({ job }));
       } catch (error) {
-        if (isZodError(error)) throw error;
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "invalid_request",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "Invalid image options.",
-            },
-          }),
-        );
+        if (isZodError(error)) {
+          return reply
+            .code(400)
+            .send({ issues: error.issues, message: "Invalid request body" });
+        }
+        return sendJobError(error, reply, "job_create_failed");
       }
-      const viewer = await options.viewerService.ensureViewer(user);
-
-      const job = await options.jobService.createJob(user, {
-        workspaceId: viewer.workspace.id,
-        ...(payload.project_id !== undefined
-          ? { projectId: payload.project_id }
-          : {}),
-        ...(payload.canvas_id !== undefined
-          ? { canvasId: payload.canvas_id }
-          : {}),
-        ...(payload.session_id !== undefined
-          ? { sessionId: payload.session_id }
-          : {}),
-        ...(payload.thread_id !== undefined
-          ? { threadId: payload.thread_id }
-          : {}),
-        jobType: "image_generation",
-        payload: {
-          prompt: payload.prompt,
-          ...(model !== undefined ? { model } : {}),
-          quality: imageOptions.quality,
-          resolution: imageOptions.resolution,
-          ...(payload.aspect_ratio !== undefined
-            ? { aspect_ratio: payload.aspect_ratio }
-            : {}),
-          ...(payload.output_format !== undefined
-            ? { output_format: payload.output_format }
-            : {}),
-          ...(payload.provider_options !== undefined
-            ? { provider_options: payload.provider_options }
-            : {}),
-        },
-      });
-
-      return reply.code(201).send(jobResponseSchema.parse({ job }));
-    } catch (error) {
-      if (isZodError(error)) {
-        return reply
-          .code(400)
-          .send({ issues: error.issues, message: "Invalid request body" });
-      }
-      return sendJobError(error, reply, "job_create_failed");
-    }
-  });
+    },
+  );
 
   // POST /api/jobs/video-generation — create video generation job
-  app.post("/api/jobs/video-generation", async (request, reply) => {
-    try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+  app.post(
+    "/api/jobs/video-generation",
+    { bodyLimit: 32 * 1024 * 1024 },
+    async (request, reply) => {
+      try {
+        const user = await options.auth.authenticate(request);
+        if (!user) return sendUnauthenticated(reply);
 
-      const payload = createVideoJobRequestSchema.parse(request.body);
-      const viewer = await options.viewerService.ensureViewer(user);
+        const payload = createVideoJobRequestSchema.parse(request.body);
+        const viewer = await options.viewerService.ensureViewer(user);
 
-      const job = await options.jobService.createJob(user, {
-        workspaceId: viewer.workspace.id,
-        ...(payload.project_id !== undefined
-          ? { projectId: payload.project_id }
-          : {}),
-        ...(payload.canvas_id !== undefined
-          ? { canvasId: payload.canvas_id }
-          : {}),
-        ...(payload.session_id !== undefined
-          ? { sessionId: payload.session_id }
-          : {}),
-        ...(payload.thread_id !== undefined
-          ? { threadId: payload.thread_id }
-          : {}),
-        jobType: "video_generation",
-        payload: {
-          prompt: payload.prompt,
-          ...(payload.model !== undefined ? { model: payload.model } : {}),
-          ...(payload.duration !== undefined
-            ? { duration: payload.duration }
+        const job = await options.jobService.createJob(user, {
+          ...(payload.idempotency_key
+            ? { idempotencyKey: payload.idempotency_key }
             : {}),
-          ...(payload.resolution !== undefined
-            ? { resolution: payload.resolution }
+          workspaceId: viewer.workspace.id,
+          ...(payload.project_id !== undefined
+            ? { projectId: payload.project_id }
             : {}),
-          ...(payload.aspect_ratio !== undefined
-            ? { aspect_ratio: payload.aspect_ratio }
+          ...(payload.canvas_id !== undefined
+            ? { canvasId: payload.canvas_id }
             : {}),
-          ...(payload.input_images !== undefined
-            ? { input_images: payload.input_images }
+          ...(payload.session_id !== undefined
+            ? { sessionId: payload.session_id }
             : {}),
-          ...(payload.input_video !== undefined
-            ? { input_video: payload.input_video }
+          ...(payload.thread_id !== undefined
+            ? { threadId: payload.thread_id }
             : {}),
-          ...(payload.enable_audio !== undefined
-            ? { enable_audio: payload.enable_audio }
-            : {}),
-        },
-      });
+          jobType: "video_generation",
+          payload: {
+            ...(payload.node_id ? { node_id: payload.node_id } : {}),
+            prompt: payload.prompt,
+            ...(payload.model !== undefined ? { model: payload.model } : {}),
+            ...(payload.duration !== undefined
+              ? { duration: payload.duration }
+              : {}),
+            ...(payload.resolution !== undefined
+              ? { resolution: payload.resolution }
+              : {}),
+            ...(payload.aspect_ratio !== undefined
+              ? { aspect_ratio: payload.aspect_ratio }
+              : {}),
+            ...(payload.input_images !== undefined
+              ? { input_images: payload.input_images }
+              : {}),
+            ...(payload.input_video !== undefined
+              ? { input_video: payload.input_video }
+              : {}),
+            ...(payload.enable_audio !== undefined
+              ? { enable_audio: payload.enable_audio }
+              : {}),
+          },
+        });
 
-      return reply.code(201).send(jobResponseSchema.parse({ job }));
-    } catch (error) {
-      if (isZodError(error)) {
-        return reply
-          .code(400)
-          .send({ issues: error.issues, message: "Invalid request body" });
+        return reply.code(201).send(jobResponseSchema.parse({ job }));
+      } catch (error) {
+        if (isZodError(error)) {
+          return reply
+            .code(400)
+            .send({ issues: error.issues, message: "Invalid request body" });
+        }
+        return sendJobError(error, reply, "job_create_failed");
       }
-      return sendJobError(error, reply, "job_create_failed");
-    }
-  });
+    },
+  );
 
   // GET /api/jobs/:jobId — get job status
   app.get("/api/jobs/:jobId", async (request, reply) => {

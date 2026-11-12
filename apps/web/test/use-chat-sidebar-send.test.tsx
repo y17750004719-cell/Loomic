@@ -10,7 +10,7 @@ import type { WebSocketHandle } from "../src/hooks/use-websocket";
 const { saveMessage } = vi.hoisted(() => ({ saveMessage: vi.fn() }));
 vi.mock("../src/lib/server-api", () => ({ saveMessage }));
 
-function setup() {
+function setup(beforeSend?: () => Promise<void>) {
   const listeners = new Set<(event: StreamEvent) => void>();
   let run = 0;
   const ws: WebSocketHandle = {
@@ -48,6 +48,7 @@ function setup() {
         pauseResumedQueue,
       } = useChatSidebarSend({
         messageQueue: queue,
+        beforeSend,
         streaming,
         setStreaming,
         ws: { ...ws, connected },
@@ -310,4 +311,16 @@ describe("queued sending", () => {
     );
     expect(saveMessage).not.toHaveBeenCalled();
   });
+});
+
+it("keeps the composer and attachments intact when saving the workflow fails before a send", async () => {
+  const beforeSend = vi.fn().mockRejectedValue(new Error("画布保存失败"));
+  const test = setup(beforeSend);
+  await act(async () => test.result.current.setStreaming(false));
+  await act(async () => test.result.current.send("keep my prompt"));
+  expect(beforeSend).toHaveBeenCalledOnce();
+  expect(saveMessage).not.toHaveBeenCalled();
+  expect(test.clearInput).not.toHaveBeenCalled();
+  expect(test.clearAttachments).not.toHaveBeenCalled();
+  expect(test.ws.startRun).not.toHaveBeenCalled();
 });

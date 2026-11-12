@@ -1,0 +1,232 @@
+import "@testing-library/jest-dom/vitest";
+import assert from "node:assert/strict";
+import type { CanvasMenuActions } from "@/components/canvas/canvas-project-menu";
+import type { WorkflowCanvasDetail } from "@loomic/shared";
+import {
+  type RenderResult,
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  createImageGenerationJob: vi.fn(),
+  createVideoGenerationJob: vi.fn(),
+  fetchJob: vi.fn(),
+  fetchWorkflowCanvas: vi.fn(),
+  getAssetUrl: vi.fn(),
+  saveWorkflowCanvas: vi.fn(),
+  uploadFile: vi.fn(),
+}));
+vi.mock("@/lib/server-api", () => api);
+vi.mock("@/lib/env", () => ({
+  getServerBaseUrl: () => "http://localhost:3001",
+}));
+vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
+  WorkflowWorkspaceChrome: ({
+    actions,
+  }: {
+    actions: CanvasMenuActions;
+  }) => (
+    <>
+      <output>
+        {actions.saveState === "saving"
+          ? "保存中"
+          : actions.saveState === "error"
+            ? "保存失败"
+            : actions.saveState === "dirty"
+              ? "未保存"
+              : "已保存"}
+      </output>
+      <button
+        type="button"
+        onClick={() => void actions.save?.().catch(() => undefined)}
+      >
+        保存画布
+      </button>
+      <button type="button" onClick={actions.addPreview}>
+        图片预览
+      </button>
+    </>
+  ),
+}));
+const flow = vi.hoisted(() => ({
+  zoomTo: vi.fn(),
+  fitView: vi.fn(),
+  props: {} as import("@xyflow/react").ReactFlowProps<
+    import("@/components/workflow/types").WorkflowNode
+  >,
+}));
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  return {
+    ...actual,
+    ReactFlowProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+    useReactFlow: () => ({
+      zoomTo: flow.zoomTo,
+      fitView: flow.fitView,
+      getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+      setViewport: () => Promise.resolve(true),
+      screenToFlowPosition: (point: unknown) => point,
+      flowToScreenPosition: (point: unknown) => point,
+    }),
+    useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+    useUpdateNodeInternals: () => () => {},
+    NodeResizer: () => null,
+    ReactFlow: (
+      props: import("@xyflow/react").ReactFlowProps<
+        import("@/components/workflow/types").WorkflowNode
+      >,
+    ) => {
+      flow.props = props;
+      const { nodes = [], nodeTypes = {}, children } = props;
+      return (
+        <div className={props.className} style={props.style}>
+          {nodes.map((node) => {
+            const Component = nodeTypes[node.type];
+            assert(Component);
+            return (
+              <section key={node.id} aria-label={node.id}>
+                <Component
+                  {...node}
+                  selected={true}
+                  type={node.type ?? "image-input"}
+                  isConnectable={true}
+                  draggable={true}
+                  zIndex={0}
+                  dragging={false}
+                  selectable={true}
+                  deletable={true}
+                  positionAbsoluteX={0}
+                  positionAbsoluteY={0}
+                />
+              </section>
+            );
+          })}
+          {children}
+        </div>
+      );
+    },
+    Handle: () => null,
+    Background: () => null,
+    Controls: () => null,
+    MiniMap: () => null,
+  };
+});
+
+import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
+
+export function getApi() {
+  return api;
+}
+export function getFlow() {
+  return flow;
+}
+import type { VideoModelInfo } from "@/lib/server-api";
+
+const output = (id: string) => ({
+  id,
+  assetId: `asset-${id}`,
+  jobId: `job-${id}`,
+  width: 32,
+  height: 32,
+  mimeType: "image/png",
+  createdAt: "2026-11-10T00:00:00Z",
+});
+export function canvas(): WorkflowCanvasDetail {
+  return {
+    id: "canvas-1",
+    name: "Workflow",
+    projectId: "project-1",
+    canvasType: "workflow",
+    version: 1,
+    content: {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        {
+          id: "generator",
+          type: "image-generator",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "生成",
+            prompt: "draw a penguin",
+            outputs: [output("one"), output("two")],
+            currentOutputId: "two",
+          },
+        },
+        {
+          id: "preview",
+          type: "image-preview",
+          position: { x: 400, y: 0 },
+          data: { label: "预览" },
+        },
+      ],
+      edges: [
+        {
+          id: "edge",
+          source: "generator",
+          target: "preview",
+          sourceHandle: "image",
+          targetHandle: "image",
+        },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    },
+  };
+}
+export function show(
+  detail = canvas(),
+  videoModels: VideoModelInfo[] = [],
+  props: Partial<
+    import("@/components/workflow/types").WorkflowCanvasProps
+  > = {},
+): RenderResult {
+  return render(
+    <WorkflowCanvasView
+      canvas={detail}
+      accessToken="token"
+      projectName="Workflow"
+      imageModels={[]}
+      videoModels={videoModels}
+      {...props}
+    />,
+  );
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      matches: query.includes("min-width"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+  api.getAssetUrl.mockImplementation(async (_token, id) => ({
+    url: `http://localhost:3001/assets/${id}`,
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      blob: async () => new Blob([url], { type: "image/png" }),
+    })),
+  );
+  let version = 1;
+  api.saveWorkflowCanvas.mockImplementation(async () => ({
+    version: ++version,
+  }));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});

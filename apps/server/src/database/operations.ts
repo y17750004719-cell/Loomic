@@ -88,6 +88,8 @@ export function runOperation(
       description: args.p_description || null,
     });
     const canvas = insertRecord(state, "canvases", {
+      canvas_type: args.p_canvas_type ?? "excalidraw",
+      ...(args.p_canvas_content ? { content: args.p_canvas_content } : {}),
       project_id: project.id,
       created_by: args.p_user_id,
       name: args.p_canvas_name ?? "Main Canvas",
@@ -133,7 +135,7 @@ export function runOperation(
     )
       throw dataError("Invalid session");
     // The same agent request may be replayed after compaction or a process restart.
-    if (args.p_idempotency_key && args.p_job_type === "image_generation") {
+    if (args.p_idempotency_key) {
       const payload = (value: unknown) => {
         const { title: _title, ...rest } = (value ?? {}) as Record<
           string,

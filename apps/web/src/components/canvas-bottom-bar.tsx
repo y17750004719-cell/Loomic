@@ -83,22 +83,10 @@ const btnClass =
    ================================================================ */
 export function CanvasBottomBar({
   excalidrawApi,
-  layersOpen,
-  onToggleLayers,
-  filesOpen,
-  onToggleFiles,
-  leftPanelOpen,
+  ...panels
 }: CanvasBottomBarProps) {
-  /* ── Zoom state ── */
   const [zoom, setZoom] = useState(1);
-  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
-  const zoomBtnRef = useRef<HTMLButtonElement>(null);
-
-  /* ── Background color state ── */
   const [bgColor, setBgColor] = useState("#FFFFFF");
-  const [bgPickerOpen, setBgPickerOpen] = useState(false);
-
-  /* ── Files panel is controlled by parent ── */
 
   /* ── Sync zoom from excalidraw ── */
   useEffect(() => {
@@ -126,32 +114,6 @@ export function CanvasBottomBar({
     [excalidrawApi],
   );
 
-  const handleZoomIn = useCallback(() => {
-    if (!excalidrawApi) return;
-    applyZoom(
-      Math.min(excalidrawApi.getAppState().zoom.value * ZOOM_STEP, ZOOM_MAX),
-    );
-  }, [excalidrawApi, applyZoom]);
-
-  const handleZoomOut = useCallback(() => {
-    if (!excalidrawApi) return;
-    applyZoom(
-      Math.max(excalidrawApi.getAppState().zoom.value / ZOOM_STEP, ZOOM_MIN),
-    );
-  }, [excalidrawApi, applyZoom]);
-
-  const handleZoomTo = useCallback(
-    (v: number) => {
-      applyZoom(v);
-      setZoomMenuOpen(false);
-    },
-    [applyZoom],
-  );
-  const handleFitAll = useCallback(() => {
-    excalidrawApi?.scrollToContent();
-    setZoomMenuOpen(false);
-  }, [excalidrawApi]);
-
   /* ── Background color helpers ── */
   const applyBgColor = useCallback(
     (hex: string) => {
@@ -162,7 +124,56 @@ export function CanvasBottomBar({
     [excalidrawApi],
   );
 
-  /* ── (files list is now a separate panel component) ── */
+  return (
+    <CanvasBottomBarControls
+      {...panels}
+      zoom={zoom}
+      backgroundColor={bgColor}
+      onZoomChange={applyZoom}
+      onFitAll={() => excalidrawApi?.scrollToContent()}
+      onBackgroundColorChange={applyBgColor}
+    />
+  );
+}
+
+export function CanvasBottomBarControls({
+  zoom,
+  backgroundColor,
+  onZoomChange,
+  onFitAll,
+  onBackgroundColorChange,
+  minZoom = ZOOM_MIN,
+  maxZoom = ZOOM_MAX,
+  layersOpen = false,
+  onToggleLayers,
+  filesOpen = false,
+  onToggleFiles,
+  leftPanelOpen = false,
+}: {
+  zoom: number;
+  backgroundColor: string;
+  onZoomChange: (zoom: number) => void;
+  onFitAll: () => void;
+  onBackgroundColorChange: (color: string) => void;
+  minZoom?: number;
+  maxZoom?: number;
+  layersOpen?: boolean;
+  onToggleLayers?: () => void;
+  filesOpen?: boolean;
+  onToggleFiles?: () => void;
+  leftPanelOpen?: boolean;
+}) {
+  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const zoomBtnRef = useRef<HTMLButtonElement>(null);
+  const [bgPickerOpen, setBgPickerOpen] = useState(false);
+  const handleZoomTo = (value: number) => {
+    onZoomChange(Math.min(maxZoom, Math.max(minZoom, value)));
+    setZoomMenuOpen(false);
+  };
+  const handleFitAll = () => {
+    onFitAll();
+    setZoomMenuOpen(false);
+  };
 
   /* ── Toggle helpers (close sibling popovers) ── */
   const closeAllPopovers = useCallback(() => {
@@ -180,26 +191,26 @@ export function CanvasBottomBar({
   }, []);
   const handleToggleLayers = useCallback(() => {
     closeAllPopovers();
-    onToggleLayers();
+    onToggleLayers?.();
   }, [closeAllPopovers, onToggleLayers]);
   const handleToggleFiles = useCallback(() => {
     closeAllPopovers();
-    onToggleFiles();
+    onToggleFiles?.();
   }, [closeAllPopovers, onToggleFiles]);
 
   return (
     <div
-      className="absolute bottom-4 z-20 transition-[left] duration-200"
+      className="canvas-bottom-bar absolute bottom-4 z-20 transition-[left] duration-200"
       style={{ left: leftPanelOpen ? 296 : 16 }}
       onKeyDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
       <div className="flex items-center gap-0.5 rounded-full bg-card/90 backdrop-blur-lg border border-border px-1 py-1 shadow-card">
         <CanvasBackgroundPicker
-          color={bgColor}
+          color={backgroundColor}
           open={bgPickerOpen}
           onOpenChange={handleBgPickerOpenChange}
-          onApply={applyBgColor}
+          onApply={onBackgroundColorChange}
         />
 
         {/* ── Layers button ── */}
@@ -208,6 +219,8 @@ export function CanvasBottomBar({
           className={`${btnClass} ${layersOpen ? "bg-muted text-foreground" : ""}`}
           onClick={handleToggleLayers}
           aria-label="Layers"
+          disabled={!onToggleLayers}
+          title={onToggleLayers ? "图层" : "图层（暂未开放）"}
         >
           <LayersIcon className="h-4 w-4" />
         </button>
@@ -218,6 +231,8 @@ export function CanvasBottomBar({
           className={`${btnClass} ${filesOpen ? "bg-muted text-foreground" : ""}`}
           onClick={handleToggleFiles}
           aria-label="Generated files"
+          disabled={!onToggleFiles}
+          title={onToggleFiles ? "已生成文件" : "已生成文件（暂未开放）"}
         >
           <FileIcon className="h-3.5 w-3.5" />
         </button>
@@ -229,7 +244,7 @@ export function CanvasBottomBar({
         <button
           type="button"
           className={btnClass}
-          onClick={handleZoomOut}
+          onClick={() => handleZoomTo(zoom / ZOOM_STEP)}
           aria-label="Zoom out"
         >
           <MinusIcon className="h-3.5 w-3.5" />
@@ -239,13 +254,15 @@ export function CanvasBottomBar({
           type="button"
           className="min-w-[40px] text-center text-xs text-muted-foreground select-none cursor-pointer hover:text-foreground transition-colors"
           onClick={toggleZoomMenu}
+          aria-label="Zoom level"
+          aria-expanded={zoomMenuOpen}
         >
           {Math.round(zoom * 100)}%
         </button>
         <button
           type="button"
           className={btnClass}
-          onClick={handleZoomIn}
+          onClick={() => handleZoomTo(zoom * ZOOM_STEP)}
           aria-label="Zoom in"
         >
           <PlusIcon className="h-3.5 w-3.5" />

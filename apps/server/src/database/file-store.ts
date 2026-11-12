@@ -127,7 +127,11 @@ export class FileDatabase {
   async transaction<T>(
     operation: (state: FileState, moves: FileMove[]) => T | Promise<T>,
     tables?: string[],
-    selection?: { table: string; ids: string[] },
+    selection?: {
+      table: string;
+      ids: string[];
+      related?: Record<string, string[]>;
+    },
   ): Promise<T> {
     return this.withWriteLock(async () => {
       const names = new Set(tables ?? Object.values(GROUPS).flat());
@@ -138,7 +142,9 @@ export class FileDatabase {
           names.add(name);
           state[name] = this.rows(
             name,
-            selection?.table === name ? selection.ids : undefined,
+            selection?.table === name
+              ? selection.ids
+              : selection?.related?.[name],
           );
           before[name] = new Map(
             state[name].map((row) => [recordKey(row), JSON.stringify(row)]),

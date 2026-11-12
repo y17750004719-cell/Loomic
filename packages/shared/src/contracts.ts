@@ -120,10 +120,13 @@ export const workspaceMembershipSchema = z.object({
   role: workspaceRoleSchema,
 });
 
+export const canvasTypeSchema = z.enum(["excalidraw", "workflow"]);
+
 export const canvasSummarySchema = z.object({
   id: canvasIdSchema,
   name: z.string().min(1),
   isPrimary: z.boolean(),
+  canvasType: canvasTypeSchema.default("excalidraw"),
 });
 
 export const projectSummarySchema = z.object({
@@ -150,6 +153,172 @@ export const canvasContentSchema = z
       !getCanvasConnectionsError(content.elements, content.connections ?? []),
     { message: "Invalid canvas connections" },
   );
+
+export const workflowCanvasNodeSchema = z.object({
+  id: identifierSchema,
+  width: z.number().finite().positive().optional(),
+  height: z.number().finite().positive().optional(),
+  type: z.enum([
+    "image-input",
+    "image-generator",
+    "image-preview",
+    "video-generator",
+  ]),
+  position: z.object({ x: z.number().finite(), y: z.number().finite() }),
+  data: z.object({
+    label: z.string().default("图片"),
+    origin: z.literal("agent").optional(),
+    assetId: identifierSchema.optional(),
+    fileName: z.string().optional(),
+    prompt: z.string().optional(),
+    model: z.string().optional(),
+    aspectRatio: z.string().optional(),
+    quality: z.string().optional(),
+    resolution: z.string().optional(),
+    duration: z.number().int().positive().optional(),
+    enableAudio: z.boolean().optional(),
+    firstFrameAssetId: identifierSchema.optional(),
+    lastFrameAssetId: identifierSchema.optional(),
+    outputFormat: z.string().optional(),
+    providerOptions: z.record(z.string(), z.unknown()).optional(),
+    status: z
+      .enum(["idle", "queued", "running", "succeeded", "failed"])
+      .optional(),
+    jobId: identifierSchema.optional(),
+    error: z.string().optional(),
+    currentOutputId: identifierSchema.optional(),
+    outputs: z
+      .array(
+        z.object({
+          id: identifierSchema,
+          assetId: identifierSchema,
+          width: z.number().positive(),
+          height: z.number().positive(),
+          mimeType: z.string(),
+          createdAt: z.string(),
+          jobId: identifierSchema,
+          durationSeconds: z.number().nonnegative().optional(),
+        }),
+      )
+      .optional(),
+  }),
+});
+
+export const workflowCanvasEdgeSchema = z.object({
+  id: identifierSchema,
+  source: identifierSchema,
+  target: identifierSchema,
+  sourceHandle: z.literal("image").nullable().optional(),
+  targetHandle: z.literal("image").nullable().optional(),
+  type: z.string().optional(),
+});
+
+export function isValidWorkflowConnection(
+  nodes: readonly { id: string; type: string }[],
+  edges: readonly { source: string; target: string }[],
+  connection: { source: string; target: string },
+): boolean {
+  const source = nodes.find((node) => node.id === connection.source);
+  const target = nodes.find((node) => node.id === connection.target);
+  if (
+    !source ||
+    !target ||
+    source.id === target.id ||
+    source.type === "image-preview" ||
+    source.type === "video-generator" ||
+    target.type === "image-input"
+  )
+    return false;
+  const incoming = edges.filter((edge) => edge.target === target.id);
+  if (
+    incoming.some((edge) => edge.source === source.id) ||
+    incoming.length >=
+      (target.type === "image-preview"
+        ? 1
+        : target.type === "video-generator"
+          ? 2
+          : 14)
+  )
+    return false;
+  const pending = [target.id];
+  const visited = new Set<string>();
+  while (pending.length) {
+    const id = pending.pop() as string;
+    if (id === source.id) return false;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    pending.push(
+      ...edges.filter((edge) => edge.source === id).map((edge) => edge.target),
+    );
+  }
+  return true;
+}
+
+export const workflowCanvasContentSchema = z
+  .object({
+    format: z.literal("loomic-workflow"),
+    version: z.literal(1),
+    nodes: z.array(workflowCanvasNodeSchema).max(500),
+    edges: z.array(workflowCanvasEdgeSchema).max(2000),
+    viewport: z.object({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      zoom: z.number().finite().positive(),
+    }),
+    backgroundColor: z
+      .union([z.literal("transparent"), z.string().regex(/^#[0-9a-fA-F]{6}$/)])
+      .optional(),
+  })
+  .superRefine((content, context) => {
+    const nodeIds = new Set(content.nodes.map((node) => node.id));
+    if (nodeIds.size !== content.nodes.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["nodes"],
+        message: "Workflow node IDs must be unique",
+      });
+    }
+    const edgeIds = new Set(content.edges.map((edge) => edge.id));
+    if (edgeIds.size !== content.edges.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["edges"],
+        message: "Workflow edge IDs must be unique",
+      });
+    }
+    content.edges.forEach((edge, index) => {
+      if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
+        context.addIssue({
+          code: "custom",
+          path: ["edges", index],
+          message: "Workflow edges must reference existing nodes",
+        });
+      }
+      if (
+        !isValidWorkflowConnection(
+          content.nodes,
+          content.edges.slice(0, index),
+          edge,
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["edges", index],
+          message:
+            "Invalid workflow connection: check direction, duplicates, image limits, and cycles",
+        });
+      }
+    });
+  });
+
+export const workflowCanvasDetailSchema = z.object({
+  id: canvasIdSchema,
+  name: z.string().min(1),
+  projectId: projectIdSchema,
+  canvasType: z.literal("workflow"),
+  version: z.number().int().positive(),
+  content: workflowCanvasContentSchema,
+});
 
 export const canvasDetailSchema = z.object({
   id: canvasIdSchema,
@@ -338,6 +507,7 @@ export type RunCreateResponse = z.infer<typeof runCreateResponseSchema>;
 export type ViewerProfile = z.infer<typeof viewerProfileSchema>;
 export type WorkspaceSummary = z.infer<typeof workspaceSummarySchema>;
 export type WorkspaceMembership = z.infer<typeof workspaceMembershipSchema>;
+export type CanvasType = z.infer<typeof canvasTypeSchema>;
 export type CanvasSummary = z.infer<typeof canvasSummarySchema>;
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
 export type CanvasContent = z.infer<typeof canvasContentSchema>;
@@ -348,3 +518,7 @@ export type {
   ConnectionCustomData,
 } from "./canvas-connections.js";
 export type CanvasDetail = z.infer<typeof canvasDetailSchema>;
+export type WorkflowCanvasNode = z.infer<typeof workflowCanvasNodeSchema>;
+export type WorkflowCanvasEdge = z.infer<typeof workflowCanvasEdgeSchema>;
+export type WorkflowCanvasContent = z.infer<typeof workflowCanvasContentSchema>;
+export type WorkflowCanvasDetail = z.infer<typeof workflowCanvasDetailSchema>;

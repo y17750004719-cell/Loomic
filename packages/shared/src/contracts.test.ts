@@ -10,12 +10,14 @@ import {
   errorCodeValues,
   healthResponseSchema,
   imageBlockSchema,
+  isValidWorkflowConnection,
   normalizeLoomicError,
   normalizeStreamEvent,
   runCancelResponseSchema,
   runCreateRequestSchema,
   runCreateResponseSchema,
   streamEventSchema,
+  workflowCanvasContentSchema,
 } from "./index.js";
 import * as sharedExports from "./index.js";
 
@@ -25,6 +27,130 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("rejects reversed, duplicate, cyclic and excessive workflow image connections", () => {
+    const nodes = [
+      { id: "input", type: "image-input" },
+      { id: "a", type: "image-generator" },
+      { id: "b", type: "image-generator" },
+      { id: "preview", type: "image-preview" },
+      { id: "video", type: "video-generator" },
+      ...Array.from({ length: 15 }, (_, index) => ({
+        id: `image-${index}`,
+        type: "image-input",
+      })),
+    ];
+    expect(
+      isValidWorkflowConnection(nodes, [], { source: "input", target: "a" }),
+    ).toBe(true);
+    expect(
+      isValidWorkflowConnection(nodes, [], { source: "a", target: "input" }),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [], { source: "preview", target: "a" }),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [{ source: "input", target: "a" }], {
+        source: "input",
+        target: "a",
+      }),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [{ source: "a", target: "b" }], {
+        source: "b",
+        target: "a",
+      }),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [{ source: "a", target: "preview" }], {
+        source: "b",
+        target: "preview",
+      }),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [], { source: "a", target: "video" }),
+    ).toBe(true);
+    expect(
+      isValidWorkflowConnection(nodes, [], { source: "video", target: "a" }),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(
+        nodes,
+        [
+          { source: "a", target: "video" },
+          { source: "b", target: "video" },
+        ],
+        { source: "input", target: "video" },
+      ),
+    ).toBe(false);
+    const edges = Array.from({ length: 14 }, (_, index) => ({
+      source: `image-${index}`,
+      target: "a",
+    }));
+    expect(
+      isValidWorkflowConnection(nodes, edges, {
+        source: "image-14",
+        target: "a",
+      }),
+    ).toBe(false);
+  });
+
+  it("validates workflow graph references and unique IDs", () => {
+    const content = {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        {
+          id: "input",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: {},
+        },
+        {
+          id: "generator",
+          type: "image-generator",
+          position: { x: 1, y: 2 },
+          data: {},
+        },
+      ],
+      edges: [
+        {
+          id: "edge",
+          source: "input",
+          target: "generator",
+          sourceHandle: "image",
+          targetHandle: "image",
+        },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+
+    expect(workflowCanvasContentSchema.safeParse(content).success).toBe(true);
+    expect(
+      workflowCanvasContentSchema.safeParse({
+        ...content,
+        backgroundColor: "#d3f256",
+      }).success,
+    ).toBe(true);
+    expect(
+      workflowCanvasContentSchema.safeParse({
+        ...content,
+        backgroundColor: "url(javascript:alert(1))",
+      }).success,
+    ).toBe(false);
+    expect(
+      workflowCanvasContentSchema.safeParse({
+        ...content,
+        edges: [{ ...content.edges[0], target: "missing" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      workflowCanvasContentSchema.safeParse({
+        ...content,
+        nodes: [content.nodes[0], { ...content.nodes[1], id: "input" }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("validates metering events without requiring new fields on legacy completions", () => {
     const timestamp = "2026-11-04T00:00:00Z";
     const base = { type: "run.completed", runId: "run", timestamp };

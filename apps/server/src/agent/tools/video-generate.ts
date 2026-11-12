@@ -26,6 +26,9 @@ export type SubmitVideoJobFn = (input: {
 }) => Promise<{
   jobId: string;
   elementId?: string;
+  canvasNodeId?: string;
+  canvasInsertError?: string;
+  assetId?: string;
   videoUrl?: string;
   width?: number;
   height?: number;
@@ -124,6 +127,9 @@ type VideoGenerateResult = {
   title?: string;
   prompt?: string;
   elementId?: string;
+  canvasNodeId?: string;
+  canvasInsertError?: string;
+  assetId?: string;
   videoUrl?: string;
   mimeType?: string;
   width?: number;
@@ -216,6 +222,12 @@ export async function runVideoGenerate(
           // Expose jobId so frontend can poll for late-arriving results
           // (worker may still succeed after agent poll timeout)
           jobId: jobResult.jobId,
+          ...(jobResult.canvasNodeId
+            ? { canvasNodeId: jobResult.canvasNodeId }
+            : {}),
+          ...(jobResult.canvasInsertError
+            ? { canvasInsertError: jobResult.canvasInsertError }
+            : {}),
           jobType: "video_generation" as const,
         };
       }
@@ -224,7 +236,14 @@ export async function runVideoGenerate(
       const result: VideoGenerateResult = {
         summary: `Generated ${jobResult.durationSeconds ?? input.duration}s video (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
         jobId: jobResult.jobId,
+        ...(jobResult.canvasNodeId
+          ? { canvasNodeId: jobResult.canvasNodeId }
+          : {}),
+        ...(jobResult.canvasInsertError
+          ? { canvasInsertError: jobResult.canvasInsertError }
+          : {}),
         jobType: "video_generation",
+        ...(jobResult.assetId ? { assetId: jobResult.assetId } : {}),
         title: input.title,
         prompt: input.prompt,
         ...(jobResult.elementId != null

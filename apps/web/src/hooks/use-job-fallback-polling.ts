@@ -241,6 +241,12 @@ export function useJobFallbackPolling({
                 width: dimension(job.result.width),
                 height: dimension(job.result.height),
                 jobId,
+                ...(typeof job.result.canvas_node_id === "string"
+                  ? { canvasNodeId: job.result.canvas_node_id }
+                  : {}),
+                ...(typeof job.result.canvas_insert_error === "string"
+                  ? { canvasInsertError: job.result.canvas_insert_error }
+                  : {}),
                 ...(isVideo && typeof job.result.duration_seconds === "number"
                   ? { durationSeconds: job.result.duration_seconds }
                   : {}),

@@ -1,0 +1,113 @@
+.workflow-node-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.workflow-bottom-controls {
+  container: workflow-controls / inline-size;
+}
+
+@container workflow-controls (max-width: 740px) {
+  .canvas-bottom-bar {
+    bottom: 76px;
+  }
+}
+
+.workflow-flow {
+  --xy-background-color: var(--background);
+  --xy-background-pattern-dots-color: var(--border);
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-selected: var(--foreground);
+  --xy-edge-stroke-width: 1.5;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-node-background-color: var(--muted-foreground);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 75%, transparent);
+}
+
+.workflow-flow .workflow-handle {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--card);
+  background: var(--foreground);
+}
+
+.workflow-generator {
+  position: relative;
+  overflow: visible;
+}
+
+.workflow-generator .react-flow__resize-control.top {
+  top: calc(-4px / var(--workflow-zoom));
+}
+
+.workflow-generator .react-flow__resize-control.bottom {
+  bottom: calc(-4px / var(--workflow-zoom));
+}
+
+.workflow-generator .react-flow__resize-control.left {
+  left: calc(-4px / var(--workflow-zoom));
+}
+
+.workflow-generator .react-flow__resize-control.right {
+  right: calc(-4px / var(--workflow-zoom));
+}
+
+.workflow-generator-preview {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid #d1d5db;
+  border-radius: 32px;
+  background: #f3f4f6;
+}
+
+.dark .workflow-generator-preview {
+  border-color: var(--border);
+  background: var(--muted);
+}
+
+.workflow-flow .workflow-generator-handle {
+  border: 0;
+  background: #565b63;
+}
+
+.workflow-generator .react-flow__resize-control.handle {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #6965db;
+  border-radius: 2px;
+  background: var(--card);
+}
+
+.workflow-generator .react-flow__resize-control.line {
+  border-color: #6965db;
+}
+
+.workflow-generator .react-flow__resize-control.line.top,
+.workflow-generator .react-flow__resize-control.line.bottom {
+  left: calc(-4px / var(--workflow-zoom));
+  width: calc(100% + 8px / var(--workflow-zoom));
+}
+
+.workflow-generator .react-flow__resize-control.line.left,
+.workflow-generator .react-flow__resize-control.line.right {
+  top: calc(-4px / var(--workflow-zoom));
+  height: calc(100% + 8px / var(--workflow-zoom));
+}
+
+.workflow-generator .react-flow__resize-control.handle:not(.top):not(.bottom),
+.workflow-generator .react-flow__resize-control.handle:not(.left):not(.right) {
+  display: none;
+}
+
+.workflow-flow .react-flow__node:focus-visible .workflow-node,
+.workflow-flow .react-flow__edge:focus-visible path {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}

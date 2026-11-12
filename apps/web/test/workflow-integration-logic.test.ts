@@ -1,0 +1,213 @@
+import type { WorkflowNode } from "@/components/workflow/types";
+import {
+  getWorkflowImageItems,
+  selectedWorkflowImageIds,
+} from "@/components/workflow/utils/canvas-images";
+import {
+  duplicateSelection,
+  replayHistory,
+} from "@/components/workflow/utils/history";
+import {
+  mergeWorkflowRemote,
+  reconcileWorkflowNodes,
+} from "@/components/workflow/utils/sync";
+import type { WorkflowCanvasContent } from "@loomic/shared";
+import { describe, expect, it } from "vitest";
+
+const node = (id: string): WorkflowNode => ({
+  id,
+  type: "image-generator",
+  position: { x: 0, y: 0 },
+  data: { label: id, prompt: "original", outputs: [] },
+});
+const output = (jobId: string) => ({
+  id: `output-${jobId}`,
+  assetId: `asset-${jobId}`,
+  width: 512,
+  height: 512,
+  mimeType: "image/png",
+  createdAt: "2026-11-11T00:00:00Z",
+  jobId,
+});
+const content = (nodes: WorkflowNode[]): WorkflowCanvasContent => ({
+  format: "loomic-workflow",
+  version: 1,
+  nodes: nodes as WorkflowCanvasContent["nodes"],
+  edges: [],
+  viewport: { x: 0, y: 0, zoom: 1 },
+});
+const agent = (): WorkflowNode => ({
+  ...node("agent-job"),
+  data: { label: "result", origin: "agent", outputs: [output("job")] },
+});
+
+describe("workflow editing while generation completes", () => {
+  it("undoes a move without rolling back output, progress or remotely appended nodes", () => {
+    const before = node("editable");
+    const after = { ...before, position: { x: 200, y: 100 } };
+    const completed = {
+      ...after,
+      data: {
+        ...after.data,
+        status: "succeeded" as const,
+        outputs: [output("done")],
+      },
+    };
+    const result = replayHistory(
+      { nodes: [completed, agent()], edges: [] },
+      {
+        before: { nodes: [before], edges: [] },
+        after: { nodes: [after], edges: [] },
+      },
+      true,
+      new Map(),
+    );
+    expect(result.nodes[0]).toMatchObject({
+      position: before.position,
+      data: { status: "succeeded", outputs: [output("done")] },
+    });
+    expect(result.nodes[1]?.id).toBe("agent-job");
+  });
+  it("undoes node creation without deleting an unrelated Agent result", () => {
+    const created = node("local");
+    const result = replayHistory(
+      { nodes: [created, agent()], edges: [] },
+      {
+        before: { nodes: [], edges: [] },
+        after: { nodes: [created], edges: [] },
+      },
+      true,
+      new Map(),
+    );
+    expect(result.nodes.map((item) => item.id)).toEqual(["agent-job"]);
+  });
+  it("restores a deleted node with its latest task receipt", () => {
+    const previous = node("local");
+    const latest = {
+      ...previous,
+      data: {
+        ...previous.data,
+        jobId: "running-job",
+        status: "running" as const,
+      },
+    };
+    const result = replayHistory(
+      { nodes: [], edges: [] },
+      {
+        before: { nodes: [previous], edges: [] },
+        after: { nodes: [], edges: [] },
+      },
+      true,
+      new Map([[latest.id, latest]]),
+    );
+    expect(result.nodes[0]?.data.jobId).toBe("running-job");
+  });
+  it("copies selected internal edges and media references without subscribing to the original job", () => {
+    const first = {
+      ...node("first"),
+      selected: true,
+      data: {
+        label: "first",
+        status: "running" as const,
+        jobId: "in-flight",
+        outputs: [output("old")],
+        origin: "agent" as const,
+      },
+    };
+    const second = { ...node("second"), selected: true };
+    const duplicated = duplicateSelection({
+      nodes: [first, second],
+      edges: [{ id: "edge", source: "first", target: "second" }],
+    });
+    expect(duplicated.nodes).toHaveLength(4);
+    const clone = duplicated.nodes[2];
+    expect(clone?.data).toMatchObject({
+      status: "idle",
+      outputs: [output("old")],
+    });
+    expect(clone?.data.jobId).toBeUndefined();
+    expect(clone?.data.origin).toBeUndefined();
+    expect(duplicated.edges[1]).toMatchObject({
+      source: clone?.id,
+      target: duplicated.nodes[3]?.id,
+    });
+  });
+});
+
+describe("workflow background result synchronization", () => {
+  it("keeps local deletion, positions, parameters and viewport when the server appends a result", () => {
+    const base = content([node("keep"), node("delete")]);
+    const local = content([
+      {
+        ...node("keep"),
+        position: { x: 180, y: 90 },
+        data: { label: "keep", prompt: "edited" },
+      },
+    ]);
+    local.viewport = { x: 20, y: 30, zoom: 0.5 };
+    local.backgroundColor = "#d3f256";
+    const merged = mergeWorkflowRemote(
+      base,
+      local,
+      content([...(base.nodes as WorkflowNode[]), agent()]),
+    );
+    expect(merged.nodes.map((item) => item.id)).toEqual(["keep", "agent-job"]);
+    expect(merged.nodes[0]).toMatchObject(local.nodes[0] as object);
+    expect(merged.viewport).toEqual(local.viewport);
+    expect(merged.backgroundColor).toBe(local.backgroundColor);
+  });
+  it("rejects another editor's changes instead of silently overwriting local work", () => {
+    const base = content([node("edit")]);
+    const local = content([{ ...node("edit"), position: { x: 5, y: 10 } }]);
+    const remote = content([
+      { ...node("edit"), data: { label: "edit", prompt: "remote" } },
+    ]);
+    expect(() => mergeWorkflowRemote(base, local, remote)).toThrow(
+      "已保留当前编辑",
+    );
+  });
+  it("does not restore a locally deleted result when the completion event is replayed", () => {
+    const base = content([agent()]);
+    expect(mergeWorkflowRemote(base, content([]), base).nodes).toEqual([]);
+  });
+  it("rejects a remote background change while local edits are unsaved", () => {
+    const base = content([node("edit")]);
+    const local = content([{ ...node("edit"), position: { x: 5, y: 10 } }]);
+    expect(() =>
+      mergeWorkflowRemote(base, local, { ...base, backgroundColor: "#000000" }),
+    ).toThrow("已保留当前编辑");
+  });
+  it("preserves hydrated media during synchronization and resolves preview references to real assets", () => {
+    const original = {
+      ...node("generate"),
+      selected: false,
+      data: {
+        label: "image",
+        outputs: [
+          { ...output("job"), imageUrl: "data:image/png;base64,dGVzdA==" },
+        ],
+        currentOutputId: "output-job",
+      },
+    };
+    const hydrated = reconcileWorkflowNodes(content([original]).nodes, [
+      original,
+    ]);
+    expect(hydrated[0]?.data.outputs?.[0]?.imageUrl).toBe(
+      original.data.outputs[0]?.imageUrl,
+    );
+    const preview: WorkflowNode = {
+      id: "preview",
+      type: "image-preview",
+      position: { x: 1, y: 2 },
+      selected: true,
+      data: { label: "preview" },
+    };
+    expect(
+      selectedWorkflowImageIds(
+        [original, preview],
+        [{ id: "edge", source: original.id, target: preview.id }],
+      ),
+    ).toEqual(["asset-job"]);
+    expect(getWorkflowImageItems([original])[0]?.assetId).toBe("asset-job");
+  });
+});

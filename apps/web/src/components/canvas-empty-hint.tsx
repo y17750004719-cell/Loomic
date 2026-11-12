@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ExcalidrawApi } from "../lib/excalidraw-types";
 
 type CanvasEmptyHintProps = {
-  excalidrawApi: ExcalidrawApi | null;
+  excalidrawApi?: ExcalidrawApi | null;
+  empty?: boolean;
   onOpenChat: () => void;
 };
 
@@ -15,6 +16,7 @@ type CanvasEmptyHintProps = {
  */
 export function CanvasEmptyHint({
   excalidrawApi,
+  empty,
   onOpenChat,
 }: CanvasEmptyHintProps) {
   const [hasElements, setHasElements] = useState(false);
@@ -24,6 +26,10 @@ export function CanvasEmptyHint({
   // Poll the Excalidraw API every 500ms to determine if the canvas contains
   // any non-deleted elements.
   useEffect(() => {
+    if (empty !== undefined) {
+      setHasElements(!empty);
+      return;
+    }
     function check() {
       if (!excalidrawApi) {
         setHasElements(false);
@@ -36,7 +42,7 @@ export function CanvasEmptyHint({
     check();
     const id = setInterval(check, 500);
     return () => clearInterval(id);
-  }, [excalidrawApi]);
+  }, [excalidrawApi, empty]);
 
   // Global keydown listener for the `C` shortcut.
   useEffect(() => {

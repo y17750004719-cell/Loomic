@@ -1,7 +1,7 @@
 "use client";
 
 import type { ProjectSummary } from "@loomic/shared";
-import { Trash2 } from "lucide-react";
+import { Trash2, Workflow } from "lucide-react";
 import Link from "next/link";
 
 import { useDeleteProject } from "@/hooks/use-delete-project";
@@ -12,6 +12,7 @@ interface ProjectListProps {
   projects: ProjectSummary[];
   highlightId?: string | null;
   onCreateClick: () => void;
+  onCreateWorkflowClick: () => void;
   onDeleted?: (projectId: string) => void;
 }
 
@@ -19,6 +20,7 @@ export function ProjectList({
   projects,
   highlightId,
   onCreateClick,
+  onCreateWorkflowClick,
   onDeleted,
 }: ProjectListProps) {
   const { pendingId, deleting, requestDelete, confirmDelete, cancelDelete } =
@@ -62,11 +64,28 @@ export function ProjectList({
           </div>
         </button>
 
+        <button
+          type="button"
+          onClick={onCreateWorkflowClick}
+          className="aspect-[286/208] cursor-pointer rounded-xl border border-border bg-background p-2 transition-colors hover:bg-muted sm:p-3"
+        >
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3">
+            <Workflow
+              size={22}
+              aria-hidden="true"
+              className="text-foreground"
+            />
+            <span className="text-center text-sm font-medium text-foreground">
+              创建工作流画布
+            </span>
+          </div>
+        </button>
+
         {/* Project cards */}
         {projects.map((project) => (
           <Link
             key={project.id}
-            href={`/canvas?id=${project.primaryCanvas.id}`}
+            href={`/${project.primaryCanvas.canvasType === "workflow" ? "workflow" : "canvas"}?id=${project.primaryCanvas.id}`}
             className={`group relative block aspect-[286/208] rounded-lg bg-card p-2 cursor-pointer shadow-card transition-all duration-300 hover:shadow-md sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1${
               highlightId === project.id ? " ring-2 ring-border" : ""
             }`}
@@ -111,7 +130,10 @@ export function ProjectList({
               </div>
             </div>
             <div className="mt-0.5 text-[10px] text-muted-foreground sm:text-[11px]">
-              更新于 {formatDate(project.updatedAt)}
+              {project.primaryCanvas.canvasType === "workflow"
+                ? "工作流"
+                : "自由画布"}{" "}
+              · 更新于 {formatDate(project.updatedAt)}
             </div>
           </Link>
         ))}

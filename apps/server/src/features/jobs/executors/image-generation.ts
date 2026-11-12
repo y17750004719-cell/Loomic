@@ -1,6 +1,6 @@
 import { normalizeLegacyImageJobOptions } from "@loomic/shared";
 import sharp from "sharp";
-import { insertImageElement } from "../../canvas/canvas-element-writer.js";
+import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 
 import { assertImageOutputFormatSupported } from "../../../generation/image-generation.js";
@@ -113,6 +113,7 @@ registerExecutor(
       prompt: string;
       model?: string;
       title?: string;
+      node_id?: string;
       input_images?: string[];
       quality?: string;
       ratio?: string;
@@ -482,34 +483,7 @@ registerExecutor(
         );
       }
 
-      let canvasElementId: string | undefined;
-      if (jobRow.canvas_id) {
-        try {
-          const inserted = await insertImageElement(admin, {
-            canvasId: jobRow.canvas_id,
-            jobId,
-            objectPath,
-            assetId,
-            width: generated.width,
-            height: generated.height,
-            mimeType: generated.mimeType,
-            title:
-              typeof payload.title === "string"
-                ? payload.title
-                : payload.prompt,
-          });
-          canvasElementId = inserted.elementId;
-        } catch (error) {
-          throw new ImageJobError(
-            "canvas_update_failed",
-            "图片已保存，但画布写入失败。",
-            { cause: error },
-          );
-        }
-      }
-      lap("total");
-      return {
-        ...(canvasElementId ? { canvas_element_id: canvasElementId } : {}),
+      const mediaResult = {
         asset_id: assetId,
         signed_url: signedUrl,
         object_path: objectPath,
@@ -517,6 +491,18 @@ registerExecutor(
         height: generated.height,
         mime_type: generated.mimeType,
       };
+      const placement =
+        jobRow.canvas_id && !payload.node_id
+          ? await insertGeneratedMedia(
+              admin,
+              jobRow.canvas_id,
+              jobId,
+              mediaResult,
+              payload,
+            )
+          : {};
+      lap("total");
+      return { ...mediaResult, ...placement };
     } finally {
       clearInterval(heartbeatTimer);
     }

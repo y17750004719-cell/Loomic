@@ -32,9 +32,9 @@ import { useSessionStats } from "../hooks/use-session-stats";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
+import type { CanvasSelectedElement } from "../lib/canvas-transform";
 import { buildChatDraft } from "../lib/chat-message-draft";
 import { formatJobError } from "../lib/format-job-error";
-import type { CanvasSelectedElement } from "./canvas-editor";
 import type { CanvasImageItem } from "./canvas-image-picker";
 import { ChatSidebarLayout } from "./chat-sidebar-layout";
 import { ChatSidebarPanel } from "./chat-sidebar-panel";
@@ -46,7 +46,9 @@ type ChatSidebarProps = {
   open: boolean;
   onToggle: () => void;
   onImageGenerated?: (artifact: ImageArtifact) => void | Promise<void>;
-  onVideoGenerated?: (artifact: VideoArtifact) => void;
+  onVideoGenerated?: (artifact: VideoArtifact) => void | Promise<void>;
+  beforeSend?: () => Promise<void>;
+  selectedCanvasImageIds?: string[];
   onCanvasSync?: () => void | Promise<void>;
   /** Called for every stream event. */
   onStreamEvent?: (event: StreamEvent) => void;
@@ -66,6 +68,8 @@ export function ChatSidebar({
   onToggle,
   onImageGenerated,
   onVideoGenerated,
+  beforeSend,
+  selectedCanvasImageIds,
   onCanvasSync,
   onStreamEvent,
   initialPrompt,
@@ -118,6 +122,7 @@ export function ChatSidebar({
 
   const resources = useChatSidebarResources({
     accessToken,
+    selectedCanvasImageIds,
     onRequestCanvasImages,
     selectedCanvasElements,
     chatInputRef,
@@ -186,6 +191,8 @@ export function ChatSidebar({
       // Await insertion so a download failure remains recoverable on the next poll.
       if (jobType === "image_generation" && artifact?.type === "image")
         await onImageGenerated?.(artifact);
+      else if (jobType === "video_generation" && artifact?.type === "video")
+        await onVideoGenerated?.(artifact);
       else await onCanvasSync?.();
       updateJobTool(sessionId, jobId, (block) => ({
         ...block,
@@ -197,7 +204,7 @@ export function ChatSidebar({
           jobStatus: "succeeded",
           jobPending: false,
         },
-        outputSummary: "生成完成",
+        outputSummary: artifact?.canvasInsertError ?? "生成完成",
         ...(artifact ? { artifacts: [artifact] } : {}),
       }));
     },
@@ -332,6 +339,7 @@ export function ChatSidebar({
   const { handleSend, queueRecovery, pauseResumedQueue, hasActiveSend } =
     useChatSidebarSend({
       messageQueue,
+      beforeSend,
       accessTokenRef,
       activeImageGenerationPreferenceRef,
       activeSessionIdRef,
