@@ -9,11 +9,11 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { canvas, getApi, show } from "./workflow-canvas.fixtures";
+import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 
 describe("workflow image loop", () => {
-  it("keeps the original composer outside the scaled preview and saves resized dimensions", async () => {
+  it("corrects stretched results, locks resizing, and restores saved proportional dimensions", async () => {
     const detail = canvas();
     const generator = detail.content.nodes[0];
     assert(generator);
@@ -24,14 +24,65 @@ describe("workflow image loop", () => {
       '[data-generator-kind="image"]',
     );
     assert(preview);
-    expect(preview).toHaveStyle({ width: "360px", height: "280px" });
+    expect(preview).toHaveStyle({ width: "360px", height: "360px" });
+    expect(getFlow().resizer).toHaveBeenCalledWith(
+      expect.objectContaining({ keepAspectRatio: true }),
+    );
     expect(preview).not.toContainElement(
       screen.getByPlaceholderText("今天我们要创作什么"),
     );
+    act(() =>
+      getFlow().props.onNodesChange?.([
+        {
+          id: "generator",
+          type: "dimensions",
+          dimensions: { width: 600, height: 600 },
+          setAttributes: true,
+        },
+      ]),
+    );
+    expect(preview).toHaveStyle({ width: "600px", height: "600px" });
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());
-    const stored = api.saveWorkflowCanvas.mock.calls.at(-1)?.[2].nodes[0];
-    expect(stored).toMatchObject({ width: 360, height: 280 });
+    const stored = api.saveWorkflowCanvas.mock.calls.at(-1)?.[2];
+    expect(stored.nodes[0]).toMatchObject({ width: 600, height: 600 });
+    view.unmount();
+    const reopened = show({ ...detail, content: stored, version: 2 });
+    expect(
+      reopened.container.querySelector('[data-generator-kind="image"]'),
+    ).toHaveStyle({ width: "600px", height: "600px" });
+  });
+
+  it("fits historical outputs to their own aspect ratios while retaining the resized long side", async () => {
+    const detail = canvas();
+    const generator = detail.content.nodes[0];
+    assert(generator?.data.outputs);
+    generator.width = 600;
+    generator.height = 400;
+    generator.data.aspectRatio = "21:9";
+    assert(generator.data.outputs[0] && generator.data.outputs[1]);
+    Object.assign(generator.data.outputs[0], { width: 1600, height: 900 });
+    Object.assign(generator.data.outputs[1], { width: 900, height: 1200 });
+    const view = show(detail);
+    const preview = view.container.querySelector(
+      '[data-generator-kind="image"]',
+    );
+    expect(preview).toHaveStyle({ width: "450px", height: "600px" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "选择第 1 个生成结果" }),
+    );
+    await waitFor(() =>
+      expect(preview).toHaveStyle({ width: "600px", height: "337.5px" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+    await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());
+    expect(
+      api.saveWorkflowCanvas.mock.calls.at(-1)?.[2].nodes[0],
+    ).toMatchObject({
+      width: 600,
+      height: 337.5,
+      data: { aspectRatio: "21:9", currentOutputId: "one" },
+    });
   });
 
   it("protects an in-progress upload when leaving without persisting temporary running state", async () => {

@@ -64,6 +64,7 @@ export function GenerationNode({
     >
       <NodeResizer
         isVisible={selected}
+        keepAspectRatio
         minWidth={80}
         minHeight={80}
         lineStyle={{ borderWidth: 1 / zoom }}
@@ -100,7 +101,7 @@ export function GenerationNode({
         {loading && (
           <output
             aria-label="生成状态"
-            className="absolute inset-0 flex items-center justify-center rounded-[32px] bg-muted"
+            className="absolute inset-0 flex items-center justify-center rounded-[8px] bg-muted"
           >
             <LoaderCircle
               aria-hidden="true"

@@ -3,6 +3,7 @@ import {
   workflowCanvasContentSchema,
 } from "@loomic/shared";
 import type { WorkflowNode } from "../types";
+import { constrainGenerationDimensions } from "./generation-dimensions";
 export const workflowContentKey = (value: unknown) =>
   JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
@@ -66,7 +67,7 @@ export function reconcileWorkflowNodes(
   const existing = new Map(current.map((node) => [node.id, node]));
   return nodes.map((node) => {
     const previous = existing.get(node.id);
-    return {
+    return constrainGenerationDimensions({
       ...previous,
       ...node,
       data: {
@@ -96,6 +97,6 @@ export function reconcileWorkflowNodes(
             }
           : {}),
       },
-    } as WorkflowNode;
+    } as WorkflowNode);
   });
 }

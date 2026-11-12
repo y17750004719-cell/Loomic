@@ -55,6 +55,12 @@ describe("workflow generation parameters", () => {
       aspectRatio: "21:9",
       resolution: "1k",
     });
+    expect(
+      api.saveWorkflowCanvas.mock.calls.at(-1)?.[2].nodes[0],
+    ).toMatchObject({
+      width: 400,
+      height: 400,
+    });
   });
 
   it("normalizes a changed video model and submits the selected video parameters", async () => {
@@ -99,6 +105,12 @@ describe("workflow generation parameters", () => {
     fireEvent.click(screen.getByRole("button", { name: "8s" }));
     fireEvent.click(screen.getByRole("button", { name: "1080p" }));
     fireEvent.click(screen.getByRole("button", { name: "视频参数" }));
+    expect(document.querySelector('[data-generator-kind="video"]')).toHaveStyle(
+      {
+        width: "225px",
+        height: "400px",
+      },
+    );
     api.createVideoGenerationJob.mockResolvedValue({
       job: { id: "video-job", status: "queued" },
     });
