@@ -59,6 +59,7 @@ vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
 const flow = vi.hoisted(() => ({
   zoomTo: vi.fn(),
   fitView: vi.fn(),
+  resizer: vi.fn(),
   props: {} as import("@xyflow/react").ReactFlowProps<
     import("@/components/workflow/types").WorkflowNode
   >,
@@ -79,7 +80,10 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     }),
     useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
     useUpdateNodeInternals: () => () => {},
-    NodeResizer: () => null,
+    NodeResizer: (props: unknown) => {
+      flow.resizer(props);
+      return null;
+    },
     ReactFlow: (
       props: import("@xyflow/react").ReactFlowProps<
         import("@/components/workflow/types").WorkflowNode

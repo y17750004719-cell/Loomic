@@ -20,6 +20,7 @@ import type {
   WorkflowNodeData,
   WorkflowNodeType,
 } from "../types";
+import { constrainGenerationDimensions } from "../utils/generation-dimensions";
 
 export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
   const initialNodes = useMemo<WorkflowNode[]>(
@@ -33,8 +34,12 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       })),
     [canvas.content.nodes],
   );
-  const [nodes, setNodes, onNodesChange] =
+  const [nodeState, setNodes, onNodesChange] =
     useNodesState<WorkflowNode>(initialNodes);
+  const nodes = useMemo(
+    () => nodeState.map(constrainGenerationDimensions),
+    [nodeState],
+  );
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
     canvas.content.edges as Edge[],
   );
@@ -61,17 +66,10 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       const next = nodesRef.current.map((node) =>
         node.id === nodeId &&
         Object.entries(patch).some(([key, value]) => node.data[key] !== value)
-          ? {
+          ? constrainGenerationDimensions({
               ...node,
-              ...(patch.aspectRatio &&
-              (node.type === "image-generator" ||
-                node.type === "video-generator")
-                ? node.type === "video-generator"
-                  ? getVideoDisplayDimensions(patch.aspectRatio)
-                  : getImageDisplayDimensions(patch.aspectRatio)
-                : {}),
               data: { ...node.data, ...patch },
-            }
+            })
           : node,
       );
       nodesRef.current = next;
