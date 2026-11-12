@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/Fastify-5-000000?logo=fastify" alt="Fastify" />
   <img src="https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langchain&logoColor=white" alt="LangGraph" />
   <img src="https://img.shields.io/badge/Storage-SQLite-3FCF8E" alt="SQLite Storage" />
-  <img src="https://img.shields.io/badge/Excalidraw-Canvas-6965DB?logo=excalidraw&logoColor=white" alt="Excalidraw" />
+  <img src="https://img.shields.io/badge/XYFlow-Workflow-1A192B" alt="XYFlow" />
   <img src="https://img.shields.io/badge/Turborepo-Monorepo-EF4444?logo=turborepo&logoColor=white" alt="Turborepo" />
   <img src="https://img.shields.io/badge/pnpm-10-F69220?logo=pnpm&logoColor=white" alt="pnpm" />
 </p>
@@ -71,9 +71,9 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 - 支持原生音频生成
 
 🎨 **无限画布**
-- 基于 Excalidraw，自由拖拽、缩放、分层
+- 基于 XYFlow，支持图片输入、图片生成、视频生成节点和节点连线
 - AI 生成的素材直接落在画布上，不用手动导入
-- 导出、截图、分享
+- 自动保存、撤销重做、缩放与背景色设置；图层和文件入口暂为占位
 
 💰 **供应商余额**
 - 查询 change2pro 平台余额，保留小数精度
@@ -99,7 +99,7 @@ Fastify API (127.0.0.1:3001) + LangGraph
 
 | Component | Tech | Role |
 |-----------|------|------|
-| Frontend | Next.js 15 + React 19 + Excalidraw | 画布、聊天、工作区 |
+| Frontend | Next.js 15 + React 19 + XYFlow | 画布、聊天、工作区 |
 | API | Fastify 5 + LangGraph | Agent、WebSocket、REST |
 | Worker | Node.js + 本地持久化队列 | 图片/视频异步任务 |
 | Persistence | better-sqlite3 + WAL + proper-lockfile | 项目、聊天、技能、任务及 Agent 状态 |
@@ -113,7 +113,7 @@ Fastify API (127.0.0.1:3001) + LangGraph
 |-------|-----------|
 | Monorepo | Turborepo + pnpm |
 | Frontend | Next.js 15 (App Router), React 19, Tailwind CSS 4 |
-| Canvas | Excalidraw |
+| Canvas | XYFlow |
 | Backend | Node.js, Fastify 5, TypeScript |
 | AI Framework | LangChain 1.2, LangGraph 1.2 |
 | LLM Providers | OpenAI, Google Gemini, Google Vertex AI |

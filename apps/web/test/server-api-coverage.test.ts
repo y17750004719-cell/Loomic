@@ -10,7 +10,6 @@ import {
   deleteProject,
   deleteSession,
   deleteSkill,
-  fetchCanvas,
   fetchImageModels,
   fetchJob,
   fetchMessages,
@@ -21,6 +20,7 @@ import {
   fetchSkillFiles,
   fetchSkills,
   fetchViewer,
+  fetchWorkflowCanvas,
   fetchWorkspaceSettings,
   fetchWorkspaceSkills,
   generateImageDirect,
@@ -30,8 +30,8 @@ import {
   importSkillFromUrl,
   installMarketplaceSkill,
   installSkill,
-  saveCanvas,
   saveMessage,
+  saveWorkflowCanvas,
   searchMarketplace,
   toggleSkill,
   uninstallSkill,
@@ -64,23 +64,18 @@ describe("server API request contracts", () => {
     await deleteProject("token", "p1");
     await fetchProject("token", "p1");
     await updateProject("token", "p1", { name: "Renamed" });
-    await fetchCanvas("token", "c1");
-    await saveCanvas(
+    await fetchWorkflowCanvas("token", "c1");
+    await saveWorkflowCanvas(
       "token",
       "c1",
       {
-        elements: [],
-        appState: {},
-        files: {},
+        format: "loomic-workflow",
+        version: 1,
+        nodes: [],
+        edges: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
       },
       3,
-    );
-    await saveCanvas(
-      "token",
-      "c1",
-      { elements: [], appState: {}, files: {} },
-      3,
-      true,
     );
     await uploadThumbnail(
       "token",
@@ -137,21 +132,21 @@ describe("server API request contracts", () => {
     const canvasBodies = mockFetch.mock.calls
       .filter(
         ([url, init]) =>
-          String(url).endsWith("/api/canvases/c1") && init?.method === "PUT",
+          String(url).endsWith("/api/workflow-canvases/c1") &&
+          init?.method === "PUT",
       )
       .map(([, init]) => JSON.parse(String(init?.body)) as object);
     expect(JSON.parse(imageRequest?.[1].body)).toMatchObject({
       inputImages: ["data:image/png;base64,AQID"],
     });
-    expect(canvasBodies).toHaveLength(2);
-    const [defaultSaveBody, broadcastSaveBody] = canvasBodies;
+    expect(canvasBodies).toHaveLength(1);
+    const [defaultSaveBody] = canvasBodies;
     expect(defaultSaveBody).not.toHaveProperty("notifySync");
-    expect(broadcastSaveBody).toMatchObject({ notifySync: true });
     const urls = mockFetch.mock.calls.map(([url]) => String(url));
     expect(urls).toEqual(
       expect.arrayContaining([
         "http://localhost:3001/api/projects/p1",
-        "http://localhost:3001/api/canvases/c1",
+        "http://localhost:3001/api/workflow-canvases/c1",
         "http://localhost:3001/api/agent/generate-image",
         "http://localhost:3001/api/agent/generate-video",
         "http://localhost:3001/api/jobs/job-1",

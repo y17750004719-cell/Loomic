@@ -3,11 +3,9 @@ import type { ImageGenerationOptions } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
-  CanvasDetail,
   ChatMessageCreateRequest,
   CreateImageJobRequest,
   CreateVideoJobRequest,
-  ElementConnection,
   JobResponse,
   MarketplaceDetail,
   MarketplaceSearchResponse,
@@ -188,46 +186,6 @@ export async function updateProject(
 }
 
 // --- Canvas API ---
-
-export async function fetchCanvas(
-  accessToken: string,
-  canvasId: string,
-): Promise<{ canvas: CanvasDetail }> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/canvases/${canvasId}`,
-    { headers: authHeaders(accessToken) },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as { canvas: CanvasDetail };
-}
-
-export async function saveCanvas(
-  accessToken: string,
-  canvasId: string,
-  content: {
-    elements: Record<string, unknown>[];
-    appState: Record<string, unknown>;
-    files: Record<string, Record<string, unknown>>;
-    connections?: ElementConnection[];
-  },
-  expectedVersion?: number,
-  notifySync = false,
-): Promise<{ version: number }> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/canvases/${canvasId}`,
-    {
-      method: "PUT",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({
-        content,
-        expectedVersion,
-        ...(notifySync ? { notifySync: true } : {}),
-      }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as { version: number };
-}
 
 export async function fetchWorkflowCanvas(
   accessToken: string,

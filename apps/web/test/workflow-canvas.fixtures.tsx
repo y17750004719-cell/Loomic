@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   getAssetUrl: vi.fn(),
   saveWorkflowCanvas: vi.fn(),
   uploadFile: vi.fn(),
+  uploadThumbnail: vi.fn(),
 }));
 vi.mock("@/lib/server-api", () => api);
 vi.mock("@/lib/env", () => ({

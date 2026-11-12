@@ -25,7 +25,6 @@ export type SubmitVideoJobFn = (input: {
   title?: string;
 }) => Promise<{
   jobId: string;
-  elementId?: string;
   canvasNodeId?: string;
   canvasInsertError?: string;
   assetId?: string;
@@ -126,7 +125,6 @@ type VideoGenerateResult = {
   summary: string;
   title?: string;
   prompt?: string;
-  elementId?: string;
   canvasNodeId?: string;
   canvasInsertError?: string;
   assetId?: string;
@@ -246,9 +244,6 @@ export async function runVideoGenerate(
         ...(jobResult.assetId ? { assetId: jobResult.assetId } : {}),
         title: input.title,
         prompt: input.prompt,
-        ...(jobResult.elementId != null
-          ? { elementId: jobResult.elementId }
-          : {}),
         mimeType: jobResult.mimeType ?? "video/mp4",
         ...(jobResult.videoUrl != null ? { videoUrl: jobResult.videoUrl } : {}),
         ...(jobResult.width != null ? { width: jobResult.width } : {}),

@@ -93,11 +93,11 @@ describe("workflow canvas storage", () => {
     });
 
     query.single.mockResolvedValue({
-      data: { canvas_type: "excalidraw" },
+      data: { canvas_type: "unsupported" },
       error: null,
     });
     await expect(service.getCanvas(user, canvasId)).rejects.toMatchObject({
-      code: "canvas_type_mismatch",
+      code: "invalid_content",
       statusCode: 409,
     });
   });
@@ -120,12 +120,12 @@ describe("workflow canvas storage", () => {
     expect(query.eq).toHaveBeenCalledWith("canvas_type", "workflow");
 
     query.single.mockResolvedValueOnce({
-      data: { version: 3, canvas_type: "excalidraw" },
+      data: { version: 3, canvas_type: "unsupported" },
       error: null,
     });
     await expect(
       service.saveCanvasContent(user, canvasId, content, 3),
-    ).rejects.toMatchObject({ code: "canvas_type_mismatch" });
+    ).rejects.toMatchObject({ code: "invalid_content" });
     expect(query.update).toHaveBeenCalledTimes(1);
   });
 

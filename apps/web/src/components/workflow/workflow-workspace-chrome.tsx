@@ -71,7 +71,6 @@ export function WorkflowWorkspaceChrome({
         <CanvasProjectMenu
           accessToken={accessToken}
           projectId={canvas.projectId}
-          canvasType="workflow"
           beforeLeave={flush}
           actions={actions}
         />

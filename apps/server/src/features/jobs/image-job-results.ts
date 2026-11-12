@@ -35,7 +35,7 @@ export function reconcileImageJobBlocks(
         width: result.width,
         height: result.height,
         ...(isVideo ? { durationSeconds: result.duration_seconds } : {}),
-        canvasElementId: result.canvas_element_id,
+
         canvasNodeId: result.canvas_node_id,
         canvasInsertError: result.canvas_insert_error,
         title: block.artifacts?.find(
@@ -62,9 +62,6 @@ export function reconcileImageJobBlocks(
             ? { canvasInsertError: result.canvas_insert_error }
             : {}),
           jobPending: false,
-          ...(typeof result.canvas_element_id === "string"
-            ? { canvasElementId: result.canvas_element_id }
-            : {}),
           ...(typeof result.asset_id === "string"
             ? { assetId: result.asset_id }
             : {}),

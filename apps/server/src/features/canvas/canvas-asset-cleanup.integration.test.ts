@@ -88,10 +88,16 @@ it.skipIf(!enabled).each(["local", "storage"] as const)(
             .from("canvases")
             .update({
               content: {
-                elements: assets.map((asset) => ({ assetId: asset.id })),
-                files: {
-                  pathOnly: { dataURL: `oss://project-assets/${pathOnly}` },
-                },
+                format: "loomic-workflow",
+                version: 1,
+                nodes: assets.map((asset) => ({
+                  id: asset.id,
+                  type: "image-input",
+                  position: { x: 0, y: 0 },
+                  data: { label: "Image", assetId: asset.id },
+                })),
+                edges: [],
+                viewport: { x: 0, y: 0, zoom: 1 },
               },
             })
             .eq("id", aCanvas)
@@ -102,11 +108,17 @@ it.skipIf(!enabled).each(["local", "storage"] as const)(
           await admin
             .from("canvases")
             .update({
-              content: { elements: [{ assetId: shared.id }] },
-              recovered_files: {
-                recovered: {
-                  dataURL: `oss://project-assets/${recovered.object_path}`,
-                },
+              content: {
+                format: "loomic-workflow",
+                version: 1,
+                nodes: [shared, recovered].map((asset) => ({
+                  id: asset.id,
+                  type: "image-input",
+                  position: { x: 0, y: 0 },
+                  data: { label: "Image", assetId: asset.id },
+                })),
+                edges: [],
+                viewport: { x: 0, y: 0, zoom: 1 },
               },
             })
             .eq("id", bCanvas)

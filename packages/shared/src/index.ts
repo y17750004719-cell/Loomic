@@ -8,7 +8,6 @@ export * from "./providers/gemini.js";
 export * from "./providers/model-rules.js";
 export * from "./providers/zhenzhen-image.js";
 export * from "./providers/image-options.js";
-export * from "./canvas-connections.js";
 export * from "./credits.js";
 export * from "./errors.js";
 export * from "./events.js";

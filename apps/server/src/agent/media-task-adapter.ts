@@ -167,7 +167,6 @@ export function createMediaTaskAdapterFactory(options: {
               width?: number;
               height?: number;
               mime_type?: string;
-              canvas_element_id?: string;
               canvas_node_id?: string;
               canvas_insert_error?: string;
               asset_id?: string;
@@ -181,9 +180,6 @@ export function createMediaTaskAdapterFactory(options: {
                 : {}),
               ...(result.canvas_insert_error
                 ? { canvasInsertError: result.canvas_insert_error }
-                : {}),
-              ...(result.canvas_element_id
-                ? { canvasElementId: result.canvas_element_id }
                 : {}),
               ...(result.asset_id != null ? { assetId: result.asset_id } : {}),
               imageUrl: result.signed_url ?? "",
@@ -307,7 +303,6 @@ export function createMediaTaskAdapterFactory(options: {
             const result = current.result as {
               signed_url?: string;
               duration_seconds?: number;
-              canvas_element_id?: string;
               canvas_node_id?: string;
               canvas_insert_error?: string;
               asset_id?: string;
@@ -317,9 +312,7 @@ export function createMediaTaskAdapterFactory(options: {
             };
             jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
-            // Workers own placement for both formats; never fall back to an Excalidraw writer here.
-            const elementId = result.canvas_element_id;
-            if (canvasId && (elementId || result.canvas_node_id))
+            if (canvasId && result.canvas_node_id)
               options.onCanvasSync?.(canvasId, runId);
 
             return {
@@ -331,7 +324,6 @@ export function createMediaTaskAdapterFactory(options: {
               ...(result.canvas_insert_error
                 ? { canvasInsertError: result.canvas_insert_error }
                 : {}),
-              ...(elementId != null ? { elementId } : {}),
               videoUrl: result.signed_url ?? "",
               width: result.width ?? 1280,
               height: result.height ?? 720,

@@ -54,11 +54,8 @@
     "dev:workers:2": "node ../../scripts/dev-server.mjs 2",
     "dev:workers:3": "node ../../scripts/dev-server.mjs 3",
     "worker": "node --env-file=../../.env.local --import tsx ./src/worker.ts",
-    "benchmark:canvas": "tsx scripts/canvas-recovery-benchmark.ts",
     "benchmark:media": "tsx scripts/benchmark-media-write.ts",
     "migrate:storage": "node --env-file=../../.env.local --import tsx scripts/migrate-local-storage.ts",
-    "migrate:canvas-images": "node --env-file=../../.env.local --import tsx scripts/extract-canvas-images.ts",
-    "migrate:connections": "node --env-file=../../.env.local --import tsx scripts/migrate-connections-to-canvas-level.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate:supabase": "node --env-file=../../.env.local --import tsx scripts/migrate-supabase-data.ts",
@@ -66,6 +63,7 @@
     "verify:sqlite": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts verify",
     "backup:data": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts backup",
     "restore:data": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts restore",
-    "benchmark:sqlite": "node --env-file=../../.env.local --import tsx scripts/sqlite-benchmark.ts"
+    "benchmark:sqlite": "node --env-file=../../.env.local --import tsx scripts/sqlite-benchmark.ts",
+    "clear:projects": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts clear-projects"
   }
 }

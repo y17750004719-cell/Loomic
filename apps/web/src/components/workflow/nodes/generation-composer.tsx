@@ -2,8 +2,8 @@ import { GeneratorComposer } from "@/components/canvas/generator-composer";
 import { ImageGeneratorControls } from "@/components/canvas/image-generator-controls";
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
 import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
-import { supportedResolutions } from "@/hooks/use-video-generator-panel";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { supportedResolutions } from "@/lib/media-display-dimensions";
 import {
   calculateImageSizeForModel,
   getImageParameterChoices,

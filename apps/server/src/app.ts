@@ -25,10 +25,6 @@ import {
   type ViewerService,
   createViewerService,
 } from "./features/bootstrap/ensure-user-foundation.js";
-import {
-  type CanvasService,
-  createCanvasService,
-} from "./features/canvas/canvas-service.js";
 import { createWorkflowCanvasService } from "./features/canvas/workflow-canvas-service.js";
 import {
   type ChatService,
@@ -57,7 +53,6 @@ import {
 import { registerAllProviders } from "./generation/providers/register-all.js";
 import { clearProviders } from "./generation/providers/registry.js";
 import { registerAdminCleanupRoutes } from "./http/admin-cleanup.js";
-import { registerCanvasRoutes } from "./http/canvases.js";
 import { registerChatRoutes } from "./http/chat.js";
 import { registerFontsRoutes } from "./http/fonts.js";
 import { registerGenerateRoutes } from "./http/generate.js";
@@ -90,7 +85,6 @@ export type BuildAppOptions = {
   agentPersistenceService?: AgentPersistenceService;
   agentRunMetadataService?: AgentRunMetadataService;
   auth?: RequestAuthenticator;
-  canvasService?: CanvasService;
   chatService?: ChatService;
   connectionManager?: ConnectionManager;
   env?: Partial<ServerEnv>;
@@ -149,18 +143,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     createProjectService({
       createUserClient,
       viewerService,
-      ...(localMode
-        ? {
-            localStorageRoot: env.localStorageRoot,
-            localBaseUrl: `http://localhost:${env.port}`,
-          }
-        : {}),
-    });
-  const canvasService =
-    options.canvasService ??
-    createCanvasService({
-      createUserClient,
-      logger: app.log,
       ...(localMode
         ? {
             localStorageRoot: env.localStorageRoot,
@@ -315,11 +297,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   void registerProjectRoutes(app, {
     auth,
     projectService,
-  });
-  void registerCanvasRoutes(app, {
-    auth,
-    canvasService,
-    connectionManager,
   });
   void registerWorkflowCanvasRoutes(app, {
     auth,

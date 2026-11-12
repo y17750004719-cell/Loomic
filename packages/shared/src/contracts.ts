@@ -1,9 +1,5 @@
 import { z } from "zod";
 import {
-  elementConnectionSchema,
-  getCanvasConnectionsError,
-} from "./canvas-connections.js";
-import {
   compactionDetailsSchema,
   contextStatusSchema,
   modelContextSchema,
@@ -120,13 +116,13 @@ export const workspaceMembershipSchema = z.object({
   role: workspaceRoleSchema,
 });
 
-export const canvasTypeSchema = z.enum(["excalidraw", "workflow"]);
+export const canvasTypeSchema = z.literal("workflow");
 
 export const canvasSummarySchema = z.object({
   id: canvasIdSchema,
   name: z.string().min(1),
   isPrimary: z.boolean(),
-  canvasType: canvasTypeSchema.default("excalidraw"),
+  canvasType: canvasTypeSchema.default("workflow"),
 });
 
 export const projectSummarySchema = z.object({
@@ -140,19 +136,6 @@ export const projectSummarySchema = z.object({
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
 });
-
-export const canvasContentSchema = z
-  .object({
-    elements: z.array(z.record(z.unknown())).default([]),
-    appState: z.record(z.unknown()).default({}),
-    files: z.record(z.record(z.unknown())).default({}),
-    connections: z.array(elementConnectionSchema).optional(),
-  })
-  .refine(
-    (content) =>
-      !getCanvasConnectionsError(content.elements, content.connections ?? []),
-    { message: "Invalid canvas connections" },
-  );
 
 export const workflowCanvasNodeSchema = z.object({
   id: identifierSchema,
@@ -318,14 +301,6 @@ export const workflowCanvasDetailSchema = z.object({
   canvasType: z.literal("workflow"),
   version: z.number().int().positive(),
   content: workflowCanvasContentSchema,
-});
-
-export const canvasDetailSchema = z.object({
-  id: canvasIdSchema,
-  name: z.string().min(1),
-  projectId: projectIdSchema,
-  version: z.number().int().positive().default(1),
-  content: canvasContentSchema,
 });
 
 export const profileUpdateRequestSchema = z.object({
@@ -510,14 +485,6 @@ export type WorkspaceMembership = z.infer<typeof workspaceMembershipSchema>;
 export type CanvasType = z.infer<typeof canvasTypeSchema>;
 export type CanvasSummary = z.infer<typeof canvasSummarySchema>;
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
-export type CanvasContent = z.infer<typeof canvasContentSchema>;
-export type {
-  CanvasConnection,
-  ConnectionPort,
-  ElementConnection,
-  ConnectionCustomData,
-} from "./canvas-connections.js";
-export type CanvasDetail = z.infer<typeof canvasDetailSchema>;
 export type WorkflowCanvasNode = z.infer<typeof workflowCanvasNodeSchema>;
 export type WorkflowCanvasEdge = z.infer<typeof workflowCanvasEdgeSchema>;
 export type WorkflowCanvasContent = z.infer<typeof workflowCanvasContentSchema>;

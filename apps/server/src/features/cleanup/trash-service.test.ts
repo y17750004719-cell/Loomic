@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -81,11 +82,28 @@ async function fixture() {
   const scene = async (
     canvasId: string,
     marker: string,
-    elements = [{ id: "element", type: "image", fileId: "image" }],
+    nodeIds = ["node"],
   ) => {
+    const asset = client.database
+      .rows("asset_objects")
+      .find((row) => marker === `oss://${row.bucket}/${row.object_path}`);
+    assert(asset);
     const result = await client
       .from("canvases")
-      .update({ content: { elements, files: { image: { dataURL: marker } } } })
+      .update({
+        content: {
+          format: "loomic-workflow",
+          version: 1,
+          nodes: nodeIds.map((id) => ({
+            id,
+            type: "image-input",
+            position: { x: 0, y: 0 },
+            data: { label: "Image", assetId: asset.id },
+          })),
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+        },
+      })
       .eq("id", canvasId);
     expect(result.error).toBeNull();
   };
@@ -244,17 +262,13 @@ it("purges due project data, queues and checkpoints while retaining cross-projec
   ).toEqual([]);
 });
 
-it("releases a file only after the last element reference, and cancels deletion on undo", async () => {
+it("releases a file only after the last workflow node reference, and cancels deletion on undo", async () => {
   const f = await fixture();
   const { project, canvas } = await f.project();
   const asset = await f.media(project.id);
-  const elements = ["a", "b"].map((id) => ({
-    id,
-    type: "image",
-    fileId: "image",
-  }));
-  await f.scene(canvas.id, asset.marker, elements);
-  await f.scene(canvas.id, asset.marker, elements.slice(1));
+  const nodeIds = ["a", "b"];
+  await f.scene(canvas.id, asset.marker, nodeIds);
+  await f.scene(canvas.id, asset.marker, nodeIds.slice(1));
   expect(
     (await f.client.from("asset_references").select().eq("asset_id", asset.id))
       .data,
@@ -266,8 +280,8 @@ it("releases a file only after the last element reference, and cancels deletion 
   expect(stored?.deleted_at).toBeTruthy();
   expect(
     (await f.client.from("canvases").select().single()).data?.content,
-  ).toMatchObject({ files: {} });
-  await f.scene(canvas.id, asset.marker, elements);
+  ).toMatchObject({ nodes: [] });
+  await f.scene(canvas.id, asset.marker, nodeIds);
   stored = await f.client.database.transaction(
     (state) => tableRows(state, "asset_objects")[0],
   );
@@ -276,26 +290,12 @@ it("releases a file only after the last element reference, and cancels deletion 
   expect(await readFile(asset.file, "utf8")).toBe("image.png");
 });
 
-it("ignores tombstoned elements and stale recovered files", async () => {
+it("releases removed workflow nodes and deletes their unreferenced media", async () => {
   const f = await fixture();
   const { project, canvas } = await f.project();
   const asset = await f.media(project.id);
   await f.scene(canvas.id, asset.marker);
-  await f.client
-    .from("canvases")
-    .update({ recovered_files: { image: { dataURL: asset.marker } } })
-    .eq("id", canvas.id);
-  await f.client
-    .from("canvases")
-    .update({
-      content: {
-        elements: [
-          { id: "element", type: "image", fileId: "image", isDeleted: true },
-        ],
-        files: { image: { dataURL: asset.marker } },
-      },
-    })
-    .eq("id", canvas.id);
+  await f.scene(canvas.id, asset.marker, []);
   expect(
     (await f.client.from("asset_references").select().eq("asset_id", asset.id))
       .data,

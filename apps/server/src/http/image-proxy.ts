@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 
 /**
  * Proxy endpoint for fetching external images server-side, bypassing browser CORS restrictions.
- * Used by the frontend to load generated images into Excalidraw canvas.
+ * Used by the frontend to load generated images into the canvas.
  */
 export function registerImageProxyRoute(app: FastifyInstance) {
   const allowedOrigins = buildAllowedOrigins();

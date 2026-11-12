@@ -405,12 +405,10 @@ export async function registerProviderSettingsRoutes(
         isBuiltinConnection(connection) &&
         Object.keys(parsed.data.modelRules ?? {}).length
       )
-        return reply
-          .code(400)
-          .send({
-            message:
-              "Built-in model rules are owned by their dedicated provider.",
-          });
+        return reply.code(400).send({
+          message:
+            "Built-in model rules are owned by their dedicated provider.",
+        });
       if (
         isZhenzhenConnection(connection) &&
         parsed.data.models.some(

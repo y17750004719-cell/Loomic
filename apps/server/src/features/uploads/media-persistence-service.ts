@@ -9,7 +9,6 @@ import { sqlTable } from "../../database/sqlite-connection.js";
 import {
   REFERENCE_TABLES,
   collectReferenceDocuments,
-  pruneDeletedCanvasFiles,
   referenceKey,
   synchronizeAssetReferences,
 } from "./asset-reference-service.js";
@@ -67,8 +66,6 @@ export class MediaPersistenceService {
     for (const change of initial) {
       const row = change.after;
       if (!row) continue;
-      if (change.table === "canvases")
-        pruneDeletedCanvasFiles(row, change.before);
       if (
         ["asset_objects", "asset_references", "checkpoint_assets"].includes(
           change.table,

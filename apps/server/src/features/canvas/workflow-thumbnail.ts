@@ -1,0 +1,16 @@
+import { workflowCanvasContentSchema } from "@loomic/shared";
+
+export function workflowThumbnailAssetId(content: unknown): string | undefined {
+  const parsed = workflowCanvasContentSchema.safeParse(content);
+  if (!parsed.success) return;
+  for (const node of parsed.data.nodes) {
+    if (node.type === "image-input" && node.data.assetId)
+      return node.data.assetId;
+    if (node.type !== "image-generator") continue;
+    const outputs = node.data.outputs ?? [];
+    const output =
+      outputs.find((item) => item.id === node.data.currentOutputId) ??
+      outputs[0];
+    if (output?.mimeType.startsWith("image/")) return output.assetId;
+  }
+}

@@ -58,7 +58,7 @@ export async function loadImageScope(
     throw new Error("Image session is unavailable.");
   const { data: canvas, error: canvasError } = await client
     .from("canvases")
-    .select("id, project_id, content, recovered_files, updated_at, canvas_type")
+    .select("id, project_id, content, updated_at")
     .eq("id", config.canvas_id)
     .maybeSingle();
   if (canvasError || !canvas) throw new Error("Image canvas is unavailable.");
@@ -130,12 +130,9 @@ export async function collectImages(
         const assetId = text(value.assetId);
         if (!url && !assetId) return;
         images.push({
-          imageRef:
-            assetId &&
-            (value.source !== "canvas-ref" ||
-              scope.canvas.canvas_type === "workflow")
-              ? `asset:${assetId}`
-              : `message:${row.id}:${ordinal}`,
+          imageRef: assetId
+            ? `asset:${assetId}`
+            : `message:${row.id}:${ordinal}`,
           source,
           name: (
             text(value.name) ??
@@ -149,11 +146,7 @@ export async function collectImages(
           messageId: row.id,
           ...dimensions(value),
           ...(url ? { url } : {}),
-          ...(assetId &&
-          (value.source !== "canvas-ref" ||
-            scope.canvas.canvas_type === "workflow")
-            ? { assetId }
-            : {}),
+          ...(assetId ? { assetId } : {}),
         });
         ordinal++;
       };
@@ -199,51 +192,24 @@ export async function collectImages(
   for (const group of [...messageGroups.values()].reverse())
     for (const image of group)
       image.conversationImageIndex = ++conversationImageIndex;
-  if (scope.canvas.canvas_type === "workflow") {
-    const all = [
-      ...workflowImages(scope.canvas.content, scope.canvas.updated_at),
-      ...images,
-    ];
-    return [
-      ...new Map(
-        all
-          .reverse()
-          .map((image) => [
-            image.assetId ? `asset:${image.assetId}` : image.imageRef,
-            image,
-          ]),
-      ).values(),
-    ];
-  }
-  const content = record(scope.canvas.content);
-  const files = {
-    ...record(content.files),
-    ...record(scope.canvas.recovered_files),
-  };
-  for (const raw of Array.isArray(content.elements) ? content.elements : []) {
-    const element = record(raw);
-    if (element.type !== "image" || element.isDeleted || !text(element.id))
-      continue;
-    const file = record(files[String(element.fileId)]);
-    const custom = record(element.customData);
-    const url = text(file.dataURL) ?? text(file.storageUrl);
-    images.push({
-      imageRef: `canvas:${element.id}`,
-      source: "canvas",
-      name: (
-        text(custom.title) ??
-        text(custom.prompt) ??
-        `Canvas image ${element.id}`
-      ).slice(0, 480),
-      description: (text(custom.prompt) ?? "").slice(0, 480),
-      createdAt:
-        typeof file.created === "number"
-          ? new Date(file.created).toISOString()
-          : scope.canvas.updated_at,
-      ...(url ? { url } : {}),
-    });
-  }
-  return images;
+  const all = [
+    ...workflowImages(scope.canvas.content, scope.canvas.updated_at),
+    ...images,
+  ];
+  return [
+    ...new Map(
+      all
+        .reverse()
+        .map((image) => [
+          image.assetId ? `asset:${image.assetId}` : image.imageRef,
+          image,
+        ]),
+    ).values(),
+  ].sort((a, b) => {
+    if (a.source === "canvas" && b.source !== "canvas") return 1;
+    if (a.source !== "canvas" && b.source === "canvas") return -1;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
 }
 
 /** Only resolve server-verified catalog entries, never a tool-supplied URL/path. */

@@ -205,7 +205,7 @@ describe("chat service", () => {
             mime_type: "image/png",
             width: 512,
             height: 512,
-            canvas_element_id: "element-1",
+            canvas_node_id: "node-1",
           },
         },
         {
@@ -237,7 +237,7 @@ describe("chat service", () => {
             type: "image",
             jobId: "job-success",
             assetId: "asset-1",
-            canvasElementId: "element-1",
+            canvasNodeId: "node-1",
           }),
         ],
       }),

@@ -11,16 +11,18 @@ describe("read-only canvas inspection", () => {
           name: "Demo",
           version: 3,
           content: {
-            elements: [
+            format: "loomic-workflow",
+            version: 1,
+            nodes: [
               {
-                id: "text-1",
-                type: "text",
-                text: "Hello",
-                x: 10,
-                private: "hidden",
+                id: "image-1",
+                type: "image-generator",
+                position: { x: 10, y: 20 },
+                data: { label: "Image", prompt: "Hello", private: "hidden" },
               },
             ],
-            files: { secret: "data:image/png;base64,AAA" },
+            edges: [],
+            viewport: { x: 0, y: 0, zoom: 1 },
           },
         },
         error: null,
@@ -29,12 +31,23 @@ describe("read-only canvas inspection", () => {
     const from = vi.fn(() => query);
     const result = await runInspectCanvas({ from } as never, "canvas-1");
     expect(query.eq).toHaveBeenCalledWith("id", "canvas-1");
-    expect(result).toEqual({
+    expect(result).toMatchObject({
+      canvasType: "workflow",
       name: "Demo",
       version: 3,
-      elementCount: 1,
-      elements: [{ id: "text-1", type: "text", text: "Hello", x: 10 }],
+      nodeCount: 1,
+      nodes: [
+        {
+          id: "image-1",
+          type: "image-generator",
+          position: { x: 10, y: 20 },
+          label: "Image",
+          prompt: "Hello",
+        },
+      ],
+      edges: [],
     });
+    expect(JSON.stringify(result)).not.toMatch(/private|hidden|data:image/);
     expect(from).toHaveBeenCalledOnce();
   });
 

@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ExcalidrawApi } from "../lib/excalidraw-types";
+import { useCallback, useRef, useState } from "react";
 import { CanvasBackgroundPicker } from "./canvas-background-picker";
 import { CanvasPopover } from "./canvas-popover";
 
@@ -11,16 +10,6 @@ const ZOOM_MAX = 30;
 const ZOOM_STEP = 1.1;
 
 /* ── Types ── */
-interface CanvasBottomBarProps {
-  excalidrawApi: ExcalidrawApi | null;
-  layersOpen: boolean;
-  onToggleLayers: () => void;
-  filesOpen: boolean;
-  onToggleFiles: () => void;
-  /** Whether any left panel (layers/files) is open — shifts the bar right */
-  leftPanelOpen: boolean;
-}
-
 /* ── Inline SVG icons ── */
 type IcoProps = {
   className?: string | undefined;
@@ -81,61 +70,6 @@ const btnClass =
 /* ================================================================
    Main component
    ================================================================ */
-export function CanvasBottomBar({
-  excalidrawApi,
-  ...panels
-}: CanvasBottomBarProps) {
-  const [zoom, setZoom] = useState(1);
-  const [bgColor, setBgColor] = useState("#FFFFFF");
-
-  /* ── Sync zoom from excalidraw ── */
-  useEffect(() => {
-    if (!excalidrawApi) return;
-    const state = excalidrawApi.getAppState();
-    setZoom(state.zoom.value);
-    const initBg = state.viewBackgroundColor ?? "#FFFFFF";
-    setBgColor(initBg);
-
-    const unsubscribe = excalidrawApi.onChange(() => {
-      const s = excalidrawApi.getAppState();
-      setZoom(s.zoom.value);
-      setBgColor(s.viewBackgroundColor ?? "#FFFFFF");
-    });
-    return () => {
-      if (typeof unsubscribe === "function") unsubscribe();
-    };
-  }, [excalidrawApi]);
-
-  /* ── Zoom helpers ── */
-  const applyZoom = useCallback(
-    (value: number) => {
-      excalidrawApi?.updateScene({ appState: { zoom: { value } } });
-    },
-    [excalidrawApi],
-  );
-
-  /* ── Background color helpers ── */
-  const applyBgColor = useCallback(
-    (hex: string) => {
-      if (!excalidrawApi) return;
-      excalidrawApi.updateScene({ appState: { viewBackgroundColor: hex } });
-      setBgColor(hex);
-    },
-    [excalidrawApi],
-  );
-
-  return (
-    <CanvasBottomBarControls
-      {...panels}
-      zoom={zoom}
-      backgroundColor={bgColor}
-      onZoomChange={applyZoom}
-      onFitAll={() => excalidrawApi?.scrollToContent()}
-      onBackgroundColorChange={applyBgColor}
-    />
-  );
-}
-
 export function CanvasBottomBarControls({
   zoom,
   backgroundColor,

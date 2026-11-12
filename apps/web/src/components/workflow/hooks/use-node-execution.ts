@@ -1,5 +1,5 @@
-import { supportedResolutions } from "@/hooks/use-video-generator-panel";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { supportedResolutions } from "@/lib/media-display-dimensions";
 import {
   createImageGenerationJob,
   createVideoGenerationJob,

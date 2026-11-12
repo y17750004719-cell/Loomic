@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AIMessage,
   AIMessageChunk,
@@ -21,6 +24,14 @@ import { estimateRequestMessage } from "./token-estimator.js";
 import { createImageGenerateTool } from "./tools/image-generate.js";
 
 type Row = Record<string, unknown>;
+const storageRoots: string[] = [];
+afterEach(async () => {
+  await Promise.all(
+    storageRoots
+      .splice(0)
+      .map((root) => rm(root, { recursive: true, force: true })),
+  );
+});
 
 async function fixture() {
   const png = await sharp({
@@ -29,6 +40,15 @@ async function fixture() {
     .png()
     .toBuffer();
   const dataUri = `data:image/png;base64,${png.toString("base64")}`;
+  const localStorageRoot = await mkdtemp(join(tmpdir(), "loomic-vision-"));
+  storageRoots.push(localStorageRoot);
+  await mkdir(join(localStorageRoot, "project-assets/workspace-1"), {
+    recursive: true,
+  });
+  await writeFile(
+    join(localStorageRoot, "project-assets/workspace-1/canvas.png"),
+    png,
+  );
   const tables: Record<string, Row[]> = {
     chat_sessions: [{ id: "session-1", canvas_id: "canvas-1" }],
     canvases: [
@@ -37,24 +57,32 @@ async function fixture() {
         project_id: "project-1",
         updated_at: "2026-10-23T00:00:00Z",
         content: {
-          elements: [
+          format: "loomic-workflow",
+          version: 1,
+          nodes: [
             {
-              id: "element-1",
-              type: "image",
-              fileId: "file-1",
+              id: "node-1",
+              type: "image-input",
+              position: { x: 0, y: 0 },
               width: 10,
               height: 5,
-              customData: { title: "红色海报" },
+              data: { label: "红色海报", assetId: "canvas-image" },
             },
-            { id: "deleted", type: "image", isDeleted: true, fileId: "file-1" },
           ],
-          files: { "file-1": { dataURL: dataUri } },
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
         },
       },
     ],
     projects: [{ id: "project-1", workspace_id: "workspace-1" }],
     workspaces: [{ id: "workspace-1", owner_user_id: "user-1" }],
     asset_objects: [
+      {
+        id: "canvas-image",
+        workspace_id: "workspace-1",
+        bucket: "project-assets",
+        object_path: "workspace-1/canvas.png",
+      },
       {
         id: "upload-1",
         workspace_id: "workspace-1",
@@ -193,6 +221,7 @@ async function fixture() {
     }>;
   return {
     tables,
+    env: loadServerEnv({ localStorageRoot }, {}),
     dataUri,
     png,
     download,
@@ -211,7 +240,13 @@ it.each([false, true])(
     const f = await fixture();
     const canvas = f.tables.canvases?.[0];
     assert(canvas);
-    canvas.content = { elements: [], files: {} };
+    canvas.content = {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
     const tool = {
       toolName: "edit_image",
       toolCallId: "late-call",
@@ -341,7 +376,7 @@ describe("scoped historical image access", () => {
     }
   });
 
-  it("finds uploads, generated artifacts and canvas elements without exposing URLs or pixels", async () => {
+  it("finds uploads, generated artifacts and workflow nodes without exposing URLs or pixels", async () => {
     const f = await fixture();
     const result = await f.list();
     expect(result.images.map((image) => image.source)).toEqual([
@@ -350,7 +385,7 @@ describe("scoped historical image access", () => {
       "canvas",
     ]);
     expect(result.images.map((image) => image.imageRef)).toContain(
-      "canvas:element-1",
+      "asset:canvas-image",
     );
     expect(result.images).toEqual([
       expect.objectContaining({ conversationImageIndex: 2 }),
@@ -390,6 +425,14 @@ describe("scoped historical image access", () => {
         },
       ],
     }));
+    f.tables.asset_objects?.push(
+      ...Array.from({ length: 105 }, (_, i) => ({
+        id: `element-${i}`,
+        workspace_id: "workspace-1",
+        bucket: "project-assets",
+        object_path: "workspace-1/canvas.png",
+      })),
+    );
     const first = await f.list();
     expect(first.images).toHaveLength(20);
     expect(first.nextCursor).toBe("20");
@@ -406,11 +449,11 @@ describe("scoped historical image access", () => {
     expect(result).toMatchObject({ images: [{ status: "viewed" }] });
   });
 
-  it("uses stored files for expired URLs and resolves an element id separately from an asset id", async () => {
+  it("uses stored files for expired URLs and resolves workflow and uploaded asset ids", async () => {
     const f = await fixture();
     const result = await f.view([
       "asset:upload-1",
-      "canvas:element-1",
+      "asset:canvas-image",
       "asset:foreign",
     ]);
     expect(result.images.map((image) => image.status)).toEqual([
@@ -419,9 +462,9 @@ describe("scoped historical image access", () => {
       "error",
     ]);
     expect(f.download).toHaveBeenCalledWith("workspace-1/upload.png");
-    expect(await f.vision.resolveReference("canvas:element-1", f.config)).toBe(
-      f.dataUri,
-    );
+    expect(
+      await f.vision.resolveReference("asset:canvas-image", f.config),
+    ).toBe(f.dataUri);
     expect(JSON.stringify(result)).not.toContain("base64");
     f.tables.asset_objects = [];
     expect((await f.view(["asset:upload-1"])).error).toBeDefined();
@@ -443,31 +486,19 @@ describe("scoped historical image access", () => {
     expect(f.download).not.toHaveBeenCalled();
   });
 
-  it("reads OSS markers, recovered files, and signed storage paths without fetching expired URLs", async () => {
+  it("reads workflow assets from storage and rejects another workspace's path", async () => {
     const f = await fixture();
-    const canvas = f.tables.canvases?.[0];
-    assert(canvas);
-    const content = canvas.content as {
-      files: Record<string, unknown>;
-      elements: unknown[];
-    };
-    content.files["file-1"] = {
-      dataURL:
-        "oss://project-assets/workspace-1/canvas-files/canvas-1/image.png",
-    };
-    expect((await f.view(["canvas:element-1"])).error).toBeUndefined();
-    canvas.recovered_files = {
-      "file-1": {
-        storageUrl:
-          "https://expired.example/storage/v1/object/sign/project-assets/workspace-1/recovered.png?token=expired",
-      },
-    };
-    expect((await f.view(["canvas:element-1"])).error).toBeUndefined();
-    expect(f.download).toHaveBeenLastCalledWith("workspace-1/recovered.png");
-    canvas.recovered_files = {
-      "file-1": { dataURL: "oss://project-assets/other-workspace/private.png" },
-    };
-    expect((await f.view(["canvas:element-1"])).error).toBeDefined();
+    const asset = f.tables.asset_objects?.find(
+      (row) => row.id === "canvas-image",
+    );
+    assert(asset);
+    asset.object_path = "workspace-1/canvas-files/canvas-1/image.png";
+    expect((await f.view(["asset:canvas-image"])).error).toBeUndefined();
+    expect(f.download).toHaveBeenLastCalledWith(
+      "workspace-1/canvas-files/canvas-1/image.png",
+    );
+    asset.object_path = "other-workspace/private.png";
+    expect((await f.view(["asset:canvas-image"])).error).toBeDefined();
   });
 
   it("restores legacy generation records and rejects cyclic or unstored remote references", async () => {
@@ -537,7 +568,7 @@ describe("scoped historical image access", () => {
     });
     const latest = (await f.list()).images[0];
     assert(latest);
-    const result = await f.view([latest.imageRef, "canvas:element-1"]);
+    const result = await f.view([latest.imageRef, "asset:canvas-image"]);
     expect(result.images[0]).toMatchObject({
       previewWidth: 2048,
       previewHeight: 1024,
@@ -607,7 +638,7 @@ describe("scoped historical image access", () => {
         configurable: { ...f.config.configurable, session_id: "session-2" },
       };
       await f.vision.tools[1].invoke(
-        { imageRefs: ["canvas:element-1"] },
+        { imageRefs: ["asset:canvas-image"] },
         otherContext,
       );
       const executions = Array.from({ length: 5 }, (_, index) => ({
@@ -620,7 +651,7 @@ describe("scoped historical image access", () => {
         await f.vision.tools[1].invoke(
           {
             imageRefs: [
-              failLastRead && index === 4 ? "missing" : "canvas:element-1",
+              failLastRead && index === 4 ? "missing" : "asset:canvas-image",
             ],
           },
           config,
@@ -774,7 +805,7 @@ describe("vision in the real agent graph", () => {
                 {
                   id: "view-A",
                   name: "view_images",
-                  args: { imageRefs: ["canvas:element-1"] },
+                  args: { imageRefs: ["asset:canvas-image"] },
                 },
               ],
             });
@@ -833,7 +864,7 @@ describe("vision in the real agent graph", () => {
     const agent = createLoomicDeepAgent({
       model,
       createUserClient: f.createUserClient,
-      env: loadServerEnv({}, {}),
+      env: f.env,
       backendResult: { factory: (runtime) => new StateBackend(runtime) },
     });
     for await (const _update of await agent.stream(
@@ -865,7 +896,7 @@ describe("vision in the real agent graph", () => {
       model,
       checkpointer,
       createUserClient: f.createUserClient,
-      env: loadServerEnv({}, {}),
+      env: f.env,
       backendResult: { factory: (runtime) => new StateBackend(runtime) },
     });
     const configurable = {
@@ -912,7 +943,7 @@ describe("vision in the real agent graph", () => {
           {
             id: "v1",
             name: "view_images",
-            args: { imageRefs: ["canvas:element-1"] },
+            args: { imageRefs: ["asset:canvas-image"] },
           },
         ],
       }),
@@ -923,7 +954,7 @@ describe("vision in the real agent graph", () => {
       model,
       checkpointer,
       createUserClient: f.createUserClient,
-      env: loadServerEnv({}, {}),
+      env: f.env,
       backendResult: { factory: (runtime) => new StateBackend(runtime) },
     });
     const config = {
@@ -961,7 +992,7 @@ describe("vision in the real agent graph", () => {
             id: "task1",
             name: "task",
             args: {
-              description: "Inspect canvas:element-1",
+              description: "Inspect asset:canvas-image",
               subagent_type: "general-purpose",
             },
           },
@@ -973,7 +1004,7 @@ describe("vision in the real agent graph", () => {
           {
             id: "view1",
             name: "view_images",
-            args: { imageRefs: ["canvas:element-1"] },
+            args: { imageRefs: ["asset:canvas-image"] },
           },
         ],
       }),
@@ -983,7 +1014,7 @@ describe("vision in the real agent graph", () => {
     const agent = createLoomicDeepAgent({
       model,
       createUserClient: f.createUserClient,
-      env: loadServerEnv({}, {}),
+      env: f.env,
       backendResult: { factory: (runtime) => new StateBackend(runtime) },
     });
     for await (const _update of await agent.stream(
@@ -1009,7 +1040,7 @@ describe("provider vision payloads", () => {
 
   async function visualInput() {
     const f = await fixture();
-    await f.view(["canvas:element-1"]);
+    await f.view(["asset:canvas-image"]);
     f.config.configurable.checkpoint_ns = "model:next";
     return injectedMessages(f.vision, f.config, [
       new HumanMessage("What color is this image?"),

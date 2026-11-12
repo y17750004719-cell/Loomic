@@ -12,7 +12,6 @@ import { loadServerEnv } from "../../config/env.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { createJobService } from "../jobs/job-service.js";
-import { insertImageElement } from "./canvas-element-writer.js";
 import { insertGeneratedMedia } from "./generated-media-writer.js";
 import { emptyWorkflowContent } from "./workflow-canvas-service.js";
 
@@ -200,15 +199,6 @@ it("keeps the job receipt after node deletion so replay cannot restore deleted r
       await insertGeneratedMedia(f.client, f.canvasId, job.id, image, {}),
     ).toEqual(placed);
     expect((await f.load()).content).toEqual(emptyWorkflowContent);
-    await expect(
-      insertImageElement(f.client, {
-        canvasId: f.canvasId,
-        objectPath: image.object_path,
-        width: 512,
-        height: 512,
-        mimeType: "image/png",
-      }),
-    ).rejects.toThrow();
     expect((await f.load()).content).toEqual(emptyWorkflowContent);
   } finally {
     await f.close();

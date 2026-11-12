@@ -3,10 +3,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelsList } from "../src/components/models-list";
 import {
-  type ImageGeneratorData,
-  getStoredImageOptions,
-} from "../src/lib/canvas-image-generator";
-import {
   calculateImageSizeForModel,
   getImageParameterChoices,
   normalizeImageOutputOptionsForModel,
@@ -61,23 +57,6 @@ describe("custom provider rules in settings", () => {
       portrait: "2:3",
       landscape: "3:2",
     });
-  });
-  it("keeps older canvas parameters editable while model metadata is loading", () => {
-    const data = {
-      model: alias.id,
-      aspectRatio: "1:1",
-      quality: "max",
-      resolution: "2k",
-      status: "idle",
-      prompt: "",
-    } as ImageGeneratorData;
-    expect(getStoredImageOptions(data)).toMatchObject({
-      quality: "max",
-      resolution: "2k",
-    });
-    expect(
-      getStoredImageOptions({ ...data, model: "relay:gemini-2.5-flash-image" }),
-    ).toMatchObject({ resolution: "2k" });
   });
   it("offers explicit OpenAI sizes and moderation in the existing form", () => {
     const onChange = vi.fn();

@@ -14,15 +14,19 @@ const DEFAULTS: Record<string, RecordData> = {
     created_by: null,
   },
   canvases: {
-    canvas_type: "excalidraw",
+    canvas_type: "workflow",
     deleted_at: null,
     delete_scheduled_at: null,
     name: "Main Canvas",
     is_primary: false,
-    content: {},
+    content: {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    },
     version: 1,
-    files_recovered: false,
-    recovered_files: {},
     created_by: null,
   },
   chat_sessions: {
@@ -57,7 +61,6 @@ const DEFAULTS: Record<string, RecordData> = {
     orphaned_at: null,
   },
   assets: {
-    canvas_element_id: null,
     parent_asset_id: null,
     project_id: null,
     title: null,

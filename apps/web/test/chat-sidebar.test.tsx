@@ -15,9 +15,9 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BackgroundJob, ImageArtifact, StreamEvent } from "@loomic/shared";
-import type { CanvasSelectedElement } from "../src/components/canvas-editor";
 import type { CanvasImageItem } from "../src/components/canvas-image-picker";
 import { ChatSidebar } from "../src/components/chat-sidebar";
+import type { CanvasSelectedElement } from "../src/lib/canvas-transform";
 
 import { ToastProvider } from "../src/components/toast";
 import { useChatSessions } from "../src/hooks/use-chat-sessions";

@@ -1,6 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { insertVideoElement } from "../features/canvas/canvas-element-writer.js";
 import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
 import {
   clearProviders,
@@ -14,9 +13,6 @@ import {
 } from "./tools/image-generate.js";
 
 vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
-vi.mock("../features/canvas/canvas-element-writer.js", () => ({
-  insertVideoElement: vi.fn(),
-}));
 vi.mock("../generation/utils.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../generation/utils.js")>()),
   downloadImageBuffer: vi.fn(),
@@ -112,7 +108,7 @@ function fixture() {
     status: "succeeded",
     result: {
       asset_id: "asset",
-      canvas_element_id: "element-1",
+      canvas_node_id: "agent-job",
       signed_url: "https://media.test/result",
       width: 1200,
       height: 800,
@@ -175,7 +171,7 @@ it("preserves image idempotency, payload mapping and result metadata", async () 
   ).toEqual({
     jobId: "job",
     assetId: "asset",
-    canvasElementId: "element-1",
+    canvasNodeId: "agent-job",
     imageUrl: "https://media.test/result",
     width: 1200,
     height: 800,
@@ -278,7 +274,6 @@ it("returns a worker-created workflow video and refreshes the canvas", async () 
     assetId: "video-asset",
     videoUrl: "https://media.test/result",
   });
-  expect(insertVideoElement).not.toHaveBeenCalled();
   expect(f.onCanvasSync).toHaveBeenCalledWith("canvas", "run");
 });
 
@@ -311,10 +306,9 @@ it("reuses a video already inserted by the worker and only refreshes the canvas"
     title: "A cat",
   });
   expect(result).toMatchObject({
-    elementId: "element-1",
+    canvasNodeId: "agent-job",
     videoUrl: "https://media.test/result",
   });
-  expect(insertVideoElement).not.toHaveBeenCalled();
   expect(f.onCanvasSync).toHaveBeenCalledWith("canvas", "run");
   expect(f.createJob).toHaveBeenCalledWith(
     expect.anything(),
@@ -378,7 +372,6 @@ it("does not insert a completed video after cancellation during a status query",
   await expect(
     f.tasks.submitVideoJob?.({ prompt: "Video", model: "video-model" }),
   ).rejects.toThrow("Canceled status query");
-  expect(insertVideoElement).not.toHaveBeenCalled();
   expect(f.onCanvasSync).not.toHaveBeenCalled();
 });
 

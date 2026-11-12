@@ -279,7 +279,6 @@ export type Database = {
       }
       assets: {
         Row: {
-          canvas_element_id: string | null
           created_at: string
           created_by: string | null
           height: number | null
@@ -297,7 +296,6 @@ export type Database = {
           workspace_id: string
         }
         Insert: {
-          canvas_element_id?: string | null
           created_at?: string
           created_by?: string | null
           height?: number | null
@@ -315,7 +313,6 @@ export type Database = {
           workspace_id: string
         }
         Update: {
-          canvas_element_id?: string | null
           created_at?: string
           created_by?: string | null
           height?: number | null
@@ -501,12 +498,10 @@ export type Database = {
           content: Json
           created_at: string
           created_by: string | null
-          files_recovered: boolean
           id: string
           is_primary: boolean
           name: string
           project_id: string
-          recovered_files: Json
           updated_at: string
           version: number
         }
@@ -515,12 +510,10 @@ export type Database = {
           content?: Json
           created_at?: string
           created_by?: string | null
-          files_recovered?: boolean
           id?: string
           is_primary?: boolean
           name: string
           project_id: string
-          recovered_files?: Json
           updated_at?: string
           version?: number
         }
@@ -529,12 +522,10 @@ export type Database = {
           content?: Json
           created_at?: string
           created_by?: string | null
-          files_recovered?: boolean
           id?: string
           is_primary?: boolean
           name?: string
           project_id?: string
-          recovered_files?: Json
           updated_at?: string
           version?: number
         }
@@ -1021,7 +1012,7 @@ export type Database = {
       }
       create_project_with_canvas_local: {
         Args: {
-          p_canvas_type?: "excalidraw" | "workflow";
+          p_canvas_type?: "workflow";
           p_canvas_content?: Json;
           p_canvas_name?: string
           p_description?: string

@@ -115,7 +115,7 @@ type ImageGenerateResult = {
   error?: string;
   errorCode?: string;
   jobId?: string;
-  canvasElementId?: string;
+
   canvasNodeId?: string;
   canvasInsertError?: string;
   jobType?: "image_generation";
@@ -146,7 +146,7 @@ export type SubmitImageJobFn = (
     },
 ) => Promise<{
   jobId: string;
-  canvasElementId?: string;
+
   canvasNodeId?: string;
   canvasInsertError?: string;
   assetId?: string;
@@ -270,9 +270,6 @@ export async function runImageGenerate(
           : {}),
         ...(jobResult.canvasInsertError
           ? { canvasInsertError: jobResult.canvasInsertError }
-          : {}),
-        ...(jobResult.canvasElementId
-          ? { canvasElementId: jobResult.canvasElementId }
           : {}),
         ...(jobResult.assetId != null ? { assetId: jobResult.assetId } : {}),
         imageUrl: jobResult.imageUrl ?? "",

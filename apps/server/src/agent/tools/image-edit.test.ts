@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { LocalClient } from "../../database/user.js";
-import { runImageEdit } from "./image-edit.js";
+import { createImageEditTool, runImageEdit } from "./image-edit.js";
 
 vi.mock("./asset-service.js", () => ({
   fetchSourceAsset: vi.fn(async () => ({
@@ -11,6 +11,45 @@ vi.mock("./asset-service.js", () => ({
     version: 1,
   })),
 }));
+
+it("rejects obsolete canvas placement controls", () => {
+  const tool = createImageEditTool({
+    createUserClient: () => ({}) as LocalClient,
+    availableModels: [],
+  });
+  expect(() =>
+    tool.schema.parse({
+      sourceAssetId: "asset-1",
+      instruction: "Make it red",
+      placementX: 100,
+    }),
+  ).toThrow();
+});
+
+it("returns workflow insertion details from completed edits", async () => {
+  const submit = vi.fn(async () => ({
+    jobId: "job-1",
+    canvasNodeId: "node-1",
+    canvasInsertError: "Canvas was deleted",
+  }));
+  const result = await runImageEdit(
+    {
+      sourceAssetId: "asset-1",
+      instruction: "Make it red",
+      model: "image:model",
+    },
+    undefined,
+    submit,
+    {} as LocalClient,
+  );
+  expect(result).toMatchObject({
+    canvasNodeId: "node-1",
+    canvasInsertError: "Canvas was deleted",
+  });
+  expect(submit).toHaveBeenCalledWith(
+    expect.not.objectContaining({ placementWidth: expect.anything() }),
+  );
+});
 
 it("defaults Agent GIF edits to auto size and high quality", async () => {
   const submit = vi.fn(async () => ({ jobId: "job-1", pending: true }));
