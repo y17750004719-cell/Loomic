@@ -1,0 +1,46 @@
+import { workflowCanvasContentSchema } from "@loomic/shared";
+import type { CatalogImage } from "./image-catalog.js";
+
+export function workflowImages(
+  content: unknown,
+  updatedAt: string,
+): CatalogImage[] {
+  const parsed = workflowCanvasContentSchema.safeParse(content);
+  if (!parsed.success) throw new Error("Workflow canvas content is invalid.");
+  const images: CatalogImage[] = [];
+  for (const node of parsed.data.nodes) {
+    const candidates =
+      node.type === "image-input" && node.data.assetId
+        ? [
+            {
+              assetId: node.data.assetId,
+              createdAt: updatedAt,
+              width: node.width,
+              height: node.height,
+            },
+          ]
+        : node.type === "image-generator"
+          ? [...(node.data.outputs ?? [])].sort(
+              (a, b) =>
+                Number(b.id === node.data.currentOutputId) -
+                Number(a.id === node.data.currentOutputId),
+            )
+          : [];
+    for (const output of candidates)
+      images.push({
+        imageRef: `asset:${output.assetId}`,
+        assetId: output.assetId,
+        source: "canvas",
+        name: node.data.fileName ?? node.data.label,
+        description: node.data.prompt ?? "",
+        createdAt: output.createdAt,
+        ...(output.width ? { width: output.width } : {}),
+        ...(output.height ? { height: output.height } : {}),
+      });
+  }
+  return [
+    ...new Map(
+      images.reverse().map((image) => [image.assetId, image]),
+    ).values(),
+  ];
+}

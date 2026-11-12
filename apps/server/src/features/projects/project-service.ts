@@ -1,4 +1,5 @@
 import type {
+  CanvasType,
   ProjectCreateRequest,
   ProjectSummary,
   ProjectUpdateRequest,
@@ -10,6 +11,7 @@ import {
   BootstrapError,
   type ViewerService,
 } from "../bootstrap/ensure-user-foundation.js";
+import { emptyWorkflowContent } from "../canvas/workflow-canvas-service.js";
 import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 import {
   localStorageObjectUrl,
@@ -157,6 +159,7 @@ export function createProjectService(options: {
       const normalizedName = input.name.trim();
       const slug = slugify(normalizedName);
 
+      const canvasType: CanvasType = input.canvasType ?? "excalidraw";
       const rpcInput = {
         p_workspace_id: workspace.id,
         p_name: normalizedName,
@@ -164,6 +167,10 @@ export function createProjectService(options: {
         p_description: (normalizeDescription(input.description) ??
           "") as string,
         p_canvas_name: "Main Canvas",
+        p_canvas_type: canvasType,
+        ...(canvasType === "workflow"
+          ? { p_canvas_content: emptyWorkflowContent }
+          : {}),
       };
       const { data, error } = await client.operation(
         "create_project_with_canvas_local",
@@ -203,7 +210,7 @@ export function createProjectService(options: {
       }
 
       return mapProjectSummary({
-        canvas: result.canvas,
+        canvas: { ...result.canvas, canvas_type: canvasType },
         project: result.project,
         workspace,
       });
@@ -240,7 +247,7 @@ export function createProjectService(options: {
 
       const { data: canvases, error: canvasQueryError } = await client
         .from("canvases")
-        .select("id, name, is_primary, project_id")
+        .select("id, name, is_primary, project_id, canvas_type")
         .in(
           "project_id",
           projects.map((project) => project.id),
@@ -472,6 +479,7 @@ function mapProjectCreateError(error: { code?: string; message?: string }) {
 
 function mapProjectSummary(options: {
   canvas: {
+    canvas_type?: string;
     id: string;
     is_primary: boolean;
     name: string;
@@ -501,6 +509,8 @@ function mapProjectSummary(options: {
       id: options.canvas.id,
       isPrimary: options.canvas.is_primary,
       name: options.canvas.name,
+      canvasType:
+        options.canvas.canvas_type === "workflow" ? "workflow" : "excalidraw",
     },
     slug: options.project.slug,
     ...(options.thumbnailUrl ? { thumbnailUrl: options.thumbnailUrl } : {}),

@@ -39,6 +39,23 @@ describe("ChatSidebarLayout", () => {
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
   });
 
+  it.each(["mobile", "tablet"] as const)(
+    "removes the %s backdrop when chat is collapsed",
+    (breakpoint) => {
+      render(
+        <ChatSidebarLayout
+          {...baseProps}
+          breakpoint={breakpoint}
+          open={false}
+        />,
+      );
+      expect(screen.queryByText("Chat content")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Close chat panel" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
   it("exposes the desktop resize controls and width bounds", () => {
     render(<ChatSidebarLayout {...baseProps} breakpoint="desktop" />);
     const resizeHandle = screen.getByRole("separator", {

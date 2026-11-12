@@ -502,6 +502,12 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   if (typeof record.url === "string" && record.url.length > 0) {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
+      ...(typeof record.canvasNodeId === "string"
+        ? { canvasNodeId: record.canvasNodeId }
+        : {}),
+      ...(typeof record.canvasInsertError === "string"
+        ? { canvasInsertError: record.canvasInsertError }
+        : {}),
       url: record.url,
       ...(typeof record.assetId === "string"
         ? { assetId: record.assetId }
@@ -527,6 +533,12 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   if (artifacts.length === 0 && typeof record.imageUrl === "string") {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
+      ...(typeof record.canvasNodeId === "string"
+        ? { canvasNodeId: record.canvasNodeId }
+        : {}),
+      ...(typeof record.canvasInsertError === "string"
+        ? { canvasInsertError: record.canvasInsertError }
+        : {}),
       url: record.imageUrl,
       ...(typeof record.assetId === "string"
         ? { assetId: record.assetId }
@@ -552,6 +564,19 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   if (typeof record.videoUrl === "string" && record.videoUrl.length > 0) {
     const candidate: Record<string, unknown> = {
       type: "video" as const,
+      ...(typeof record.assetId === "string"
+        ? { assetId: record.assetId }
+        : {}),
+      ...(typeof record.jobId === "string" ? { jobId: record.jobId } : {}),
+      ...(typeof record.canvasNodeId === "string"
+        ? { canvasNodeId: record.canvasNodeId }
+        : {}),
+      ...(typeof record.canvasInsertError === "string"
+        ? { canvasInsertError: record.canvasInsertError }
+        : {}),
+      ...(typeof record.elementId === "string"
+        ? { canvasElementId: record.elementId }
+        : {}),
       url: record.videoUrl,
       mimeType: (record.mimeType as string) ?? "video/mp4",
       width: typeof record.width === "number" ? record.width : 1280,

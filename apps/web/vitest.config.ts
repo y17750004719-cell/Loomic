@@ -11,6 +11,7 @@ export default defineConfig({
     },
   },
   test: {
+    maxWorkers: 4,
     environment: "jsdom",
     coverage: {
       include: ["src/**/*.{ts,tsx}"],

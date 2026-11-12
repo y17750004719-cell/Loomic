@@ -1,0 +1,55 @@
+import type { WorkflowCanvasContent } from "@loomic/shared";
+import type { Edge, Viewport } from "@xyflow/react";
+import type { WorkflowNode, WorkflowNodeData } from "../types";
+
+function serializeNodeData(data: WorkflowNodeData) {
+  const {
+    imageUrl: _imageUrl,
+    firstFrameUrl: _firstFrameUrl,
+    lastFrameUrl: _lastFrameUrl,
+    uploading: _uploading,
+    outputs,
+    ...persistent
+  } = data;
+  return {
+    ...persistent,
+    ...(outputs
+      ? {
+          outputs: outputs.map(
+            ({ imageUrl: _outputUrl, videoUrl: _videoUrl, ...output }) =>
+              output,
+          ),
+        }
+      : {}),
+  };
+}
+
+export function serializeGraph(
+  nodes: WorkflowNode[],
+  edges: Edge[],
+  viewport: Viewport,
+  backgroundColor?: string,
+): WorkflowCanvasContent {
+  return {
+    format: "loomic-workflow",
+    version: 1,
+    nodes: nodes.map((node) => ({
+      id: node.id,
+      type: node.type ?? "image-input",
+      position: node.position,
+      ...(node.width !== undefined ? { width: node.width } : {}),
+      ...(node.height !== undefined ? { height: node.height } : {}),
+      data: serializeNodeData(node.data),
+    })),
+    edges: edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: "image",
+      targetHandle: "image",
+      ...(edge.type ? { type: edge.type } : {}),
+    })),
+    viewport,
+    ...(backgroundColor !== undefined ? { backgroundColor } : {}),
+  };
+}

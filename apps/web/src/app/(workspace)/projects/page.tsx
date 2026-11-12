@@ -85,6 +85,9 @@ export default function ProjectsPage() {
         projects={projects}
         highlightId={highlightId}
         onCreateClick={() => createNewProject()}
+        onCreateWorkflowClick={() =>
+          void createNewProject({ canvasType: "workflow" })
+        }
         onDeleted={handleDeleted}
       />
     </div>

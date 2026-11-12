@@ -1,4 +1,5 @@
 import type { ToolRuntime } from "@langchain/core/tools";
+import { workflowCanvasContentSchema } from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 import type { LocalClient } from "../../database/user.js";
@@ -23,7 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function runInspectCanvas(client: LocalClient, canvasId: string) {
   const { data, error } = await client
     .from("canvases")
-    .select("name, content, version")
+    .select("name, content, version, canvas_type")
     .eq("id", canvasId)
     .maybeSingle();
 
@@ -31,6 +32,36 @@ export async function runInspectCanvas(client: LocalClient, canvasId: string) {
     return { error: "Canvas is unavailable for this user." };
   }
 
+  if (data.canvas_type === "workflow") {
+    const parsed = workflowCanvasContentSchema.safeParse(data.content);
+    if (!parsed.success)
+      return { error: "Workflow canvas content is invalid." };
+    return {
+      canvasType: "workflow",
+      name: data.name,
+      version: data.version,
+      nodeCount: parsed.data.nodes.length,
+      nodes: parsed.data.nodes.map((node) => ({
+        id: node.id,
+        type: node.type,
+        position: node.position,
+        width: node.width,
+        height: node.height,
+        label: node.data.label,
+        prompt: node.data.prompt,
+        model: node.data.model,
+        status: node.data.status,
+        assetId: node.data.assetId,
+        currentOutputId: node.data.currentOutputId,
+        outputs: node.data.outputs?.map(({ id, assetId, mimeType }) => ({
+          id,
+          assetId,
+          mimeType,
+        })),
+      })),
+      edges: parsed.data.edges,
+    };
+  }
   const content = isRecord(data.content) ? data.content : {};
   const elements = Array.isArray(content.elements) ? content.elements : [];
   const summaries: CanvasElementSummary[] = elements.flatMap((element) => {

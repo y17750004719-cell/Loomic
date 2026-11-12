@@ -21,14 +21,18 @@ export class CanvasServiceError extends Error {
   readonly statusCode: number;
   readonly code:
     | "canvas_not_found"
+    | "canvas_load_failed"
     | "canvas_save_failed"
+    | "canvas_type_mismatch"
     | "invalid_content"
     | "canvas_version_conflict";
 
   constructor(
     code:
       | "canvas_not_found"
+      | "canvas_load_failed"
       | "canvas_save_failed"
+      | "canvas_type_mismatch"
       | "invalid_content"
       | "canvas_version_conflict",
     message: string,
@@ -82,7 +86,7 @@ export function createCanvasService(options: {
       const { data, error } = await client
         .from("canvases")
         .select(
-          "id, name, project_id, content, version, files_recovered, recovered_files",
+          "id, name, project_id, content, version, canvas_type, files_recovered, recovered_files",
         )
         .eq("id", canvasId)
         .single();
@@ -92,6 +96,14 @@ export function createCanvasService(options: {
           "canvas_not_found",
           "Canvas not found.",
           404,
+        );
+      }
+
+      if (data.canvas_type === "workflow") {
+        throw new CanvasServiceError(
+          "canvas_type_mismatch",
+          "This is a workflow canvas. Open it from the workflow canvas page.",
+          409,
         );
       }
 
@@ -165,7 +177,7 @@ export function createCanvasService(options: {
       try {
         const { data: canvas, error: canvasError } = await client
           .from("canvases")
-          .select("project_id, version")
+          .select("project_id, version, canvas_type")
           .eq("id", canvasId)
           .single();
         if (canvasError || !canvas) {
@@ -173,6 +185,14 @@ export function createCanvasService(options: {
             "canvas_not_found",
             "Canvas not found.",
             404,
+          );
+        }
+
+        if (canvas.canvas_type === "workflow") {
+          throw new CanvasServiceError(
+            "canvas_type_mismatch",
+            "Workflow canvas content cannot be saved as Excalidraw data.",
+            409,
           );
         }
 

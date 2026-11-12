@@ -1,21 +1,9 @@
 "use client";
 
 import type { ElementConnection } from "@loomic/shared";
-import {
-  ArrowUpRight,
-  Circle,
-  Hand,
-  ImageUp,
-  Loader2,
-  Minus,
-  MousePointer2,
-  Pencil,
-  Sparkles,
-  Square,
-  Type,
-  Video,
-} from "lucide-react";
+import { ImageUp, Loader2 } from "lucide-react";
 import { memo } from "react";
+import { CanvasToolbar } from "./canvas/canvas-toolbar";
 
 import { useCanvasToolMenuState } from "../hooks/use-canvas-tool-menu-state";
 import { getImageGeneratorData } from "../lib/canvas-image-generator";
@@ -23,58 +11,6 @@ import type { ExcalidrawApi } from "../lib/excalidraw-types";
 import { ImageGeneratorPanel } from "./canvas/image-generator-panel";
 import { VideoGeneratorPanel } from "./canvas/video-generator-panel";
 import { VideoPlayerPanel } from "./canvas/video-player-panel";
-
-type ToolType =
-  | "hand"
-  | "selection"
-  | "rectangle"
-  | "ellipse"
-  | "arrow"
-  | "line"
-  | "freedraw"
-  | "text"
-  | "image";
-type ToolGroup =
-  | { kind: "tool"; type: ToolType }
-  | { kind: "separator"; id: string };
-const TOOL_GROUPS: ToolGroup[] = [
-  { kind: "tool", type: "hand" },
-  { kind: "tool", type: "selection" },
-  { kind: "separator", id: "separator-1" },
-  { kind: "tool", type: "rectangle" },
-  { kind: "tool", type: "ellipse" },
-  { kind: "tool", type: "arrow" },
-  { kind: "tool", type: "line" },
-  { kind: "tool", type: "freedraw" },
-  { kind: "separator", id: "separator-2" },
-  { kind: "tool", type: "text" },
-  { kind: "tool", type: "image" },
-];
-const TOOL_ICONS: Record<
-  ToolType,
-  React.ComponentType<{ className?: string }>
-> = {
-  hand: Hand,
-  selection: MousePointer2,
-  rectangle: Square,
-  ellipse: Circle,
-  arrow: ArrowUpRight,
-  line: Minus,
-  freedraw: Pencil,
-  text: Type,
-  image: ImageUp,
-};
-const TOOL_LABELS: Record<ToolType, string> = {
-  hand: "拖拽画布 (H)",
-  selection: "选择 (V)",
-  rectangle: "矩形 (R)",
-  ellipse: "椭圆 (O)",
-  arrow: "箭头 (A)",
-  line: "直线 (L)",
-  freedraw: "画笔 (P)",
-  text: "文字 (T)",
-  image: "图片 (9)",
-};
 
 type CanvasToolMenuProps = {
   accessToken: string;
@@ -188,56 +124,17 @@ export function CanvasToolMenu({
 
   return (
     <>
-      <div
-        className="absolute bottom-5 z-30 flex items-center gap-0.5 rounded-xl border border-border bg-card/75 p-1 shadow-card backdrop-blur-lg transition-[left,transform] duration-200"
-        style={{
-          left: leftPanelOpen ? "calc(140px + 50%)" : "50%",
-          transform: chatOpen
-            ? `translateX(calc(-50% - ${sidebarWidth / 2}px))`
-            : "translateX(-50%)",
-        }}
-      >
-        {TOOL_GROUPS.map((tool) => {
-          if (tool.kind === "separator")
-            return <div key={tool.id} className="mx-0.5 h-6 w-px bg-border" />;
-          const Icon = TOOL_ICONS[tool.type];
-          const active = state.activeTool === tool.type;
-          return (
-            <button
-              key={tool.type}
-              type="button"
-              title={TOOL_LABELS[tool.type]}
-              aria-label={TOOL_LABELS[tool.type]}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                state.handleToolChange(tool.type);
-              }}
-              className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${active ? "bg-foreground/[0.08] text-foreground" : "text-foreground/60 hover:bg-foreground/[0.04] hover:text-foreground"}`}
-            >
-              <Icon className="size-4" />
-            </button>
-          );
-        })}
-        <div className="mx-0.5 h-6 w-px bg-border" />
-        <button
-          type="button"
-          title="AI 生成图片"
-          aria-label="AI 生成图片"
-          onClick={state.handleCreateImageGenerator}
-          className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${state.activeGeneratorId ? "bg-foreground/[0.08] text-foreground" : "text-foreground/60 hover:bg-foreground/[0.04] hover:text-foreground"}`}
-        >
-          <Sparkles className="size-4" />
-        </button>
-        <button
-          type="button"
-          title="AI 生成视频"
-          aria-label="AI 生成视频"
-          onClick={state.handleCreateVideoGenerator}
-          className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${state.activeVideoGenId ? "bg-foreground/[0.08] text-foreground" : "text-foreground/60 hover:bg-foreground/[0.04] hover:text-foreground"}`}
-        >
-          <Video className="size-4" />
-        </button>
-      </div>
+      <CanvasToolbar
+        activeTool={state.activeTool}
+        onToolChange={state.handleToolChange}
+        onCreateImage={state.handleCreateImageGenerator}
+        onCreateVideo={state.handleCreateVideoGenerator}
+        imageActive={Boolean(state.activeGeneratorId)}
+        videoActive={Boolean(state.activeVideoGenId)}
+        leftPanelOpen={leftPanelOpen ?? false}
+        chatOpen={chatOpen ?? false}
+        sidebarWidth={sidebarWidth}
+      />
 
       {[...imagePanelIds].map((elementId) => {
         const element = excalidrawApi

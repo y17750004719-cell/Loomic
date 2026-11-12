@@ -1,0 +1,69 @@
+import type { CanvasImageItem } from "@/lib/canvas-transform";
+import type { Edge } from "@xyflow/react";
+import type { WorkflowNode } from "../types";
+
+export function getWorkflowImageItems(
+  nodes: WorkflowNode[],
+): CanvasImageItem[] {
+  const items: CanvasImageItem[] = [];
+  for (const node of nodes) {
+    const outputs =
+      node.type === "image-input" && node.data.assetId && node.data.imageUrl
+        ? [
+            {
+              id: node.id,
+              assetId: node.data.assetId,
+              imageUrl: node.data.imageUrl,
+              mimeType: "image/png",
+            },
+          ]
+        : node.type === "image-generator"
+          ? (node.data.outputs ?? [])
+          : [];
+    for (const output of outputs) {
+      if (!output.imageUrl || !output.mimeType.startsWith("image/")) continue;
+      items.push({
+        kind: "canvas-image",
+        id: `${node.id}:${output.id}`,
+        assetId: output.assetId,
+        name: node.data.fileName ?? node.data.label,
+        thumbnailUrl: output.imageUrl,
+        url: output.imageUrl,
+        mimeType: output.mimeType,
+      });
+    }
+  }
+  return [...new Map(items.map((item) => [item.assetId, item])).values()];
+}
+
+export function selectedWorkflowImageIds(
+  nodes: WorkflowNode[],
+  edges: Edge[],
+): string[] {
+  const assetFor = (node: WorkflowNode | undefined) =>
+    node?.type === "image-input"
+      ? node.data.assetId
+      : node?.type === "image-generator"
+        ? node.data.outputs?.find(
+            (output) => output.id === node.data.currentOutputId,
+          )?.assetId
+        : undefined;
+  return [
+    ...new Set(
+      nodes
+        .filter((node) => node.selected)
+        .map((node) =>
+          node.type === "image-preview"
+            ? assetFor(
+                nodes.find(
+                  (source) =>
+                    source.id ===
+                    edges.find((edge) => edge.target === node.id)?.source,
+                ),
+              )
+            : assetFor(node),
+        )
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+}

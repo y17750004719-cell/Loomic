@@ -1,0 +1,204 @@
+import { sanitizeErrorMessage } from "@/lib/error-message";
+import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
+import type { Edge } from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { WorkflowCanvasProps } from "../types";
+import type { GraphSnapshot } from "../utils/history";
+import { serializeGraph } from "../utils/serialization";
+import {
+  mergeWorkflowRemote,
+  reconcileWorkflowNodes,
+  workflowContentKey,
+} from "../utils/sync";
+import type { WorkflowGraph } from "./use-workflow-graph";
+
+export function useWorkflowPersistence(
+  {
+    canvas,
+    accessToken,
+    beforeLeaveRef,
+  }: Pick<WorkflowCanvasProps, "canvas" | "accessToken" | "beforeLeaveRef">,
+  graph: WorkflowGraph,
+  acceptExternal?: (snapshot: GraphSnapshot) => void,
+) {
+  const {
+    nodes,
+    edges,
+    viewport,
+    backgroundColor,
+    nodesRef,
+    edgesRef,
+    viewportRef,
+    backgroundColorRef,
+    setNodes,
+    setEdges,
+    setViewport,
+    setBackgroundColor,
+  } = graph;
+  const snapshotKey = useMemo(
+    () =>
+      workflowContentKey(
+        serializeGraph(nodes, edges, viewport, backgroundColor),
+      ),
+    [nodes, edges, viewport, backgroundColor],
+  );
+  const [savedSnapshot, setSavedSnapshot] = useState(snapshotKey);
+  const [pendingSaves, setPendingSaves] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const dirty = snapshotKey !== savedSnapshot;
+  const saveState = saveError
+    ? "error"
+    : pendingSaves
+      ? "saving"
+      : dirty
+        ? "dirty"
+        : "saved";
+  const baseRef = useRef(canvas.content);
+  const versionRef = useRef(canvas.version);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const snapshot = useCallback(
+    () =>
+      serializeGraph(
+        nodesRef.current,
+        edgesRef.current,
+        viewportRef.current,
+        backgroundColorRef.current,
+      ),
+    [nodesRef, edgesRef, viewportRef, backgroundColorRef],
+  );
+  const sync = useCallback(async () => {
+    const { canvas: remote } = await fetchWorkflowCanvas(
+      accessToken,
+      canvas.id,
+    );
+    if (!mounted.current || remote.version <= versionRef.current) return;
+    const content = mergeWorkflowRemote(
+      baseRef.current,
+      snapshot(),
+      remote.content,
+    );
+    const nextNodes = reconcileWorkflowNodes(content.nodes, nodesRef.current);
+    const nextEdges = content.edges as Edge[];
+    acceptExternal?.({ nodes: nextNodes, edges: nextEdges });
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
+    viewportRef.current = content.viewport;
+    backgroundColorRef.current = content.backgroundColor;
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    setViewport(content.viewport);
+    setBackgroundColor(content.backgroundColor);
+    baseRef.current = remote.content;
+    versionRef.current = remote.version;
+    setSavedSnapshot(workflowContentKey(remote.content));
+  }, [
+    accessToken,
+    canvas.id,
+    snapshot,
+    acceptExternal,
+    nodesRef,
+    edgesRef,
+    viewportRef,
+    backgroundColorRef,
+    setNodes,
+    setEdges,
+    setViewport,
+    setBackgroundColor,
+  ]);
+  const enqueue = useCallback((operation: () => Promise<void>) => {
+    setPendingSaves((count) => count + 1);
+    setSaveError(null);
+    const next = queue.current
+      .catch(() => undefined)
+      .then(operation)
+      .catch((error) => {
+        if (mounted.current)
+          setSaveError(
+            sanitizeErrorMessage(
+              error,
+              "保存失败，请重试；如有版本冲突，请保留当前页面。",
+            ),
+          );
+        throw error;
+      })
+      .finally(() => {
+        if (mounted.current) setPendingSaves((count) => count - 1);
+      });
+    queue.current = next;
+    return next;
+  }, []);
+  const persistNow = useCallback(
+    () =>
+      enqueue(async () => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const content = snapshot();
+          try {
+            const result = await saveWorkflowCanvas(
+              accessToken,
+              canvas.id,
+              content,
+              versionRef.current,
+            );
+            versionRef.current = result.version;
+            baseRef.current = content;
+            if (mounted.current) setSavedSnapshot(workflowContentKey(content));
+            return;
+          } catch (error) {
+            if (
+              attempt ||
+              !(
+                error &&
+                typeof error === "object" &&
+                "code" in error &&
+                error.code === "canvas_version_conflict"
+              )
+            )
+              throw error;
+            await sync();
+          }
+        }
+      }),
+    [enqueue, snapshot, accessToken, canvas.id, sync],
+  );
+  const syncRemote = useCallback(() => enqueue(sync), [enqueue, sync]);
+  const flush = useCallback(async () => {
+    if (nodesRef.current.some((node) => node.data.uploading)) {
+      const message = "图片正在上传，请等待上传完成后继续。";
+      setSaveError(message);
+      throw new Error(message);
+    }
+    await persistNow();
+  }, [nodesRef, persistNow]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Every persistent edit restarts the existing debounce.
+  useEffect(() => {
+    if (!dirty) return;
+    const timer = window.setTimeout(
+      () => void persistNow().catch(() => undefined),
+      1500,
+    );
+    return () => window.clearTimeout(timer);
+  }, [snapshotKey, dirty, persistNow]);
+  useEffect(() => {
+    if (beforeLeaveRef) beforeLeaveRef.current = flush;
+    return () => {
+      if (beforeLeaveRef) beforeLeaveRef.current = null;
+    };
+  }, [beforeLeaveRef, flush]);
+  useEffect(() => {
+    if (!dirty && !nodes.some((node) => node.data.uploading)) return;
+    const guard = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [dirty, nodes]);
+  return { persistNow, syncRemote, flush, saveError, saveState };
+}

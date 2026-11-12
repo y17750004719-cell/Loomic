@@ -46,6 +46,7 @@ type SendFailure = {
 
 export function useChatSidebarSend({
   messageQueue,
+  beforeSend,
   accessTokenRef,
   activeImageGenerationPreferenceRef,
   activeSessionIdRef,
@@ -67,6 +68,7 @@ export function useChatSidebarSend({
   ws,
 }: {
   messageQueue?: MessageQueueAPI;
+  beforeSend?: (() => Promise<void>) | undefined;
   accessTokenRef: RefObject<string>;
   activeImageGenerationPreferenceRef: RefObject<
     ImageGenerationPreference | undefined
@@ -156,6 +158,33 @@ export function useChatSidebarSend({
       };
       const queued = retry?.queued ?? Boolean(queuedMessage);
       let persisted = retry?.persisted ?? false;
+      if (beforeSend) {
+        try {
+          await beforeSend();
+          if (attempt.signal.aborted) return;
+        } catch (error) {
+          if (!attempt.signal.aborted) {
+            if (queued) {
+              setFailure({
+                message,
+                sessionId: currentSessionId,
+                persisted,
+                queued,
+              });
+              messageQueue?.updateStatus(message.id, "failed");
+            }
+            showToast(
+              error instanceof Error ? error.message : "画布保存失败，请重试。",
+              "error",
+            );
+          }
+          return;
+        } finally {
+          if (inFlight.current === attempt) inFlight.current = null;
+        }
+        if (attempt.signal.aborted) return;
+        inFlight.current = attempt;
+      }
       const userMsg = {
         id: `user-${message.id}`,
         role: "user" as const,
@@ -312,6 +341,7 @@ export function useChatSidebarSend({
     },
     [
       messageQueue,
+      beforeSend,
       accessTokenRef,
       activeImageGenerationPreferenceRef,
       activeSessionIdRef,

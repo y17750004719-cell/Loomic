@@ -4,7 +4,7 @@ import {
 } from "../../../generation/providers/registry.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
-import { insertVideoElement } from "../../canvas/canvas-element-writer.js";
+import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 import {
   localAssetUrl,
@@ -44,6 +44,7 @@ registerExecutor(
     lap("db_fetch");
 
     const payload = (jobRow.payload ?? {}) as {
+      node_id?: string;
       prompt: string;
       title?: string;
       model?: string;
@@ -267,32 +268,28 @@ registerExecutor(
       }
 
       lap("total");
-      const canvasElementId = jobRow.canvas_id
-        ? (
-            await insertVideoElement(admin, {
-              canvasId: jobRow.canvas_id,
-              jobId,
-              assetId,
-              signedUrl,
-              width: generated.width,
-              height: generated.height,
-              mimeType: generated.mimeType,
-              durationSeconds: generated.durationSeconds,
-              prompt: payload.prompt,
-              ...(payload.title ? { title: payload.title } : {}),
-            })
-          ).elementId
-        : undefined;
-      return {
-        ...(canvasElementId ? { canvas_element_id: canvasElementId } : {}),
+      const mediaResult = {
         asset_id: assetId,
         signed_url: signedUrl,
         object_path: objectPath,
         width: generated.width,
         height: generated.height,
-        duration_seconds: generated.durationSeconds,
+        ...(generated.durationSeconds !== undefined
+          ? { duration_seconds: generated.durationSeconds }
+          : {}),
         mime_type: generated.mimeType ?? "video/mp4",
       };
+      const placement =
+        jobRow.canvas_id && !payload.node_id
+          ? await insertGeneratedMedia(
+              admin,
+              jobRow.canvas_id,
+              jobId,
+              mediaResult,
+              payload,
+            )
+          : {};
+      return { ...mediaResult, ...placement };
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       const wrapped = new Error(

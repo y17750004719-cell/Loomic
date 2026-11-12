@@ -5,6 +5,8 @@ import type {
   AssetSignedUrlResponse,
   CanvasDetail,
   ChatMessageCreateRequest,
+  CreateImageJobRequest,
+  CreateVideoJobRequest,
   ElementConnection,
   JobResponse,
   MarketplaceDetail,
@@ -28,6 +30,8 @@ import type {
   SkillUpdateRequest,
   UploadResponse,
   ViewerResponse,
+  WorkflowCanvasContent,
+  WorkflowCanvasDetail,
   WorkspaceSettingsResponse,
   WorkspaceSkillListResponse,
 } from "@loomic/shared";
@@ -223,6 +227,69 @@ export async function saveCanvas(
   );
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as { version: number };
+}
+
+export async function fetchWorkflowCanvas(
+  accessToken: string,
+  canvasId: string,
+  recoverJobs = false,
+): Promise<{ canvas: WorkflowCanvasDetail }> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/workflow-canvases/${canvasId}${recoverJobs ? "?recoverJobs=true" : ""}`,
+    { headers: authHeaders(accessToken) },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as { canvas: WorkflowCanvasDetail };
+}
+
+export async function saveWorkflowCanvas(
+  accessToken: string,
+  canvasId: string,
+  content: WorkflowCanvasContent,
+  expectedVersion: number,
+): Promise<{ version: number }> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/workflow-canvases/${canvasId}`,
+    {
+      method: "PUT",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify({ content, expectedVersion }),
+    },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as { version: number };
+}
+
+export async function createImageGenerationJob(
+  accessToken: string,
+  request: CreateImageJobRequest,
+): Promise<JobResponse> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/jobs/image-generation`,
+    {
+      method: "POST",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as JobResponse;
+}
+
+export async function createVideoGenerationJob(
+  accessToken: string,
+  request: CreateVideoJobRequest,
+): Promise<JobResponse> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/jobs/video-generation`,
+    {
+      method: "POST",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as JobResponse;
 }
 
 export async function uploadThumbnail(

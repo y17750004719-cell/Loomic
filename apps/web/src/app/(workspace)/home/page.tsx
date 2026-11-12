@@ -35,7 +35,7 @@ import {
 } from "@/lib/home-example-seeds";
 import { fetchProjects } from "@/lib/server-api";
 import { formatDate } from "@/lib/utils";
-import { Trash2 } from "lucide-react";
+import { Trash2, Workflow } from "lucide-react";
 
 /** Maximum number of recent projects shown on the home page. */
 const RECENT_PROJECTS_LIMIT = 4;
@@ -304,26 +304,37 @@ export default function HomePage() {
           <h2 className="text-base font-medium text-foreground sm:text-lg">
             最近项目
           </h2>
-          <Link
-            href="/projects"
-            className="flex min-h-[44px] items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground sm:text-base"
-          >
-            查看全部
-            <span className="flex h-6 w-6 -rotate-90 items-center justify-center">
-              <svg
-                aria-hidden="true"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 13 8"
-                className="h-[6px] w-[10px]"
-              >
-                <path
-                  stroke="currentColor"
-                  d="m1 .657 5.657 5.657L12.314.657"
-                />
-              </svg>
-            </span>
-          </Link>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void createNewProject({ canvasType: "workflow" })}
+              disabled={creating}
+              className="inline-flex min-h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+            >
+              <Workflow size={16} aria-hidden="true" />
+              创建工作流画布
+            </button>
+            <Link
+              href="/projects"
+              className="flex min-h-9 items-center gap-1 px-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              查看全部
+              <span className="flex h-6 w-6 -rotate-90 items-center justify-center">
+                <svg
+                  aria-hidden="true"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 13 8"
+                  className="h-[6px] w-[10px]"
+                >
+                  <path
+                    stroke="currentColor"
+                    d="m1 .657 5.657 5.657L12.314.657"
+                  />
+                </svg>
+              </span>
+            </Link>
+          </div>
         </motion.div>
 
         {projectsLoading ? (
@@ -374,7 +385,9 @@ export default function HomePage() {
                 whileHover={{ y: -4 }}
                 className="group relative aspect-[286/208] cursor-pointer rounded-lg bg-card p-2 text-left shadow-card transition-shadow duration-300 hover:shadow-md sm:p-3"
                 onClick={() =>
-                  router.push(`/canvas?id=${project.primaryCanvas.id}`)
+                  router.push(
+                    `/${project.primaryCanvas.canvasType === "workflow" ? "workflow" : "canvas"}?id=${project.primaryCanvas.id}`,
+                  )
                 }
               >
                 {/* Trash icon -- hover reveal */}
@@ -411,7 +424,10 @@ export default function HomePage() {
                   </div>
                 </div>
                 <div className="mt-0.5 text-[10px] text-muted-foreground sm:text-[11px]">
-                  更新于 {formatDate(project.updatedAt)}
+                  {project.primaryCanvas.canvasType === "workflow"
+                    ? "工作流"
+                    : "自由画布"}{" "}
+                  · 更新于 {formatDate(project.updatedAt)}
                 </div>
               </motion.div>
             ))}

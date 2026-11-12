@@ -1,0 +1,84 @@
+import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
+import type { ImageOutputOptions, WorkflowCanvasDetail } from "@loomic/shared";
+import type { Node } from "@xyflow/react";
+import type { RefObject } from "react";
+
+export type WorkflowNodeType =
+  | "image-input"
+  | "image-generator"
+  | "image-preview"
+  | "video-generator";
+
+export type WorkflowOutput = {
+  id: string;
+  assetId: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  durationSeconds?: number;
+  width: number;
+  height: number;
+  mimeType: string;
+  createdAt: string;
+  jobId: string;
+};
+
+export type WorkflowNodeData = Record<string, unknown> & {
+  label: string;
+  origin?: "agent" | undefined;
+  duration?: number | undefined;
+  enableAudio?: boolean | undefined;
+  firstFrameAssetId?: string | undefined;
+  lastFrameAssetId?: string | undefined;
+  firstFrameUrl?: string | undefined;
+  lastFrameUrl?: string | undefined;
+  uploading?: boolean | undefined;
+  outputFormat?: ImageOutputOptions["outputFormat"];
+  providerOptions?: ImageOutputOptions["providerOptions"];
+  assetId?: string | undefined;
+  imageUrl?: string | undefined;
+  fileName?: string | undefined;
+  prompt?: string | undefined;
+  model?: string | undefined;
+  aspectRatio?: string | undefined;
+  quality?: string | undefined;
+  resolution?: string | undefined;
+  outputs?: WorkflowOutput[] | undefined;
+  currentOutputId?: string | undefined;
+  status?: "idle" | "queued" | "running" | "succeeded" | "failed" | undefined;
+  jobId?: string | undefined;
+  error?: string | undefined;
+};
+
+export type WorkflowNode = Node<WorkflowNodeData, WorkflowNodeType>;
+export type ImageReference = {
+  assetId: string;
+  imageUrl?: string;
+  label: string;
+};
+
+export type WorkflowCanvasContextValue = {
+  imageModels: ImageModelInfo[];
+  videoModels: VideoModelInfo[];
+  viewportBounds?: { left: number; top: number; right: number; bottom: number };
+  overlayBlocked?: boolean;
+  availableImages: ImageReference[];
+  useExistingImage: (nodeId: string, assetId: string) => void;
+  uploadImage: (nodeId: string, file: File, slot?: "first" | "last") => void;
+  updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
+  resolveIncomingImages: (nodeId: string) => ImageReference[];
+  runNode: (nodeId: string) => void;
+  selectOutput: (nodeId: string, outputId: string) => void;
+};
+
+export type WorkflowCanvasProps = {
+  canvas: WorkflowCanvasDetail;
+  accessToken: string;
+  projectName: string;
+  imageModels: ImageModelInfo[];
+  videoModels?: VideoModelInfo[];
+  initialPrompt?: string | undefined;
+  initialSessionId?: string | undefined;
+  onSessionChange?: ((sessionId: string) => void) | undefined;
+  ws?: import("@/hooks/use-websocket").WebSocketHandle;
+  beforeLeaveRef?: RefObject<(() => Promise<void>) | null>;
+};

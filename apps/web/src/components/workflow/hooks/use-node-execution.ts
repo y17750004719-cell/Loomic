@@ -1,0 +1,178 @@
+import { supportedResolutions } from "@/hooks/use-video-generator-panel";
+import { sanitizeErrorMessage } from "@/lib/error-message";
+import {
+  createImageGenerationJob,
+  createVideoGenerationJob,
+} from "@/lib/server-api";
+import { useCallback, useRef } from "react";
+import type { WorkflowCanvasProps } from "../types";
+import { loadAssetImage } from "../utils/media";
+import type { WorkflowGraph } from "./use-workflow-graph";
+
+export function useNodeExecution(
+  { accessToken, canvas, imageModels, videoModels = [] }: WorkflowCanvasProps,
+  graph: WorkflowGraph,
+  persistNow: () => Promise<void>,
+) {
+  const { nodesRef, edgesRef, updateNodeData, resolveIncomingImages } = graph;
+  const activeRunsRef = useRef(new Set<string>());
+  const runNode = useCallback(
+    async (nodeId: string) => {
+      const node = nodesRef.current.find((item) => item.id === nodeId);
+      if (
+        !node ||
+        (node.type !== "image-generator" && node.type !== "video-generator") ||
+        !node.data.prompt?.trim() ||
+        node.data.uploading ||
+        node.data.status === "queued" ||
+        node.data.status === "running" ||
+        activeRunsRef.current.has(nodeId) ||
+        node.data.jobId
+      )
+        return;
+      const isVideo = node.type === "video-generator";
+      activeRunsRef.current.add(nodeId);
+      updateNodeData(nodeId, { status: "queued", error: undefined });
+      try {
+        await persistNow();
+        const connected = resolveIncomingImages(nodeId);
+        if (
+          connected.length !==
+          edgesRef.current.filter((edge) => edge.target === nodeId).length
+        )
+          throw new Error(
+            "有上游节点尚未提供图片，请先上传素材或运行上游节点。",
+          );
+        const references = [
+          ...(isVideo && node.data.firstFrameAssetId
+            ? [
+                {
+                  assetId: node.data.firstFrameAssetId,
+                  imageUrl: node.data.firstFrameUrl,
+                  label: "首帧",
+                },
+              ]
+            : []),
+          ...connected,
+          ...(isVideo && node.data.lastFrameAssetId
+            ? [
+                {
+                  assetId: node.data.lastFrameAssetId,
+                  imageUrl: node.data.lastFrameUrl,
+                  label: "尾帧",
+                },
+              ]
+            : []),
+        ];
+        const videoModel = videoModels.find(
+          (item) => item.id === (node.data.model ?? videoModels[0]?.id),
+        );
+        if (isVideo && !videoModel)
+          throw new Error("尚未配置可用的视频模型，请先配置视频 Provider。");
+        if (isVideo && node.data.lastFrameAssetId && references.length < 2)
+          throw new Error("请先设置首帧，再设置尾帧。");
+        const limit = isVideo ? (videoModel?.limits?.maxInputImages ?? 2) : 14;
+        if (references.length > limit)
+          throw new Error(`当前模型最多支持 ${limit} 张参考图片。`);
+        if (
+          isVideo &&
+          references.length &&
+          videoModel?.capabilities?.imageToVideo === false
+        )
+          throw new Error("当前模型不支持图片输入，请选择图生视频模型。");
+        if (
+          isVideo &&
+          !references.length &&
+          videoModel?.capabilities?.textToVideo === false
+        )
+          throw new Error("当前模型需要参考图片。");
+        const inputImages: string[] = [];
+        let totalLength = 0;
+        for (const image of references) {
+          const imageData = image.imageUrl?.startsWith("data:")
+            ? image.imageUrl
+            : await loadAssetImage(accessToken, image.assetId);
+          totalLength += imageData.length;
+          if (totalLength > 24 * 1024 * 1024)
+            throw new Error("参考图片总大小不能超过 18 MB。");
+          inputImages.push(imageData);
+        }
+        const common = {
+          project_id: canvas.projectId,
+          canvas_id: canvas.id,
+          prompt: node.data.prompt.trim(),
+          ...(inputImages.length ? { input_images: inputImages } : {}),
+          node_id: nodeId,
+          idempotency_key: crypto.randomUUID(),
+        };
+        const { job } = isVideo
+          ? await createVideoGenerationJob(accessToken, {
+              ...common,
+              model: videoModel?.id,
+              aspect_ratio:
+                node.data.aspectRatio ??
+                videoModel?.limits?.allowedAspectRatios?.[0] ??
+                "16:9",
+              resolution:
+                node.data.resolution ??
+                supportedResolutions(videoModel)[0] ??
+                "720p",
+              ...(videoModel?.limits?.durationMode === "auto"
+                ? {}
+                : {
+                    duration:
+                      node.data.duration ??
+                      videoModel?.limits?.defaultDuration ??
+                      5,
+                  }),
+              ...(node.data.enableAudio !== undefined
+                ? { enable_audio: node.data.enableAudio }
+                : {}),
+            })
+          : await createImageGenerationJob(accessToken, {
+              ...common,
+              ...((node.data.model ?? imageModels[0]?.id)
+                ? { model: node.data.model ?? imageModels[0]?.id }
+                : {}),
+              aspect_ratio: node.data.aspectRatio ?? "1:1",
+              quality: node.data.quality ?? "high",
+              resolution: node.data.resolution ?? "2k",
+              ...(node.data.outputFormat
+                ? { output_format: node.data.outputFormat }
+                : {}),
+              ...(node.data.providerOptions
+                ? { provider_options: node.data.providerOptions }
+                : {}),
+            });
+        updateNodeData(nodeId, {
+          status: job.status === "queued" ? "queued" : "running",
+          jobId: job.id,
+          error: undefined,
+        });
+        await persistNow().catch(() => undefined);
+      } catch (error) {
+        updateNodeData(nodeId, {
+          status: "failed",
+          jobId: undefined,
+          error: sanitizeErrorMessage(error, "生成任务创建失败。"),
+        });
+      } finally {
+        activeRunsRef.current.delete(nodeId);
+      }
+    },
+    [
+      nodesRef,
+      edgesRef,
+      accessToken,
+      canvas.id,
+      canvas.projectId,
+      persistNow,
+      resolveIncomingImages,
+      updateNodeData,
+      imageModels,
+      videoModels,
+    ],
+  );
+
+  return runNode;
+}

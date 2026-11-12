@@ -253,20 +253,19 @@ it.each(["canceled", "dead_letter", "failed"])(
   },
 );
 
-it("inserts a completed video and notifies through the injected callback", async () => {
+it("returns a worker-created workflow video and refreshes the canvas", async () => {
   const f = fixture();
   f.getJobAdmin.mockResolvedValue({
     status: "succeeded",
     result: {
+      canvas_node_id: "agent-video-job",
+      asset_id: "video-asset",
       signed_url: "https://media.test/result",
       width: 1200,
       height: 800,
       mime_type: "video/mp4",
     },
   });
-  vi.mocked(insertVideoElement).mockResolvedValue({
-    elementId: "video-element",
-  } as never);
   const result = await f.tasks.submitVideoJob?.({
     prompt: "Video",
     model: "video-model",
@@ -275,13 +274,11 @@ it("inserts a completed video and notifies through the injected callback", async
     enableAudio: true,
   });
   expect(result).toMatchObject({
-    elementId: "video-element",
+    canvasNodeId: "agent-video-job",
+    assetId: "video-asset",
     videoUrl: "https://media.test/result",
   });
-  expect(insertVideoElement).toHaveBeenCalledWith(
-    expect.anything(),
-    expect.objectContaining({ canvasId: "canvas", title: "Title" }),
-  );
+  expect(insertVideoElement).not.toHaveBeenCalled();
   expect(f.onCanvasSync).toHaveBeenCalledWith("canvas", "run");
 });
 
@@ -290,18 +287,19 @@ it("still returns generated video when canvas insertion fails", async () => {
   f.getJobAdmin.mockResolvedValue({
     status: "succeeded",
     result: {
+      canvas_insert_error: "素材已保存，画布不可用",
       signed_url: "https://media.test/result",
       width: 1200,
       height: 800,
       mime_type: "video/mp4",
     },
   });
-  vi.mocked(insertVideoElement).mockRejectedValue(
-    new Error("Canvas unavailable"),
-  );
   expect(
     await f.tasks.submitVideoJob?.({ prompt: "Video", model: "video-model" }),
-  ).toMatchObject({ videoUrl: "https://media.test/result" });
+  ).toMatchObject({
+    videoUrl: "https://media.test/result",
+    canvasInsertError: "素材已保存，画布不可用",
+  });
   expect(f.onCanvasSync).not.toHaveBeenCalled();
 });
 

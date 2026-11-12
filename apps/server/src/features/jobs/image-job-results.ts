@@ -36,6 +36,8 @@ export function reconcileImageJobBlocks(
         height: result.height,
         ...(isVideo ? { durationSeconds: result.duration_seconds } : {}),
         canvasElementId: result.canvas_element_id,
+        canvasNodeId: result.canvas_node_id,
+        canvasInsertError: result.canvas_insert_error,
         title: block.artifacts?.find(
           (item) => item.type === (isVideo ? "video" : "image"),
         )?.title,
@@ -49,7 +51,16 @@ export function reconcileImageJobBlocks(
           error: undefined,
           errorCode: undefined,
           success: true,
-          summary: "生成完成",
+          summary:
+            typeof result.canvas_insert_error === "string"
+              ? result.canvas_insert_error
+              : "生成完成",
+          ...(typeof result.canvas_node_id === "string"
+            ? { canvasNodeId: result.canvas_node_id }
+            : {}),
+          ...(typeof result.canvas_insert_error === "string"
+            ? { canvasInsertError: result.canvas_insert_error }
+            : {}),
           jobPending: false,
           ...(typeof result.canvas_element_id === "string"
             ? { canvasElementId: result.canvas_element_id }

@@ -4,12 +4,15 @@ import {
   assetObjectSchema,
   canvasContentSchema,
   canvasDetailSchema,
+  canvasTypeSchema,
   chatMessageSchema,
   chatSessionSummarySchema,
   modelInfoSchema,
   projectSummarySchema,
   runIdSchema,
   viewerProfileSchema,
+  workflowCanvasContentSchema,
+  workflowCanvasDetailSchema,
   workspaceMembershipSchema,
   workspaceSettingsSchema,
   workspaceSummarySchema,
@@ -39,6 +42,7 @@ export const projectListResponseSchema = z.object({
 export const projectCreateRequestSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().trim().min(1).optional(),
+  canvasType: canvasTypeSchema.optional(),
 });
 
 export const projectCreateResponseSchema = z.object({
@@ -54,6 +58,7 @@ export const unauthenticatedErrorResponseSchema = z.object({
 
 export const applicationErrorCodeSchema = z.enum([
   "application_error",
+  "canvas_type_mismatch",
   "invalid_request",
   "provider_not_configured",
   "service_unavailable",
@@ -143,6 +148,15 @@ export const canvasSaveResponseSchema = z.object({
   version: z.number().int().positive(),
 });
 
+export const workflowCanvasGetResponseSchema = z.object({
+  canvas: workflowCanvasDetailSchema,
+});
+
+export const workflowCanvasSaveRequestSchema = z.object({
+  content: workflowCanvasContentSchema,
+  expectedVersion: z.number().int().positive().optional(),
+});
+
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type RunCancelResponse = z.infer<typeof runCancelResponseSchema>;
 export type ViewerResponse = z.infer<typeof viewerResponseSchema>;
@@ -194,6 +208,12 @@ export type MessageCreateResponse = z.infer<typeof messageCreateResponseSchema>;
 export type CanvasGetResponse = z.infer<typeof canvasGetResponseSchema>;
 export type CanvasSaveRequest = z.infer<typeof canvasSaveRequestSchema>;
 export type CanvasSaveResponse = z.infer<typeof canvasSaveResponseSchema>;
+export type WorkflowCanvasGetResponse = z.infer<
+  typeof workflowCanvasGetResponseSchema
+>;
+export type WorkflowCanvasSaveRequest = z.infer<
+  typeof workflowCanvasSaveRequestSchema
+>;
 export type ProfileUpdateResponse = z.infer<typeof profileUpdateResponseSchema>;
 export type WorkspaceSettingsResponse = z.infer<
   typeof workspaceSettingsResponseSchema

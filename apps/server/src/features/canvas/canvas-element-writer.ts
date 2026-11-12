@@ -220,10 +220,15 @@ async function appendCanvasElement(
   for (let attempt = 0; attempt < 50; attempt++) {
     const { data, error } = await client
       .from("canvases")
-      .select("content, version")
+      .select("content, version, canvas_type")
       .eq("id", canvasId)
       .single();
     if (error || !data) throw new Error(`Canvas not found: ${canvasId}`);
+    if ((data.canvas_type ?? "excalidraw") !== "excalidraw") {
+      throw new Error(
+        "Excalidraw elements cannot be written to a workflow canvas.",
+      );
+    }
     const originalContent =
       data.content &&
       typeof data.content === "object" &&

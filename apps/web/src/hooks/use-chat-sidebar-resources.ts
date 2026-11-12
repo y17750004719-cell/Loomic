@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { MessageMention } from "@loomic/shared";
-import type { CanvasSelectedElement } from "../components/canvas-editor";
 import type {
   CanvasImageItem,
   MessageMentionPickerItem,
@@ -9,6 +8,7 @@ import type {
 } from "../components/canvas-image-picker";
 import type { ChatInputHandle } from "../components/chat-input";
 import type { SkillCommandItem } from "../components/skill-command-picker";
+import type { CanvasSelectedElement } from "../lib/canvas-transform";
 import { fetchWorkspaceSkills } from "../lib/server-api";
 import { useImageAttachments } from "./use-image-attachments";
 
@@ -16,10 +16,12 @@ export function useChatSidebarResources({
   accessToken,
   onRequestCanvasImages,
   selectedCanvasElements,
+  selectedCanvasImageIds,
   chatInputRef,
 }: {
   accessToken: string;
   onRequestCanvasImages?: (() => CanvasImageItem[]) | undefined;
+  selectedCanvasImageIds?: string[] | undefined;
   selectedCanvasElements?: CanvasSelectedElement[] | undefined;
   chatInputRef: React.RefObject<ChatInputHandle | null>;
 }) {
@@ -45,9 +47,10 @@ export function useChatSidebarResources({
 
   useEffect(() => {
     const selectedIds = new Set(
-      (selectedCanvasElements ?? [])
-        .filter((element) => element.type === "image" && element.fileId)
-        .map((element) => element.id),
+      selectedCanvasImageIds ??
+        (selectedCanvasElements ?? [])
+          .filter((element) => element.type === "image" && element.fileId)
+          .map((element) => element.id),
     );
     for (const assetId of canvasSelectionRef.current) {
       if (selectedIds.has(assetId)) continue;
@@ -91,6 +94,7 @@ export function useChatSidebarResources({
     canvasImageItems,
     removeAttachment,
     selectedCanvasElements,
+    selectedCanvasImageIds,
   ]);
 
   const handleRemoveAttachment = useCallback(

@@ -497,6 +497,7 @@ export type Database = {
       }
       canvases: {
         Row: {
+          canvas_type: string
           content: Json
           created_at: string
           created_by: string | null
@@ -510,6 +511,7 @@ export type Database = {
           version: number
         }
         Insert: {
+          canvas_type?: string
           content?: Json
           created_at?: string
           created_by?: string | null
@@ -523,6 +525,7 @@ export type Database = {
           version?: number
         }
         Update: {
+          canvas_type?: string
           content?: Json
           created_at?: string
           created_by?: string | null
@@ -1018,6 +1021,8 @@ export type Database = {
       }
       create_project_with_canvas_local: {
         Args: {
+          p_canvas_type?: "excalidraw" | "workflow";
+          p_canvas_content?: Json;
           p_canvas_name?: string
           p_description?: string
           p_name: string

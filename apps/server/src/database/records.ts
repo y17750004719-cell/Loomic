@@ -14,6 +14,7 @@ const DEFAULTS: Record<string, RecordData> = {
     created_by: null,
   },
   canvases: {
+    canvas_type: "excalidraw",
     deleted_at: null,
     delete_scheduled_at: null,
     name: "Main Canvas",

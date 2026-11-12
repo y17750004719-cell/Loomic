@@ -380,6 +380,41 @@ describe("generation job executors", () => {
     expect(applyWatermark).not.toHaveBeenCalled();
   });
 
+  it("returns workflow results without inserting Excalidraw elements", async () => {
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    const admin = adminClient(
+      { prompt: "workflow image", node_id: "generator" },
+      { canvas_id: "workflow-canvas" },
+    );
+    const result = await executor(jobId, {}, context(admin));
+    expect(result).toMatchObject({
+      asset_id: "asset-1",
+      width: 10,
+      height: 20,
+    });
+    expect((admin as { from: unknown }).from).not.toHaveBeenCalledWith(
+      "canvases",
+    );
+  });
+
+  it("returns workflow video results without inserting Excalidraw elements", async () => {
+    const executor = getExecutor("video_generation");
+    assert(executor);
+    const admin = adminClient(
+      { prompt: "animate the image", node_id: "video" },
+      { canvas_id: "workflow-canvas" },
+    );
+    const result = await executor(jobId, {}, context(admin));
+    expect(result).toMatchObject({
+      asset_id: "asset-1",
+      mime_type: "video/mp4",
+    });
+    expect((admin as { from: unknown }).from).not.toHaveBeenCalledWith(
+      "canvases",
+    );
+  });
+
   it("fails clearly when an image job row has no prompt or row", async () => {
     const executor = getExecutor("image_generation");
     if (!executor) throw new Error("image executor was not registered");
@@ -690,133 +725,181 @@ it("resumes a persisted video download after restart without resubmission or dup
   }
 });
 
-it("persists a queued image job, its media and result across client restarts", async () => {
-  const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import("@loomic/shared");
-  const { loadServerEnv } = await import("../../config/env.js");
-  const { createLocalClient } = await import("../../local-client.js");
-  const { createJobService } = await import("./job-service.js");
-  const { createFileQueue } = await import("../../queue/file-queue.js");
-  const { processMessage } = await import("../../worker.js");
-  const { readLocalAsset } = await import("../uploads/upload-service.js");
-  const root = await mkdtemp(join(tmpdir(), "loomic-job-restart-"));
-  const env = loadServerEnv(
-    { dataRoot: root, localStorageRoot: join(root, "storage") },
-    {},
-  );
-  try {
-    const client = createLocalClient(env);
-    await client.operation("bootstrap_local_viewer");
-    const service = createJobService({
-      createUserClient: () => client,
-      getAdminClient: () => client,
-    });
-    const user = {
-      id: LOCAL_USER_ID,
-      accessToken: "local",
-      email: "local@user",
-      userMetadata: {},
-    };
-    const created = await client.operation("create_project_with_canvas_local", {
-      p_user_id: LOCAL_USER_ID,
-      p_workspace_id: LOCAL_WORKSPACE_ID,
-      p_name: "Late image",
-      p_slug: "late-image",
-    });
-    assert(created.data);
-    const { canvas } = created.data as { canvas: { id: string } };
-    const job = await service.createJob(user, {
-      workspaceId: LOCAL_WORKSPACE_ID,
-      canvasId: canvas.id,
-      jobType: "image_generation",
-      payload: { prompt: "test", title: "Late image" },
-    });
-    const queue = createFileQueue(root);
-    const [msg] = await queue.read("image_generation_jobs", 120, 1);
-    assert(msg);
-    await processMessage(
-      "image_generation_jobs",
-      msg,
-      {
-        env,
-        jobService: service,
-        queueClient: queue,
+it.each(["excalidraw", "workflow"] as const)(
+  "persists a queued image job in a %s canvas across client restarts",
+  async (canvasType) => {
+    const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import(
+      "@loomic/shared"
+    );
+    const { loadServerEnv } = await import("../../config/env.js");
+    const { createLocalClient } = await import("../../local-client.js");
+    const { createJobService } = await import("./job-service.js");
+    const { createFileQueue } = await import("../../queue/file-queue.js");
+    const { processMessage } = await import("../../worker.js");
+    const { readLocalAsset } = await import("../uploads/upload-service.js");
+    const root = await mkdtemp(join(tmpdir(), "loomic-job-restart-"));
+    const env = loadServerEnv(
+      { dataRoot: root, localStorageRoot: join(root, "storage") },
+      {},
+    );
+    try {
+      const client = createLocalClient(env);
+      await client.operation("bootstrap_local_viewer");
+      const service = createJobService({
+        createUserClient: () => client,
         getAdminClient: () => client,
-        queue: "image_generation_jobs",
-        msgId: msg.msg_id,
+      });
+      const user = {
+        id: LOCAL_USER_ID,
+        accessToken: "local",
+        email: "local@user",
+        userMetadata: {},
+      };
+      const created = await client.operation(
+        "create_project_with_canvas_local",
+        {
+          p_user_id: LOCAL_USER_ID,
+          p_workspace_id: LOCAL_WORKSPACE_ID,
+          p_name: "Late image",
+          p_slug: "late-image",
+          p_canvas_type: canvasType,
+          ...(canvasType === "workflow"
+            ? {
+                p_canvas_content: {
+                  format: "loomic-workflow",
+                  version: 1,
+                  nodes: [],
+                  edges: [],
+                  viewport: { x: 0, y: 0, zoom: 1 },
+                },
+              }
+            : {}),
+        },
+      );
+      assert(created.data);
+      const { canvas } = created.data as { canvas: { id: string } };
+      const job = await service.createJob(user, {
+        workspaceId: LOCAL_WORKSPACE_ID,
+        canvasId: canvas.id,
+        jobType: "image_generation",
+        payload: { prompt: "test", title: "Late image" },
+      });
+      const queue = createFileQueue(root);
+      const [msg] = await queue.read("image_generation_jobs", 120, 1);
+      assert(msg);
+      await processMessage(
+        "image_generation_jobs",
+        msg,
+        {
+          env,
+          jobService: service,
+          queueClient: queue,
+          getAdminClient: () => client,
+          queue: "image_generation_jobs",
+          msgId: msg.msg_id,
+          renewVt: async () => {},
+        },
+        "test",
+      );
+      const reopened = createLocalClient(env);
+      const result = await reopened
+        .from("background_jobs")
+        .select("*")
+        .eq("id", job.id)
+        .single();
+      expect(result.error).toBeNull();
+      expect(result.data).toMatchObject({
+        status: "succeeded",
+        attempt_count: 1,
+      });
+      assert(result.data);
+      const output = result.data.result as {
+        object_path: string;
+        asset_id: string;
+        canvas_element_id?: string;
+        canvas_node_id?: string;
+      };
+      const saved = await reopened
+        .from("canvases")
+        .select("content")
+        .eq("id", canvas.id)
+        .single();
+      expect(saved.error).toBeNull();
+      if (canvasType === "workflow") {
+        expect(saved.data?.content).toMatchObject({
+          format: "loomic-workflow",
+          nodes: [
+            expect.objectContaining({
+              id: output.canvas_node_id,
+              type: "image-generator",
+              data: expect.objectContaining({
+                outputs: [
+                  expect.objectContaining({
+                    assetId: output.asset_id,
+                    jobId: job.id,
+                  }),
+                ],
+              }),
+            }),
+          ],
+        });
+      } else
+        expect(saved.data?.content).toMatchObject({
+          elements: [
+            expect.objectContaining({
+              id: output.canvas_element_id,
+              type: "image",
+              customData: expect.objectContaining({
+                assetId: output.asset_id,
+                jobId: job.id,
+              }),
+            }),
+          ],
+        });
+      expect(reopened.database.rows("asset_references")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ asset_id: output.asset_id }),
+        ]),
+      );
+      const executor = getExecutor("image_generation");
+      assert(executor);
+      const again = await executor(job.id, {}, {
+        env,
+        getAdminClient: () => reopened,
         renewVt: async () => {},
-      },
-      "test",
-    );
-    const reopened = createLocalClient(env);
-    const result = await reopened
-      .from("background_jobs")
-      .select("*")
-      .eq("id", job.id)
-      .single();
-    expect(result.error).toBeNull();
-    expect(result.data).toMatchObject({
-      status: "succeeded",
-      attempt_count: 1,
-    });
-    assert(result.data);
-    const output = result.data.result as {
-      object_path: string;
-      asset_id: string;
-      canvas_element_id: string;
-    };
-    const saved = await reopened
-      .from("canvases")
-      .select("content")
-      .eq("id", canvas.id)
-      .single();
-    expect(saved.error).toBeNull();
-    expect(saved.data?.content).toMatchObject({
-      elements: [
-        expect.objectContaining({
-          id: output.canvas_element_id,
-          type: "image",
-          customData: expect.objectContaining({
-            assetId: output.asset_id,
-            jobId: job.id,
-          }),
-        }),
-      ],
-    });
-    expect(reopened.database.rows("asset_references")).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ asset_id: output.asset_id }),
-      ]),
-    );
-    const executor = getExecutor("image_generation");
-    assert(executor);
-    const again = await executor(job.id, {}, {
-      env,
-      getAdminClient: () => reopened,
-      renewVt: async () => {},
-    } as never);
-    expect(again.canvas_element_id).toBe(output.canvas_element_id);
-    expect(
-      (
-        await reopened
-          .from("canvases")
-          .select("content")
-          .eq("id", canvas.id)
-          .single()
-      ).data?.content,
-    ).toEqual(saved.data?.content);
-    expect(
-      await readLocalAsset(
-        env.localStorageRoot,
-        "project-assets",
-        output.object_path,
-      ),
-    ).toEqual(Buffer.from("image"));
-    expect(
-      await createFileQueue(root).read("image_generation_jobs", 120, 1),
-    ).toEqual([]);
-    await queue.shutdown();
-  } finally {
-    closeSqlite(root);
-    await rm(root, { recursive: true, force: true });
-  }
-});
+      } as never);
+      expect(
+        canvasType === "workflow"
+          ? again.canvas_node_id
+          : again.canvas_element_id,
+      ).toBe(
+        canvasType === "workflow"
+          ? output.canvas_node_id
+          : output.canvas_element_id,
+      );
+      expect(
+        (
+          await reopened
+            .from("canvases")
+            .select("content")
+            .eq("id", canvas.id)
+            .single()
+        ).data?.content,
+      ).toEqual(saved.data?.content);
+      expect(
+        await readLocalAsset(
+          env.localStorageRoot,
+          "project-assets",
+          output.object_path,
+        ),
+      ).toEqual(Buffer.from("image"));
+      expect(
+        await createFileQueue(root).read("image_generation_jobs", 120, 1),
+      ).toEqual([]);
+      await queue.shutdown();
+    } finally {
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

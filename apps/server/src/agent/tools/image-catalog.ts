@@ -4,6 +4,7 @@ import { reconcileImageJobBlocks } from "../../features/jobs/image-job-results.j
 import { readLocalAsset } from "../../features/uploads/upload-service.js";
 import { downloadImageBuffer } from "../../generation/utils.js";
 import type { AgentConfigurable } from "../agent-config.js";
+import { workflowImages } from "./workflow-images.js";
 
 export type CatalogImage = {
   imageRef: string;
@@ -57,7 +58,7 @@ export async function loadImageScope(
     throw new Error("Image session is unavailable.");
   const { data: canvas, error: canvasError } = await client
     .from("canvases")
-    .select("id, project_id, content, recovered_files, updated_at")
+    .select("id, project_id, content, recovered_files, updated_at, canvas_type")
     .eq("id", config.canvas_id)
     .maybeSingle();
   if (canvasError || !canvas) throw new Error("Image canvas is unavailable.");
@@ -130,7 +131,9 @@ export async function collectImages(
         if (!url && !assetId) return;
         images.push({
           imageRef:
-            assetId && value.source !== "canvas-ref"
+            assetId &&
+            (value.source !== "canvas-ref" ||
+              scope.canvas.canvas_type === "workflow")
               ? `asset:${assetId}`
               : `message:${row.id}:${ordinal}`,
           source,
@@ -146,7 +149,11 @@ export async function collectImages(
           messageId: row.id,
           ...dimensions(value),
           ...(url ? { url } : {}),
-          ...(assetId && value.source !== "canvas-ref" ? { assetId } : {}),
+          ...(assetId &&
+          (value.source !== "canvas-ref" ||
+            scope.canvas.canvas_type === "workflow")
+            ? { assetId }
+            : {}),
         });
         ordinal++;
       };
@@ -192,6 +199,22 @@ export async function collectImages(
   for (const group of [...messageGroups.values()].reverse())
     for (const image of group)
       image.conversationImageIndex = ++conversationImageIndex;
+  if (scope.canvas.canvas_type === "workflow") {
+    const all = [
+      ...workflowImages(scope.canvas.content, scope.canvas.updated_at),
+      ...images,
+    ];
+    return [
+      ...new Map(
+        all
+          .reverse()
+          .map((image) => [
+            image.assetId ? `asset:${image.assetId}` : image.imageRef,
+            image,
+          ]),
+      ).values(),
+    ];
+  }
   const content = record(scope.canvas.content);
   const files = {
     ...record(content.files),
