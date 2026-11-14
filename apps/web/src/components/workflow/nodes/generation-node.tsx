@@ -49,6 +49,7 @@ export function GenerationNode({
   const activeOutput = data.outputs?.find(
     (output) => output.id === data.currentOutputId,
   );
+  const hasPreview = Boolean(activeOutput?.imageUrl || activeOutput?.videoUrl);
   const loading = data.status === "queued" || data.status === "running";
   return (
     <div
@@ -67,10 +68,10 @@ export function GenerationNode({
         keepAspectRatio
         minWidth={80}
         minHeight={80}
-        lineStyle={{ borderWidth: 1 / zoom }}
+        lineStyle={{ borderWidth: 8 / zoom, borderColor: "transparent" }}
         handleStyle={{
-          backgroundColor: "var(--card)",
-          border: "1px solid #6965db",
+          backgroundColor: "transparent",
+          border: "1px solid transparent",
           borderRadius: 2,
         }}
       />
@@ -78,10 +79,10 @@ export function GenerationNode({
         type="target"
         position={Position.Left}
         id="image"
+        title="输入图片"
         className="workflow-generator-handle"
-        style={{ width: 14 / zoom, height: 14 / zoom, left: -20 / zoom }}
       />
-      <div className="workflow-generator-preview">
+      <div className="workflow-generator-preview" data-empty={!hasPreview}>
         {isVideo && activeOutput?.videoUrl ? (
           // biome-ignore lint/a11y/useMediaCaption: Generated media has no caption track.
           <video
@@ -157,8 +158,8 @@ export function GenerationNode({
           type="source"
           position={Position.Right}
           id="image"
+          title="输出图片"
           className="workflow-generator-handle"
-          style={{ width: 14 / zoom, height: 14 / zoom, right: -20 / zoom }}
         />
       )}
       {selected &&

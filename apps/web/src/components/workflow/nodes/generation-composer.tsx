@@ -2,6 +2,12 @@ import { GeneratorComposer } from "@/components/canvas/generator-composer";
 import { ImageGeneratorControls } from "@/components/canvas/image-generator-controls";
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
 import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
 import {
@@ -11,7 +17,7 @@ import {
   resolveImageOptionsForModel,
 } from "@/providers/image-options";
 import type { ImageOutputOptions } from "@loomic/shared";
-import { ImageUp } from "lucide-react";
+import { Image as ImageIcon, ImageUp } from "lucide-react";
 import { useRef, useState } from "react";
 import type { WorkflowNodeData } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
@@ -31,9 +37,11 @@ export function GenerationComposer({
     viewportBounds,
     imageModels,
     videoModels,
+    availableImages,
     updateNodeData,
     resolveIncomingImages,
     runNode,
+    startImageSelection,
     uploadImage,
   } = useWorkflowCanvas();
   const models = isVideo ? videoModels : imageModels;
@@ -160,16 +168,42 @@ export function GenerationComposer({
                 event.currentTarget.value = "";
               }}
             />
-            <button
-              type="button"
-              disabled={data.uploading || loading || incoming.length >= 14}
-              onClick={() => inputRef.current?.click()}
-              aria-label="上传参考图"
-              className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted/60 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-            >
-              <ImageUp size={16} />
-              上传图片
-            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                type="button"
+                disabled={data.uploading || loading || incoming.length >= 14}
+                aria-label="上传参考图"
+                className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted/60 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                <ImageUp size={16} />
+                上传图片
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                positionerClassName="z-[110]"
+                className="w-44"
+              >
+                <DropdownMenuItem
+                  disabled={data.uploading || loading}
+                  onClick={() => inputRef.current?.click()}
+                >
+                  <ImageUp aria-hidden="true" />
+                  上传图片
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={
+                    availableImages.length === 0 ||
+                    data.uploading === true ||
+                    loading ||
+                    incoming.length >= 14
+                  }
+                  onClick={() => startImageSelection(id)}
+                >
+                  <ImageIcon aria-hidden="true" />
+                  从画布选择
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         )
       }

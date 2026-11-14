@@ -1,7 +1,13 @@
 import "@testing-library/jest-dom/vitest";
 import assert from "node:assert/strict";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 const flow = getFlow();
@@ -31,8 +37,63 @@ async function save() {
 }
 
 describe("workflow image uploads and references", () => {
+  it("opens the toolbar file picker without creating a node when cancelled", () => {
+    const detail = canvas();
+    detail.content.nodes = [];
+    detail.content.edges = [];
+    show(detail);
+    const input = screen.getByLabelText("上传画布图片");
+    const chooseFile = vi.spyOn(input, "click");
+    fireEvent.click(screen.getByRole("button", { name: "图片素材" }));
+    expect(chooseFile).toHaveBeenCalledOnce();
+    expect(flow.props.nodes).toHaveLength(0);
+    fireEvent.change(input, { target: { files: [] } });
+    expect(flow.props.nodes).toHaveLength(0);
+    expect(api.uploadFile).not.toHaveBeenCalled();
+    expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
+  });
+
+  it("opens the same picker with shortcut 9 and imports multiple selected images", async () => {
+    const detail = canvas();
+    detail.content.nodes = [];
+    detail.content.edges = [];
+    api.uploadFile
+      .mockResolvedValueOnce({ asset: { id: "first" } })
+      .mockResolvedValueOnce({ asset: { id: "second" } });
+    show(detail);
+    const input = screen.getByLabelText("上传画布图片");
+    const chooseFile = vi.spyOn(input, "click");
+    fireEvent.keyDown(window, { key: "9" });
+    expect(chooseFile).toHaveBeenCalledOnce();
+    expect(flow.props.nodes).toHaveLength(0);
+    expect(input).toHaveAttribute("multiple");
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["image"], "first.png", { type: "image/png" }),
+          new File(["image"], "second.jpg", { type: "image/jpeg" }),
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(flow.props.nodes?.map((node) => node.data.assetId)).toEqual([
+        "first",
+        "second",
+      ]),
+    );
+    expect(api.uploadFile).toHaveBeenCalledTimes(2);
+    expect(
+      (await save()).nodes.map((node: { type: string }) => node.type),
+    ).toEqual(["image-input", "image-input"]);
+  });
+
   it("rejects non-image and oversized files without uploading or changing saved assets", async () => {
     const view = show(inputCanvas());
+    expect(
+      view.container.querySelector(
+        '[data-node-kind="image-input"] .workflow-generator-preview',
+      ),
+    ).toHaveAttribute("data-empty", "true");
     upload(
       view.container,
       new File(["text"], "notes.txt", { type: "text/plain" }),
@@ -78,6 +139,15 @@ describe("workflow image uploads and references", () => {
       '[data-generator-composer="image"]',
     );
     assert(composer instanceof HTMLElement);
+    const fileInput = composer.querySelector('input[type="file"]');
+    assert(fileInput instanceof HTMLInputElement);
+    const chooseFile = vi.spyOn(fileInput, "click");
+    fireEvent.click(
+      within(composer).getByRole("button", { name: "上传参考图" }),
+    );
+    expect(chooseFile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "上传图片" }));
+    expect(chooseFile).toHaveBeenCalledOnce();
     upload(
       composer,
       new File(["image"], "reference.png", { type: "image/png" }),
@@ -92,6 +162,79 @@ describe("workflow image uploads and references", () => {
       { source: stored.nodes[1].id, target: "generator" },
     ]);
     expect(JSON.stringify(stored)).not.toContain("data:image");
+  });
+
+  it("connects a canvas image from reference selection mode and exits the mode", async () => {
+    const detail = canvas();
+    detail.content.nodes.push({
+      id: "source",
+      type: "image-input",
+      position: { x: 800, y: 200 },
+      data: {
+        label: "图片素材",
+        assetId: "canvas-reference",
+      },
+    });
+    detail.content.nodes.push({
+      id: "source-generator",
+      type: "image-generator",
+      position: { x: 1100, y: 200 },
+      data: {
+        label: "已生成图片",
+        outputs: [
+          {
+            id: "history-output",
+            assetId: "generated-reference",
+            jobId: "job-history",
+            width: 32,
+            height: 32,
+            mimeType: "image/png",
+            createdAt: "2026-11-10T00:00:00Z",
+          },
+        ],
+        currentOutputId: "history-output",
+      },
+    });
+    show(detail);
+
+    const composer = document.querySelector(
+      '[data-generator-composer="image"]',
+    );
+    assert(composer instanceof HTMLElement);
+    fireEvent.click(
+      within(composer).getByRole("button", { name: "上传参考图" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "从画布选择" }));
+    expect(screen.getByText("图片/视频选择模式")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "选择画布节点 source" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "选择画布节点 source-generator" }),
+    );
+    expect(flow.props.edges).toContainEqual(
+      expect.objectContaining({ source: "source", target: "generator" }),
+    );
+    expect(flow.props.edges).toContainEqual(
+      expect.objectContaining({
+        source: "source-generator",
+        target: "generator",
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "退出" }));
+    expect(screen.queryByText("图片/视频选择模式")).not.toBeInTheDocument();
+    const stored = await save();
+    expect(stored.edges).toContainEqual(
+      expect.objectContaining({ source: "source", target: "generator" }),
+    );
+    expect(stored.edges).toContainEqual(
+      expect.objectContaining({
+        source: "source-generator",
+        target: "generator",
+      }),
+    );
   });
 
   it("ignores an upload finishing after its target node was deleted", async () => {
@@ -111,28 +254,110 @@ describe("workflow image uploads and references", () => {
     expect((await save()).nodes).toEqual([]);
   });
 
-  it("reuses a generated history asset and persists only its ID", async () => {
-    const detail = canvas();
-    detail.content.nodes.push({
-      id: "input",
-      type: "image-input",
-      position: { x: 800, y: 0 },
-      data: { label: "素材" },
+  it("displays uploaded images without the old card controls and restores proportional resizing", async () => {
+    const detail = inputCanvas();
+    assert(detail.content.nodes[0]);
+    detail.content.nodes[0].data = {
+      label: "图片素材",
+      assetId: "portrait",
+      fileName: "portrait.png",
+    };
+    const view = show(detail);
+    const image = await screen.findByRole("img", { name: "portrait.png" });
+    Object.defineProperties(image, {
+      naturalWidth: { value: 900 },
+      naturalHeight: { value: 1600 },
     });
-    show(detail);
-    fireEvent.change(screen.getByRole("combobox", { name: "从画布素材选择" }), {
-      target: { value: "asset-one" },
-    });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("img", { name: "生成结果 1" }),
-      ).toBeInTheDocument(),
+    fireEvent.load(image);
+    const frame = view.container.querySelector(
+      '[data-node-kind="image-input"]',
     );
+    assert(frame);
+    expect(frame).toHaveClass("workflow-generator");
+    expect(frame.querySelector(".workflow-generator-preview")).toHaveAttribute(
+      "data-empty",
+      "false",
+    );
+    expect(frame).toHaveStyle({ width: "225px", height: "400px" });
+    expect(screen.queryByText("portrait.png")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "更换图片" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "从画布素材选择" }),
+    ).not.toBeInTheDocument();
+    expect(
+      document.querySelector("[data-generator-composer]"),
+    ).not.toBeInTheDocument();
+    expect(flow.resizer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        keepAspectRatio: true,
+        lineStyle: { borderWidth: 8, borderColor: "transparent" },
+        handleStyle: {
+          backgroundColor: "transparent",
+          border: "1px solid transparent",
+          borderRadius: 2,
+        },
+      }),
+    );
+    act(() =>
+      flow.props.onNodesChange?.([
+        {
+          id: "input",
+          type: "dimensions",
+          dimensions: { width: 600, height: 600 },
+          setAttributes: true,
+        },
+      ]),
+    );
+    expect(frame).toHaveStyle({ width: "337.5px", height: "600px" });
     const stored = await save();
-    expect(stored.nodes[2].data).toMatchObject({
-      assetId: "asset-one",
-      fileName: "生成结果 1",
+    expect(stored.nodes[0]).toMatchObject({
+      width: 337.5,
+      height: 600,
+      data: { assetId: "portrait", aspectRatio: "900:1600" },
     });
     expect(JSON.stringify(stored)).not.toContain("data:image");
+    view.unmount();
+    const reopened = show({ ...detail, content: stored, version: 2 });
+    expect(
+      reopened.container.querySelector('[data-node-kind="image-input"]'),
+    ).toHaveStyle({
+      width: "337.5px",
+      height: "600px",
+    });
+  });
+
+  it("fits landscape images to their natural ratio and allows retry after a decoding failure", async () => {
+    const detail = inputCanvas();
+    assert(detail.content.nodes[0]);
+    detail.content.nodes[0].data = {
+      label: "图片素材",
+      assetId: "landscape",
+      fileName: "landscape.png",
+    };
+    const view = show(detail);
+    const image = await screen.findByRole("img", { name: "landscape.png" });
+    fireEvent.load(image);
+    const frame = view.container.querySelector(
+      '[data-node-kind="image-input"]',
+    );
+    expect(frame).toHaveStyle({ width: "400px", height: "400px" });
+    Object.defineProperties(image, {
+      naturalWidth: { value: 1600 },
+      naturalHeight: { value: 900 },
+    });
+    fireEvent.load(image);
+    expect(frame).toHaveStyle({ width: "400px", height: "225px" });
+    fireEvent.error(image);
+    expect(screen.getByRole("alert")).toHaveTextContent("图片加载失败");
+    expect(screen.getByRole("button", { name: "上传图片" })).toBeEnabled();
+    api.uploadFile.mockResolvedValue({ asset: { id: "replacement" } });
+    upload(
+      view.container,
+      new File(["image"], "replacement.png", { type: "image/png" }),
+    );
+    await screen.findByRole("img", { name: "replacement.png" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

@@ -30,16 +30,129 @@
   --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 75%, transparent);
 }
 
-.workflow-flow .workflow-handle {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--card);
-  background: var(--foreground);
+.workflow-flow--picking-reference .react-flow__node {
+  cursor: copy;
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle) {
+  --workflow-handle-scale: 0.65;
+  min-width: 0;
+  width: 0;
+  height: calc(24px / var(--workflow-zoom, 1));
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-50%);
+  transition: opacity 160ms ease, visibility 160ms;
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-left {
+  --workflow-handle-enter-x: calc(16px / var(--workflow-zoom, 1));
+  left: 0;
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-right {
+  --workflow-handle-enter-x: calc(-16px / var(--workflow-zoom, 1));
+  right: 0;
+}
+
+/* Keep the anchor on the node edge; extend its hit area to the floating icon. */
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: calc(40px / var(--workflow-zoom, 1));
+  height: 100%;
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-left::before {
+  right: 0;
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-right::before {
+  left: 0;
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-left::after {
+  right: calc(16px / var(--workflow-zoom, 1));
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-right::after {
+  left: calc(16px / var(--workflow-zoom, 1));
+}
+
+.workflow-flow :is(.workflow-handle, .workflow-generator-handle)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: calc(24px / var(--workflow-zoom, 1));
+  height: 100%;
+  border: calc(1.5px / var(--workflow-zoom, 1)) solid currentColor;
+  border-radius: 50%;
+  background-image: linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor);
+  background-position: center;
+  background-size: calc(12px / var(--workflow-zoom, 1)) calc(1.5px / var(--workflow-zoom, 1)), calc(1.5px / var(--workflow-zoom, 1)) calc(12px / var(--workflow-zoom, 1));
+  background-repeat: no-repeat;
+  pointer-events: none;
+  transform: translateX(var(--workflow-handle-x, var(--workflow-handle-enter-x))) scale(var(--workflow-handle-scale));
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.workflow-flow .react-flow__node:is(:hover, :focus-visible) :is(.workflow-handle, .workflow-generator-handle),
+.workflow-flow:has(.react-flow__connection, .react-flow__handle.clickconnecting) :is(.workflow-handle, .workflow-generator-handle) {
+  --workflow-handle-scale: 1;
+  --workflow-handle-x: 0px;
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (hover: none) {
+  .workflow-flow :is(.workflow-handle, .workflow-generator-handle) {
+    --workflow-handle-scale: 1;
+    --workflow-handle-x: 0px;
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-flow :is(.workflow-handle, .workflow-generator-handle),
+  .workflow-flow :is(.workflow-handle, .workflow-generator-handle)::after {
+    transition: none;
+  }
 }
 
 .workflow-generator {
   position: relative;
   overflow: visible;
+}
+
+.workflow-generator::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 1;
+}
+
+.workflow-flow .react-flow__node:hover .workflow-generator::after {
+  border-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
+  opacity: 1;
+}
+
+.workflow-flow .react-flow__node.selected .workflow-generator::after {
+  border-color: var(--muted-foreground);
+  opacity: 1;
+}
+
+.workflow-generator .react-flow__resize-control {
+  z-index: 2;
 }
 
 .workflow-generator .react-flow__resize-control.top {
@@ -62,31 +175,28 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border: 1px solid #d1d5db;
   border-radius: 8px;
+  background: transparent;
+}
+
+.workflow-generator-preview[data-empty="true"] {
   background: #f3f4f6;
 }
 
-.dark .workflow-generator-preview {
-  border-color: var(--border);
+.dark .workflow-generator-preview[data-empty="true"] {
   background: var(--muted);
-}
-
-.workflow-flow .workflow-generator-handle {
-  border: 0;
-  background: #565b63;
 }
 
 .workflow-generator .react-flow__resize-control.handle {
   width: 8px;
   height: 8px;
-  border: 1px solid #6965db;
+  border: 1px solid transparent;
   border-radius: 2px;
-  background: var(--card);
+  background: transparent;
 }
 
 .workflow-generator .react-flow__resize-control.line {
-  border-color: #6965db;
+  border-color: transparent;
 }
 
 .workflow-generator .react-flow__resize-control.line.top,
