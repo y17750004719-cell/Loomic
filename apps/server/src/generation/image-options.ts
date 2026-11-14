@@ -40,7 +40,7 @@ export const imageGenerationFields = {
       "Output resolution, independent of quality. Static images default to 2k; GIF animations default to auto. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
     ),
   quality: z
-    .enum(["auto", "low", "medium", "high"])
+    .enum(["auto", "low", "medium", "high", "xhigh", "max"])
     .default("high")
     .describe(
       "Sampling quality, independent of resolution. Defaults to high. Use another value only when requested. Providers without a sampling control ignore this field.",
@@ -52,7 +52,28 @@ export const imageGenerationFields = {
 };
 
 export const imageOutputFields = {
-  outputFormat: z.enum(["png", "jpg", "webp", "gif"]).optional(),
+  outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+  n: z.number().int().min(1).max(10).optional(),
+  background: z.enum(["auto", "opaque", "transparent"]).optional(),
+  outputCompression: z.number().int().min(0).max(100).optional(),
+  complexity: z.enum(["low", "medium", "high"]).optional(),
+  moderation: z.enum(["auto", "low"]).optional(),
+  frameCount: z.number().int().min(2).max(16).optional(),
+  frameDurationMs: z.number().int().min(20).optional(),
+  svg: z
+    .object({
+      model: z.string().min(1).optional(),
+      reasoning: z
+        .object({
+          effort: z
+            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+            .optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict()
+    .optional(),
   providerOptions: imageProviderOptionsSchema.optional(),
 };
 

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { normalizeLegacyImageOutputOptions } from "@loomic/shared";
 import type { AuthenticatedUser, LocalClient } from "../database/user.js";
 
 import type { JobService } from "../features/jobs/job-service.js";
@@ -113,7 +114,10 @@ export function createMediaTaskAdapterFactory(options: {
 
         const workspaceId = ws.id;
 
-        const { title: _title, ...generationInput } = input;
+        const normalizedInput = normalizeLegacyImageOutputOptions(
+          input,
+        ) as typeof input;
+        const { title: _title, ...generationInput } = normalizedInput;
         const idempotencyKey = `${runId}:${createHash("sha256").update(JSON.stringify(generationInput)).digest("hex")}`;
 
         run.signal.throwIfAborted();
@@ -124,17 +128,27 @@ export function createMediaTaskAdapterFactory(options: {
           ...(sessionId ? { sessionId } : {}),
           jobType: "image_generation",
           payload: {
-            prompt: input.prompt,
-            title: input.title,
-            model: input.model,
-            ...(input.inputImages ? { input_images: input.inputImages } : {}),
-            quality: input.quality,
-            ratio: input.ratio,
-            resolution: input.resolution,
-            custom_ratio: input.customRatio,
-            api_version: input.apiVersion,
-            output_format: input.outputFormat,
-            provider_options: input.providerOptions,
+            prompt: normalizedInput.prompt,
+            title: normalizedInput.title,
+            model: normalizedInput.model,
+            ...(normalizedInput.inputImages
+              ? { input_images: normalizedInput.inputImages }
+              : {}),
+            quality: normalizedInput.quality,
+            ratio: normalizedInput.ratio,
+            resolution: normalizedInput.resolution,
+            custom_ratio: normalizedInput.customRatio,
+            api_version: normalizedInput.apiVersion,
+            output_format: normalizedInput.outputFormat,
+            n: normalizedInput.n,
+            background: normalizedInput.background,
+            output_compression: normalizedInput.outputCompression,
+            complexity: normalizedInput.complexity,
+            moderation: normalizedInput.moderation,
+            frame_count: normalizedInput.frameCount,
+            frame_duration_ms: normalizedInput.frameDurationMs,
+            svg: normalizedInput.svg,
+            provider_options: normalizedInput.providerOptions,
           },
         });
         jobLap("job_created", {
@@ -385,7 +399,16 @@ export function createMediaTaskAdapterFactory(options: {
       persistImage = async (sourceUrl, mimeType, prompt) => {
         const client = createClient(accessToken) as LocalClient;
         const buffer = await downloadGeneratedImage(sourceUrl, run.signal);
-        const ext = mimeType === "image/webp" ? "webp" : "png";
+        const ext =
+          mimeType === "image/svg+xml"
+            ? "svg"
+            : mimeType === "image/gif"
+              ? "gif"
+              : mimeType === "image/webp"
+                ? "webp"
+                : mimeType === "image/jpeg"
+                  ? "jpg"
+                  : "png";
         const slug = prompt
           .slice(0, 40)
           .replace(/[^a-zA-Z0-9]+/g, "-")

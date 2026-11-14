@@ -36,7 +36,9 @@ import { downloadImageBuffer } from "../generation/utils.js";
 
 const imageDataUrlSchema = z
   .string()
-  .regex(/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/)
+  .regex(
+    /^data:image\/(?:png|jpeg|webp|gif|avif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/,
+  )
   .refine(
     (value) => value.slice(value.indexOf(",") + 1).length % 4 === 0,
     "Invalid base64 image data",
@@ -72,6 +74,19 @@ const generateImageRequestSchema = z.preprocess(
         });
     }),
 );
+
+const imageClientErrorCodes = new Set([
+  "invalid_input",
+  "invalid_output",
+  "unsupported_option",
+  "unsupported_format",
+  "model_not_found",
+  "provider_not_found",
+  "no_output",
+  "invalid_gif_size",
+  "input_fetch_error",
+  "sync_not_supported",
+]);
 
 const generateVideoRequestSchema = z
   .object({
@@ -208,6 +223,14 @@ export async function registerGenerateRoutes(
               custom_ratio: params.customRatio,
               api_version: params.apiVersion,
               output_format: params.outputFormat,
+              n: params.n,
+              background: params.background,
+              output_compression: params.outputCompression,
+              complexity: params.complexity,
+              moderation: params.moderation,
+              frame_count: params.frameCount,
+              frame_duration_ms: params.frameDurationMs,
+              svg: params.svg,
               provider_options: params.providerOptions,
               ...(params.inputImages?.length
                 ? { input_images: params.inputImages }
@@ -253,7 +276,11 @@ export async function registerGenerateRoutes(
           );
         }
 
-        return reply.code(502).send(
+        const statusCode =
+          errorCode.success && imageClientErrorCodes.has(errorCode.data)
+            ? 400
+            : 502;
+        return reply.code(statusCode).send(
           applicationErrorResponseSchema.parse({
             error: {
               code: errorCode.success
@@ -499,13 +526,15 @@ async function downloadAndUpload(
   });
 
   const ext =
-    mimeType === "image/gif"
-      ? "gif"
-      : mimeType === "image/webp"
-        ? "webp"
-        : mimeType === "image/jpeg"
-          ? "jpg"
-          : "png";
+    mimeType === "image/svg+xml"
+      ? "svg"
+      : mimeType === "image/gif"
+        ? "gif"
+        : mimeType === "image/webp"
+          ? "webp"
+          : mimeType === "image/jpeg"
+            ? "jpg"
+            : "png";
   const slug =
     prompt
       .slice(0, 40)

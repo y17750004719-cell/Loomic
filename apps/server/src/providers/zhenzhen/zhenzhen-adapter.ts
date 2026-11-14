@@ -1,5 +1,6 @@
 import {
   getZhenzhenImageCapabilities,
+  normalizeLegacyImageOutputOptions,
   resolveZhenzhenImageOptions,
 } from "@loomic/shared";
 import type {
@@ -68,6 +69,8 @@ export class ZhenzhenImageProvider implements ImageProvider {
         ...(capabilities.supportsGifAnimation
           ? { supportsGifAnimation: true }
           : {}),
+        ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
+        imageCapabilities: capabilities.imageCapabilities,
       };
     });
   }
@@ -79,9 +82,43 @@ export class ZhenzhenImageProvider implements ImageProvider {
   }
 
   validateParams(initialParams: ImageGenerateParams): void {
-    const params = { ...initialParams, ...this.outputOptions(initialParams) };
-    const model = this.nativeModel(params.model);
+    const normalized = normalizeLegacyImageOutputOptions(
+      initialParams,
+    ) as ImageGenerateParams;
+    const model = this.nativeModel(normalized.model);
     const capabilities = getZhenzhenImageCapabilities(model);
+    if (
+      normalized.outputFormat &&
+      !capabilities.imageCapabilities.outputFormats.includes(
+        normalized.outputFormat,
+      )
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_format",
+        `${normalized.outputFormat} output is not supported for ${model}.`,
+      );
+    const params = { ...normalized, ...this.outputOptions(normalized) };
+    const outputCount = params.n ?? 1;
+    if (
+      !Number.isInteger(outputCount) ||
+      outputCount < 1 ||
+      outputCount > capabilities.imageCapabilities.maxOutputs
+    )
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        `This model supports 1-${capabilities.imageCapabilities.maxOutputs} output image(s).`,
+      );
+    if (
+      (params.outputFormat === "svg" || params.outputFormat === "gif") &&
+      outputCount !== 1
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "SVG and GIF output require n=1.",
+      );
     if (
       Object.keys(params.providerOptions ?? {}).some(
         (key) => key !== "zhenzhen",
@@ -95,23 +132,69 @@ export class ZhenzhenImageProvider implements ImageProvider {
     const options = zhenzhenImageOptionsSchema.parse(
       params.providerOptions?.zhenzhen ?? {},
     );
-    if (
-      (params.outputFormat ||
-        Object.keys(options).some((key) => key !== "size")) &&
-      !capabilities.supportsOutputFormat
-    ) {
+    const hasOutputOptions = Boolean(
+      params.outputFormat ||
+        params.background ||
+        params.outputCompression !== undefined ||
+        params.complexity ||
+        params.moderation ||
+        params.frameCount !== undefined ||
+        params.frameDurationMs !== undefined ||
+        params.svg,
+    );
+    if (hasOutputOptions && !capabilities.supportsOutputFormat) {
       throw new GenerationError(
         this.name,
         "unsupported_option",
         `Output options are not supported by ${model}.`,
       );
     }
-    if (options.complexity && !capabilities.supportsComplexity) {
+    if (params.complexity && !capabilities.supportsComplexity) {
       throw new GenerationError(
         this.name,
         "unsupported_option",
         `ZHENZHEN does not support complexity for ${model}.`,
       );
+    }
+    if (
+      params.frameDurationMs !== undefined &&
+      params.frameDurationMs % 10 !== 0
+    )
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "ZHENZHEN GIF frame duration must use 10ms increments.",
+      );
+    if (params.outputFormat === "gif" && params.complexity !== undefined)
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "ZHENZHEN complexity is available for static images only.",
+      );
+    if (params.outputFormat === "svg") {
+      if (!capabilities.supportsSvgOutput || params.inputImages?.length)
+        throw new GenerationError(
+          this.name,
+          "unsupported_format",
+          "ZHENZHEN SVG output requires a GPT Image 2.6 model and text input.",
+        );
+      if (params.svg?.model !== "gpt-5.4-mini")
+        throw new GenerationError(
+          this.name,
+          "unsupported_option",
+          'ZHENZHEN SVG output requires svg.model="gpt-5.4-mini".',
+        );
+      const efforts =
+        capabilities.imageCapabilities.svg?.reasoningEfforts ?? [];
+      if (
+        params.svg.reasoning?.effort &&
+        !efforts.includes(params.svg.reasoning.effort)
+      )
+        throw new GenerationError(
+          this.name,
+          "unsupported_option",
+          "ZHENZHEN SVG reasoning effort is not supported.",
+        );
     }
     if (params.outputFormat === "gif") {
       if (!capabilities.supportsGifAnimation || params.inputImages?.length) {
@@ -138,10 +221,11 @@ export class ZhenzhenImageProvider implements ImageProvider {
   }
 
   private outputOptions(params: ImageGenerateParams) {
-    return zhenzhenImageRequestSchema.parse({
+    const normalized = normalizeLegacyImageOutputOptions({
       ...params,
       model: `ZHENZHEN/z-image:${this.nativeModel(params.model)}`,
-    });
+    }) as ImageGenerateParams;
+    return zhenzhenImageRequestSchema.parse(normalized);
   }
 
   private buildRequest(params: ImageGenerateParams): ZhenzhenImageRequest {
@@ -150,7 +234,7 @@ export class ZhenzhenImageProvider implements ImageProvider {
     const body: ZhenzhenImageRequest = {
       model,
       prompt: params.prompt,
-      n: 1,
+      n: params.n ?? 1,
       ...(params.inputImages?.length ? { images: params.inputImages } : {}),
     };
     if (/^zhenzhen-image-nb-/i.test(model)) {
@@ -185,7 +269,8 @@ export class ZhenzhenImageProvider implements ImageProvider {
     const zhenzhen = zhenzhenImageOptionsSchema.parse(
       params.providerOptions?.zhenzhen ?? {},
     );
-    body.quality = zhenzhen.quality ?? options.quality;
+    body.quality = options.quality;
+    if (params.n !== undefined) body.n = params.n;
     if (params.outputFormat)
       body.output_format =
         params.outputFormat === "jpg"
@@ -194,15 +279,24 @@ export class ZhenzhenImageProvider implements ImageProvider {
             ? "gif"
             : params.outputFormat === "webp"
               ? "webp"
-              : "png";
-    if (zhenzhen.background) body.background = zhenzhen.background;
-    if (zhenzhen.outputCompression !== undefined)
-      body.output_compression = zhenzhen.outputCompression;
-    if (zhenzhen.complexity) body.complexity = zhenzhen.complexity;
-    if (zhenzhen.moderation) body.moderation = zhenzhen.moderation;
+              : params.outputFormat === "svg"
+                ? "svg"
+                : "png";
+    if (params.background) body.background = params.background;
+    if (params.outputCompression !== undefined)
+      body.output_compression = params.outputCompression;
+    if (params.complexity) body.complexity = params.complexity;
+    if (params.moderation) body.moderation = params.moderation;
+    if (params.outputFormat === "svg" && params.svg)
+      body.svg = {
+        ...(params.svg.model ? { model: params.svg.model } : {}),
+        ...(params.svg.reasoning?.effort
+          ? { reasoning: { effort: params.svg.reasoning.effort } }
+          : {}),
+      };
     if (isGif) {
-      body.frame_count = zhenzhen.frameCount ?? 9;
-      body.frame_duration_ms = zhenzhen.frameDurationMs ?? 200;
+      body.frame_count = params.frameCount ?? 9;
+      body.frame_duration_ms = params.frameDurationMs ?? 200;
     }
     return body;
   }
@@ -210,8 +304,11 @@ export class ZhenzhenImageProvider implements ImageProvider {
   async createPrediction(
     initialParams: ImageGenerateParams,
   ): Promise<AsyncImagePrediction> {
-    const params = { ...initialParams, ...this.outputOptions(initialParams) };
-    this.validateParams(params);
+    this.validateParams(initialParams);
+    const normalized = normalizeLegacyImageOutputOptions(
+      initialParams,
+    ) as ImageGenerateParams;
+    const params = { ...normalized, ...this.outputOptions(normalized) };
     const body = this.buildRequest(params);
     if (body.images?.length) {
       body.images = await Promise.all(

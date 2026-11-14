@@ -28,17 +28,37 @@ describe("custom provider rules in settings", () => {
     expect(getImageParameterChoices(alias.id, alias).qualities).toContain(
       "max",
     );
+    expect(getImageParameterChoices(alias.id, alias).formats).toContain("svg");
     expect(
       resolveImageOptionsForModel({ model: alias.id, quality: "max" }, alias)
         .quality,
     ).toBe("max");
     const value = {
-      outputFormat: "webp",
+      outputFormat: "webp" as const,
+      outputCompression: 80,
+      moderation: "low" as const,
       providerOptions: {
-        openai: { size: "1536x864", moderation: "low", outputCompression: 80 },
+        openai: { size: "1536x864" },
       },
     };
     expect(normalizeImageOutputOptionsForModel(alias, value)).toEqual(value);
+    expect(
+      normalizeImageOutputOptionsForModel(alias, {
+        outputFormat: "webp" as const,
+        providerOptions: {
+          openai: {
+            size: "1536x864",
+            moderation: "low",
+            outputCompression: 80,
+          },
+        },
+      }),
+    ).toMatchObject({
+      outputFormat: "webp",
+      outputCompression: 80,
+      moderation: "low",
+      providerOptions: { openai: { size: "1536x864" } },
+    });
     expect(
       calculateImageSizeForModel({ model: alias.id, ...value }, alias),
     ).toMatchObject({ width: 1536, height: 864 });
@@ -58,6 +78,25 @@ describe("custom provider rules in settings", () => {
       landscape: "3:2",
     });
   });
+  it("gates ZHENZHEN SVG choices to text-to-image mode", () => {
+    const model = {
+      id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+      model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+      displayName: "G v2.6 Flare",
+      description: "",
+      provider: "zhenzhen",
+      optionsProvider: "zhenzhen",
+      supportsOutputFormat: true,
+      supportsGifAnimation: true,
+      supportsSvgOutput: true,
+    };
+    expect(
+      getImageParameterChoices(model.id, model, "text-to-image").formats,
+    ).toContain("svg");
+    expect(
+      getImageParameterChoices(model.id, model, "image-to-image").formats,
+    ).not.toContain("svg");
+  });
   it("offers explicit OpenAI sizes and moderation in the existing form", () => {
     const onChange = vi.fn();
     render(
@@ -69,7 +108,42 @@ describe("custom provider rules in settings", () => {
     expect(onChange).toHaveBeenLastCalledWith({
       providerOptions: { openai: { size: "1536x864" } },
     });
+    fireEvent.change(screen.getByLabelText("OpenAI 内容审核"), {
+      target: { value: "low" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith({ moderation: "low" });
     expect(screen.queryByLabelText("参考图保真度")).not.toBeInTheDocument();
+  });
+  it("keeps SVG model and reasoning settings in the shared output options", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <OpenAIImageSettings
+        model={alias}
+        value={{ outputFormat: "svg" }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("SVG 模型"), {
+      target: { value: "gpt-5.4-mini" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith({
+      outputFormat: "svg",
+      svg: { model: "gpt-5.4-mini" },
+    });
+    rerender(
+      <OpenAIImageSettings
+        model={alias}
+        value={{ outputFormat: "svg", svg: { model: "gpt-5.4-mini" } }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("SVG 推理强度"), {
+      target: { value: "high" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith({
+      outputFormat: "svg",
+      svg: { model: "gpt-5.4-mini", reasoning: { effort: "high" } },
+    });
   });
   it("shows the manually selected category in the configured model list", () => {
     render(

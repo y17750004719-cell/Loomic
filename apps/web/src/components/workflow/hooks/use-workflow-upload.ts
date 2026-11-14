@@ -6,7 +6,11 @@ import { loadAssetImage } from "../utils/media";
 import type { WorkflowGraph } from "./use-workflow-graph";
 
 export function useWorkflowUpload(
-  { accessToken, canvas }: Pick<WorkflowCanvasProps, "canvas" | "accessToken">,
+  {
+    accessToken,
+    canvas,
+    imageModels,
+  }: Pick<WorkflowCanvasProps, "canvas" | "accessToken" | "imageModels">,
   graph: WorkflowGraph,
 ) {
   const { nodesRef, edgesRef, updateNodeData, setNodes, setEdges } = graph;
@@ -28,11 +32,17 @@ export function useWorkflowUpload(
         updateNodeData(nodeId, { error: "图片不能超过 10 MB。" });
         return;
       }
+      const imageInputLimit =
+        imageModels.find((item) => item.id === node.data.model)
+          ?.imageCapabilities?.maxInputImages ?? 14;
       if (
         node.type === "image-generator" &&
-        edgesRef.current.filter((edge) => edge.target === nodeId).length >= 14
+        edgesRef.current.filter((edge) => edge.target === nodeId).length >=
+          imageInputLimit
       ) {
-        updateNodeData(nodeId, { error: "最多可以连接 14 张参考图片。" });
+        updateNodeData(nodeId, {
+          error: `最多可以连接 ${imageInputLimit} 张参考图片。`,
+        });
         return;
       }
       updateNodeData(nodeId, {
@@ -119,6 +129,7 @@ export function useWorkflowUpload(
       updateNodeData,
       setNodes,
       setEdges,
+      imageModels,
     ],
   );
 

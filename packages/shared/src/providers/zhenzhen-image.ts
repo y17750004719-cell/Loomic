@@ -1,16 +1,10 @@
 import type {
   ImageGenerationOptions,
+  ImageModelCapabilities,
   ImageOutputOptions,
 } from "../image-generation.js";
 
 export interface ZhenzhenImageOptions {
-  quality?: "auto" | "low" | "medium" | "high" | "xhigh" | "max";
-  background?: "auto" | "opaque" | "transparent";
-  outputCompression?: number;
-  complexity?: "low" | "medium" | "high";
-  moderation?: "low" | "auto";
-  frameCount?: number;
-  frameDurationMs?: number;
   size?: string;
 }
 
@@ -63,7 +57,7 @@ export function resolveZhenzhenImageOptions(input: ZhenzhenImageInput) {
           )
         ? "2k"
         : "1k");
-  const quality = options?.quality ?? input.quality ?? "high";
+  const quality = input.quality ?? "high";
   if (!["0.5k", "1k", "2k", "4k", "auto"].includes(resolution))
     throw new Error("ZHENZHEN resolution must be 0.5k, 1k, 2k, 4k or auto.");
   if (!ZHENZHEN_IMAGE_QUALITIES.some(([key]) => key === quality))
@@ -102,6 +96,7 @@ export const ZHENZHEN_IMAGE_OUTPUT_FORMATS = [
   "jpg",
   "webp",
   "gif",
+  "svg",
 ] as const;
 
 /** ZHENZHEN owns these preview sizes and API bounds, independently of generic presets. */
@@ -181,21 +176,67 @@ export function getZhenzhenImageCapabilities(model: string) {
   const id = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
   const is26 = /^zhenzhen-image-g-v2\.6-(flare|sunburst|lowprice)$/.test(id);
   const isOfficial = /^zhenzhen-image-g-v2\.[56]-(flare|sunburst)$/.test(id);
+  const supportsOutputFormat = is26 || isOfficial;
+  const supportsComplexity = is26 && isOfficial;
+  const maxInputImages = /^zhenzhen-image-nb-/i.test(id)
+    ? 14
+    : id === "zhenzhen-image-g-v2.5-lowprice"
+      ? 15
+      : 16;
+  const resolutions =
+    id === "zhenzhen-image-nb-flash" || id === "zhenzhen-image-nb-2-lite"
+      ? ["1k", "auto"]
+      : id === "zhenzhen-image-nb-2"
+        ? ["0.5k", "1k", "2k", "4k", "auto"]
+        : ["1k", "2k", "4k", "auto"];
+  const imageCapabilities: ImageModelCapabilities = {
+    outputFormats: supportsOutputFormat
+      ? ["png", "jpg", "webp", ...(is26 ? (["gif", "svg"] as const) : [])]
+      : [],
+    qualities: ["auto", "low", "medium", "high", "xhigh", "max"],
+    resolutions,
+    inputModes:
+      maxInputImages > 1
+        ? ["text-to-image", "image-to-image"]
+        : ["text-to-image"],
+    maxInputImages,
+    maxOutputs: 1,
+    ...(supportsComplexity
+      ? { complexityLevels: ["low", "medium", "high"] as const }
+      : {}),
+    ...(is26
+      ? {
+          svg: {
+            modes: ["text-to-image"] as const,
+            model: "gpt-5.4-mini",
+            modelRequired: true,
+            reasoningEfforts: [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+            ] as const,
+          },
+          gif: {
+            modes: ["text-to-image"] as const,
+            frameCountRange: [2, 16] as const,
+            minFrameDurationMs: 20,
+            frameDurationStepMs: 10,
+          },
+        }
+      : {}),
+  };
   return {
-    supportsOutputFormat: is26 || isOfficial,
+    supportsOutputFormat,
     supportsGifAnimation: is26,
-    supportsComplexity: is26 && isOfficial,
-    maxInputImages: /^zhenzhen-image-nb-/i.test(id)
-      ? 14
-      : id === "zhenzhen-image-g-v2.5-lowprice"
-        ? 15
-        : 16,
-    resolutions:
-      id === "zhenzhen-image-nb-flash" || id === "zhenzhen-image-nb-2-lite"
-        ? ["1k", "auto"]
-        : id === "zhenzhen-image-nb-2"
-          ? ["0.5k", "1k", "2k", "4k", "auto"]
-          : ["1k", "2k", "4k", "auto"],
+    supportsSvgOutput: is26,
+    supportsComplexity,
+    maxInputImages,
+    resolutions,
+    imageCapabilities,
   };
 }
 

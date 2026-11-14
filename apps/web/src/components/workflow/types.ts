@@ -34,6 +34,13 @@ export type WorkflowNodeData = Record<string, unknown> & {
   uploading?: boolean | undefined;
   outputFormat?: ImageOutputOptions["outputFormat"];
   providerOptions?: ImageOutputOptions["providerOptions"];
+  background?: ImageOutputOptions["background"];
+  outputCompression?: ImageOutputOptions["outputCompression"];
+  complexity?: ImageOutputOptions["complexity"];
+  moderation?: ImageOutputOptions["moderation"];
+  frameCount?: ImageOutputOptions["frameCount"];
+  frameDurationMs?: ImageOutputOptions["frameDurationMs"];
+  svg?: ImageOutputOptions["svg"];
   assetId?: string | undefined;
   imageUrl?: string | undefined;
   fileName?: string | undefined;

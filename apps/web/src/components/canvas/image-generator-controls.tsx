@@ -5,6 +5,7 @@ import { Check, ChevronDown, Link2, X } from "lucide-react";
 import type { ImageModelInfo } from "../../lib/server-api";
 import type { getImageParameterChoices } from "../../providers/image-options";
 import { getImageOutputSummary } from "../../providers/image-options";
+import type { ImageSettingsValue } from "../../providers/image-options";
 import { ImageProviderSettings } from "../../providers/image-settings";
 import {
   DropdownMenu,
@@ -32,7 +33,7 @@ export type ImageGeneratorControlsProps = {
   dimensions: { width: number; height: number } | undefined;
   quality: string;
   outputFormat: ImageOutputOptions["outputFormat"];
-  outputOptions: ImageOutputOptions;
+  outputOptions: ImageSettingsValue;
   loading: boolean;
   prompt: string;
   models: ImageModelInfo[];
@@ -43,7 +44,7 @@ export type ImageGeneratorControlsProps = {
   handleResolutionChange: (resolution: string) => void;
   handleQualityChange: (quality: string) => void;
   handleOutputFormatChange: (format: string) => void;
-  handleOutputOptionsChange: (options: ImageOutputOptions) => void;
+  handleOutputOptionsChange: (options: ImageSettingsValue) => void;
   handleModelChange: (model: string) => void;
   uploading: boolean;
   handleGenerate: () => void;
@@ -75,6 +76,12 @@ export function ImageGeneratorControls({
   handleGenerate,
   portalContainer,
 }: ImageGeneratorControlsProps) {
+  const formatGrid =
+    choices.formats.length >= 5
+      ? "grid-cols-5"
+      : choices.formats.length === 4
+        ? "grid-cols-4"
+        : "grid-cols-3";
   return (
     <div className="mt-1 flex items-center justify-between gap-2">
       <Popover.Root>
@@ -131,32 +138,27 @@ export function ImageGeneratorControls({
                     </div>
                   </fieldset>
                 )}
-              {currentModel?.supportsOutputFormat && (
+              {choices.formats.length > 0 && (
                 <fieldset className="mt-5">
                   <legend className="mb-2 text-xs font-medium">输出格式</legend>
                   <div
-                    className={`grid ${currentModel.supportsGifAnimation ? "grid-cols-4" : "grid-cols-3"} gap-1 rounded-lg bg-muted p-1`}
+                    className={`grid ${formatGrid} gap-1 rounded-lg bg-muted p-1`}
                   >
-                    {choices.formats
-                      .filter(
-                        (format) =>
-                          format !== "gif" || currentModel.supportsGifAnimation,
-                      )
-                      .map((format) => (
-                        <button
-                          key={format}
-                          type="button"
-                          aria-pressed={(outputFormat ?? "png") === format}
-                          onClick={() => handleOutputFormatChange(format)}
-                          className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${(outputFormat ?? "png") === format ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                        >
-                          {format === "jpg"
-                            ? "JPEG"
-                            : format === "webp"
-                              ? "WebP"
-                              : format.toUpperCase()}
-                        </button>
-                      ))}
+                    {choices.formats.map((format) => (
+                      <button
+                        key={format}
+                        type="button"
+                        aria-pressed={(outputFormat ?? "png") === format}
+                        onClick={() => handleOutputFormatChange(format)}
+                        className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${(outputFormat ?? "png") === format ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                      >
+                        {format === "jpg"
+                          ? "JPEG"
+                          : format === "webp"
+                            ? "WebP"
+                            : format.toUpperCase()}
+                      </button>
+                    ))}
                   </div>
                 </fieldset>
               )}

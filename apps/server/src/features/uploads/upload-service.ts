@@ -7,6 +7,7 @@ import {
   validateFileSize,
   validateFileType,
 } from "../../lib/file-validation.js";
+import { sanitizeSvg } from "../../lib/svg-sanitizer.js";
 import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
 
 import {
@@ -62,7 +63,23 @@ export function createUploadService(options: {
   const localStorageRoot = options.localStorageRoot;
   const localBaseUrl = options.localBaseUrl ?? "http://localhost:3001";
   return {
-    async uploadFile(user, input) {
+    async uploadFile(user, sourceInput) {
+      let input = sourceInput;
+      if (input.mimeType === "image/svg+xml") {
+        try {
+          input = {
+            ...input,
+            fileBuffer: sanitizeSvg(input.fileBuffer),
+            fileName: `${input.fileName.replace(/\.[^./\\]*$/, "")}.svg`,
+          };
+        } catch {
+          throw new UploadServiceError(
+            "upload_failed",
+            "Invalid or unsupported SVG file.",
+            400,
+          );
+        }
+      }
       const client = options.createUserClient(user.accessToken);
 
       if (input.canvasId) {

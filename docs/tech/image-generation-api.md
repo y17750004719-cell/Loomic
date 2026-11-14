@@ -1,32 +1,42 @@
-# 图片生成：分辨率与质量
+# 图像生成 API：共享字段与供应商能力
 
-`POST /api/agent/generate-image` 使用独立的宽高比、分辨率和质量参数。Agent 的 `generate_image`、`edit_image` 使用同一组选项，后台任务会保留这些参数。
+Loomic 以 OpenAI Images API 的字段语义作为通用图像请求基准，再按模型能力决定字段是否可用。共享业务参数在请求中使用统一字段；尺寸映射、HTTP 路径、同步或异步生命周期由各供应商 Adapter 处理。
+
+应用默认质量为 `high`。这与 OpenAI API 的原生默认值 `auto` 不同，是 Loomic 的应用默认设置。
 
 ```json
 {
   "prompt": "A red ceramic teapot on a white table",
-  "model": "change2pro/image-openai:gpt-image-2",
+  "model": "openai/official:gpt-image-2.6-sunburst",
   "apiVersion": "v2",
   "ratio": "wide",
   "resolution": "1k",
-  "quality": "high"
+  "quality": "high",
+  "outputFormat": "svg",
+  "svg": { "reasoning": { "effort": "high" } }
 }
 ```
 
-通过现有认证方式发送请求。响应保留 `url`、`assetId`、`prompt`、`mimeType`、`width` 和 `height`；宽高来自实际返回的图片。
+直接生成使用 `POST /api/agent/generate-image`；工作流通过 `POST /api/jobs/image-generation` 提交后台任务。画布和 Agent 共用下表中的业务字段。服务端会在调用供应商前按模型能力校验，能力不支持或组合不兼容时拒绝请求。
 
-| 字段 | 取值 | 默认 |
+## 共享字段
+
+| 字段 | 应用取值 | 说明 |
 |---|---|---|
-| `prompt` | 非空字符串 | 必填 |
-| `model` | 已配置模型 ID | 已注册默认模型 |
-| `connectionId` | 已配置连接 ID | 从模型解析 |
-| `apiVersion` | `v2` | 可省略 |
-| `ratio` | 下表中的预设或 `custom` | `square` |
-| `resolution` | `1k`、`2k`、`4k`、`auto` | `2k` |
-| `quality` | `auto`、`low`、`medium`、`high` | `high` |
-| `customRatio` | `ratio=custom` 时必填，支持 `16:9` 或 `1.78` | 无 |
-| `outputFormat` | `png`、`jpg`、`webp`，取决于模型支持 | 模型默认 |
-| `inputImages` | 最多 14 张图片的 data URL，单张最多 10 MB | 无 |
+| `quality` | `auto`、`low`、`medium`、`high`、`xhigh`、`max` | 取值由模型能力限制；OpenAI 2.5/2.6 和 ZHENZHEN 的支持范围不同。应用默认 `high`。 |
+| `outputFormat` | `png`、`jpg`、`webp`、`gif`、`svg` | 型号能力控制可选格式；OpenAI Adapter 将 `jpg` 映射成 API 的 `jpeg`。 |
+| `n` | 整数，API 字段范围 1-10 | 当前 Loomic 的生成和存储链路只声明单张输出能力，模型能力最大值为 1；官方 API 的 `n` 上限不代表 Loomic 已支持多张结果。 |
+| `background` | `auto`、`opaque`、`transparent` | 透明背景只允许与 PNG 或 WebP 搭配，具体型号仍需支持。 |
+| `outputCompression` | 0-100 | 仅 JPEG/WebP；GIF、SVG 不支持。 |
+| `complexity` | `low`、`medium`、`high` | 按型号能力开放；ZHENZHEN lowprice 不支持。 |
+| `moderation` | `auto`、`low` | 按型号能力开放。 |
+| `frameCount` | 2-16 | 仅 GIF。 |
+| `frameDurationMs` | 最小 20ms | 仅 GIF；ZHENZHEN 要求 10ms 步进。 |
+| `svg.model` | 字符串 | OpenAI 在开启 SVG 作者模型选择时才要求；ZHENZHEN GPT Image G v2.6 固定为 `gpt-5.4-mini`。 |
+| `svg.reasoning.effort` | `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` | 按 SVG 作者模型能力开放。 |
+| `providerOptions` | `openai`、`zhenzhen` 命名空间 | 仅保留供应商专属选项，例如 OpenAI 原生尺寸和编辑时的 `inputFidelity`、ZHENZHEN 原生尺寸。 |
+
+`ratio`、`resolution` 和 `customRatio` 保留 Loomic 的尺寸抽象；OpenAI 主要接收像素尺寸，ZHENZHEN 还可使用原生比例和分辨率档位。固定预设和自定义比例的尺寸算法如下。
 
 | ratio | 比例 | 1K 请求尺寸 | 2K 请求尺寸 | 4K 请求尺寸 |
 |---|---|---|---|---|
@@ -40,30 +50,35 @@
 | ultrawide | 21:9 | 1280×544 | 2048×880 | 3840×1648 |
 | ultratall | 9:21 | 544×1280 | 880×2048 | 1648×3840 |
 
-自定义比例按档位限制长边（1536 / 2048 / 3840px）和总像素（1,572,864 / 4,194,304 / 8,294,400），尺寸向下对齐至 16 的倍数。短边不足 64px 的比例会被拒绝。固定预设保留表中尺寸；供应商限制在适配器层单独应用，例如 OpenAI 4K 正方形实际请求 2880×2880。`auto` 让供应商选择尺寸，界面不显示占位估算值。
+自定义比例按分辨率档位限制长边和总像素，并将尺寸向下对齐到 16 的倍数；不支持的尺寸组合会在请求供应商前报错。`auto` 由供应商决定实际尺寸，响应中的宽高来自生成结果。
 
-OpenAI 支持独立质量；Google 和部分 Replicate 模型只支持尺寸或固定输出档位，会使用其默认质量。不能从质量等级推断固定采样步数、生成时间或价格。具体映射见[模型参考手册](generation-models-reference.md)。
+## 供应商协议
 
-## 调用方迁移
+| 供应商 | 请求路径与生命周期 | 特有规则 |
+|---|---|---|
+| OpenAI Images API | 同步 `POST /v1/images/generations` 或 `/v1/images/edits` | Adapter 将共享字段映射到 OpenAI wire 字段，编辑使用 Edits 端点。SVG 能力由模型 profile 控制。 |
+| ZHENZHEN GPT Image G v2.6 | 异步 `POST /v1/image/generations`，随后轮询 `GET /v1/image/generations/{id}` | 路径使用单数 `image`；SVG/GIF 仅文生图且单张输出。SVG 使用固定作者模型 `gpt-5.4-mini`。 |
 
-旧请求不再兼容：`aspectRatio`、`apiVersion=v1`、`quality=standard/hd/ultra` 均返回 400。更新调用方时将旧字段换成新字段，例如：
+两种路径不会合并成一个传输实现。以后接入兼容 OpenAI 字段的网关时，可以复用共享字段映射，同时由该连接的协议 Adapter 决定 URL、是否异步及如何取回结果。
 
-```json
-{ "ratio": "wide", "resolution": "2k", "quality": "high" }
-```
+## SVG 与 GIF
 
-旧的 `standard` / `hd` / `ultra` 对应分辨率档位 `1k` / `2k` / `4k`。数字比例对应上表的命名预设，其他比例使用 `ratio=custom` 和 `customRatio`。这只是调用方迁移说明，服务端不执行旧请求转换。
+模型列表返回的 `imageCapabilities` 决定格式、输入模式、SVG reasoning 选项和 GIF 参数范围。界面只显示当前型号和生成模式支持的选项；服务端在直接请求和后台任务执行时再次校验。未知或不支持的格式不会因模型名称相似而自动获得能力。
 
-历史画布配置在前端读取时转换，下一次修改或生成时保存新字段；无需批量修改数据库。尚在排队的旧参数任务需要使用新参数重新提交。
+当前应用对 SVG/GIF 都限制 `n=1`。GIF 仅允许纯文本生成；SVG 是否允许图生图由供应商 profile 决定，ZHENZHEN 2.6 仅允许文生图。OpenAI GIF 图生图暂不开放。
 
-## 画布使用
+服务端收到 SVG 后会先按 XML 结构清理，再解析尺寸和写入存储。清理器只保留受支持的 SVG 元素和属性，移除脚本、事件属性及外部资源引用；无效或超出复杂度限制的 SVG 会被拒绝。持久化保留清理后的矢量内容，MIME 为 `image/svg+xml`、文件扩展名为 `.svg`。前端通过图片资源预览，不将 SVG 当作活动 HTML 文档插入页面。
 
-图片生成面板底部用一个摘要按钮展示质量、比例和分辨率，点击打开“图像设置”。质量使用独立的选项按钮；比例卡片同时选择比例与分辨率，并同步更新 W/H 尺寸和画布占位比例。自动尺寸显示 auto；自定义比例收在折叠项内，无效时禁止生成。模型选择在生成按钮旁，不显示张数，固定生成一张图片。界面和 Agent 未指定质量时均使用 high；显式选择 auto、medium 或 low 会被保留。
+## 官方字段基准与应用支持范围
 
-## 验证记录（2026-11-01）
+完整官方字段目录记录在 [`packages/shared/src/openai-images-schema.ts`](../../packages/shared/src/openai-images-schema.ts)，包括 Generations 和 Edits 的 wire 字段。该目录是 OpenAI 官方 API 的参考边界；它不代表 Loomic 已在应用请求、UI 和响应处理中接通每一个字段。
 
-通过配置的 change2pro OpenAI 与 Gemini 图片连接，各生成一张 `square + 1k + high` 图片：`gpt-image-2` 返回 1024×1024（约 22 秒），`gemini-3-pro-image-preview` 返回 1024×1024（约 26 秒）。Gemini 没有独立质量字段，适配器只传分辨率。这两次结果仅验证当前连接的该组合，不代表所有模型或所有尺寸都能使用。
+当前 Loomic 请求链路没有接入 OpenAI 专属的 `stream`、`partial_images`、`safety_identifier`、已弃用的 `user`、legacy `response_format`/`style`，也没有接通 Edits 的 `mask` 和 `markup`。`inputFidelity` 已通过 `providerOptions.openai` 支持，但仅对提供该能力的模型和图像编辑模式有效。这些基准字段是否在应用侧可用，取决于是否完成对应的验证、请求映射和响应处理；不要仅凭官方字段目录推断应用已经支持。
 
-自动检查结果：后端全量 510 项、前端全量 340 项、共享包 162 项、工作区 35 项通过；后续新增的图片编辑来源比例测试 2 项单独通过。图片面板最后调整后相关 26 项回归通过，前后端类型检查和修改文件的 Biome 检查通过。共享尺寸模块语句覆盖率 100%，分支覆盖率 94.59%。后端第一次高并发运行有一项无关的检查点清理测试达到 5 秒上限，单独复跑及限制为两个 worker 的全量复跑均通过。
+旧画布和任务数据中的共享参数会在读取时从历史供应商命名空间归一化到通用字段；后续保存使用顶层共享字段，供应商特有选项继续留在 `providerOptions`。
 
-后续界面简化与默认质量修正：前端全量 341 项、相关服务端 81 项、共享包 162 项测试通过，前后端类型检查通过。浏览器验证设置弹层、默认高质量，以及 16:9(4k) 联动显示 3840×2160。此次未重复真实生图，未运行生产构建；Replicate、Vertex、Volces 使用模拟传输验证参数映射。
+## 来源
+
+- OpenAI Images Generations: https://developers.openai.com/api/reference/resources/images/methods/generate
+- OpenAI Images Edits: https://developers.openai.com/api/reference/resources/images/methods/edit
+- ZHENZHEN API 文档: https://api.seedance.nz/docs/llms.txt

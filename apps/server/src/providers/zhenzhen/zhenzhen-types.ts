@@ -1,12 +1,18 @@
 export interface ZhenzhenImageRequest {
   model: string;
   prompt: string;
-  n: 1;
+  n: number;
   images?: string[];
   size?: string;
   resolution?: string;
   quality?: string;
-  output_format?: "png" | "jpeg" | "webp" | "gif";
+  output_format?: "png" | "jpeg" | "webp" | "gif" | "svg";
+  svg?: {
+    model?: string;
+    reasoning?: {
+      effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+    };
+  };
   frame_count?: number;
   frame_duration_ms?: number;
   background?: "auto" | "opaque" | "transparent";

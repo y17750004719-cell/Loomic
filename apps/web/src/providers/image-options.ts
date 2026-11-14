@@ -1,8 +1,8 @@
 import {
   IMAGE_RATIOS,
+  type ImageGenerationMode,
   type ImageGenerationOptions,
   type ImageOutputOptions,
-  ZHENZHEN_IMAGE_OUTPUT_FORMATS,
   ZHENZHEN_IMAGE_RATIOS,
   calculateGeminiImageSize,
   calculateImageSize,
@@ -12,6 +12,7 @@ import {
   getOpenAIImageCapabilities,
   getZhenzhenImageCapabilities,
   isZhenzhenImageModel,
+  normalizeLegacyImageOutputOptions,
   resolveGeminiImageOptions,
   resolveImageOptions,
   resolveOpenAIImageOptions,
@@ -27,9 +28,12 @@ import {
   normalizeZhenzhenImageOutputOptions,
 } from "./zhenzhen/image-options";
 
+export type ImageSettingsValue = ImageOutputOptions &
+  Pick<ImageGenerationOptions, "quality">;
+
 export function getImageOutputSummary(
   model: ImageModelInfo | undefined,
-  value: ImageOutputOptions,
+  value: ImageSettingsValue,
   quality?: string,
 ): string | undefined {
   if (model?.optionsProvider === "zhenzhen" && model.supportsOutputFormat)
@@ -41,19 +45,37 @@ export function getImageOutputSummary(
 
 export function normalizeImageOutputOptionsForModel(
   model: ImageModelInfo | undefined,
-  value: ImageOutputOptions,
-): ImageOutputOptions {
+  value: ImageSettingsValue,
+  mode: ImageGenerationMode = "text-to-image",
+): ImageSettingsValue {
+  const normalized = normalizeLegacyImageOutputOptions({
+    ...value,
+  }) as ImageSettingsValue;
+  let result = normalized;
   if (model?.optionsProvider === "zhenzhen")
-    return normalizeZhenzhenImageOutputOptions(model, value);
-  if (!model?.supportsOutputFormat) return {};
-  if (model.optionsProvider === "openai")
-    return normalizeOpenAIImageOutputOptions(model, value);
-  return {
-    outputFormat:
-      value.outputFormat === "gif" && !model.supportsGifAnimation
-        ? "png"
-        : value.outputFormat,
-  };
+    result = normalizeZhenzhenImageOutputOptions(model, normalized);
+  else if (!model?.supportsOutputFormat)
+    result = normalized.quality ? { quality: normalized.quality } : {};
+  else if (model.optionsProvider === "openai")
+    result = normalizeOpenAIImageOutputOptions(model, normalized);
+  else
+    result = {
+      ...normalized,
+      outputFormat:
+        normalized.outputFormat === "gif" && !model.supportsGifAnimation
+          ? "png"
+          : normalized.outputFormat,
+    };
+  const capabilities = model?.imageCapabilities;
+  if (
+    result.outputFormat === "svg" &&
+    capabilities?.svg &&
+    !capabilities.svg.modes.includes(mode)
+  )
+    result = { ...result, outputFormat: "png", svg: undefined };
+  return Object.fromEntries(
+    Object.entries(result).filter(([, field]) => field !== undefined),
+  ) as ImageSettingsValue;
 }
 
 type ImageParameters = ImageGenerationOptions &
@@ -115,19 +137,25 @@ export function calculateImageSizeForModel(
 export function getImageParameterChoices(
   model: string,
   info?: ImageModelInfo,
+  mode: ImageGenerationMode = "text-to-image",
 ): {
   ratios: Record<string, string>;
   resolutions: readonly string[];
   formats: readonly string[];
   qualities: readonly string[];
 } {
-  if (isZhenzhenImageModel(model))
+  if (isZhenzhenImageModel(model)) {
+    const native = getZhenzhenImageCapabilities(model);
+    const capabilities = info?.imageCapabilities ?? native.imageCapabilities;
     return {
       ratios: ZHENZHEN_IMAGE_RATIOS as Record<string, string>,
-      resolutions: getZhenzhenImageCapabilities(model).resolutions,
-      formats: [...ZHENZHEN_IMAGE_OUTPUT_FORMATS],
-      qualities: ["auto", "low", "medium", "high", "xhigh", "max"],
+      resolutions: info?.imageCapabilities?.resolutions ?? native.resolutions,
+      formats: capabilities.outputFormats.filter(
+        (format) => format !== "svg" || capabilities.svg?.modes.includes(mode),
+      ),
+      qualities: capabilities.qualities,
     };
+  }
   const native = info?.capabilityModel ?? info?.model ?? model;
   if (isGemini({ model }, info))
     return {
@@ -136,17 +164,23 @@ export function getImageParameterChoices(
       qualities: [],
     };
   const caps = getOpenAIImageCapabilities(native);
+  const capabilities = info?.imageCapabilities ?? caps.imageCapabilities;
+  const formats =
+    info?.imageCapabilities?.outputFormats ??
+    (caps.imageCapabilities.outputFormats.length
+      ? caps.imageCapabilities.outputFormats
+      : info?.supportsOutputFormat
+        ? ["png", "jpg", "webp"]
+        : []);
   return {
     ratios:
       caps.supportsOutputFormat && !caps.supportsCustomSize
         ? { square: "1:1", portrait: "2:3", landscape: "3:2" }
         : (IMAGE_RATIOS as Record<string, string>),
-    resolutions: caps.resolutions,
-    formats: caps.supportsOutputFormat
-      ? ["png", "jpg", "webp", ...(caps.supportsGifAnimation ? ["gif"] : [])]
-      : info?.supportsOutputFormat
-        ? ["png", "jpg", "webp"]
-        : [],
-    qualities: caps.qualities,
+    resolutions: capabilities.resolutions,
+    formats: formats.filter(
+      (format) => format !== "svg" || capabilities.svg?.modes.includes(mode),
+    ),
+    qualities: capabilities.qualities,
   };
 }

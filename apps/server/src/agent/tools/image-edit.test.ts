@@ -90,13 +90,9 @@ it.each([undefined, "portrait"] as const)(
         model: "image:model",
         resolution: "1k",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 80,
-            complexity: "medium",
-          },
-        },
+        background: "transparent",
+        outputCompression: 80,
+        complexity: "medium",
         ...(ratio ? { ratio } : {}),
       },
       undefined,
@@ -110,13 +106,9 @@ it.each([undefined, "portrait"] as const)(
         ...(ratio ? {} : { customRatio: "1600:900" }),
         resolution: "1k",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 80,
-            complexity: "medium",
-          },
-        },
+        background: "transparent",
+        outputCompression: 80,
+        complexity: "medium",
         quality: "high",
         inputImages: ["https://example.test/source.png"],
       }),
@@ -144,7 +136,8 @@ it("keeps ZHENZHEN editing options and source aspect ratio on its independent pa
       ratio: "custom",
       customRatio: "1600:900",
       quality: "xhigh",
-      providerOptions: { zhenzhen: { size: "1600x1200", complexity: "high" } },
+      complexity: "high",
+      providerOptions: { zhenzhen: { size: "1600x1200" } },
       inputImages: ["https://example.test/source.png"],
     }),
   );

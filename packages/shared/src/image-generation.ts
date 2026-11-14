@@ -12,11 +12,59 @@ export const IMAGE_RATIOS = {
 
 export type ImageRatio = keyof typeof IMAGE_RATIOS | "custom";
 export type ImageResolution = "1k" | "2k" | "4k" | "auto";
-export type ImageQuality = "auto" | "low" | "medium" | "high";
-export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif";
+export type ImageQuality = "auto" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif" | "svg";
+export type ImageBackground = "auto" | "opaque" | "transparent";
+export type ImageComplexity = "low" | "medium" | "high";
+export type ImageGenerationMode = "text-to-image" | "image-to-image";
+export type ImageSvgReasoningEffort =
+  | "none"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+
+export interface ImageSvgOptions {
+  model?: string | undefined;
+  reasoning?: { effort?: ImageSvgReasoningEffort | undefined } | undefined;
+}
+
+export interface ImageModelCapabilities {
+  outputFormats: readonly ImageOutputFormat[];
+  qualities: readonly string[];
+  resolutions: readonly string[];
+  inputModes: readonly ImageGenerationMode[];
+  maxInputImages: number;
+  maxOutputs: number;
+  supportsCustomSize?: boolean | undefined;
+  complexityLevels?: readonly ImageComplexity[] | undefined;
+  inputFidelities?: readonly ("high" | "low")[] | undefined;
+  svg?: {
+    modes: readonly ImageGenerationMode[];
+    model?: string | undefined;
+    modelRequired?: boolean | undefined;
+    reasoningEfforts: readonly ImageSvgReasoningEffort[];
+  };
+  gif?: {
+    modes: readonly ImageGenerationMode[];
+    frameCountRange: readonly [number, number];
+    minFrameDurationMs: number;
+    frameDurationStepMs?: number | undefined;
+  };
+}
 
 export type ImageOutputOptions = {
-  outputFormat?: string | undefined;
+  outputFormat?: ImageOutputFormat | undefined;
+  n?: number | undefined;
+  background?: ImageBackground | undefined;
+  outputCompression?: number | undefined;
+  moderation?: "auto" | "low" | undefined;
+  complexity?: ImageComplexity | undefined;
+  frameCount?: number | undefined;
+  frameDurationMs?: number | undefined;
+  svg?: ImageSvgOptions | undefined;
   providerOptions?: Record<string, unknown> | undefined;
 };
 

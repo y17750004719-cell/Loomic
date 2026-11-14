@@ -1,5 +1,6 @@
 import type {
   ImageGenerationOptions,
+  ImageModelCapabilities,
   ImageOutputFormat,
   ImageOutputOptions,
 } from "@loomic/shared";
@@ -29,6 +30,8 @@ export interface ModelInfo {
   capabilityModel?: string;
   /** Whether the adapter accepts an explicit output format. */
   supportsOutputFormat?: boolean;
+  supportsSvgOutput?: boolean;
+  imageCapabilities?: ImageModelCapabilities;
   /** Selects the provider-owned settings UI. */
   optionsProvider?: string;
   /** GIF output is enabled only for verified provider/model combinations. */

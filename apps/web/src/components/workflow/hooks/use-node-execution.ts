@@ -71,7 +71,12 @@ export function useNodeExecution(
           throw new Error("尚未配置可用的视频模型，请先配置视频 Provider。");
         if (isVideo && node.data.lastFrameAssetId && references.length < 2)
           throw new Error("请先设置首帧，再设置尾帧。");
-        const limit = isVideo ? (videoModel?.limits?.maxInputImages ?? 2) : 14;
+        const imageModel = imageModels.find(
+          (item) => item.id === (node.data.model ?? imageModels[0]?.id),
+        );
+        const limit = isVideo
+          ? (videoModel?.limits?.maxInputImages ?? 2)
+          : (imageModel?.imageCapabilities?.maxInputImages ?? 14);
         if (references.length > limit)
           throw new Error(`当前模型最多支持 ${limit} 张参考图片。`);
         if (
@@ -140,6 +145,25 @@ export function useNodeExecution(
               ...(node.data.outputFormat
                 ? { output_format: node.data.outputFormat }
                 : {}),
+              ...(node.data.background
+                ? { background: node.data.background }
+                : {}),
+              ...(node.data.outputCompression !== undefined
+                ? { output_compression: node.data.outputCompression }
+                : {}),
+              ...(node.data.complexity
+                ? { complexity: node.data.complexity }
+                : {}),
+              ...(node.data.moderation
+                ? { moderation: node.data.moderation }
+                : {}),
+              ...(node.data.frameCount !== undefined
+                ? { frame_count: node.data.frameCount }
+                : {}),
+              ...(node.data.frameDurationMs !== undefined
+                ? { frame_duration_ms: node.data.frameDurationMs }
+                : {}),
+              ...(node.data.svg ? { svg: node.data.svg } : {}),
               ...(node.data.providerOptions
                 ? { provider_options: node.data.providerOptions }
                 : {}),

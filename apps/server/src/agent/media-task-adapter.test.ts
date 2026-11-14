@@ -84,7 +84,8 @@ it("lets the Agent submit a GIF job with an inferred image 2.6 alias", async () 
     ...f.input,
     model,
     outputFormat: "gif",
-    providerOptions: { openai: { frameCount: 6, frameDurationMs: 400 } },
+    frameCount: 6,
+    frameDurationMs: 400,
   });
 
   expect(f.createJob).toHaveBeenCalledWith(
@@ -95,7 +96,8 @@ it("lets the Agent submit a GIF job with an inferred image 2.6 alias", async () 
         output_format: "gif",
         resolution: "auto",
         quality: "high",
-        provider_options: { openai: { frameCount: 6, frameDurationMs: 400 } },
+        frame_count: 6,
+        frame_duration_ms: 400,
       }),
     }),
   );
@@ -182,12 +184,8 @@ it("preserves image idempotency, payload mapping and result metadata", async () 
     title: "Different display title",
     inputImages: ["reference"],
     outputFormat: "png",
-    providerOptions: {
-      openai: {
-        background: "transparent",
-        complexity: "medium",
-      },
-    },
+    background: "transparent",
+    complexity: "medium",
   });
   expect(f.createJob.mock.calls[0]?.[1].idempotencyKey).toBe(
     f.createJob.mock.calls[1]?.[1].idempotencyKey,
@@ -198,12 +196,8 @@ it("preserves image idempotency, payload mapping and result metadata", async () 
     payload: {
       input_images: ["reference"],
       output_format: "png",
-      provider_options: {
-        openai: {
-          background: "transparent",
-          complexity: "medium",
-        },
-      },
+      background: "transparent",
+      complexity: "medium",
     },
   });
 });

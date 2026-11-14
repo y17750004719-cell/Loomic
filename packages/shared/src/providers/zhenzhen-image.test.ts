@@ -70,9 +70,9 @@ describe("ZHENZHEN image contracts", () => {
     };
     expect(normalizeLegacyImageOutputOptions(source)).toEqual({
       model,
-      providerOptions: {
-        zhenzhen: { frameCount: 6, background: "opaque", quality: "max" },
-      },
+      frameCount: 6,
+      background: "opaque",
+      quality: "max",
     });
     expect(source).toHaveProperty("frameCount", 6);
     expect(source.providerOptions).toHaveProperty("openai");
@@ -84,14 +84,15 @@ describe("ZHENZHEN image contracts", () => {
       }),
     ).toEqual({
       model,
-      provider_options: { zhenzhen: { frameCount: 6, frameDurationMs: 300 } },
+      frame_count: 6,
+      frame_duration_ms: 300,
     });
     expect(
       normalizeLegacyImageOutputOptions({
         ...source,
         model: "custom/image:zhenzhen-image-g-v2.6-flare",
       }),
-    ).toHaveProperty("providerOptions.openai");
+    ).toHaveProperty("background", "opaque");
   });
 
   it("leaves malformed legacy provider settings for validation", () => {

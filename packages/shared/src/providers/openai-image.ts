@@ -1,5 +1,6 @@
 import {
   type ImageGenerationOptions,
+  type ImageModelCapabilities,
   type ImageOutputOptions,
   calculateImageSize,
   parseImageRatio,
@@ -10,47 +11,99 @@ export type OpenAIImageBackground = "auto" | "opaque" | "transparent";
 export type OpenAIImageComplexity = "low" | "medium" | "high";
 
 export interface OpenAIImageOptions {
-  background?: OpenAIImageBackground | undefined;
-  outputCompression?: number | undefined;
-  complexity?: OpenAIImageComplexity | undefined;
-  frameCount?: number | undefined;
-  frameDurationMs?: number | undefined;
   size?: string | undefined;
-  moderation?: "auto" | "low" | undefined;
   inputFidelity?: "high" | "low" | undefined;
 }
 
 export function getOpenAIImageCapabilities(model: string) {
   const nativeModel = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
-  // shortcut: Infer GIF support from names; use capability metadata if names become ambiguous.
   const supportsGifAnimation =
-    nativeModel.includes("image") &&
-    /(?:^|[^\d.])2\.6(?![\d.])/.test(nativeModel);
-  const gptImage = nativeModel.startsWith("gpt-image-") || supportsGifAnimation;
+    /^(?:gpt-image-2\.6-(?:sunburst|flare)|zhenzhen-image-g-v2\.6-(?:sunburst|flare|lowprice))(?:-\d{4}-\d{2}-\d{2})?$/.test(
+      nativeModel,
+    );
+  const gptImage =
+    /^(?:gpt-image-1(?:-mini|\.5)?|gpt-image-2|gpt-image-2\.5(?:-(?:sunburst|flare))?|gpt-image-2\.6-(?:sunburst|flare)|chatgpt-image-latest)(?:-\d{4}-\d{2}-\d{2})?$/.test(
+      nativeModel,
+    ) || supportsGifAnimation;
   const customSize =
-    /^gpt-image-2(?:[.-]|$)/.test(nativeModel) || supportsGifAnimation;
+    /^(?:gpt-image-2|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
+      nativeModel,
+    );
   const extendedQuality =
     supportsGifAnimation ||
     /^gpt-image-2\.5-(?:sunburst|flare)(?:-|$)/.test(nativeModel);
-  return {
-    supportsOutputFormat:
-      nativeModel.startsWith("gpt-image-") || supportsGifAnimation,
-    supportsGifAnimation,
-    supportsComplexity: /^gpt-image-2\.[56]-(?:sunburst|flare)(?:-|$)/.test(
-      nativeModel,
-    ),
-    supportsCustomSize: customSize,
-    qualities: extendedQuality
-      ? ["auto", "low", "medium", "high", "xhigh", "max"]
-      : ["auto", "low", "medium", "high"],
-    resolutions:
-      gptImage && !customSize ? ["1k", "auto"] : ["1k", "2k", "4k", "auto"],
+  const supportsComplexity =
+    /^gpt-image-2\.[56]-(?:sunburst|flare)(?:-|$)/.test(nativeModel);
+  const supportsSvgOutput = supportsGifAnimation;
+  const qualities = extendedQuality
+    ? ["auto", "low", "medium", "high", "xhigh", "max"]
+    : ["auto", "low", "medium", "high"];
+  const resolutions =
+    gptImage && !customSize ? ["1k", "auto"] : ["1k", "2k", "4k", "auto"];
+  const inputFidelities: ("high" | "low")[] = /^gpt-image-1\.5(?:-|$)/.test(
+    nativeModel,
+  )
+    ? ["low", "high"]
+    : /^gpt-image-1-mini(?:-|$)/.test(nativeModel)
+      ? ["low"]
+      : [];
+  const imageCapabilities: ImageModelCapabilities = {
+    outputFormats: gptImage
+      ? [
+          "png",
+          "jpg",
+          "webp",
+          ...(supportsGifAnimation ? (["gif"] as const) : []),
+          ...(supportsSvgOutput ? (["svg"] as const) : []),
+        ]
+      : [],
+    qualities,
+    resolutions,
+    inputModes: gptImage ? ["text-to-image", "image-to-image"] : [],
     maxInputImages: gptImage ? 16 : 1,
-    inputFidelities: /^gpt-image-1\.5(?:-|$)/.test(nativeModel)
-      ? ["low", "high"]
-      : /^gpt-image-1-mini(?:-|$)/.test(nativeModel)
-        ? ["low"]
-        : [],
+    maxOutputs: 1,
+    supportsCustomSize: customSize,
+    ...(supportsComplexity
+      ? { complexityLevels: ["low", "medium", "high"] as const }
+      : {}),
+    ...(inputFidelities.length ? { inputFidelities } : {}),
+    ...(supportsSvgOutput
+      ? {
+          svg: {
+            modes: ["text-to-image", "image-to-image"] as const,
+            reasoningEfforts: [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+            ] as const,
+          },
+        }
+      : {}),
+    ...(supportsGifAnimation
+      ? {
+          gif: {
+            modes: ["text-to-image"] as const,
+            frameCountRange: [2, 16] as const,
+            minFrameDurationMs: 20,
+          },
+        }
+      : {}),
+  };
+  return {
+    supportsOutputFormat: gptImage,
+    supportsGifAnimation,
+    supportsSvgOutput,
+    supportsComplexity,
+    supportsCustomSize: customSize,
+    qualities,
+    resolutions,
+    maxInputImages: gptImage ? 16 : 1,
+    inputFidelities,
+    imageCapabilities,
   };
 }
 
@@ -147,38 +200,85 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Keep persisted canvas settings, API clients and queued jobs readable. */
+/** Read shared settings from legacy provider namespaces without mutating them. */
 export function normalizeLegacyOpenAIImageOptions(
   value: unknown,
   snakeCase = false,
 ): unknown {
   if (!isRecord(value)) return value;
-  const { gifOptions, ...result } = value;
+  const result = { ...value };
   const optionsKey = snakeCase ? "provider_options" : "providerOptions";
-  const legacy: Record<string, unknown> = {};
-  for (const [camel, snake] of [
+  const providerOptions = result[optionsKey];
+  if (providerOptions !== undefined && !isRecord(providerOptions)) return value;
+  const nextProviders = { ...(providerOptions ?? {}) };
+  const rootKeys = [
+    ["n", "n"],
     ["background", "background"],
-    ["outputCompression", "output_compression"],
+    [
+      "outputCompression",
+      snakeCase ? "output_compression" : "outputCompression",
+    ],
     ["complexity", "complexity"],
-    ["frameCount", "frame_count"],
-    ["frameDurationMs", "frame_duration_ms"],
-  ] as const) {
-    const key = snakeCase ? snake : camel;
-    if (result[key] !== undefined) legacy[camel] = result[key];
-    delete result[key];
+    ["moderation", "moderation"],
+    ["frameCount", snakeCase ? "frame_count" : "frameCount"],
+    ["frameDurationMs", snakeCase ? "frame_duration_ms" : "frameDurationMs"],
+    ["svg", "svg"],
+  ] as const;
+  const gifOptions = result.gifOptions;
+  if (gifOptions !== undefined && !isRecord(gifOptions)) return value;
+  for (const [namespace, options] of Object.entries(nextProviders)) {
+    if (options !== undefined && !isRecord(options)) return value;
+    if (!isRecord(options) || !["openai", "zhenzhen"].includes(namespace))
+      continue;
+    const migrated = { ...options };
+    for (const [field, rootKey] of rootKeys) {
+      const nestedValue =
+        migrated[field] ?? (snakeCase ? migrated[rootKey] : undefined);
+      if (result[rootKey] === undefined && nestedValue !== undefined)
+        result[rootKey] = nestedValue;
+      delete migrated[field];
+      if (snakeCase) delete migrated[rootKey];
+    }
+    if (result.quality === undefined && migrated.quality !== undefined)
+      result.quality = migrated.quality;
+    // Remove the legacy key so strict request schemas do not receive it.
+    // biome-ignore lint/performance/noDelete: the property must be absent.
+    delete migrated.quality;
+    if (Object.keys(migrated).length) nextProviders[namespace] = migrated;
+    else delete nextProviders[namespace];
   }
-  if (isRecord(gifOptions)) Object.assign(legacy, gifOptions);
-  else if (gifOptions !== undefined) result.gifOptions = gifOptions;
-  if (Object.keys(legacy).length > 0) {
-    const providerOptions = result[optionsKey];
-    if (providerOptions !== undefined && !isRecord(providerOptions))
-      return value;
-    const openai = providerOptions?.openai;
-    if (openai !== undefined && !isRecord(openai)) return value;
-    result[optionsKey] = {
-      ...providerOptions,
-      openai: { ...legacy, ...openai },
-    };
+  if (isRecord(gifOptions)) {
+    const frameCountKey = snakeCase ? "frame_count" : "frameCount";
+    const frameDurationKey = snakeCase
+      ? "frame_duration_ms"
+      : "frameDurationMs";
+    const legacyGifOptions = Object.fromEntries(
+      Object.entries(gifOptions).filter(
+        ([key]) =>
+          ![
+            "frameCount",
+            "frameDurationMs",
+            ...(snakeCase ? ["frame_count", "frame_duration_ms"] : []),
+          ].includes(key),
+      ),
+    );
+    const frameCount =
+      gifOptions.frameCount ?? (snakeCase ? gifOptions.frame_count : undefined);
+    const frameDurationMs =
+      gifOptions.frameDurationMs ??
+      (snakeCase ? gifOptions.frame_duration_ms : undefined);
+    if (result[frameCountKey] === undefined && frameCount !== undefined)
+      result[frameCountKey] = frameCount;
+    if (result[frameDurationKey] === undefined && frameDurationMs !== undefined)
+      result[frameDurationKey] = frameDurationMs;
+    // Keep malformed legacy fields visible to the strict schema instead of
+    // silently dropping them during compatibility normalization.
+    if (Object.keys(legacyGifOptions).length) return value;
   }
+  // Remove the legacy key so strict request schemas do not receive it.
+  // biome-ignore lint/performance/noDelete: the property must be absent.
+  delete result.gifOptions;
+  if (Object.keys(nextProviders).length) result[optionsKey] = nextProviders;
+  else delete result[optionsKey];
   return result;
 }

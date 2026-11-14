@@ -1,5 +1,7 @@
 import { normalizeLegacyImageJobOptions } from "@loomic/shared";
+import type { ImageOutputFormat } from "@loomic/shared";
 import sharp from "sharp";
+import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 
@@ -67,6 +69,7 @@ function isPersistedOutput(value: unknown): value is PersistedProviderOutput {
 }
 
 function getMimeType(format: string | undefined, fallback: string) {
+  if (format === "svg") return "image/svg+xml";
   if (format === "jpeg" || format === "jpg") return "image/jpeg";
   if (format === "webp") return "image/webp";
   if (format === "gif") return "image/gif";
@@ -75,6 +78,7 @@ function getMimeType(format: string | undefined, fallback: string) {
 }
 
 function getFileExtension(mimeType: string): string {
+  if (mimeType === "image/svg+xml") return "svg";
   if (mimeType === "image/gif") return "gif";
   if (mimeType === "image/webp") return "webp";
   if (mimeType === "image/jpeg") return "jpg";
@@ -121,7 +125,15 @@ registerExecutor(
       custom_ratio?: string;
       aspect_ratio?: string;
       api_version?: "v2";
-      output_format?: string;
+      output_format?: ImageOutputFormat;
+      n?: number;
+      background?: "auto" | "opaque" | "transparent";
+      output_compression?: number;
+      complexity?: "low" | "medium" | "high";
+      moderation?: "auto" | "low";
+      frame_count?: number;
+      frame_duration_ms?: number;
+      svg?: ImageGenerateParams["svg"];
       provider_options?: Record<string, unknown>;
     };
     if (payload.input_images?.length) {
@@ -157,6 +169,14 @@ registerExecutor(
       ...parseImageRequestOptions({
         model,
         outputFormat: payload.output_format,
+        n: payload.n,
+        background: payload.background,
+        outputCompression: payload.output_compression,
+        complexity: payload.complexity,
+        moderation: payload.moderation,
+        frameCount: payload.frame_count,
+        frameDurationMs: payload.frame_duration_ms,
+        svg: payload.svg,
         providerOptions: payload.provider_options,
         quality: payload.quality,
         ratio: payload.ratio ?? (payload.aspect_ratio ? "custom" : undefined),
@@ -314,7 +334,9 @@ registerExecutor(
                     ? "image/jpeg"
                     : params.outputFormat === "webp"
                       ? "image/webp"
-                      : "image/png",
+                      : params.outputFormat === "svg"
+                        ? "image/svg+xml"
+                        : "image/png",
               ...dimensions,
             };
             await persistProviderOutput(admin, jobId, generated);
@@ -364,21 +386,38 @@ registerExecutor(
         );
       }
 
-      let metadata: sharp.Metadata;
+      let metadata: Partial<sharp.Metadata>;
+      const isSvg =
+        params.outputFormat === "svg" || generated.mimeType === "image/svg+xml";
+      if (isSvg) {
+        try {
+          buffer = sanitizeSvg(buffer);
+          generated = { ...generated, mimeType: "image/svg+xml" };
+        } catch {
+          throw new ImageJobError(
+            "image_download_invalid",
+            "供应商返回的 SVG 无效或包含不支持的内容。",
+          );
+        }
+      }
       try {
         metadata = await sharp(buffer).metadata();
       } catch (error) {
-        throw new ImageJobError(
-          "image_download_invalid",
-          `下载的图片无法解析：${error instanceof Error ? error.message : String(error)}`,
-          { cause: error },
-        );
+        if (isSvg) metadata = {};
+        else
+          throw new ImageJobError(
+            "image_download_invalid",
+            `下载的图片无法解析：${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+          );
       }
       generated = {
         ...generated,
         width: metadata.width ?? generated.width,
         height: metadata.height ?? generated.height,
-        mimeType: getMimeType(metadata.format, generated.mimeType),
+        mimeType: isSvg
+          ? "image/svg+xml"
+          : getMimeType(metadata.format, generated.mimeType),
       };
 
       const { error: downloadStateError } = await admin

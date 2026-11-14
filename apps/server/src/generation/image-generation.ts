@@ -1,5 +1,6 @@
 import sharp from "sharp";
 
+import { sanitizeSvg } from "../lib/svg-sanitizer.js";
 import { parseImageRequestOptions } from "./image-request.js";
 import { getImageProvider } from "./providers/registry.js";
 import type {
@@ -33,15 +34,32 @@ export async function generateImage(
       `图片下载失败：${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const { width, height } = await sharp(buffer)
+  const isSvg =
+    params.outputFormat === "svg" || image.mimeType === "image/svg+xml";
+  if (isSvg) {
+    try {
+      buffer = sanitizeSvg(buffer);
+    } catch {
+      throw new GenerationError(
+        providerName,
+        "image_download_invalid",
+        "Generated SVG is invalid or contains unsupported content.",
+      );
+    }
+  }
+  const metadata: Partial<sharp.Metadata> = await sharp(buffer)
     .metadata()
     .catch((error) => {
+      if (isSvg) return {};
       throw new GenerationError(
         providerName,
         "image_download_invalid",
         `下载的图片无法解析：${error instanceof Error ? error.message : String(error)}`,
       );
     });
+  const width = metadata.width ?? image.width;
+  const height = metadata.height ?? image.height;
+  const mimeType = isSvg ? "image/svg+xml" : image.mimeType;
   if (!width || !height) {
     throw new GenerationError(
       providerName,
@@ -53,7 +71,8 @@ export async function generateImage(
   // Reuse the downloaded bytes when callers persist the image.
   return {
     ...image,
-    url: `data:${image.mimeType};base64,${buffer.toString("base64")}`,
+    mimeType,
+    url: `data:${mimeType};base64,${buffer.toString("base64")}`,
     width,
     height,
   };
@@ -66,11 +85,39 @@ export function assertImageOutputFormatSupported(
   const model = provider.models.find(
     (candidate) => candidate.id === params.model,
   );
+  const outputCount = params.n ?? 1;
+  const maxOutputs = model?.imageCapabilities?.maxOutputs ?? 1;
+  if (
+    !Number.isInteger(outputCount) ||
+    outputCount < 1 ||
+    outputCount > maxOutputs
+  )
+    throw new GenerationError(
+      provider.name,
+      "invalid_input",
+      `This model supports 1-${maxOutputs} output image(s).`,
+    );
+  if (
+    (params.outputFormat === "gif" || params.outputFormat === "svg") &&
+    outputCount !== 1
+  )
+    throw new GenerationError(
+      provider.name,
+      "unsupported_option",
+      "SVG and GIF output require n=1.",
+    );
   if (params.outputFormat === "gif" && !model?.supportsGifAnimation) {
     throw new GenerationError(
       provider.name,
       "unsupported_format",
       `GIF animation is not enabled for ${params.model}.`,
+    );
+  }
+  if (params.outputFormat === "svg" && !model?.supportsSvgOutput) {
+    throw new GenerationError(
+      provider.name,
+      "unsupported_format",
+      `SVG output is not enabled for ${params.model}.`,
     );
   }
   if (

@@ -18,6 +18,10 @@ export async function registerImageModelRoutes(app: FastifyInstance) {
       ...(m.capabilityModel ? { capabilityModel: m.capabilityModel } : {}),
       ...(m.connectionId ? { capabilities: ["image"] } : {}),
       ...(m.supportsOutputFormat ? { supportsOutputFormat: true } : {}),
+      ...(m.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
+      ...(m.imageCapabilities
+        ? { imageCapabilities: m.imageCapabilities }
+        : {}),
       ...(m.optionsProvider ? { optionsProvider: m.optionsProvider } : {}),
       ...(m.supportsGifAnimation ? { supportsGifAnimation: true } : {}),
     }));
