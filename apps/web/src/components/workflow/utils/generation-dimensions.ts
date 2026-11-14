@@ -4,12 +4,19 @@ import type { WorkflowNode } from "../types";
 export function constrainGenerationDimensions(
   node: WorkflowNode,
 ): WorkflowNode {
-  if (node.type !== "image-generator" && node.type !== "video-generator")
+  if (
+    node.type !== "image-input" &&
+    node.type !== "image-generator" &&
+    node.type !== "video-generator"
+  )
     return node;
 
-  const output = node.data.outputs?.find(
-    (item) => item.id === node.data.currentOutputId,
-  );
+  const output =
+    node.type === "image-input"
+      ? undefined
+      : node.data.outputs?.find(
+          (item) => item.id === node.data.currentOutputId,
+        );
   let ratio = node.type === "video-generator" ? 16 / 9 : 1;
   try {
     ratio = parseImageRatio(node.data.aspectRatio ?? String(ratio));

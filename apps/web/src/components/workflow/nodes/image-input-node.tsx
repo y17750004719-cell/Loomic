@@ -1,43 +1,83 @@
-import { Handle, type NodeProps, Position } from "@xyflow/react";
+import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import {
-  ArrowUpFromLine,
-  Image as ImageIcon,
-  LoaderCircle,
-} from "lucide-react";
-import { useRef } from "react";
+  Handle,
+  type NodeProps,
+  NodeResizer,
+  Position,
+  useUpdateNodeInternals,
+  useViewport,
+} from "@xyflow/react";
+import { ArrowUpFromLine, LoaderCircle } from "lucide-react";
+import { type CSSProperties, useEffect, useRef } from "react";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
-import { NodeFrame, NodeHeading } from "./base-node";
 
 export function ImageInputNode({
   id,
   data,
   selected,
+  width,
+  height,
 }: NodeProps<WorkflowNode>) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const { uploadImage, availableImages, useExistingImage } =
-    useWorkflowCanvas();
+  const { uploadImage, updateNodeData } = useWorkflowCanvas();
+  const { zoom } = useViewport();
+  const updateNodeInternals = useUpdateNodeInternals();
+  const defaultSize = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh the screen-sized port hit area when zoom changes.
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, zoom, updateNodeInternals]);
   return (
-    <NodeFrame selected={selected} tone="green">
-      <NodeHeading icon={<ImageIcon size={15} />} title="图片素材" />
-      <div className="workflow-node-content">
+    <div
+      className="workflow-generator"
+      data-node-kind="image-input"
+      style={
+        {
+          width: width ?? defaultSize.width,
+          height: height ?? defaultSize.height,
+          "--workflow-zoom": zoom,
+        } as CSSProperties
+      }
+    >
+      <NodeResizer
+        isVisible={selected}
+        keepAspectRatio
+        minWidth={80}
+        minHeight={80}
+        lineStyle={{ borderWidth: 8 / zoom, borderColor: "transparent" }}
+        handleStyle={{
+          backgroundColor: "transparent",
+          border: "1px solid transparent",
+          borderRadius: 2,
+        }}
+      />
+      <div className="workflow-generator-preview" data-empty={!data.imageUrl}>
         {data.imageUrl ? (
-          <div className="relative overflow-hidden rounded-md bg-muted">
-            <img
-              src={data.imageUrl}
-              alt={data.fileName ?? "已上传图片"}
-              className="max-h-48 w-full object-contain"
-            />
-            <p className="truncate px-2 py-1 text-[11px] text-muted-foreground">
-              {data.fileName ?? "图片素材"}
-            </p>
-          </div>
+          <img
+            src={data.imageUrl}
+            alt={data.fileName ?? "已上传图片"}
+            className="h-full w-full object-contain"
+            onLoad={(event) => {
+              const image = event.currentTarget;
+              if (image.naturalWidth > 0 && image.naturalHeight > 0)
+                updateNodeData(id, {
+                  aspectRatio: `${image.naturalWidth}:${image.naturalHeight}`,
+                });
+            }}
+            onError={() =>
+              updateNodeData(id, {
+                imageUrl: undefined,
+                error: "图片加载失败，请重新上传。",
+              })
+            }
+          />
         ) : (
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
             disabled={data.uploading === true}
-            className="nodrag flex min-h-28 w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border bg-muted/50 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+            className="nodrag flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
           >
             {data.uploading === true ? (
               <LoaderCircle
@@ -62,38 +102,10 @@ export function ImageInputNode({
             event.currentTarget.value = "";
           }}
         />
-        <div className="nodrag mt-2 flex gap-2">
-          {data.assetId && (
-            <button
-              type="button"
-              disabled={data.uploading === true}
-              onClick={() => inputRef.current?.click()}
-              className="shrink-0 rounded border border-border px-2 py-1.5 text-xs hover:bg-muted"
-            >
-              更换图片
-            </button>
-          )}
-          <select
-            aria-label="从画布素材选择"
-            value=""
-            disabled={availableImages.length === 0 || data.uploading === true}
-            onChange={(event) =>
-              useExistingImage(id, event.currentTarget.value)
-            }
-            className="min-w-0 flex-1 rounded border border-input bg-background px-1 py-1.5 text-xs disabled:opacity-50"
-          >
-            <option value="">从画布素材选择</option>
-            {availableImages.map((image) => (
-              <option key={image.assetId} value={image.assetId}>
-                {image.label}
-              </option>
-            ))}
-          </select>
-        </div>
         {data.error && (
           <p
             role="alert"
-            className="mt-2 text-[11px] leading-4 text-destructive"
+            className="absolute inset-x-3 bottom-3 rounded-md bg-card/95 p-2 text-xs text-destructive"
           >
             {data.error}
           </p>
@@ -103,8 +115,9 @@ export function ImageInputNode({
         type="source"
         position={Position.Right}
         id="image"
+        title="输出图片"
         className="workflow-handle"
       />
-    </NodeFrame>
+    </div>
   );
 }

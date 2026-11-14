@@ -31,17 +31,13 @@ export function CanvasToolbar({
   onToolChange,
   onCreateImage,
   onCreateVideo,
-  imageActive = false,
-  videoActive = false,
   chatOpen = false,
   sidebarWidth = 400,
 }: {
-  activeTool: string;
+  activeTool: Exclude<CanvasTool, "image">;
   onToolChange: (tool: CanvasTool) => void;
   onCreateImage: () => void;
   onCreateVideo: () => void;
-  imageActive?: boolean;
-  videoActive?: boolean;
   chatOpen?: boolean;
   sidebarWidth?: number;
 }) {
@@ -68,6 +64,7 @@ export function CanvasToolbar({
             aria-label={
               tool.type === "image" ? "图片素材" : TOOL_LABELS[tool.type]
             }
+            aria-pressed={tool.type === "image" ? undefined : active}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onToolChange(tool.type)}
             className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${active ? "bg-foreground/[0.08] text-foreground" : "text-foreground/60 hover:bg-foreground/[0.04] hover:text-foreground"}`}
@@ -82,7 +79,7 @@ export function CanvasToolbar({
         title="AI 生成图片"
         aria-label="图片生成"
         onClick={onCreateImage}
-        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${imageActive ? "bg-foreground/[0.08] text-foreground" : "text-foreground/60 hover:bg-foreground/[0.04] hover:text-foreground"}`}
+        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
       >
         <Sparkles className="size-4" />
       </button>
@@ -91,7 +88,7 @@ export function CanvasToolbar({
         title="AI 生成视频"
         aria-label="视频生成"
         onClick={onCreateVideo}
-        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${videoActive ? "bg-foreground/[0.08] text-foreground" : "text-foreground/60 hover:bg-foreground/[0.04] hover:text-foreground"}`}
+        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
       >
         <Video className="size-4" />
       </button>

@@ -9,37 +9,7 @@ export function useWorkflowUpload(
   { accessToken, canvas }: Pick<WorkflowCanvasProps, "canvas" | "accessToken">,
   graph: WorkflowGraph,
 ) {
-  const {
-    nodesRef,
-    edgesRef,
-    availableImages,
-    updateNodeData,
-    setNodes,
-    setEdges,
-  } = graph;
-  const useExistingImage = useCallback(
-    async (nodeId: string, assetId: string) => {
-      const image = availableImages.find((item) => item.assetId === assetId);
-      if (!image) return;
-      try {
-        const imageUrl =
-          image.imageUrl ?? (await loadAssetImage(accessToken, assetId));
-        updateNodeData(nodeId, {
-          assetId,
-          imageUrl,
-          fileName: image.label,
-          status: "idle",
-          error: undefined,
-        });
-      } catch (error) {
-        updateNodeData(nodeId, {
-          error: sanitizeErrorMessage(error, "素材加载失败。"),
-        });
-      }
-    },
-    [accessToken, availableImages, updateNodeData],
-  );
-
+  const { nodesRef, edgesRef, updateNodeData, setNodes, setEdges } = graph;
   const uploadImage = useCallback(
     async (nodeId: string, file: File, slot?: "first" | "last") => {
       const node = nodesRef.current.find((item) => item.id === nodeId);
@@ -152,5 +122,5 @@ export function useWorkflowUpload(
     ],
   );
 
-  return { useExistingImage, uploadImage };
+  return { uploadImage };
 }

@@ -62,7 +62,7 @@ export type WorkflowCanvasContextValue = {
   viewportBounds?: { left: number; top: number; right: number; bottom: number };
   overlayBlocked?: boolean;
   availableImages: ImageReference[];
-  useExistingImage: (nodeId: string, assetId: string) => void;
+  startImageSelection: (nodeId: string) => void;
   uploadImage: (nodeId: string, file: File, slot?: "first" | "last") => void;
   updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
   resolveIncomingImages: (nodeId: string) => ImageReference[];

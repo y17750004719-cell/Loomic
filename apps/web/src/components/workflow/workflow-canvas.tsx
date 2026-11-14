@@ -13,7 +13,8 @@ import {
   useReactFlow,
   useViewport,
 } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ImageUp, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useJobPolling } from "./hooks/use-job-polling";
 import { useNodeExecution } from "./hooks/use-node-execution";
 import { useWorkflowGraph } from "./hooks/use-workflow-graph";
@@ -35,6 +36,8 @@ import { nodeTypes } from "./utils/node-registry";
 import { WorkflowCanvasContext } from "./workflow-context";
 import { WorkflowWorkspaceChrome } from "./workflow-workspace-chrome";
 
+const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
+
 function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const { canvas, accessToken, imageModels, videoModels = [] } = props;
   const breakpoint = useBreakpoint();
@@ -42,7 +45,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     () => typeof window === "undefined" || window.innerWidth >= 1024,
   );
   const [sidebarWidth, setSidebarWidth] = useState(400);
-  const [activeTool, setActiveTool] = useState<CanvasTool>("selection");
+  const [activeTool, setActiveTool] =
+    useState<Exclude<CanvasTool, "image">>("selection");
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const canvasPasteTargetRef = useRef<HTMLElement>(null);
+  const [imageImportError, setImageImportError] = useState<string | null>(null);
+  const [referenceSelectionNodeId, setReferenceSelectionNodeId] = useState<
+    string | null
+  >(null);
   const rightInset = breakpoint === "desktop" && chatOpen ? sidebarWidth : 0;
   const graph = useWorkflowGraph(canvas, rightInset);
   const {
@@ -67,7 +77,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     accessToken,
     graph,
   );
-  const { useExistingImage, uploadImage } = useWorkflowUpload(props, graph);
+  const { uploadImage } = useWorkflowUpload(props, graph);
   const runNode = useNodeExecution(props, graph, persistNow);
   useWorkflowRecovery(props, graph);
   useJobPolling(accessToken, graph, loadOutputMedia);
@@ -78,15 +88,53 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     () => selectedWorkflowImageIds(nodes, edges),
     [nodes, edges],
   );
-  const onToolChange = useCallback(
-    (tool: CanvasTool) => {
-      if (tool === "image") {
-        addNode("image-input");
-        setActiveTool("selection");
-      } else setActiveTool(tool);
+  const startImageSelection = useCallback((nodeId: string) => {
+    setReferenceSelectionNodeId(nodeId);
+  }, []);
+  const handleCanvasNodeClick = useCallback(
+    (_event: React.MouseEvent, clickedNode: WorkflowNode) => {
+      if (!referenceSelectionNodeId) return;
+      const sourceNode =
+        clickedNode.type === "image-preview"
+          ? nodes.find(
+              (node) =>
+                node.id ===
+                edges.find((edge) => edge.target === clickedNode.id)?.source,
+            )
+          : clickedNode;
+      const hasImage =
+        sourceNode?.type === "image-input"
+          ? typeof sourceNode.data.assetId === "string"
+          : sourceNode?.type === "image-generator"
+            ? sourceNode.data.outputs?.some(
+                (output) =>
+                  output.id === sourceNode.data.currentOutputId &&
+                  output.mimeType.startsWith("image/"),
+              )
+            : false;
+      if (!sourceNode || !hasImage) return;
+      onConnect({
+        source: sourceNode.id,
+        target: referenceSelectionNodeId,
+        sourceHandle: "image",
+        targetHandle: "image",
+      });
     },
-    [addNode],
+    [referenceSelectionNodeId, nodes, edges, onConnect],
   );
+  useEffect(() => {
+    if (
+      referenceSelectionNodeId &&
+      !nodes.some((node) => node.id === referenceSelectionNodeId)
+    )
+      setReferenceSelectionNodeId(null);
+  }, [referenceSelectionNodeId, nodes]);
+  const onToolChange = useCallback((tool: CanvasTool) => {
+    if (tool === "image") {
+      imageInputRef.current?.click();
+      setActiveTool("selection");
+    } else setActiveTool(tool);
+  }, []);
   useEffect(() => {
     const handleToolKey = (event: KeyboardEvent) => {
       if (
@@ -117,11 +165,57 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   }, [onToolChange]);
   const importImage = useCallback(
     (file: File) => {
+      if (!file.type.startsWith("image/")) {
+        setImageImportError("请选择图片文件。");
+        return;
+      }
+      if (file.size === 0) {
+        setImageImportError("图片文件无效。");
+        return;
+      }
+      if (file.size > MAX_IMAGE_FILE_SIZE) {
+        setImageImportError("图片不能超过 10 MB。");
+        return;
+      }
+      setImageImportError(null);
       const nodeId = addNode("image-input");
       if (nodeId) void uploadImage(nodeId, file);
     },
     [addNode, uploadImage],
   );
+  const handleCanvasPaste = useCallback(
+    (event: React.ClipboardEvent<HTMLElement>) => {
+      const target = event.target;
+      if (
+        !(target instanceof Element) ||
+        target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="menuitem"], [role="listbox"], [data-generator-composer]',
+        )
+      )
+        return;
+
+      const itemFiles = Array.from(event.clipboardData.items)
+        .filter(
+          (item) => item.kind === "file" && item.type.startsWith("image/"),
+        )
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null);
+      const files =
+        itemFiles.length > 0
+          ? itemFiles
+          : Array.from(event.clipboardData.files).filter((file) =>
+              file.type.startsWith("image/"),
+            );
+      if (files.length === 0) return;
+
+      event.preventDefault();
+      for (const file of files) importImage(file);
+    },
+    [importImage],
+  );
+  const focusCanvasPasteTarget = useCallback(() => {
+    canvasPasteTargetRef.current?.focus({ preventScroll: true });
+  }, []);
   const [windowSize, setWindowSize] = useState({ width: 1440, height: 900 });
   useEffect(() => {
     const resize = () =>
@@ -152,7 +246,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       imageModels,
       videoModels,
       availableImages,
-      useExistingImage,
+      startImageSelection,
       uploadImage,
       updateNodeData,
       resolveIncomingImages,
@@ -165,7 +259,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       imageModels,
       videoModels,
       availableImages,
-      useExistingImage,
+      startImageSelection,
       uploadImage,
       updateNodeData,
       resolveIncomingImages,
@@ -179,29 +273,61 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   return (
     <WorkflowCanvasContext.Provider value={contextValue}>
       <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-background">
-        <ReactFlow<WorkflowNode, Edge>
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onMoveEnd={(_, nextViewport) => setViewport(nextViewport)}
-          isValidConnection={isValidConnection}
-          deleteKeyCode={["Backspace", "Delete"]}
-          defaultViewport={canvas.content.viewport}
-          panOnDrag={activeTool === "hand" ? true : [1, 2]}
-          selectionOnDrag={activeTool === "selection"}
-          nodesDraggable={activeTool !== "hand"}
-          nodesConnectable={activeTool !== "hand"}
-          fitView={nodes.length === 0}
-          minZoom={0.2}
-          maxZoom={2}
-          className="workflow-flow"
-          style={{
-            backgroundColor: backgroundColor ?? "var(--background)",
-          }}
-        />
+        <section
+          ref={canvasPasteTargetRef}
+          aria-label="工作流画布"
+          tabIndex={-1}
+          onPaste={handleCanvasPaste}
+          className="relative min-h-0 min-w-0 flex-1 outline-none"
+        >
+          <ReactFlow<WorkflowNode, Edge>
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={handleCanvasNodeClick}
+            onPaneClick={focusCanvasPasteTarget}
+            onMoveEnd={(_, nextViewport) => setViewport(nextViewport)}
+            isValidConnection={isValidConnection}
+            deleteKeyCode={["Backspace", "Delete"]}
+            defaultViewport={canvas.content.viewport}
+            panOnDrag={activeTool === "hand" ? true : [1, 2]}
+            selectionOnDrag={
+              activeTool === "selection" && !referenceSelectionNodeId
+            }
+            elementsSelectable={!referenceSelectionNodeId}
+            nodesDraggable={activeTool !== "hand" && !referenceSelectionNodeId}
+            nodesConnectable={
+              activeTool !== "hand" && !referenceSelectionNodeId
+            }
+            fitView={nodes.length === 0}
+            minZoom={0.2}
+            maxZoom={2}
+            className={`workflow-flow${referenceSelectionNodeId ? " workflow-flow--picking-reference" : ""}`}
+            style={{
+              backgroundColor: backgroundColor ?? "var(--background)",
+            }}
+          />
+        </section>
+        {referenceSelectionNodeId && (
+          <output
+            style={{ left: `calc(50% - ${rightInset / 2}px)` }}
+            className="absolute left-1/2 top-3 z-40 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-card/95 px-3 py-2 text-sm text-foreground shadow-card backdrop-blur"
+          >
+            <ImageUp size={16} aria-hidden="true" />
+            <span className="whitespace-nowrap">图片/视频选择模式</span>
+            <button
+              type="button"
+              onClick={() => setReferenceSelectionNodeId(null)}
+              className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X size={14} aria-hidden="true" />
+              退出
+            </button>
+          </output>
+        )}
         <div
           className="workflow-bottom-controls pointer-events-none absolute inset-0 z-20"
           style={{ right: rightInset }}
@@ -252,25 +378,32 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             addNode("video-generator");
             setActiveTool("selection");
           }}
-          imageActive={nodes.some(
-            (node) => node.selected && node.type === "image-generator",
-          )}
-          videoActive={nodes.some(
-            (node) => node.selected && node.type === "video-generator",
-          )}
           chatOpen={chatOpen && breakpoint === "desktop"}
           sidebarWidth={sidebarWidth}
+        />
+        <input
+          ref={imageInputRef}
+          type="file"
+          aria-label="上传画布图片"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            for (const file of Array.from(event.currentTarget.files ?? []))
+              importImage(file);
+            event.currentTarget.value = "";
+          }}
         />
         <CanvasEmptyHint
           empty={nodes.length === 0}
           onOpenChat={() => setChatOpen(true)}
         />
-        {(saveError || graph.editError) && (
+        {(saveError || graph.editError || imageImportError) && (
           <p
             role="alert"
             className="absolute left-3 top-14 z-20 max-w-sm rounded-xl border border-destructive bg-card p-3 text-xs text-destructive"
           >
-            {saveError || graph.editError}
+            {saveError || graph.editError || imageImportError}
           </p>
         )}
       </div>

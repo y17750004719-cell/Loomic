@@ -14,6 +14,45 @@ function emptyCanvas() {
 }
 
 describe("workflow editing and persistence", () => {
+  it("highlights only the current interaction mode while creation buttons remain actions", () => {
+    show(emptyCanvas());
+    const selection = screen.getByRole("button", { name: "选择 (V)" });
+    const hand = screen.getByRole("button", { name: "拖拽画布 (H)" });
+    expect(screen.getAllByRole("button", { pressed: true })).toEqual([
+      selection,
+    ]);
+
+    fireEvent.click(hand);
+    expect(screen.getAllByRole("button", { pressed: true })).toEqual([hand]);
+    expect(flow.props.nodesDraggable).toBe(false);
+
+    for (const name of ["图片生成", "视频生成"]) {
+      const button = screen.getByRole("button", { name });
+      fireEvent.click(button);
+      expect(button).not.toHaveAttribute("aria-pressed");
+      expect(screen.getAllByRole("button", { pressed: true })).toEqual([
+        selection,
+      ]);
+    }
+    expect(flow.props.nodes).toHaveLength(2);
+    expect(flow.props.nodesDraggable).toBe(true);
+    act(() =>
+      flow.props.onNodesChange?.(
+        (flow.props.nodes ?? []).map((node) => ({
+          type: "select" as const,
+          id: node.id,
+          selected: true,
+        })),
+      ),
+    );
+    expect(screen.getAllByRole("button", { pressed: true })).toEqual([
+      selection,
+    ]);
+    expect(
+      screen.getByRole("button", { name: "图片素材" }),
+    ).not.toHaveAttribute("aria-pressed");
+  });
+
   it("uses the shared bottom bar with disabled panel placeholders and working zoom actions", () => {
     show(emptyCanvas());
     expect(screen.getByRole("button", { name: "Layers" })).toBeDisabled();
@@ -62,17 +101,16 @@ describe("workflow editing and persistence", () => {
     expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
   });
 
-  it("adds all four node types, selects the latest and saves after 1.5 seconds of inactivity", async () => {
+  it("adds generation and preview nodes, selects the latest and saves after 1.5 seconds of inactivity", async () => {
     vi.useFakeTimers();
     show(emptyCanvas());
-    for (const name of ["图片素材", "图片生成", "视频生成", "图片预览"]) {
+    for (const name of ["图片生成", "视频生成", "图片预览"]) {
       fireEvent.click(screen.getByRole("button", { name }));
       await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
     }
     const nodes = flow.props.nodes;
     expect(nodes?.map((node) => node.type)).toEqual([
-      "image-input",
       "image-generator",
       "video-generator",
       "image-preview",
@@ -84,7 +122,7 @@ describe("workflow editing and persistence", () => {
     expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
-    expect(api.saveWorkflowCanvas.mock.calls[0]?.[2].nodes).toHaveLength(4);
+    expect(api.saveWorkflowCanvas.mock.calls[0]?.[2].nodes).toHaveLength(3);
   });
 
   it("accepts image connections, rejects preview sources, duplicates and cycles", async () => {
@@ -141,7 +179,7 @@ describe("workflow editing and persistence", () => {
         }),
     );
     show(detail);
-    fireEvent.click(screen.getByRole("button", { name: "图片素材" }));
+    fireEvent.click(screen.getByRole("button", { name: "图片预览" }));
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() =>
       expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1),
@@ -158,7 +196,7 @@ describe("workflow editing and persistence", () => {
   it("keeps edits and shows a conflict error until a successful manual retry", async () => {
     api.saveWorkflowCanvas.mockRejectedValueOnce(new Error("画布版本冲突"));
     show(emptyCanvas());
-    fireEvent.click(screen.getByRole("button", { name: "图片素材" }));
+    fireEvent.click(screen.getByRole("button", { name: "图片预览" }));
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() =>
       expect(screen.getByText("保存失败")).toBeInTheDocument(),

@@ -88,9 +88,14 @@ it("uses video result dimensions and keeps both dimensions above the resize mini
   expect(resized.width / resized.height).toBeCloseTo(9 / 16, 10);
 });
 
-it("keeps other node types unchanged and falls back for incomplete ratio input", () => {
-  const input = generator({ label: "Input" }, "image-input");
-  expect(constrainGenerationDimensions(input)).toBe(input);
+it("constrains image inputs, keeps preview nodes unchanged, and falls back for incomplete ratios", () => {
+  expect(
+    constrainGenerationDimensions(
+      generator({ label: "Input", aspectRatio: "9:16" }, "image-input"),
+    ),
+  ).toMatchObject({ width: 225, height: 400 });
+  const preview = generator({ label: "Preview" }, "image-preview");
+  expect(constrainGenerationDimensions(preview)).toBe(preview);
   expect(
     constrainGenerationDimensions(
       generator({ label: "Image", aspectRatio: "16:" }),

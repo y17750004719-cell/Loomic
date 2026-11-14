@@ -98,6 +98,13 @@ vi.mock("@xyflow/react", async (importOriginal) => {
             assert(Component);
             return (
               <section key={node.id} aria-label={node.id}>
+                <button
+                  type="button"
+                  className="sr-only"
+                  onClick={(event) => props.onNodeClick?.(event, node)}
+                >
+                  选择画布节点 {node.id}
+                </button>
                 <Component
                   {...node}
                   selected={true}
