@@ -92,7 +92,6 @@ describe("generation routes", () => {
     { ratio: "custom", customRatio: "1:0" },
     { ratio: "custom" },
     { outputFormat: "gif", frameCount: 17 },
-    { outputFormat: "gif", frameDurationMs: 25 },
     { outputFormat: "png", frameCount: 9 },
     { outputFormat: "png", outputCompression: 50 },
     { outputFormat: "jpg", background: "transparent" },
@@ -186,13 +185,9 @@ describe("generation routes", () => {
         expect.objectContaining({
           inputImages: ["data:image/png;base64,AQID"],
           outputFormat: "webp",
-          providerOptions: {
-            openai: {
-              background: "transparent",
-              outputCompression: 0,
-              complexity: "medium",
-            },
-          },
+          background: "transparent",
+          outputCompression: 0,
+          complexity: "medium",
         }),
       );
       expect(options.uploadService.uploadFile).toHaveBeenCalled();
@@ -217,7 +212,7 @@ describe("generation routes", () => {
         model: "openai/official:gpt-image-2.6-sunburst",
         outputFormat: "gif",
         frameCount: 7,
-        frameDurationMs: 120,
+        frameDurationMs: 25,
       },
     });
 
@@ -227,7 +222,8 @@ describe("generation routes", () => {
       "test-provider",
       expect.objectContaining({
         outputFormat: "gif",
-        providerOptions: { openai: { frameCount: 7, frameDurationMs: 120 } },
+        frameCount: 7,
+        frameDurationMs: 25,
       }),
     );
     const upload = options.uploadService.uploadFile.mock.calls[0]?.[1] as {
@@ -320,6 +316,24 @@ describe("generation routes", () => {
       payload: { prompt: "x" },
     });
     expect(failed.statusCode).toBe(502);
+  });
+
+  it("returns image validation errors as client errors with their code", async () => {
+    generateImage.mockRejectedValueOnce(
+      Object.assign(new Error("GIF output is not supported."), {
+        code: "unsupported_format",
+      }),
+    );
+    const app = await createApp();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload: { prompt: "x" },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      error: { code: "unsupported_format" },
+    });
   });
 
   it("accepts up to 16 reference images for GPT Image routes and rejects larger requests", async () => {
@@ -587,12 +601,8 @@ it.each(["openai", "zhenzhen"])(
           resolution: "auto",
           quality: "high",
           output_format: "gif",
-          provider_options: {
-            zhenzhen: {
-              frameCount: 4,
-              frameDurationMs: scope === "zhenzhen" ? 3000 : 200,
-            },
-          },
+          frame_count: 4,
+          frame_duration_ms: scope === "zhenzhen" ? 3000 : 200,
         }),
       }),
     );

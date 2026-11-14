@@ -1,4 +1,7 @@
-import type { ImageOutputOptions } from "@loomic/shared";
+import type {
+  ImageModelCapabilities,
+  ImageOutputOptions,
+} from "@loomic/shared";
 import type { ImageGenerationOptions } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
@@ -493,7 +496,9 @@ export type ImageModelInfo = {
   connectionId?: string;
   protocol?: string;
   capabilities?: string[];
+  imageCapabilities?: ImageModelCapabilities;
   supportsOutputFormat?: boolean;
+  supportsSvgOutput?: boolean;
   optionsProvider?: string;
   supportsGifAnimation?: boolean;
   iconUrl?: string;
@@ -586,6 +591,19 @@ export async function generateImageDirect(
         ...(options?.outputFormat
           ? { outputFormat: options.outputFormat }
           : {}),
+        ...(options?.background ? { background: options.background } : {}),
+        ...(options?.outputCompression !== undefined
+          ? { outputCompression: options.outputCompression }
+          : {}),
+        ...(options?.complexity ? { complexity: options.complexity } : {}),
+        ...(options?.moderation ? { moderation: options.moderation } : {}),
+        ...(options?.frameCount !== undefined
+          ? { frameCount: options.frameCount }
+          : {}),
+        ...(options?.frameDurationMs !== undefined
+          ? { frameDurationMs: options.frameDurationMs }
+          : {}),
+        ...(options?.svg ? { svg: options.svg } : {}),
         ...(options?.providerOptions
           ? { providerOptions: options.providerOptions }
           : {}),

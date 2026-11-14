@@ -17,8 +17,13 @@ import {
   JobServiceError,
 } from "../features/jobs/job-service.js";
 
+import { assertImageOutputFormatSupported } from "../generation/image-generation.js";
 import { parseImageRequestOptions } from "../generation/image-request.js";
-import { getDefaultImageModelId } from "../generation/providers/registry.js";
+import {
+  getDefaultImageModelId,
+  getImageProvider,
+  resolveImageProviderName,
+} from "../generation/providers/registry.js";
 
 export async function registerJobRoutes(
   app: FastifyInstance,
@@ -50,7 +55,26 @@ export async function registerJobRoutes(
               ? { ratio: "custom", customRatio: payload.aspect_ratio }
               : {}),
             outputFormat: payload.output_format,
+            n: payload.n,
+            background: payload.background,
+            outputCompression: payload.output_compression,
+            complexity: payload.complexity,
+            moderation: payload.moderation,
+            frameCount: payload.frame_count,
+            frameDurationMs: payload.frame_duration_ms,
+            svg: payload.svg,
             providerOptions: payload.provider_options,
+          });
+          if (!model)
+            throw new Error("No image generation model is configured.");
+          const provider = getImageProvider(resolveImageProviderName(model));
+          assertImageOutputFormatSupported(provider, {
+            ...imageOptions,
+            model,
+            prompt: payload.prompt,
+            ...(payload.input_images?.length
+              ? { inputImages: payload.input_images }
+              : {}),
           });
         } catch (error) {
           if (isZodError(error)) throw error;
@@ -95,10 +119,32 @@ export async function registerJobRoutes(
               ? { aspect_ratio: payload.aspect_ratio }
               : {}),
             ...(payload.output_format !== undefined
-              ? { output_format: payload.output_format }
+              ? { output_format: imageOptions.outputFormat }
               : {}),
-            ...(payload.provider_options !== undefined
-              ? { provider_options: payload.provider_options }
+            ...(imageOptions.n !== undefined ? { n: imageOptions.n } : {}),
+            ...(imageOptions.background !== undefined
+              ? { background: imageOptions.background }
+              : {}),
+            ...(imageOptions.outputCompression !== undefined
+              ? { output_compression: imageOptions.outputCompression }
+              : {}),
+            ...(imageOptions.complexity !== undefined
+              ? { complexity: imageOptions.complexity }
+              : {}),
+            ...(imageOptions.moderation !== undefined
+              ? { moderation: imageOptions.moderation }
+              : {}),
+            ...(imageOptions.frameCount !== undefined
+              ? { frame_count: imageOptions.frameCount }
+              : {}),
+            ...(imageOptions.frameDurationMs !== undefined
+              ? { frame_duration_ms: imageOptions.frameDurationMs }
+              : {}),
+            ...(imageOptions.svg !== undefined
+              ? { svg: imageOptions.svg }
+              : {}),
+            ...(imageOptions.providerOptions !== undefined
+              ? { provider_options: imageOptions.providerOptions }
               : {}),
             ...(payload.input_images !== undefined
               ? { input_images: payload.input_images }

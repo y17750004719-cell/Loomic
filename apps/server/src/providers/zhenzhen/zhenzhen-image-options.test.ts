@@ -5,7 +5,7 @@ import { zhenzhenImageRequestSchema } from "./zhenzhen-image-options.js";
 const model = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst";
 
 describe("ZHENZHEN image parameter boundary", () => {
-  it("routes its own namespace without using the common schema", () => {
+  it("normalizes legacy shared fields and retains vendor-owned size", () => {
     expect(
       parseImageRequestOptions({
         model,
@@ -15,14 +15,20 @@ describe("ZHENZHEN image parameter boundary", () => {
         },
       }),
     ).toMatchObject({
-      providerOptions: { zhenzhen: { quality: "max", frameDurationMs: 3000 } },
+      quality: "max",
+      frameCount: 4,
+      frameDurationMs: 3000,
     });
-    expect(
-      imageOutputOptionsSchema.safeParse({
-        outputFormat: "gif",
-        providerOptions: { openai: { frameCount: 4, frameDurationMs: 3000 } },
-      }).success,
-    ).toBe(false);
+    const legacy = imageOutputOptionsSchema.safeParse({
+      outputFormat: "gif",
+      providerOptions: { openai: { frameCount: 4, frameDurationMs: 3000 } },
+    });
+    expect(legacy.success).toBe(true);
+    if (legacy.success)
+      expect(legacy.data).toMatchObject({
+        frameCount: 4,
+        frameDurationMs: 3000,
+      });
   });
   it.each([
     { quality: "ultra" },
@@ -40,10 +46,13 @@ describe("ZHENZHEN image parameter boundary", () => {
       }).success,
     ).toBe(false);
   });
-  it("does not accept mixed namespaces on an unowned request", () => {
+  it("does not accept ZHENZHEN-only settings in the OpenAI options schema", () => {
     expect(
       imageOutputOptionsSchema.safeParse({
-        providerOptions: { openai: {}, zhenzhen: {} },
+        providerOptions: {
+          openai: { size: "1024x1024" },
+          zhenzhen: { size: "1:1" },
+        },
       }).success,
     ).toBe(false);
   });

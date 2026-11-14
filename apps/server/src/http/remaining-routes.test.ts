@@ -1,6 +1,11 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSkillService } from "../features/skills/skill-service.js";
+import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
+import {
+  clearProviders,
+  registerImageProvider,
+} from "../generation/providers/registry.js";
 
 import { registerChatRoutes } from "./chat.js";
 
@@ -43,8 +48,27 @@ const iso = "2026-10-18T00:00:00.000Z";
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  clearProviders();
   for (const app of apps.splice(0)) await app.close();
 });
+
+const TEST_IMAGE_MODEL = "gpt-image-2.6-flare";
+
+function registerTestImageProvider() {
+  registerImageProvider(
+    new OpenAIImageProvider("test-key", undefined, {
+      name: "openai/test",
+      models: [
+        {
+          id: TEST_IMAGE_MODEL,
+          model: TEST_IMAGE_MODEL,
+          displayName: "GPT Image 2.6 Flare",
+          description: "Test image model",
+        },
+      ],
+    }),
+  );
+}
 
 function auth(value: unknown = user) {
   return { authenticate: vi.fn(async () => value) } as never;
@@ -250,6 +274,7 @@ describe("remaining HTTP routes", () => {
       getJob: vi.fn(async () => job),
       listJobs: vi.fn(async () => [job]),
     };
+    registerTestImageProvider();
     await registerJobRoutes(instance, {
       auth: auth(),
       jobService: jobService as never,
@@ -347,11 +372,11 @@ describe("remaining HTTP routes", () => {
       url: "/api/jobs/image-generation",
       payload: {
         prompt: "sunrise",
-        output_format: "gif",
-        frame_count: 8,
-        frame_duration_ms: 120,
-        background: "opaque",
-        complexity: "low",
+        model: TEST_IMAGE_MODEL,
+        output_format: "webp",
+        provider_options: {
+          openai: { background: "opaque", complexity: "low" },
+        },
         input_images: [workflowReference],
         node_id: "workflow-node-1",
         idempotency_key: "workflow-run-1",
@@ -364,17 +389,11 @@ describe("remaining HTTP routes", () => {
         idempotencyKey: "workflow-run-1",
         jobType: "image_generation",
         payload: expect.objectContaining({
-          output_format: "gif",
+          output_format: "webp",
           input_images: [workflowReference],
           node_id: "workflow-node-1",
-          provider_options: {
-            openai: {
-              frameCount: 8,
-              frameDurationMs: 120,
-              background: "opaque",
-              complexity: "low",
-            },
-          },
+          background: "opaque",
+          complexity: "low",
         }),
       }),
     );
@@ -409,6 +428,7 @@ describe("remaining HTTP routes", () => {
   it("validates scoped image options before creating a job", async () => {
     const instance = app();
     const jobService = { createJob: vi.fn(async () => job) };
+    registerTestImageProvider();
     await registerJobRoutes(instance, {
       auth: auth(),
       jobService: jobService as never,
@@ -423,7 +443,12 @@ describe("remaining HTTP routes", () => {
       const response = await instance.inject({
         method: "POST",
         url: "/api/jobs/image-generation",
-        payload: { prompt: "sunrise", output_format: "webp", provider_options },
+        payload: {
+          prompt: "sunrise",
+          model: TEST_IMAGE_MODEL,
+          output_format: "webp",
+          provider_options,
+        },
       });
       expect(response.statusCode).toBe(400);
     }
@@ -434,7 +459,7 @@ describe("remaining HTTP routes", () => {
       url: "/api/jobs/image-generation",
       payload: {
         prompt: "sunrise",
-        model: "gpt-image-2",
+        model: TEST_IMAGE_MODEL,
         aspect_ratio: "invalid",
       },
     });
@@ -448,7 +473,12 @@ describe("remaining HTTP routes", () => {
     const response = await instance.inject({
       method: "POST",
       url: "/api/jobs/image-generation",
-      payload: { prompt: "sunrise", output_format: "webp", provider_options },
+      payload: {
+        prompt: "sunrise",
+        model: TEST_IMAGE_MODEL,
+        output_format: "webp",
+        provider_options,
+      },
     });
     expect(response.statusCode).toBe(201);
     expect(jobService.createJob).toHaveBeenCalledWith(
@@ -456,10 +486,35 @@ describe("remaining HTTP routes", () => {
       expect.objectContaining({
         payload: expect.objectContaining({
           output_format: "webp",
-          provider_options,
+          background: "transparent",
+          output_compression: 80,
         }),
       }),
     );
+  });
+
+  it("rejects unsupported image combinations before creating a job", async () => {
+    const instance = app();
+    const jobService = { createJob: vi.fn(async () => job) };
+    registerTestImageProvider();
+    await registerJobRoutes(instance, {
+      auth: auth(),
+      jobService: jobService as never,
+      viewerService: viewerService(),
+    });
+
+    const response = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: {
+        prompt: "vector icon",
+        model: TEST_IMAGE_MODEL,
+        output_format: "svg",
+        n: 2,
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(jobService.createJob).not.toHaveBeenCalled();
   });
 
   it("covers upload, skill, marketplace, and generation boundary responses", async () => {

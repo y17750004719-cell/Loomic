@@ -3,7 +3,9 @@ import { normalizeLegacyImageJobOptions } from "./providers/image-options.js";
 
 const imageDataUrlSchema = z
   .string()
-  .regex(/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/)
+  .regex(
+    /^data:image\/(?:png|jpeg|webp|gif|avif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/,
+  )
   .refine(
     (value) => value.slice(value.indexOf(",") + 1).length % 4 === 0,
     "Invalid base64 image data",
@@ -32,6 +34,30 @@ export const backgroundJobTypeSchema = z.enum([
 ]);
 export type BackgroundJobType = z.infer<typeof backgroundJobTypeSchema>;
 
+const imageOutputPayloadFields = {
+  n: z.number().int().min(1).max(10).optional(),
+  background: z.enum(["auto", "opaque", "transparent"]).optional(),
+  output_compression: z.number().int().min(0).max(100).optional(),
+  complexity: z.enum(["low", "medium", "high"]).optional(),
+  moderation: z.enum(["auto", "low"]).optional(),
+  frame_count: z.number().int().min(2).max(16).optional(),
+  frame_duration_ms: z.number().int().min(20).optional(),
+  svg: z
+    .object({
+      model: z.string().min(1).optional(),
+      reasoning: z
+        .object({
+          effort: z
+            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+            .optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict()
+    .optional(),
+};
+
 // --- Payloads ---
 
 export const imageGenerationPayloadSchema = z.preprocess(
@@ -42,7 +68,8 @@ export const imageGenerationPayloadSchema = z.preprocess(
     quality: z.string().optional(),
     resolution: z.string().optional(),
     aspect_ratio: z.string().optional(),
-    output_format: z.string().optional(),
+    output_format: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+    ...imageOutputPayloadFields,
     provider_options: z.record(z.string(), z.unknown()).optional(),
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),
@@ -131,7 +158,8 @@ export const createImageJobRequestSchema = z.preprocess(
     quality: z.string().optional(),
     resolution: z.string().optional(),
     aspect_ratio: z.string().optional(),
-    output_format: z.string().optional(),
+    output_format: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+    ...imageOutputPayloadFields,
     provider_options: z.record(z.string(), z.unknown()).optional(),
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),

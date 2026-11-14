@@ -3,10 +3,11 @@ import {
   ZHENZHEN_IMAGE_OUTPUT_FORMATS,
   calculateZhenzhenImageSize,
   getZhenzhenImageCapabilities,
-  normalizeLegacyZhenzhenImageOptions,
+  normalizeLegacyImageOutputOptions,
   resolveZhenzhenImageOptions,
 } from "@loomic/shared";
 import { z } from "zod";
+import { validateImageProviderOptions } from "../../generation/providers/image-options.js";
 import type { ImageGenerateParams } from "../../generation/types.js";
 import { GenerationError } from "../../generation/utils.js";
 
@@ -23,18 +24,6 @@ export const zhenzhenImageOptionsSchema = z
       .describe(
         "ZHENZHEN native size: auto, ratio (16:9), or exact pixels (1024x1024). Exact pixels override ratio and resolution.",
       ),
-    quality: z
-      .enum(["auto", "low", "medium", "high", "xhigh", "max"])
-      .optional()
-      .describe(
-        "ZHENZHEN sampling quality; overrides the common quality field.",
-      ),
-    background: z.enum(["auto", "opaque", "transparent"]).optional(),
-    outputCompression: z.number().int().min(0).max(100).optional(),
-    complexity: z.enum(["low", "medium", "high"]).optional(),
-    moderation: z.enum(["low", "auto"]).optional(),
-    frameCount: z.number().int().min(2).max(16).optional(),
-    frameDurationMs: z.number().int().min(20).multipleOf(10).optional(),
   })
   .strict();
 
@@ -45,7 +34,6 @@ export function validateZhenzhenImageOutputOptions(
   const input = options.providerOptions?.zhenzhen as
     | z.infer<typeof zhenzhenImageOptionsSchema>
     | undefined;
-  if (!input) return;
   const issue = (field: string, message: string) =>
     context.addIssue({
       code: "custom",
@@ -53,34 +41,22 @@ export function validateZhenzhenImageOutputOptions(
       message,
     });
   if (
-    options.outputFormat !== "gif" &&
-    (input.frameCount !== undefined || input.frameDurationMs !== undefined)
+    options.outputFormat === "gif" &&
+    options.frameDurationMs !== undefined &&
+    options.frameDurationMs % 10 !== 0
   )
-    issue("frameCount", "GIF frame options require outputFormat=gif");
-  if (
-    input.outputCompression !== undefined &&
-    options.outputFormat !== "jpg" &&
-    options.outputFormat !== "webp"
-  )
-    issue(
-      "outputCompression",
-      "ZHENZHEN compression requires JPEG or WebP output",
-    );
-  if (
-    input.background === "transparent" &&
-    options.outputFormat !== undefined &&
-    options.outputFormat !== "png" &&
-    options.outputFormat !== "webp"
-  )
-    issue(
-      "background",
-      "ZHENZHEN transparent backgrounds require PNG or WebP output",
-    );
-  if (input.complexity !== undefined && options.outputFormat === "gif")
-    issue(
-      "complexity",
-      "ZHENZHEN complexity is available for static images only",
-    );
+    context.addIssue({
+      code: "custom",
+      path: ["frameDurationMs"],
+      message: "ZHENZHEN GIF frame duration must use 10ms increments.",
+    });
+  if (options.outputFormat === "gif" && options.complexity !== undefined)
+    context.addIssue({
+      code: "custom",
+      path: ["complexity"],
+      message: "ZHENZHEN complexity is available for static images only.",
+    });
+  if (!input) return;
   if (
     options.outputFormat === "gif" &&
     input.size &&
@@ -110,7 +86,7 @@ export function validateZhenzhenGifSize(
   const input = zhenzhenImageOptionsSchema.parse(
     params.providerOptions?.zhenzhen ?? {},
   );
-  const frames = input.frameCount ?? 9;
+  const frames = params.frameCount ?? 9;
   const [columns, rows]: [number, number] =
     frames <= 8
       ? [4, 2]
@@ -141,7 +117,7 @@ export function validateZhenzhenGifSize(
 }
 
 export const zhenzhenImageRequestSchema = z.preprocess(
-  (value) => normalizeLegacyZhenzhenImageOptions(value),
+  normalizeLegacyImageOutputOptions,
   z
     .object({
       model: z.string(),
@@ -151,6 +127,35 @@ export const zhenzhenImageRequestSchema = z.preprocess(
       resolution: z.string().optional(),
       quality: z.string().optional(),
       outputFormat: z.enum(ZHENZHEN_IMAGE_OUTPUT_FORMATS).optional(),
+      n: z.number().int().min(1).max(10).optional(),
+      background: z.enum(["auto", "opaque", "transparent"]).optional(),
+      outputCompression: z.number().int().min(0).max(100).optional(),
+      complexity: z.enum(["low", "medium", "high"]).optional(),
+      moderation: z.enum(["auto", "low"]).optional(),
+      frameCount: z.number().int().min(2).max(16).optional(),
+      frameDurationMs: z.number().int().min(20).optional(),
+      svg: z
+        .object({
+          model: z.string().min(1).optional(),
+          reasoning: z
+            .object({
+              effort: z
+                .enum([
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                ])
+                .optional(),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict()
+        .optional(),
       providerOptions: z
         .object({ zhenzhen: zhenzhenImageOptionsSchema.optional() })
         .strict()
@@ -158,10 +163,46 @@ export const zhenzhenImageRequestSchema = z.preprocess(
       inputImages: z.array(z.string()).optional(),
     })
     .superRefine((input, context) => {
+      validateImageProviderOptions(input, context);
       validateZhenzhenImageOutputOptions(input, context);
       try {
         const options = resolveZhenzhenImageOptions(input);
         const capabilities = getZhenzhenImageCapabilities(input.model);
+        const outputCount = input.n ?? 1;
+        if (outputCount > capabilities.imageCapabilities.maxOutputs)
+          context.addIssue({
+            code: "custom",
+            path: ["n"],
+            message: `ZHENZHEN model supports at most ${capabilities.imageCapabilities.maxOutputs} output image(s).`,
+          });
+        if (
+          (input.outputFormat === "svg" || input.outputFormat === "gif") &&
+          outputCount !== 1
+        )
+          context.addIssue({
+            code: "custom",
+            path: ["n"],
+            message: "SVG and GIF output require n=1.",
+          });
+        if (
+          input.outputFormat &&
+          !capabilities.imageCapabilities.outputFormats.includes(
+            input.outputFormat,
+          )
+        )
+          throw new Error(
+            `${input.outputFormat} output is not supported for ${input.model}.`,
+          );
+        if (input.outputFormat === "svg") {
+          if (!capabilities.supportsSvgOutput || input.inputImages?.length)
+            throw new Error(
+              "ZHENZHEN SVG output requires a GPT Image 2.6 model and text input.",
+            );
+          if (input.svg?.model !== "gpt-5.4-mini")
+            throw new Error(
+              'ZHENZHEN SVG output requires svg.model="gpt-5.4-mini".',
+            );
+        }
         const nativeSize = input.providerOptions?.zhenzhen?.size;
         if (
           !nativeSize?.includes("x") &&

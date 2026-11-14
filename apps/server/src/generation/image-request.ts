@@ -17,6 +17,7 @@ import {
 import {
   imageGenerationFields,
   imageOptionsSchema,
+  imageOutputFields,
   imageOutputOptionsSchema,
 } from "./image-options.js";
 import { openAIImageOptionsSchema } from "./providers/openai-image-options.js";
@@ -49,12 +50,7 @@ export const imageRequestFields = {
     .describe(
       "Sampling quality defaults to high. Common: auto/low/medium/high. GPT Image 2.5/2.6 Sunburst/Flare and ZHENZHEN support xhigh/max. Use only model-supported values.",
     ),
-  outputFormat: z
-    .string()
-    .optional()
-    .describe(
-      "Provider-supported output format: png, jpg, webp, or gif on animation models.",
-    ),
+  ...imageOutputFields,
   providerOptions: z
     .object({
       openai: openAIImageOptionsSchema.optional(),

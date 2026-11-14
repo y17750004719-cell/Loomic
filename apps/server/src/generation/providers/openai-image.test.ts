@@ -110,7 +110,7 @@ describe("OpenAIImageProvider", () => {
       }).generate({
         model: "gpt-image-2.6-flare",
         prompt: "A cat",
-        providerOptions: { zhenzhen: { quality: "max" } },
+        providerOptions: { zhenzhen: { size: "1:1" } },
       }),
     ).rejects.toThrow("zhenzhen");
     expect(fetchMock).not.toHaveBeenCalled();
@@ -369,7 +369,8 @@ describe("OpenAIImageProvider", () => {
         model: modelId,
         prompt: "A lantern gently swaying",
         outputFormat: "gif",
-        providerOptions: { openai: { frameCount: 7, frameDurationMs: 120 } },
+        frameCount: 7,
+        frameDurationMs: 120,
       });
 
       expect(
@@ -398,14 +399,11 @@ describe("OpenAIImageProvider", () => {
   );
 
   it.each(["gpt-image-2.6-flare", "zhenzhen-image-g-v2.6-lowprice"])(
-    "supports GIF edits with model %s",
+    "rejects GIF edits with model %s",
     async (model) => {
-      let fields: FormData | undefined;
-      fetchMock.mockImplementation(async (url, init) => {
-        if (!url || String(url).startsWith("data:")) return new Response("");
-        fields = await new Request(url, init).formData();
-        return Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] });
-      });
+      fetchMock.mockResolvedValue(
+        Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] }),
+      );
       const provider = new OpenAIImageProvider("image-key", undefined, {
         models: [
           {
@@ -417,33 +415,25 @@ describe("OpenAIImageProvider", () => {
         fetch: fetchMock,
       });
 
-      const result = await provider.generate({
-        model,
-        prompt: "Animate the reference",
-        inputImages: ["data:image/png;base64,aW1hZ2U="],
-        outputFormat: "gif",
-        providerOptions: { openai: { frameCount: 4, frameDurationMs: 250 } },
-      });
-
-      expect(fields?.get("model")).toBe(model);
-      expect(fields?.get("output_format")).toBe("gif");
-      expect(fields?.get("frame_count")).toBe("4");
-      expect(fields?.get("frame_duration_ms")).toBe("250");
-      expect(fields?.get("size")).toBe("auto");
-      expect(fields?.get("quality")).toBe("high");
-      expect(result.mimeType).toBe("image/gif");
-      expect(result.url).toBe("data:image/gif;base64,R0lGODlhAQABAA==");
+      await expect(
+        provider.generate({
+          model,
+          prompt: "Animate the reference",
+          inputImages: ["data:image/png;base64,aW1hZ2U="],
+          outputFormat: "gif",
+          frameCount: 4,
+          frameDurationMs: 250,
+        }),
+      ).rejects.toMatchObject({ code: "unsupported_format" });
+      expect(fetchMock).not.toHaveBeenCalled();
     },
   );
 
-  describe.each(["generation", "edit"] as const)("GIF %s responses", (mode) => {
+  describe("GIF generation responses", () => {
     const input = {
       model: "gpt-image-2.6-flare",
       prompt: "Animate this",
       outputFormat: "gif" as const,
-      ...(mode === "edit"
-        ? { inputImages: ["data:image/png;base64,aW1hZ2U="] }
-        : {}),
     };
 
     it.each(["result.gif", "result.png"])(
@@ -476,10 +466,7 @@ describe("OpenAIImageProvider", () => {
 
       await expect(provider.generate(input)).rejects.toMatchObject({
         code: "no_output",
-        message:
-          mode === "edit"
-            ? "OpenAI edit API returned no image data"
-            : "OpenAI returned no image URL or base64 image data",
+        message: "OpenAI returned no image URL or base64 image data",
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });

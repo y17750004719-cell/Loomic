@@ -385,7 +385,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           ref={imageInputRef}
           type="file"
           aria-label="上传画布图片"
-          accept="image/png,image/jpeg,image/webp,image/gif"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
           multiple
           className="hidden"
           onChange={(event) => {

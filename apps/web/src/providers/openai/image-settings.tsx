@@ -1,7 +1,11 @@
 import {
+  type ImageBackground,
+  type ImageComplexity,
+  type ImageSvgReasoningEffort,
   type OpenAIImageOptions,
   getOpenAIImageCapabilities,
 } from "@loomic/shared";
+import type { ImageSettingsValue } from "../image-options";
 import type { ImageProviderSettingsProps } from "../image-settings";
 
 export function OpenAIImageSettings({
@@ -13,33 +17,70 @@ export function OpenAIImageSettings({
   const capabilities = getOpenAIImageCapabilities(
     model.capabilityModel ?? model.model ?? model.id,
   );
+  const imageCapabilities =
+    model.imageCapabilities ?? capabilities.imageCapabilities;
+  const inputFidelities =
+    imageCapabilities.inputFidelities ?? capabilities.inputFidelities;
   const input = (value.providerOptions?.openai ?? {}) as OpenAIImageOptions;
-  const background = input.background ?? "auto";
-  const outputCompression = input.outputCompression ?? 100;
-  const complexity = input.complexity ?? "high";
-  const frameCount = input.frameCount ?? 9;
-  const frameDurationMs = input.frameDurationMs ?? 200;
+  const background = value.background ?? "auto";
+  const outputCompression = value.outputCompression ?? 100;
+  const complexity = value.complexity ?? "high";
+  const frameCount = value.frameCount ?? 9;
+  const frameDurationMs = value.frameDurationMs ?? 200;
   const outputFormat = value.outputFormat;
-  const update = (patch: OpenAIImageOptions) =>
+  const update = (patch: Partial<ImageSettingsValue>) =>
     onChange({
       ...value,
-      ...(patch.background === "transparent" &&
-      (outputFormat === "jpg" || outputFormat === "gif")
-        ? { outputFormat: "png" }
-        : {}),
-      providerOptions: { openai: { ...input, ...patch } },
+      ...patch,
     });
-  const handleBackgroundChange = (
-    background: OpenAIImageOptions["background"],
-  ) => update({ background });
+  const updateOpenAI = (patch: Partial<OpenAIImageOptions>) => {
+    const otherProviderOptions = Object.fromEntries(
+      Object.entries(value.providerOptions ?? {}).filter(
+        ([key]) => key !== "openai",
+      ),
+    );
+    const openai = Object.fromEntries(
+      Object.entries({ ...input, ...patch }).filter(
+        ([, option]) => option !== undefined,
+      ),
+    ) as OpenAIImageOptions;
+    const providerOptions = {
+      ...otherProviderOptions,
+      ...(Object.keys(openai).length ? { openai } : {}),
+    };
+    onChange({
+      ...value,
+      ...(Object.keys(providerOptions).length
+        ? { providerOptions }
+        : { providerOptions: undefined }),
+    });
+  };
+  const handleBackgroundChange = (background: ImageBackground) =>
+    update({
+      background,
+      ...(background === "transparent" &&
+      (outputFormat === "jpg" || outputFormat === "gif")
+        ? {
+            outputFormat: "png",
+            outputCompression: undefined,
+            frameCount: undefined,
+            frameDurationMs: undefined,
+          }
+        : {}),
+    });
   const handleOutputCompressionChange = (outputCompression: number) =>
     update({ outputCompression });
-  const handleComplexityChange = (
-    complexity: OpenAIImageOptions["complexity"],
-  ) => update({ complexity });
+  const handleComplexityChange = (complexity: ImageComplexity) =>
+    update({ complexity });
   const handleFrameCountChange = (frameCount: number) => update({ frameCount });
   const handleFrameDurationChange = (frameDurationMs: number) =>
     update({ frameDurationMs });
+  const updateSvg = (
+    patch: Partial<NonNullable<ImageSettingsValue["svg"]>>,
+  ) => {
+    const svg = { ...(value.svg ?? {}), ...patch };
+    update(svg.model || svg.reasoning?.effort ? { svg } : { svg: undefined });
+  };
   return (
     <>
       <label className="mt-5 block text-xs font-medium">
@@ -49,7 +90,7 @@ export function OpenAIImageSettings({
           value={input.size ?? ""}
           placeholder="跟随尺寸设置；或填写 auto / 1536x1024"
           onChange={(event) =>
-            update({ size: event.target.value || undefined })
+            updateOpenAI({ size: event.target.value || undefined })
           }
           className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 font-mono text-xs"
         />
@@ -58,11 +99,11 @@ export function OpenAIImageSettings({
         内容审核
         <select
           aria-label="OpenAI 内容审核"
-          value={input.moderation ?? "auto"}
+          value={value.moderation ?? "auto"}
           onChange={(event) =>
             update({
               moderation: event.target
-                .value as OpenAIImageOptions["moderation"],
+                .value as ImageSettingsValue["moderation"],
             })
           }
           className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs"
@@ -71,14 +112,14 @@ export function OpenAIImageSettings({
           <option value="low">较宽松</option>
         </select>
       </label>
-      {capabilities.inputFidelities.length > 0 && (
+      {inputFidelities.length > 0 && (
         <label className="mt-5 block text-xs font-medium">
           参考图保真度（仅图片编辑）
           <select
             aria-label="参考图保真度"
             value={input.inputFidelity ?? ""}
             onChange={(event) =>
-              update({
+              updateOpenAI({
                 inputFidelity: event.target.value
                   ? (event.target.value as "high" | "low")
                   : undefined,
@@ -87,7 +128,7 @@ export function OpenAIImageSettings({
             className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs"
           >
             <option value="">默认</option>
-            {capabilities.inputFidelities.map((level) => (
+            {inputFidelities.map((level) => (
               <option key={level} value={level}>
                 {level === "high" ? "高" : "低"}
               </option>
@@ -137,7 +178,7 @@ export function OpenAIImageSettings({
           />
         </label>
       )}
-      {capabilities.supportsComplexity && (
+      {imageCapabilities.complexityLevels?.length && (
         <fieldset className="mt-5">
           <legend className="mb-2 text-xs font-medium">复杂度</legend>
           <div className="grid grid-cols-3 gap-2">
@@ -198,6 +239,43 @@ export function OpenAIImageSettings({
               }
               className="w-full accent-foreground"
             />
+          </label>
+        </div>
+      )}
+      {outputFormat === "svg" && imageCapabilities.svg && (
+        <div className="mt-5 space-y-4">
+          <label className="block text-xs font-medium">
+            SVG 模型（可选）
+            <input
+              aria-label="SVG 模型"
+              value={value.svg?.model ?? ""}
+              onChange={(event) =>
+                updateSvg({ model: event.target.value.trim() || undefined })
+              }
+              className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs"
+            />
+          </label>
+          <label className="block text-xs font-medium">
+            SVG 推理强度
+            <select
+              aria-label="SVG 推理强度"
+              value={value.svg?.reasoning?.effort ?? ""}
+              onChange={(event) =>
+                updateSvg({
+                  reasoning: event.target.value
+                    ? { effort: event.target.value as ImageSvgReasoningEffort }
+                    : undefined,
+                })
+              }
+              className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs"
+            >
+              <option value="">默认</option>
+              {imageCapabilities.svg.reasoningEfforts.map((effort) => (
+                <option key={effort} value={effort}>
+                  {effort}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
       )}

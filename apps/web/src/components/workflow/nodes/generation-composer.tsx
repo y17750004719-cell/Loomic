@@ -11,12 +11,12 @@ import {
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
 import {
+  type ImageSettingsValue,
   calculateImageSizeForModel,
   getImageParameterChoices,
   normalizeImageOutputOptionsForModel,
   resolveImageOptionsForModel,
 } from "@/providers/image-options";
-import type { ImageOutputOptions } from "@loomic/shared";
 import { Image as ImageIcon, ImageUp } from "lucide-react";
 import { useRef, useState } from "react";
 import type { WorkflowNodeData } from "../types";
@@ -50,37 +50,68 @@ export function GenerationComposer({
   const videoModel = videoModels.find((item) => item.id === model);
   const loading = data.status === "queued" || data.status === "running";
   const incoming = resolveIncomingImages(id);
+  const imageMode = incoming.length ? "image-to-image" : "text-to-image";
   const inputRef = useRef<HTMLInputElement>(null);
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showParamsPopover, setShowParamsPopover] = useState(false);
   const patch = (value: Partial<WorkflowNodeData>) => updateNodeData(id, value);
-  const choices = getImageParameterChoices(model, imageModel);
+  const choices = getImageParameterChoices(model, imageModel, imageMode);
   const ratio =
     Object.entries(choices.ratios).find(
       ([, value]) => value === (data.aspectRatio ?? "1:1"),
     )?.[0] ?? "custom";
   const customRatio = data.aspectRatio ?? "1:1";
   const resolution = data.resolution ?? (isVideo ? "720p" : "2k");
-  const quality = data.quality ?? "high";
-  const outputOptions: ImageOutputOptions = {
+  const outputOptions: ImageSettingsValue = {
+    quality: data.quality,
     outputFormat: data.outputFormat,
     providerOptions: data.providerOptions,
+    background: data.background,
+    outputCompression: data.outputCompression,
+    complexity: data.complexity,
+    moderation: data.moderation,
+    frameCount: data.frameCount,
+    frameDurationMs: data.frameDurationMs,
+    svg: data.svg,
   };
+  const normalizedOutputOptions = normalizeImageOutputOptionsForModel(
+    imageModel,
+    outputOptions,
+    imageMode,
+  );
+  const quality = normalizedOutputOptions.quality ?? data.quality ?? "high";
+  const imageCapabilities = imageModel?.imageCapabilities;
+  const maxInputImages = imageCapabilities?.maxInputImages ?? 14;
+  const canUseImageInputs =
+    imageCapabilities?.inputModes.includes("image-to-image") ?? true;
+  const svgTextOnly =
+    data.outputFormat === "svg" &&
+    !getImageParameterChoices(
+      model,
+      imageModel,
+      "image-to-image",
+    ).formats.includes("svg");
   let dimensions: { width: number; height: number } | undefined;
   let sizeError: string | null = null;
   if (!isVideo) {
     try {
       dimensions = calculateImageSizeForModel(
-        { model, ratio, customRatio, resolution, ...outputOptions },
+        { model, ratio, customRatio, resolution, ...normalizedOutputOptions },
         imageModel,
       );
     } catch (error) {
       sizeError = sanitizeErrorMessage(error, "图像参数无效");
     }
+    if (data.outputFormat === "svg" && !choices.formats.includes("svg"))
+      sizeError = "此模型当前模式不支持 SVG；请移除参考图或切换输出格式。";
   }
   const changeImageModel = (nextModel: string) => {
     const info = imageModels.find((item) => item.id === nextModel);
-    const output = normalizeImageOutputOptionsForModel(info, outputOptions);
+    const output = normalizeImageOutputOptionsForModel(
+      info,
+      outputOptions,
+      imageMode,
+    );
     const options = resolveImageOptionsForModel(
       { model: nextModel, ...output },
       info,
@@ -160,7 +191,12 @@ export function GenerationComposer({
             <input
               ref={inputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+              disabled={
+                !canUseImageInputs ||
+                svgTextOnly ||
+                incoming.length >= maxInputImages
+              }
               className="hidden"
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
@@ -171,7 +207,13 @@ export function GenerationComposer({
             <DropdownMenu>
               <DropdownMenuTrigger
                 type="button"
-                disabled={data.uploading || loading || incoming.length >= 14}
+                disabled={
+                  data.uploading ||
+                  loading ||
+                  !canUseImageInputs ||
+                  svgTextOnly ||
+                  incoming.length >= maxInputImages
+                }
                 aria-label="上传参考图"
                 className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted/60 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
               >
@@ -195,7 +237,9 @@ export function GenerationComposer({
                     availableImages.length === 0 ||
                     data.uploading === true ||
                     loading ||
-                    incoming.length >= 14
+                    !canUseImageInputs ||
+                    svgTextOnly ||
+                    incoming.length >= maxInputImages
                   }
                   onClick={() => startImageSelection(id)}
                 >
@@ -264,7 +308,7 @@ export function GenerationComposer({
           resolution={resolution}
           quality={quality}
           outputFormat={data.outputFormat}
-          outputOptions={outputOptions}
+          outputOptions={normalizedOutputOptions}
           dimensions={dimensions}
           sizeError={sizeError}
           loading={loading}
@@ -284,14 +328,21 @@ export function GenerationComposer({
           handleQualityChange={(quality) => patch({ quality })}
           handleOutputFormatChange={(outputFormat) =>
             patch(
-              normalizeImageOutputOptionsForModel(imageModel, {
-                ...outputOptions,
-                outputFormat,
-              }),
+              normalizeImageOutputOptionsForModel(
+                imageModel,
+                {
+                  ...normalizedOutputOptions,
+                  outputFormat:
+                    outputFormat as ImageSettingsValue["outputFormat"],
+                },
+                imageMode,
+              ),
             )
           }
           handleOutputOptionsChange={(value) =>
-            patch(normalizeImageOutputOptionsForModel(imageModel, value))
+            patch(
+              normalizeImageOutputOptionsForModel(imageModel, value, imageMode),
+            )
           }
           handleModelChange={changeImageModel}
           handleGenerate={() => runNode(id)}

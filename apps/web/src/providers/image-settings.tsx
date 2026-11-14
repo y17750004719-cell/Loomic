@@ -1,13 +1,13 @@
-import type { ImageOutputOptions } from "@loomic/shared";
 import type { ImageModelInfo } from "../lib/server-api";
+import type { ImageSettingsValue } from "./image-options";
 import { OpenAIImageSettings } from "./openai/image-settings";
 import { ZhenzhenImageSettings } from "./zhenzhen/image-settings";
 
 export type ImageProviderSettingsProps = {
   model: ImageModelInfo | undefined;
-  value: ImageOutputOptions;
+  value: ImageSettingsValue;
   quality?: string;
-  onChange: (value: ImageOutputOptions) => void;
+  onChange: (value: ImageSettingsValue) => void;
 };
 
 export function ImageProviderSettings(props: ImageProviderSettingsProps) {

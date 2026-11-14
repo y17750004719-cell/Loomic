@@ -162,7 +162,36 @@ export const workflowCanvasNodeSchema = z.object({
     enableAudio: z.boolean().optional(),
     firstFrameAssetId: identifierSchema.optional(),
     lastFrameAssetId: identifierSchema.optional(),
-    outputFormat: z.string().optional(),
+    outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+    n: z.number().int().min(1).max(10).optional(),
+    background: z.enum(["auto", "opaque", "transparent"]).optional(),
+    outputCompression: z.number().int().min(0).max(100).optional(),
+    complexity: z.enum(["low", "medium", "high"]).optional(),
+    moderation: z.enum(["auto", "low"]).optional(),
+    frameCount: z.number().int().min(2).max(16).optional(),
+    frameDurationMs: z.number().int().min(20).optional(),
+    svg: z
+      .object({
+        model: z.string().min(1).optional(),
+        reasoning: z
+          .object({
+            effort: z
+              .enum([
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+              ])
+              .optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
     providerOptions: z.record(z.string(), z.unknown()).optional(),
     status: z
       .enum(["idle", "queued", "running", "succeeded", "failed"])

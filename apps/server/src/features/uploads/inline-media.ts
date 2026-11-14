@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileTypeFromBuffer } from "file-type";
 import type { FileState, RecordData } from "../../database/file-store.js";
 import { validateFileType } from "../../lib/file-validation.js";
+import { sanitizeSvg } from "../../lib/svg-sanitizer.js";
 import { localAssetUrl, readLocalAsset } from "../../storage/local-assets.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 
@@ -52,7 +53,7 @@ export async function externalizeMedia<T>(
     if (!/^[a-zA-Z0-9_-]{1,256}$/.test(workspaceId))
       throw new Error("Invalid media workspace");
     let mime = match[1].toLowerCase();
-    const bytes = Buffer.from(match[2], "base64");
+    let bytes = Buffer.from(match[2], "base64");
     if (
       !bytes.length ||
       bytes.toString("base64") !== match[2].replace(/\s/g, "")
@@ -72,6 +73,7 @@ export async function externalizeMedia<T>(
         mime = detected.mime;
       }
     }
+    if (mime === "image/svg+xml") bytes = Buffer.from(sanitizeSvg(bytes));
     await validateFileType(bytes, mime);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     let asset = assets.find(

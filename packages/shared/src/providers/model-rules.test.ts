@@ -14,7 +14,7 @@ describe("official model rules", () => {
   it("keeps extended quality in the OpenAI model family", () => {
     expect(
       resolveOpenAIImageOptions({
-        model: "relay:image2.6-lowprice",
+        model: "relay:zhenzhen-image-g-v2.6-lowprice",
         quality: "max",
       }).quality,
     ).toBe("max");

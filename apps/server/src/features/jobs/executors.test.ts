@@ -467,13 +467,9 @@ describe("generation job executors", () => {
         quality: "high",
         apiVersion: "v2",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 0,
-            complexity: "medium",
-          },
-        },
+        background: "transparent",
+        outputCompression: 0,
+        complexity: "medium",
       }),
     );
   });
@@ -511,7 +507,8 @@ describe("generation job executors", () => {
           outputFormat: "gif",
           resolution: "auto",
           quality: "high",
-          providerOptions: { openai: { frameCount: 6, frameDurationMs: 150 } },
+          frameCount: 6,
+          frameDurationMs: 150,
         }),
       );
       expect(result).toMatchObject({ mime_type: "image/gif" });

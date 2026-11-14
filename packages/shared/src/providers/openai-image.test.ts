@@ -18,10 +18,9 @@ describe("OpenAI image contracts", () => {
     expect(normalizeLegacyImageOutputOptions(value)).toEqual({
       prompt: "A cat",
       outputFormat: "webp",
+      background: "transparent",
+      outputCompression: 0,
       referenceImages: ["reference"],
-      providerOptions: {
-        openai: { background: "transparent", outputCompression: 80 },
-      },
     });
     expect(value.background).toBe("transparent");
     expect(value.outputCompression).toBe(0);
@@ -37,9 +36,9 @@ describe("OpenAI image contracts", () => {
       }),
     ).toEqual({
       output_format: "gif",
-      provider_options: {
-        openai: { frameCount: 6, frameDurationMs: 150, complexity: "low" },
-      },
+      frame_count: 6,
+      frame_duration_ms: 150,
+      complexity: "low",
     });
     expect(
       normalizeLegacyImageOutputOptions({
@@ -48,8 +47,28 @@ describe("OpenAI image contracts", () => {
       }),
     ).toEqual({
       outputFormat: "gif",
-      providerOptions: { openai: { frameCount: 6 } },
+      frameCount: 6,
     });
+    expect(
+      normalizeLegacyImageJobOptions({
+        output_format: "gif",
+        provider_options: {
+          openai: { frame_count: 6, frame_duration_ms: 200 },
+        },
+      }),
+    ).toEqual({
+      output_format: "gif",
+      frame_count: 6,
+      frame_duration_ms: 200,
+    });
+  });
+
+  it("does not silently discard unknown legacy GIF fields", () => {
+    const value = {
+      outputFormat: "gif",
+      gifOptions: { frameCount: 6, foo: 1 },
+    };
+    expect(normalizeLegacyImageOutputOptions(value)).toEqual(value);
   });
 
   it.each([
@@ -85,14 +104,14 @@ describe("OpenAI image contracts", () => {
   });
 
   it.each([
-    "gpt-image-2.6",
-    "gpt-image-2.6-lowprice",
+    "gpt-image-2.6-sunburst",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-flare-2026-11-14",
     "zhenzhen-image-g-v2.6-sunburst",
     "zhenzhen-image-g-v2.6-flare",
     "zhenzhen-image-g-v2.6-lowprice",
     "relay/images:ZHENZHEN-IMAGE-G-V2.6-FLARE",
-    "image2.6-custom",
-  ])("recognizes GIF support from image and version 2.6 in %s", (model) => {
+  ])("recognizes GIF support for verified profile %s", (model) => {
     expect(getOpenAIImageCapabilities(model)).toMatchObject({
       supportsOutputFormat: true,
       supportsGifAnimation: true,
@@ -100,6 +119,11 @@ describe("OpenAI image contracts", () => {
   });
 
   it.each([
+    "gpt-image-2.6",
+    "gpt-image-2.6-lowprice",
+    "image2.6-custom",
+    "foo-image-2.6-flare",
+    "gpt-image-retired",
     "zhenzhen-image-g-v2.60-flare",
     "zhenzhen-image-g-v2.61-flare",
     "zhenzhen-image-g-v12.6-flare",
@@ -108,11 +132,12 @@ describe("OpenAI image contracts", () => {
     "zhenzhen-g-v2.6-flare",
     "image-provider/images:chat-v2.6",
   ])(
-    "does not infer GIF support from a different version or route in %s",
+    "does not infer image output support from unverified model %s",
     (model) => {
-      expect(getOpenAIImageCapabilities(model).supportsGifAnimation).toBe(
-        false,
-      );
+      expect(getOpenAIImageCapabilities(model)).toMatchObject({
+        supportsOutputFormat: false,
+        supportsGifAnimation: false,
+      });
     },
   );
 });

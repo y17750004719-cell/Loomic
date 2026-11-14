@@ -1,4 +1,48 @@
 import type { WorkflowCanvasContent, WorkflowCanvasNode } from "@loomic/shared";
+import type {
+  ImageBackground,
+  ImageComplexity,
+  ImageOutputFormat,
+  ImageSvgOptions,
+} from "@loomic/shared";
+
+const outputFormats = ["png", "jpg", "webp", "gif", "svg"] as const;
+const backgrounds = ["auto", "opaque", "transparent"] as const;
+const complexities = ["low", "medium", "high"] as const;
+const moderations = ["auto", "low"] as const;
+const reasoningEfforts = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+function isOneOf<T extends string>(
+  value: unknown,
+  choices: readonly T[],
+): value is T {
+  return typeof value === "string" && choices.includes(value as T);
+}
+
+function imageSvgOptions(value: unknown): ImageSvgOptions | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  const model = typeof input.model === "string" ? input.model : undefined;
+  const reasoning =
+    input.reasoning && typeof input.reasoning === "object"
+      ? (input.reasoning as Record<string, unknown>)
+      : undefined;
+  const effort = reasoning?.effort;
+  if (!model && !isOneOf(effort, reasoningEfforts)) return undefined;
+  return {
+    ...(model ? { model } : {}),
+    ...(isOneOf(effort, reasoningEfforts) ? { reasoning: { effort } } : {}),
+  };
+}
 
 export type MediaResult = {
   asset_id: string;
@@ -63,10 +107,32 @@ export function createGeneratedWorkflowNode(
         typeof payload.enable_audio === "boolean"
           ? payload.enable_audio
           : undefined,
-      outputFormat:
-        typeof payload.output_format === "string"
-          ? payload.output_format
+      outputFormat: isOneOf(payload.output_format, outputFormats)
+        ? payload.output_format
+        : undefined,
+      n: typeof payload.n === "number" ? payload.n : undefined,
+      background: isOneOf(payload.background, backgrounds)
+        ? (payload.background as ImageBackground)
+        : undefined,
+      outputCompression:
+        typeof payload.output_compression === "number"
+          ? payload.output_compression
           : undefined,
+      complexity: isOneOf(payload.complexity, complexities)
+        ? (payload.complexity as ImageComplexity)
+        : undefined,
+      moderation: isOneOf(payload.moderation, moderations)
+        ? payload.moderation
+        : undefined,
+      frameCount:
+        typeof payload.frame_count === "number"
+          ? payload.frame_count
+          : undefined,
+      frameDurationMs:
+        typeof payload.frame_duration_ms === "number"
+          ? payload.frame_duration_ms
+          : undefined,
+      svg: imageSvgOptions(payload.svg),
       providerOptions:
         payload.provider_options &&
         typeof payload.provider_options === "object" &&

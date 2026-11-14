@@ -64,12 +64,8 @@ describe("runImageGenerate direct persistence", () => {
       expect.objectContaining({
         quality: "high",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 80,
-          },
-        },
+        background: "transparent",
+        outputCompression: 80,
       }),
     );
   });
@@ -124,15 +120,15 @@ describe("generate_image schema", () => {
       title: "Cat",
       prompt: "A cat",
       model: model.id,
-      providerOptions: {
-        zhenzhen: { quality: "max", complexity: "low", moderation: "auto" },
-      },
+      quality: "max",
+      complexity: "low",
+      moderation: "auto",
     });
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
-        providerOptions: {
-          zhenzhen: { quality: "max", complexity: "low", moderation: "auto" },
-        },
+        quality: "max",
+        complexity: "low",
+        moderation: "auto",
       }),
     );
   });
@@ -224,13 +220,9 @@ describe("generate_image schema", () => {
         resolution: "1k",
         quality: "high",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 0,
-            complexity: "low",
-          },
-        },
+        background: "transparent",
+        outputCompression: 0,
+        complexity: "low",
       },
       undefined,
       submit,
@@ -242,13 +234,9 @@ describe("generate_image schema", () => {
         resolution: "1k",
         quality: "high",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 0,
-            complexity: "low",
-          },
-        },
+        background: "transparent",
+        outputCompression: 0,
+        complexity: "low",
       }),
     );
   });

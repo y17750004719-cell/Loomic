@@ -100,6 +100,18 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
     {
       dataRoot: join(root, "database"),
       localStorageRoot: join(root, "storage"),
+      providerConnections: [
+        {
+          providerId: "openai",
+          connectionId: "test-image",
+          protocol: "openai-image",
+          apiKey: "test-key",
+          baseUrl: "https://api.openai.com/v1",
+          capabilities: ["image"],
+          models: ["gpt-image-2.6-flare"],
+          enabled: true,
+        },
+      ],
     },
     {},
   );
@@ -224,6 +236,7 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
       canvas_id: canvasId,
       node_id: "generator",
       prompt: "test image",
+      model: "openai/test-image:gpt-image-2.6-flare",
       idempotency_key: "workflow-integration-run",
     };
     const queued = await app.inject({

@@ -166,9 +166,9 @@ describe("ZHENZHEN asynchronous images", () => {
       const { fetchImpl, provider, params } = fixture();
       await provider.createPrediction({
         ...params,
-        providerOptions: {
-          zhenzhen: { quality, complexity: "medium", moderation: "auto" },
-        },
+        quality,
+        complexity: "medium",
+        moderation: "auto",
       });
       expect(body(fetchImpl)).toMatchObject({
         quality,
@@ -184,7 +184,8 @@ describe("ZHENZHEN asynchronous images", () => {
     await provider.createPrediction({
       ...params,
       outputFormat: "gif",
-      providerOptions: { zhenzhen: { frameCount: 4, frameDurationMs: 3000 } },
+      frameCount: 4,
+      frameDurationMs: 3000,
     });
     expect(body(fetchImpl)).toMatchObject({
       frame_count: 4,
@@ -196,7 +197,7 @@ describe("ZHENZHEN asynchronous images", () => {
         ...params,
         resolution: "1k",
         outputFormat: "gif",
-        providerOptions: { zhenzhen: { frameCount: 2 } },
+        frameCount: 2,
       }),
     ).rejects.toMatchObject({ code: "invalid_gif_size" });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -209,7 +210,7 @@ describe("ZHENZHEN asynchronous images", () => {
     await expect(
       provider.createPrediction({
         ...params,
-        providerOptions: { zhenzhen: { complexity: "low" } },
+        complexity: "low",
       }),
     ).rejects.toMatchObject({ code: "unsupported_option" });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -294,7 +295,7 @@ describe("ZHENZHEN asynchronous images", () => {
     const { fetchImpl, provider, params } = fixture("zhenzhen-image-nb-2.1");
     await expect(
       provider.createPrediction({ ...params, outputFormat: "png" }),
-    ).rejects.toMatchObject({ code: "unsupported_option" });
+    ).rejects.toMatchObject({ code: "unsupported_format" });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

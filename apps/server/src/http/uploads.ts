@@ -140,6 +140,14 @@ export async function registerUploadRoutes(
           reply
             .header("ETag", etag)
             .header("Cache-Control", "private, max-age=0, must-revalidate");
+          if (mimeType === "image/svg+xml") {
+            reply
+              .header("X-Content-Type-Options", "nosniff")
+              .header(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+              );
+          }
           if (request.headers["if-none-match"] === etag)
             return reply.code(304).send();
           return reply.type(mimeType).send(buffer);
@@ -167,6 +175,14 @@ export async function registerUploadRoutes(
         reply
           .header("ETag", etag)
           .header("Cache-Control", "private, max-age=0, must-revalidate");
+        if (asset.mimeType === "image/svg+xml") {
+          reply
+            .header("X-Content-Type-Options", "nosniff")
+            .header(
+              "Content-Security-Policy",
+              "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+            );
+        }
         if (request.headers["if-none-match"] === etag)
           return reply.code(304).send();
         return reply.type(asset.mimeType).send(asset.buffer);

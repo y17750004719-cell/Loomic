@@ -32,7 +32,8 @@ describe("provider-owned image settings", () => {
       }),
     ).toEqual({
       outputFormat: "gif",
-      providerOptions: { zhenzhen: { quality: "max", frameDurationMs: 3000 } },
+      quality: "max",
+      frameDurationMs: 3000,
     });
   });
 
@@ -63,9 +64,12 @@ describe("provider-owned image settings", () => {
         { ...model, model: "zhenzhen-image-nb-2" },
         { providerOptions: { zhenzhen: { size: "8:1", quality: "max" } } },
       ),
-    ).toEqual({ providerOptions: { zhenzhen: { size: "8:1" } } });
+    ).toEqual({
+      quality: "max",
+      providerOptions: { zhenzhen: { size: "8:1" } },
+    });
   });
-  it("does not carry vendor parameters into another provider or Nano Banana", () => {
+  it("migrates common fields and keeps provider-only settings scoped", () => {
     const options = {
       outputFormat: "png" as const,
       providerOptions: { zhenzhen: { quality: "max", complexity: "medium" } },
@@ -80,12 +84,17 @@ describe("provider-owned image settings", () => {
         },
         options,
       ),
-    ).toEqual({ outputFormat: "png" });
+    ).toEqual({ outputFormat: "png", quality: "max", complexity: "medium" });
     expect(
       normalizeImageOutputOptionsForModel(
-        { ...model, model: "zhenzhen-image-nb-2.1" },
+        {
+          ...model,
+          model: "zhenzhen-image-nb-2.1",
+          supportsOutputFormat: false,
+          supportsGifAnimation: false,
+        },
         options,
       ),
-    ).toEqual({});
+    ).toEqual({ quality: "max" });
   });
 });
