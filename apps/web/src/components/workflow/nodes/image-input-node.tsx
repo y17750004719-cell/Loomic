@@ -4,11 +4,10 @@ import {
   type NodeProps,
   NodeResizer,
   Position,
-  useUpdateNodeInternals,
-  useViewport,
+  useStore,
 } from "@xyflow/react";
 import { ArrowUpFromLine, LoaderCircle } from "lucide-react";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, useRef } from "react";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 
@@ -21,13 +20,8 @@ export function ImageInputNode({
 }: NodeProps<WorkflowNode>) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { uploadImage, updateNodeData } = useWorkflowCanvas();
-  const { zoom } = useViewport();
-  const updateNodeInternals = useUpdateNodeInternals();
+  const zoom = useStore((state) => state.transform[2]);
   const defaultSize = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh the screen-sized port hit area when zoom changes.
-  useEffect(() => {
-    updateNodeInternals(id);
-  }, [id, zoom, updateNodeInternals]);
   return (
     <div
       className="workflow-generator"

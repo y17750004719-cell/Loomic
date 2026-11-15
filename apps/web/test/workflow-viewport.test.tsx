@@ -1,0 +1,213 @@
+import "@testing-library/jest-dom/vitest";
+import { GenerationNode } from "@/components/workflow/nodes/generation-node";
+import { ImageInputNode } from "@/components/workflow/nodes/image-input-node";
+import type {
+  WorkflowCanvasContextValue,
+  WorkflowNode,
+} from "@/components/workflow/types";
+import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
+import { WorkflowCanvasContext } from "@/components/workflow/workflow-context";
+import { WorkflowViewportControls } from "@/components/workflow/workflow-viewport-controls";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import {
+  type NodeProps,
+  type ReactFlowProps,
+  ReactFlowProvider,
+  type useStoreApi,
+} from "@xyflow/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const probes = vi.hoisted(() => ({
+  chrome: vi.fn(),
+  flow: vi.fn(),
+  resizer: vi.fn(),
+  internals: vi.fn(),
+  composer: vi.fn(),
+  reducedMotion: false,
+  store: null as ReturnType<typeof useStoreApi> | null,
+  zoomTo: vi.fn(),
+  fitView: vi.fn(),
+}));
+vi.mock("@/lib/env", () => ({
+  getServerBaseUrl: () => "http://localhost:3001",
+}));
+vi.mock("framer-motion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("framer-motion")>()),
+  useReducedMotion: () => probes.reducedMotion,
+}));
+vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
+  WorkflowWorkspaceChrome: () => {
+    probes.chrome();
+    return null;
+  },
+}));
+vi.mock("@/components/workflow/nodes/generation-composer", () => ({
+  GenerationComposer: (props: unknown) => {
+    probes.composer(props);
+    return null;
+  },
+}));
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  return {
+    ...actual,
+    ReactFlow: (props: ReactFlowProps) => {
+      probes.store = actual.useStoreApi();
+      probes.flow(props);
+      return props.children;
+    },
+    useReactFlow: () => {
+      probes.store = actual.useStoreApi();
+      return {
+        ...actual.useReactFlow(),
+        zoomTo: probes.zoomTo,
+        fitView: probes.fitView,
+      };
+    },
+    NodeResizer: (props: unknown) => {
+      probes.resizer(props);
+      return null;
+    },
+    Handle: () => null,
+    useUpdateNodeInternals: () => probes.internals,
+  };
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  probes.reducedMotion = false;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+});
+afterEach(cleanup);
+
+it("keeps graph and workspace rendering out of live viewport changes while updating the zoom display", () => {
+  render(
+    <WorkflowCanvasView
+      canvas={{
+        id: "canvas",
+        projectId: "project",
+        name: "Viewport",
+        canvasType: "workflow",
+        version: 1,
+        content: {
+          format: "loomic-workflow",
+          version: 1,
+          nodes: [],
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+        },
+      }}
+      accessToken="token"
+      projectName="Viewport"
+      imageModels={[]}
+    />,
+  );
+  const flowRenders = probes.flow.mock.calls.length;
+  const chromeRenders = probes.chrome.mock.calls.length;
+  for (let step = 1; step <= 10; step++) {
+    act(() =>
+      probes.store?.setState({
+        transform: [step * 5, step * 3, 1 + step / 10],
+      }),
+    );
+  }
+  expect(screen.getByRole("button", { name: "Zoom level" })).toHaveTextContent(
+    "200%",
+  );
+  expect(probes.flow).toHaveBeenCalledTimes(flowRenders);
+  expect(probes.chrome).toHaveBeenCalledTimes(chromeRenders);
+  expect(probes.store?.getState().connectionRadius).toBe(20);
+});
+
+it("pans only the selected composer and keeps node anchors free of zoom measurements", () => {
+  const context: WorkflowCanvasContextValue = {
+    imageModels: [],
+    videoModels: [],
+    availableImages: [],
+    startImageSelection: vi.fn(),
+    uploadImage: vi.fn(),
+    updateNodeData: vi.fn(),
+    resolveIncomingImages: () => [],
+    runNode: vi.fn(),
+    selectOutput: vi.fn(),
+  };
+  const nodeProps: NodeProps<WorkflowNode> = {
+    id: "generator",
+    type: "image-generator",
+    data: { label: "Image", outputs: [] },
+    selected: true,
+    dragging: false,
+    draggable: true,
+    selectable: true,
+    deletable: true,
+    isConnectable: true,
+    zIndex: 0,
+    positionAbsoluteX: 100,
+    positionAbsoluteY: 200,
+    width: 400,
+    height: 400,
+  };
+  render(
+    <ReactFlowProvider>
+      <WorkflowCanvasContext.Provider value={context}>
+        <WorkflowViewportControls
+          backgroundColor="#fff"
+          onBackgroundColorChange={vi.fn()}
+          rightInset={0}
+        />
+        <GenerationNode {...nodeProps} />
+        <ImageInputNode
+          {...nodeProps}
+          id="input"
+          type="image-input"
+          selected={false}
+        />
+      </WorkflowCanvasContext.Provider>
+    </ReactFlowProvider>,
+  );
+  const domNode = document.createElement("div");
+  const resizes = probes.resizer.mock.calls.length;
+  act(() => probes.store?.setState({ domNode, transform: [30, 40, 1] }));
+  expect(probes.resizer).toHaveBeenCalledTimes(resizes);
+  expect(probes.composer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ panelPosition: { x: 330, y: 648 } }),
+  );
+  act(() => probes.store?.setState({ transform: [30, 40, 0.5] }));
+  expect(probes.composer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ panelPosition: { x: 180, y: 348 } }),
+  );
+  expect(probes.internals).not.toHaveBeenCalled();
+});
+
+it("respects reduced motion for viewport buttons", () => {
+  probes.reducedMotion = true;
+  render(
+    <ReactFlowProvider>
+      <WorkflowViewportControls
+        backgroundColor="#fff"
+        onBackgroundColorChange={vi.fn()}
+        rightInset={0}
+      />
+    </ReactFlowProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(probes.zoomTo).toHaveBeenLastCalledWith(1.1, { duration: 0 });
+  fireEvent.click(screen.getByRole("button", { name: "Zoom level" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fit All" }));
+  expect(probes.fitView).toHaveBeenLastCalledWith(
+    expect.objectContaining({ duration: 0 }),
+  );
+});

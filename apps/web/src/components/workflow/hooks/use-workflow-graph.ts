@@ -107,18 +107,15 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     return [];
   }, []);
 
-  const resolveIncomingImages = useCallback(
-    (nodeId: string) => {
-      const incomingIds = edges
-        .filter((edge) => edge.target === nodeId)
-        .map((edge) => edge.source);
-      return incomingIds.flatMap((id) => {
-        const node = nodes.find((item) => item.id === id);
-        return node ? imageForNode(node) : [];
-      });
-    },
-    [nodes, edges, imageForNode],
-  );
+  const resolveIncomingImages = (nodeId: string) => {
+    const incomingIds = edgesRef.current
+      .filter((edge) => edge.target === nodeId)
+      .map((edge) => edge.source);
+    return incomingIds.flatMap((id) => {
+      const node = nodesRef.current.find((item) => item.id === id);
+      return node ? imageForNode(node) : [];
+    });
+  };
 
   const availableImages = useMemo(
     () =>

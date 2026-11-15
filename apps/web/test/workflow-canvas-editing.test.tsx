@@ -1,6 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import assert from "node:assert/strict";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
 const api = getApi();
@@ -60,12 +66,12 @@ describe("workflow editing and persistence", () => {
       screen.getByRole("button", { name: "Generated files" }),
     ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    expect(flow.zoomTo).toHaveBeenLastCalledWith(1.1);
+    expect(flow.zoomTo).toHaveBeenLastCalledWith(1.1, { duration: 180 });
     fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-    expect(flow.zoomTo).toHaveBeenLastCalledWith(1 / 1.1);
+    expect(flow.zoomTo).toHaveBeenLastCalledWith(1 / 1.1, { duration: 180 });
     fireEvent.click(screen.getByRole("button", { name: "Zoom level" }));
     fireEvent.click(screen.getByRole("button", { name: "50%" }));
-    expect(flow.zoomTo).toHaveBeenLastCalledWith(0.5);
+    expect(flow.zoomTo).toHaveBeenLastCalledWith(0.5, { duration: 180 });
     expect(screen.queryByText("Fit All")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Zoom level" }));
     fireEvent.click(screen.getByRole("button", { name: "Fit All" }));
@@ -167,6 +173,147 @@ describe("workflow editing and persistence", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() => expect(api.saveWorkflowCanvas).toHaveBeenCalled());
     expect(api.saveWorkflowCanvas.mock.calls[0]?.[2].edges).toHaveLength(1);
+  });
+
+  it("exits canvas reference selection with Escape even while the prompt has focus", () => {
+    const detail = emptyCanvas();
+    detail.content.nodes = [
+      {
+        id: "input",
+        type: "image-input",
+        position: { x: 0, y: 0 },
+        data: { label: "素材", assetId: "asset-input" },
+      },
+      {
+        id: "generator",
+        type: "image-generator",
+        position: { x: 400, y: 0 },
+        data: { label: "生成", outputs: [] },
+      },
+    ];
+    show(detail);
+    const composer = document.querySelector(
+      '[data-generator-composer="image"]',
+    );
+    assert(composer instanceof HTMLElement);
+    fireEvent.click(
+      within(composer).getByRole("button", { name: "上传参考图" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "从画布选择" }));
+    expect(screen.getByText("图片/视频选择模式")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByPlaceholderText("今天我们要创作什么"), {
+      key: "Escape",
+    });
+    expect(screen.queryByText("图片/视频选择模式")).not.toBeInTheDocument();
+    expect(flow.props.elementsSelectable).toBe(true);
+    expect(flow.props.selectionMode).toBe("partial");
+  });
+
+  it("shows scissors only on a line click, follows the click position and disconnects persisted data", async () => {
+    show();
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "preview" })).getByRole(
+          "img",
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("button", { name: "删除连线" }),
+    ).not.toBeInTheDocument();
+    flow.screenToFlowPosition.mockReturnValue({ x: 150, y: 25 });
+    const clickEdge = (clientX: number, clientY: number) => {
+      const edge = flow.props.edges?.[0];
+      assert(edge);
+      act(() => {
+        flow.props.onEdgesChange?.([
+          { type: "select", id: edge.id, selected: true },
+        ]);
+        flow.props.onEdgeClick?.(
+          { clientX, clientY } as React.MouseEvent,
+          edge,
+        );
+      });
+    };
+    clickEdge(400, 200);
+    const scissors = screen.getByRole("button", { name: "删除连线" });
+    expect(flow.screenToFlowPosition).toHaveBeenLastCalledWith({
+      x: 400,
+      y: 200,
+    });
+    expect(scissors.style.transform).toContain("translate(150px, 25px)");
+    expect(flow.deleteElements).not.toHaveBeenCalled();
+    flow.screenToFlowPosition.mockReturnValue({ x: 180, y: 40 });
+    clickEdge(460, 230);
+    expect(scissors.style.transform).toContain("translate(180px, 40px)");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(
+      screen.queryByRole("button", { name: "删除连线" }),
+    ).not.toBeInTheDocument();
+    expect(flow.props.edges).toHaveLength(1);
+    clickEdge(460, 230);
+    fireEvent.click(screen.getByRole("button", { name: "删除连线" }));
+    expect(flow.deleteElements).toHaveBeenCalledWith({
+      edges: [{ id: "edge" }],
+    });
+    expect(flow.props.edges).toEqual([]);
+    expect(screen.getByText("连接图片节点以预览")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "删除连线" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+    await waitFor(() => expect(api.saveWorkflowCanvas).toHaveBeenCalled());
+    expect(api.saveWorkflowCanvas.mock.calls.at(-1)?.[2].edges).toEqual([]);
+  });
+
+  it("does not send disconnected inputs when a generation is waiting for its initial save", async () => {
+    const detail = emptyCanvas();
+    detail.content.nodes = [
+      {
+        id: "input",
+        type: "image-input",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "素材",
+          assetId: "input-asset",
+        },
+      },
+      {
+        id: "generator",
+        type: "image-generator",
+        position: { x: 400, y: 0 },
+        data: { label: "生成", prompt: "draw a penguin", outputs: [] },
+      },
+    ];
+    detail.content.edges = [
+      { id: "input-edge", source: "input", target: "generator" },
+    ];
+    api.createImageGenerationJob.mockResolvedValue({
+      job: { id: "new-job", status: "queued" },
+    });
+    api.fetchJob.mockResolvedValue({
+      job: { id: "new-job", status: "queued" },
+    });
+    let finishSave!: () => void;
+    api.saveWorkflowCanvas.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSave = () => resolve({ version: 2 });
+        }),
+    );
+    show(detail);
+    fireEvent.click(screen.getByRole("button", { name: "生成图片" }));
+    await waitFor(() => expect(api.saveWorkflowCanvas).toHaveBeenCalled());
+    act(() =>
+      flow.props.onEdgesChange?.([{ type: "remove", id: "input-edge" }]),
+    );
+    await act(async () => finishSave());
+    await waitFor(() =>
+      expect(api.createImageGenerationJob).toHaveBeenCalled(),
+    );
+    expect(api.createImageGenerationJob.mock.calls[0]?.[1]).not.toHaveProperty(
+      "input_images",
+    );
   });
 
   it("serializes saves in order, uses the new version, and keeps edits made during a save", async () => {

@@ -1,5 +1,4 @@
 "use client";
-import { CanvasBottomBarControls } from "@/components/canvas-bottom-bar";
 import { CanvasEmptyHint } from "@/components/canvas-empty-hint";
 import {
   type CanvasTool,
@@ -10,11 +9,13 @@ import {
   type Edge,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useReactFlow,
-  useViewport,
 } from "@xyflow/react";
+import { useReducedMotion } from "framer-motion";
 import { ImageUp, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEdgeBoxSelection } from "./hooks/use-edge-box-selection";
 import { useJobPolling } from "./hooks/use-job-polling";
 import { useNodeExecution } from "./hooks/use-node-execution";
 import { useWorkflowGraph } from "./hooks/use-workflow-graph";
@@ -23,6 +24,7 @@ import { useWorkflowMedia } from "./hooks/use-workflow-media";
 import { useWorkflowPersistence } from "./hooks/use-workflow-persistence";
 import { useWorkflowRecovery } from "./hooks/use-workflow-recovery";
 import { useWorkflowUpload } from "./hooks/use-workflow-upload";
+import { useWorkflowViewportMotion } from "./hooks/use-workflow-viewport-motion";
 import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
@@ -34,6 +36,8 @@ import {
 } from "./utils/canvas-images";
 import { nodeTypes } from "./utils/node-registry";
 import { WorkflowCanvasContext } from "./workflow-context";
+import { WorkflowEdgeDeleteButton } from "./workflow-edge";
+import { WorkflowViewportControls } from "./workflow-viewport-controls";
 import { WorkflowWorkspaceChrome } from "./workflow-workspace-chrome";
 
 const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
@@ -41,6 +45,7 @@ const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
 function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const { canvas, accessToken, imageModels, videoModels = [] } = props;
   const breakpoint = useBreakpoint();
+  const reducedMotion = useReducedMotion();
   const [chatOpen, setChatOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 1024,
   );
@@ -53,6 +58,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const [referenceSelectionNodeId, setReferenceSelectionNodeId] = useState<
     string | null
   >(null);
+  const [edgeCut, setEdgeCut] = useState<{
+    id: string;
+    position: { x: number; y: number };
+  } | null>(null);
   const rightInset = breakpoint === "desktop" && chatOpen ? sidebarWidth : 0;
   const graph = useWorkflowGraph(canvas, rightInset);
   const {
@@ -70,6 +79,12 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     updateNodeData,
     resolveIncomingImages,
   } = graph;
+  const viewportMotion = useWorkflowViewportMotion(
+    canvasPasteTargetRef,
+    reducedMotion,
+    setViewport,
+  );
+  useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
   const { persistNow, syncRemote, flush, saveError, saveState } =
     useWorkflowPersistence(props, graph, history.acceptExternal);
@@ -81,8 +96,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const runNode = useNodeExecution(props, graph, persistNow);
   useWorkflowRecovery(props, graph);
   useJobPolling(accessToken, graph, loadOutputMedia);
-  const { fitView, zoomTo } = useReactFlow<WorkflowNode, Edge>();
-  const { zoom } = useViewport();
+  const { fitView, screenToFlowPosition } = useReactFlow<WorkflowNode, Edge>();
   const images = useMemo(() => getWorkflowImageItems(nodes), [nodes]);
   const selectedImageIds = useMemo(
     () => selectedWorkflowImageIds(nodes, edges),
@@ -93,6 +107,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   }, []);
   const handleCanvasNodeClick = useCallback(
     (_event: React.MouseEvent, clickedNode: WorkflowNode) => {
+      setEdgeCut(null);
       if (!referenceSelectionNodeId) return;
       const sourceNode =
         clickedNode.type === "image-preview"
@@ -124,6 +139,13 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   );
   useEffect(() => {
     if (
+      edgeCut &&
+      !edges.some((edge) => edge.id === edgeCut.id && edge.selected)
+    )
+      setEdgeCut(null);
+  }, [edgeCut, edges]);
+  useEffect(() => {
+    if (
       referenceSelectionNodeId &&
       !nodes.some((node) => node.id === referenceSelectionNodeId)
     )
@@ -134,6 +156,15 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       imageInputRef.current?.click();
       setActiveTool("selection");
     } else setActiveTool(tool);
+  }, []);
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setReferenceSelectionNodeId(null);
+      setEdgeCut(null);
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
   }, []);
   useEffect(() => {
     const handleToolKey = (event: KeyboardEvent) => {
@@ -214,6 +245,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     [importImage],
   );
   const focusCanvasPasteTarget = useCallback(() => {
+    setEdgeCut(null);
     canvasPasteTargetRef.current?.focus({ preventScroll: true });
   }, []);
   const [windowSize, setWindowSize] = useState({ width: 1440, height: 900 });
@@ -234,6 +266,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     [windowSize, rightInset],
   );
   const fitViewOptions = {
+    duration: reducedMotion ? 0 : 220,
     padding: {
       top: "64px" as const,
       bottom: "96px" as const,
@@ -288,10 +321,22 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onNodeClick={handleCanvasNodeClick}
+            onEdgeClick={(event, edge) => {
+              if (referenceSelectionNodeId) return;
+              setEdgeCut({
+                id: edge.id,
+                position: screenToFlowPosition({
+                  x: event.clientX,
+                  y: event.clientY,
+                }),
+              });
+            }}
+            onSelectionStart={() => setEdgeCut(null)}
             onPaneClick={focusCanvasPasteTarget}
-            onMoveEnd={(_, nextViewport) => setViewport(nextViewport)}
+            {...viewportMotion}
             isValidConnection={isValidConnection}
             deleteKeyCode={["Backspace", "Delete"]}
+            selectionMode={SelectionMode.Partial}
             defaultViewport={canvas.content.viewport}
             panOnDrag={activeTool === "hand" ? true : [1, 2]}
             selectionOnDrag={
@@ -309,7 +354,16 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             style={{
               backgroundColor: backgroundColor ?? "var(--background)",
             }}
-          />
+          >
+            {edgeCut &&
+              edges.some((edge) => edge.id === edgeCut.id && edge.selected) && (
+                <WorkflowEdgeDeleteButton
+                  id={edgeCut.id}
+                  position={edgeCut.position}
+                  onDelete={() => setEdgeCut(null)}
+                />
+              )}
+          </ReactFlow>
         </section>
         {referenceSelectionNodeId && (
           <output
@@ -321,30 +375,23 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             <button
               type="button"
               onClick={() => setReferenceSelectionNodeId(null)}
+              aria-label="退出"
+              title="退出图片/视频选择模式（Esc）"
               className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X size={14} aria-hidden="true" />
               退出
+              <kbd className="ml-1 rounded border border-border px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                Esc
+              </kbd>
             </button>
           </output>
         )}
-        <div
-          className="workflow-bottom-controls pointer-events-none absolute inset-0 z-20"
-          style={{ right: rightInset }}
-        >
-          <div className="pointer-events-auto">
-            {/* shortcut: layers/files stay disabled until their workflow panels are implemented. */}
-            <CanvasBottomBarControls
-              zoom={zoom}
-              backgroundColor={backgroundColor ?? "#FFFFFF"}
-              onZoomChange={(value) => void zoomTo(value)}
-              onFitAll={() => void fitView(fitViewOptions)}
-              onBackgroundColorChange={setBackgroundColor}
-              minZoom={0.2}
-              maxZoom={2}
-            />
-          </div>
-        </div>
+        <WorkflowViewportControls
+          rightInset={rightInset}
+          backgroundColor={backgroundColor ?? "#FFFFFF"}
+          onBackgroundColorChange={setBackgroundColor}
+        />
         <WorkflowWorkspaceChrome
           props={props}
           actions={{
