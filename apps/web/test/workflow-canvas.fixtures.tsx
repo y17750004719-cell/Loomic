@@ -12,6 +12,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactFlowState } from "@xyflow/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -60,12 +61,20 @@ const flow = vi.hoisted(() => ({
   zoomTo: vi.fn(),
   fitView: vi.fn(),
   resizer: vi.fn(),
+  getIntersectingNodes: vi.fn(),
+  screenToFlowPosition: vi.fn((point: { x: number; y: number }) => point),
+  deleteElements: vi.fn(),
   props: {} as import("@xyflow/react").ReactFlowProps<
     import("@/components/workflow/types").WorkflowNode
   >,
 }));
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@xyflow/react")>();
+  const store = {
+    getState: () => ({ transform: [0, 0, 1], userSelectionActive: false }),
+    setState: () => {},
+    subscribe: () => () => {},
+  };
   return {
     ...actual,
     ReactFlowProvider: ({ children }: { children: React.ReactNode }) =>
@@ -75,10 +84,17 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       fitView: flow.fitView,
       getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
       setViewport: () => Promise.resolve(true),
-      screenToFlowPosition: (point: unknown) => point,
+      screenToFlowPosition: flow.screenToFlowPosition,
       flowToScreenPosition: (point: unknown) => point,
+      getIntersectingNodes: flow.getIntersectingNodes,
+      deleteElements: flow.deleteElements,
     }),
+    useStoreApi: () => store,
+    EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) =>
+      children,
     useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+    useStore: (selector: (state: ReactFlowState) => unknown) =>
+      selector({ transform: [0, 0, 1] } as ReactFlowState),
     useUpdateNodeInternals: () => () => {},
     NodeResizer: (props: unknown) => {
       flow.resizer(props);
@@ -214,6 +230,14 @@ export function show(
 
 beforeEach(() => {
   vi.resetAllMocks();
+  flow.screenToFlowPosition.mockImplementation((point) => point);
+  flow.deleteElements.mockImplementation(
+    async ({ edges }: { edges: { id: string }[] }) => {
+      flow.props.onEdgesChange?.(
+        edges.map(({ id }) => ({ type: "remove", id })),
+      );
+    },
+  );
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: vi.fn((query: string) => ({

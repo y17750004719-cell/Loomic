@@ -6,15 +6,43 @@ import {
   NodeResizer,
   Position,
   useReactFlow,
-  useUpdateNodeInternals,
+  useStore,
   useViewport,
 } from "@xyflow/react";
 import { Download, LoaderCircle } from "lucide-react";
-import { type CSSProperties, useEffect } from "react";
+import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import type { WorkflowNode } from "../types";
+import type { WorkflowNode, WorkflowNodeData } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import { GenerationComposer } from "./generation-composer";
+
+function GenerationComposerOverlay({
+  id,
+  data,
+  isVideo,
+  x,
+  y,
+}: {
+  id: string;
+  data: WorkflowNodeData;
+  isVideo: boolean;
+  x: number;
+  y: number;
+}) {
+  // Only the selected composer needs to follow viewport translation.
+  useViewport();
+  const { flowToScreenPosition } = useReactFlow();
+  const position = flowToScreenPosition({ x, y });
+  return createPortal(
+    <GenerationComposer
+      id={id}
+      data={data}
+      isVideo={isVideo}
+      panelPosition={{ x: position.x, y: position.y + 8 }}
+    />,
+    document.body,
+  );
+}
 
 export function GenerationNode({
   id,
@@ -28,23 +56,12 @@ export function GenerationNode({
 }: NodeProps<WorkflowNode>) {
   const { selectOutput, overlayBlocked } = useWorkflowCanvas();
   const isVideo = type === "video-generator";
-  const { zoom } = useViewport();
-  const { flowToScreenPosition } = useReactFlow();
-  const updateNodeInternals = useUpdateNodeInternals();
+  const zoom = useStore((state) => state.transform[2]);
   const defaultSize = isVideo
     ? getVideoDisplayDimensions(data.aspectRatio ?? "16:9")
     : getImageDisplayDimensions(data.aspectRatio ?? "1:1");
   const previewWidth = width && width > 0 ? width : defaultSize.width;
   const previewHeight = height && height > 0 ? height : defaultSize.height;
-  const panelPosition = flowToScreenPosition({
-    x: positionAbsoluteX + previewWidth / 2,
-    y: positionAbsoluteY + previewHeight,
-  });
-  panelPosition.y += 8;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Ports keep a fixed screen offset, so zoom changes their flow coordinates.
-  useEffect(() => {
-    updateNodeInternals(id);
-  }, [id, zoom, updateNodeInternals]);
 
   const activeOutput = data.outputs?.find(
     (output) => output.id === data.currentOutputId,
@@ -162,17 +179,15 @@ export function GenerationNode({
           className="workflow-generator-handle"
         />
       )}
-      {selected &&
-        !overlayBlocked &&
-        createPortal(
-          <GenerationComposer
-            id={id}
-            data={data}
-            isVideo={isVideo}
-            panelPosition={panelPosition}
-          />,
-          document.body,
-        )}
+      {selected && !overlayBlocked && (
+        <GenerationComposerOverlay
+          id={id}
+          data={data}
+          isVideo={isVideo}
+          x={positionAbsoluteX + previewWidth / 2}
+          y={positionAbsoluteY + previewHeight}
+        />
+      )}
     </div>
   );
 }
