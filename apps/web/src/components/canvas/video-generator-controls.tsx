@@ -1,5 +1,9 @@
 "use client";
 import type { Dispatch, SetStateAction } from "react";
+import {
+  getProviderModelGroupLabel,
+  groupProviderModels,
+} from "../../lib/model-grouping";
 import type { VideoModelInfo } from "../../lib/server-api";
 const ASPECT_RATIOS = ["16:9", "9:16"] as const;
 export type VideoGeneratorControlsProps = {
@@ -50,6 +54,7 @@ export function VideoGeneratorControls({
   disabled,
   onGenerate,
 }: VideoGeneratorControlsProps) {
+  const modelGroups = groupProviderModels(models);
   const resolutionLabel = currentPriceRate?.displayResolution ?? resolution;
   const paramsLabel = `${aspectRatio} \u00B7 ${currentModel?.limits?.durationMode === "auto" ? "Auto duration" : `${duration}s`} \u00B7 ${resolutionLabel}`;
 
@@ -203,40 +208,53 @@ export function VideoGeneratorControls({
             </button>
             {showModelDropdown && (
               <div className="absolute bottom-full right-0 z-50 mb-1 max-h-[280px] w-[260px] overflow-y-auto rounded-xl border-[0.5px] border-border bg-card py-1 shadow-card">
-                {models.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleModelChange(m.id)}
-                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted ${m.id === model ? "bg-muted" : ""}`}
-                  >
-                    {m.iconUrl && (
-                      <img
-                        src={m.iconUrl}
-                        alt=""
-                        className="h-3.5 w-3.5 rounded-full"
-                      />
-                    )}
-                    <span className="flex-1 text-foreground">
-                      {m.displayName}
-                    </span>
+                {[...modelGroups].map(([key, group]) =>
+                  (() => {
+                    const firstModel = group[0];
+                    if (!firstModel) return null;
+                    return (
+                      <div key={key}>
+                        <div className="px-3 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60 first:pt-1">
+                          {getProviderModelGroupLabel(firstModel)}
+                        </div>
+                        {group.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => handleModelChange(m.id)}
+                            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted ${m.id === model ? "bg-muted" : ""}`}
+                          >
+                            {m.iconUrl && (
+                              <img
+                                src={m.iconUrl}
+                                alt=""
+                                className="h-3.5 w-3.5 rounded-full"
+                              />
+                            )}
+                            <span className="flex-1 text-foreground">
+                              {m.displayName}
+                            </span>
 
-                    {m.id === model && (
-                      <svg
-                        aria-hidden="true"
-                        className="h-3 w-3 text-foreground"
-                        viewBox="0 0 14 14"
-                        fill="currentColor"
-                      >
-                        <path
-                          fillRule="evenodd"
-                          d="M12.08 3.087a.583.583 0 0 1 0 .825L5.661 10.33a.583.583 0 0 1-.824 0L1.92 7.412a.583.583 0 0 1 .825-.825L5.25 9.092l6.004-6.005a.583.583 0 0 1 .825 0"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                    )}
-                  </button>
-                ))}
+                            {m.id === model && (
+                              <svg
+                                aria-hidden="true"
+                                className="h-3 w-3 text-foreground"
+                                viewBox="0 0 14 14"
+                                fill="currentColor"
+                              >
+                                <path
+                                  fillRule="evenodd"
+                                  d="M12.08 3.087a.583.583 0 0 1 0 .825L5.661 10.33a.583.583 0 0 1-.824 0L1.92 7.412a.583.583 0 0 1 .825-.825L5.25 9.092l6.004-6.005a.583.583 0 0 1 .825 0"
+                                  clipRule="evenodd"
+                                />
+                              </svg>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })(),
+                )}
               </div>
             )}
           </div>

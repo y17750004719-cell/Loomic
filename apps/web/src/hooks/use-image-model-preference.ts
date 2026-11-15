@@ -4,8 +4,9 @@ import type { ImageGenerationPreference } from "@loomic/shared";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "loomic:image-model-preference";
-const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
-const LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5";
+const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5-flare";
+const LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
+const PREVIOUS_LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5";
 
 export type ImageModelPreference = ImageGenerationPreference;
 
@@ -67,7 +68,9 @@ function normalizePreference(
       : defaultPreference.models;
 
   const migratedModels = models.map((model) =>
-    model === LEGACY_DEFAULT_MODEL ? DEFAULT_MODEL : model,
+    model === LEGACY_DEFAULT_MODEL || model === PREVIOUS_LEGACY_DEFAULT_MODEL
+      ? DEFAULT_MODEL
+      : model,
   );
 
   // 🔄 迁移：如果有多个模型，只保留第一个（单选模式）

@@ -54,6 +54,8 @@ export function normalizeImageOutputOptionsForModel(
   let result = normalized;
   if (model?.optionsProvider === "zhenzhen")
     result = normalizeZhenzhenImageOutputOptions(model, normalized);
+  else if (model && isGemini({ model: model.model ?? model.id }, model))
+    result = {};
   else if (!model?.supportsOutputFormat)
     result = normalized.quality ? { quality: normalized.quality } : {};
   else if (model.optionsProvider === "openai")
@@ -73,6 +75,18 @@ export function normalizeImageOutputOptionsForModel(
     !capabilities.svg.modes.includes(mode)
   )
     result = { ...result, outputFormat: "png", svg: undefined };
+  if (model?.optionsProvider === "openai" && result.quality !== undefined) {
+    const qualities =
+      capabilities?.qualities ??
+      getOpenAIImageCapabilities(
+        model.capabilityModel ?? model.model ?? model.id,
+      ).imageCapabilities.qualities;
+    if (!qualities.includes(result.quality))
+      result = {
+        ...result,
+        quality: qualities.includes("high") ? "high" : qualities[0],
+      };
+  }
   return Object.fromEntries(
     Object.entries(result).filter(([, field]) => field !== undefined),
   ) as ImageSettingsValue;
@@ -89,10 +103,9 @@ function ruleModel(input: ImageParameters, info?: ImageModelInfo) {
 }
 
 function isGemini(input: ImageParameters, info?: ImageModelInfo) {
-  return (
-    info?.optionsProvider === "gemini" ||
-    /gemini.*image/i.test(input.model ?? "")
-  );
+  return info?.optionsProvider
+    ? info.optionsProvider === "gemini"
+    : /gemini.*image/i.test(input.model ?? "");
 }
 
 export function resolveImageOptionsForModel(
@@ -138,6 +151,7 @@ export function getImageParameterChoices(
   model: string,
   info?: ImageModelInfo,
   mode: ImageGenerationMode = "text-to-image",
+  resolution?: string,
 ): {
   ratios: Record<string, string>;
   resolutions: readonly string[];
@@ -173,14 +187,17 @@ export function getImageParameterChoices(
         ? ["png", "jpg", "webp"]
         : []);
   return {
-    ratios:
-      caps.supportsOutputFormat && !caps.supportsCustomSize
+    ratios: capabilities.requestFields?.includes("aspect_ratio")
+      ? (IMAGE_RATIOS as Record<string, string>)
+      : caps.supportsOutputFormat && !caps.supportsCustomSize
         ? { square: "1:1", portrait: "2:3", landscape: "3:2" }
         : (IMAGE_RATIOS as Record<string, string>),
     resolutions: capabilities.resolutions,
     formats: formats.filter(
       (format) => format !== "svg" || capabilities.svg?.modes.includes(mode),
     ),
-    qualities: capabilities.qualities,
+    qualities:
+      info?.imageCapabilities?.qualities ??
+      (info?.supportsOutputFormat ? caps.qualities : capabilities.qualities),
   };
 }

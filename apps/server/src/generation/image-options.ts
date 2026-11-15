@@ -37,7 +37,7 @@ export const imageGenerationFields = {
     .enum(["1k", "2k", "4k", "auto"])
     .optional()
     .describe(
-      "Output resolution, independent of quality. Static images default to 2k; GIF animations default to auto. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
+      "Output resolution, independent of quality. Static images default to 2k, except Nano Banana 2.1 which defaults to 1k; GIF animations default to auto. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
     ),
   quality: z
     .enum(["auto", "low", "medium", "high", "xhigh", "max"])
@@ -45,6 +45,10 @@ export const imageGenerationFields = {
     .describe(
       "Sampling quality, independent of resolution. Defaults to high. Use another value only when requested. Providers without a sampling control ignore this field.",
     ),
+  thinkingLevel: z
+    .enum(["minimal", "medium", "high"])
+    .optional()
+    .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
   customRatio: z
     .string()
     .optional()

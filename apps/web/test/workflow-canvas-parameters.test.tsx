@@ -6,6 +6,157 @@ import { canvas, getApi, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 
 describe("workflow generation parameters", () => {
+  it("syncs image capability controls when switching protocols", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const generator = detail.content.nodes[0];
+    if (!generator) throw new Error("Expected an image generator node");
+    generator.data.model = "gemini-nano";
+    show(detail, [], {
+      imageModels: [
+        {
+          id: "gemini-nano",
+          model: "nano-banana-2.1",
+          displayName: "Gemini Nano",
+          description: "",
+          provider: "relay/image-gemini",
+          optionsProvider: "gemini",
+          imageCapabilities: {
+            outputFormats: ["png"],
+            qualities: [],
+            resolutions: ["1k", "2k", "4k"],
+            defaultResolution: "1k",
+            requestFields: ["aspectRatio", "imageSize", "thinkingLevel"],
+            inputModes: ["text-to-image", "image-to-image"],
+            maxInputImages: 14,
+            maxOutputs: 1,
+            thinkingLevels: ["minimal", "medium", "high"],
+            defaultThinkingLevel: "medium",
+          },
+        },
+        {
+          id: "openai-nano",
+          model: "nano-banana-2.1",
+          displayName: "OpenAI Nano",
+          description: "",
+          provider: "relay/image-openai",
+          optionsProvider: "openai",
+          imageCapabilities: {
+            outputFormats: [],
+            qualities: ["auto", "low", "medium", "high"],
+            resolutions: ["auto"],
+            requestFields: ["aspect_ratio", "quality"],
+            inputModes: ["text-to-image", "image-to-image"],
+            maxOutputs: 1,
+          },
+        },
+      ],
+    });
+
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    let settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    expect(settings.queryByText("质量")).not.toBeInTheDocument();
+    expect(settings.getByText("思考等级")).toBeInTheDocument();
+    expect(settings.getByRole("button", { name: "中等" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(settings.getByRole("button", { name: "清晰度 1K" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(settings.getByRole("button", { name: "高" }));
+    expect(settings.getByRole("button", { name: "高" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+
+    await user.click(screen.getByRole("button", { name: "选择图像模型" }));
+    await user.click(await screen.findByText("OpenAI Nano"));
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    expect(settings.queryByText("思考等级")).not.toBeInTheDocument();
+    expect(settings.getByRole("button", { name: "高" })).toBeInTheDocument();
+    expect(
+      settings.getByRole("button", { name: "清晰度 自动" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    const clarity = settings.getByText("清晰度");
+    const quality = settings.getByText("质量");
+    expect(
+      clarity.compareDocumentPosition(quality) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("switches from a maximum-quality provider to Gemini Nano without throwing", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const generator = detail.content.nodes[0];
+    if (!generator) throw new Error("Expected an image generator node");
+    generator.data.model = "ZHENZHEN/z-image:zhenzhen-image-nb-2";
+    generator.data.quality = "max";
+    show(detail, [], {
+      imageModels: [
+        {
+          id: "ZHENZHEN/z-image:zhenzhen-image-nb-2",
+          model: "zhenzhen-image-nb-2",
+          displayName: "ZHENZHEN Nano",
+          description: "",
+          provider: "ZHENZHEN/z-image",
+          optionsProvider: "zhenzhen",
+          supportsOutputFormat: true,
+          imageCapabilities: {
+            outputFormats: ["png"],
+            qualities: ["auto", "low", "medium", "high", "xhigh", "max"],
+            resolutions: ["1k", "2k", "4k"],
+            defaultResolution: "1k",
+            requestFields: ["aspect_ratio", "quality"],
+            inputModes: ["text-to-image", "image-to-image"],
+            maxOutputs: 1,
+          },
+        },
+        {
+          id: "gemini-nano",
+          model: "nano-banana-2.1",
+          displayName: "Gemini Nano",
+          description: "",
+          provider: "relay/image-gemini",
+          optionsProvider: "gemini",
+          imageCapabilities: {
+            outputFormats: ["png"],
+            qualities: [],
+            resolutions: ["1k", "2k", "4k"],
+            defaultResolution: "1k",
+            requestFields: ["aspectRatio", "imageSize", "thinkingLevel"],
+            inputModes: ["text-to-image", "image-to-image"],
+            maxInputImages: 14,
+            maxOutputs: 1,
+            thinkingLevels: ["minimal", "medium", "high"],
+            defaultThinkingLevel: "medium",
+          },
+        },
+      ],
+    });
+
+    await user.click(screen.getByRole("button", { name: "选择图像模型" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Gemini Nano" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "选择图像模型" }),
+    ).toHaveTextContent("Gemini Nano");
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    expect(settings.queryByText("质量")).not.toBeInTheDocument();
+    expect(settings.getByText("思考等级")).toBeInTheDocument();
+    expect(settings.getByRole("button", { name: "清晰度 1K" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
   it("saves image model, prompt, quality, format and custom dimensions from the shared controls", async () => {
     const user = userEvent.setup();
     show(canvas(), [], {
@@ -32,16 +183,23 @@ describe("workflow generation parameters", () => {
     });
     await user.click(screen.getByRole("button", { name: "图像设置" }));
     const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    expect(
+      settings.getByText("自定义比例").closest("details"),
+    ).not.toHaveAttribute("open");
+    expect(settings.getByRole("button", { name: "清晰度 4K" })).toBeVisible();
     await user.click(settings.getByRole("button", { name: "中" }));
     await user.click(settings.getByRole("button", { name: "WebP" }));
-    await user.click(settings.getByRole("button", { name: "16:9(2k)" }));
+    await user.click(settings.getByRole("button", { name: "清晰度 2K" }));
+    await user.click(settings.getByRole("button", { name: "16:9" }));
+    expect(settings.getByRole("button", { name: "清晰度 2K" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await user.click(settings.getByText("自定义比例"));
     fireEvent.change(settings.getByRole("textbox", { name: "自定义宽高比" }), {
       target: { value: "21:9" },
     });
-    fireEvent.change(settings.getByRole("combobox", { name: "分辨率" }), {
-      target: { value: "1k" },
-    });
+    await user.click(settings.getByRole("button", { name: "清晰度 1K" }));
     await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());

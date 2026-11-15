@@ -6,6 +6,10 @@ import { createPortal } from "react-dom";
 
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
+import {
+  getProviderModelGroupLabel,
+  groupProviderModels,
+} from "../lib/model-grouping";
 import type { ImageModelInfo } from "../lib/server-api";
 import type { VideoModelInfo } from "../lib/server-api";
 import { fetchImageModels, fetchVideoModels } from "../lib/server-api";
@@ -90,6 +94,9 @@ export function ImageModelPreferencePopover({
     activeTab === "image" ? setMode : videoPreference.setMode;
   const currentToggleModel =
     activeTab === "image" ? toggleModel : videoPreference.toggleModel;
+  const modelGroups = groupProviderModels<ImageModelInfo | VideoModelInfo>(
+    currentModels as readonly (ImageModelInfo | VideoModelInfo)[],
+  );
 
   if (!open || !pos) return null;
 
@@ -140,51 +147,64 @@ export function ImageModelPreferencePopover({
 
         {/* Model list */}
         <div className="scrollbar-hidden max-h-[300px] space-y-0.5 overflow-y-auto px-1">
-          {currentModels.map((m) => {
-            const selected = currentPreference.models.includes(m.id);
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => currentToggleModel(m.id)}
-                className={`group flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors ${
-                  selected
-                    ? "bg-accent/10 hover:bg-accent/15"
-                    : "hover:bg-muted"
-                }`}
-              >
-                {m.iconUrl && (
-                  <img
-                    src={m.iconUrl}
-                    alt={m.displayName}
-                    className="h-5 w-5 shrink-0 rounded-full object-cover"
-                  />
-                )}
-                <div className="flex flex-1 flex-col">
-                  <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                    {m.displayName}
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[11px] leading-tight text-muted-foreground">
-                    {m.description}
-                  </span>
+          {[...modelGroups].map(([key, group]) =>
+            (() => {
+              const firstModel = group[0];
+              if (!firstModel) return null;
+              return (
+                <div key={key} className="pt-2 first:pt-0">
+                  <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/60">
+                    {getProviderModelGroupLabel(firstModel)}
+                  </div>
+                  {group.map((m) => {
+                    const selected = currentPreference.models.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => currentToggleModel(m.id)}
+                        className={`group flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors ${
+                          selected
+                            ? "bg-accent/10 hover:bg-accent/15"
+                            : "hover:bg-muted"
+                        }`}
+                      >
+                        {m.iconUrl && (
+                          <img
+                            src={m.iconUrl}
+                            alt={m.displayName}
+                            className="h-5 w-5 shrink-0 rounded-full object-cover"
+                          />
+                        )}
+                        <div className="flex flex-1 flex-col">
+                          <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                            {m.displayName}
+                          </span>
+                          <span className="flex items-center gap-1.5 text-[11px] leading-tight text-muted-foreground">
+                            {m.description}
+                          </span>
+                        </div>
+                        {selected && (
+                          <svg
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 shrink-0 text-accent-foreground"
+                            viewBox="0 0 14 14"
+                            fill="currentColor"
+                          >
+                            <path
+                              fillRule="evenodd"
+                              d="M12.08 3.087a.583.583 0 0 1 0 .825L5.661 10.33a.583.583 0 0 1-.824 0L1.92 7.412a.583.583 0 0 1 .825-.825L5.25 9.092l6.004-6.005a.583.583 0 0 1 .825 0"
+                              clipRule="evenodd"
+                            />
+                          </svg>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-                {selected && (
-                  <svg
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 shrink-0 text-accent-foreground"
-                    viewBox="0 0 14 14"
-                    fill="currentColor"
-                  >
-                    <path
-                      fillRule="evenodd"
-                      d="M12.08 3.087a.583.583 0 0 1 0 .825L5.661 10.33a.583.583 0 0 1-.824 0L1.92 7.412a.583.583 0 0 1 .825-.825L5.25 9.092l6.004-6.005a.583.583 0 0 1 .825 0"
-                      clipRule="evenodd"
-                    />
-                  </svg>
-                )}
-              </button>
-            );
-          })}
+              );
+            })(),
+          )}
         </div>
       </div>
     </div>,

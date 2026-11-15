@@ -49,6 +49,7 @@ export async function registerJobRoutes(
           imageOptions = parseImageRequestOptions({
             model,
             quality: payload.quality,
+            thinkingLevel: payload.thinking_level,
             resolution: payload.resolution,
             inputImages: payload.input_images,
             ...(payload.aspect_ratio
@@ -114,6 +115,9 @@ export async function registerJobRoutes(
             prompt: payload.prompt,
             ...(model !== undefined ? { model } : {}),
             quality: imageOptions.quality,
+            ...(imageOptions.thinkingLevel !== undefined
+              ? { thinking_level: imageOptions.thinkingLevel }
+              : {}),
             resolution: imageOptions.resolution,
             ...(payload.aspect_ratio !== undefined
               ? { aspect_ratio: payload.aspect_ratio }

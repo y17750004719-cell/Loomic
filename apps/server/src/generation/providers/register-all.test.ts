@@ -312,12 +312,20 @@ describe("registerAllProviders OpenAI connections", () => {
         );
         expect(model.supportsGifAnimation).toBeUndefined();
         expect(model.optionsProvider).toBe(
-          protocol !== "gemini" && model.model?.startsWith("gpt-image-")
+          protocol !== "gemini" &&
+            (model.model?.startsWith("gpt-image-") ||
+              (model.model?.includes("gemini") &&
+                model.model.includes("image")))
             ? "openai"
             : protocol === "gemini"
               ? "gemini"
               : undefined,
         );
+        if (model.model === "gemini-2.5-flash-image" && protocol !== "gemini")
+          expect(model.imageCapabilities?.requestFields).toEqual([
+            "aspect_ratio",
+            "quality",
+          ]);
       }
     },
   );

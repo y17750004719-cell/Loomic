@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateGeminiImageSize,
+  getGeminiImageCapabilities,
   getGeminiThinkingConfig,
   resolveGeminiImageOptions,
 } from "./gemini.js";
@@ -24,6 +25,20 @@ describe("official model rules", () => {
     expect(
       resolveOpenAIImageOptions({ model: "gpt-image-1.5" }).resolution,
     ).toBe("1k");
+  });
+  it("uses OpenAI quality values for Nano models without enabling size fields", () => {
+    expect(
+      resolveOpenAIImageOptions({ model: "nano-banana", quality: "low" }),
+    ).toMatchObject({ quality: "low", resolution: "auto" });
+    expect(() =>
+      resolveOpenAIImageOptions({ model: "nano-banana", quality: "max" }),
+    ).toThrow();
+    expect(() =>
+      calculateOpenAIImageSize({
+        model: "nano-banana",
+        providerOptions: { openai: { size: "1024x1024" } },
+      }),
+    ).toThrow("aspect_ratio, not size");
   });
   it("preserves exact requested sizes and checks model-specific bounds", () => {
     expect(
@@ -94,6 +109,63 @@ describe("official model rules", () => {
         resolution: "2k",
       }),
     ).toThrow();
+  });
+  it("shares Gemini 3.1 Flash Image capabilities with the Nano Banana 2 name", () => {
+    const stable = getGeminiImageCapabilities("gemini-3.1-flash-image");
+    const preview = getGeminiImageCapabilities(
+      "gemini-3.1-flash-image-preview",
+    );
+    expect(stable).toMatchObject({
+      thinkingLevels: ["minimal", "high"],
+      defaultThinkingLevel: "minimal",
+    });
+    expect(preview).toEqual(stable);
+    expect(
+      resolveGeminiImageOptions({ model: "gemini-3.1-flash-image" }),
+    ).toMatchObject({ thinkingLevel: "minimal" });
+    expect(
+      resolveGeminiImageOptions({
+        model: "gemini-3.1-flash-image-preview",
+        thinkingLevel: "high",
+      }),
+    ).toMatchObject({ thinkingLevel: "high" });
+    expect(() =>
+      resolveGeminiImageOptions({
+        model: "gemini-3.1-flash-image",
+        thinkingLevel: "medium",
+      }),
+    ).toThrow("思考等级");
+  });
+  it("uses Nano Banana 2.1 Gemini capabilities and defaults", () => {
+    const model = "gemini-nano-banana-2.1";
+    expect(getGeminiImageCapabilities(model)).toMatchObject({
+      resolutions: ["1k", "2k", "4k"],
+      defaultResolution: "1k",
+      maxInputImages: 14,
+      thinkingLevels: ["minimal", "medium", "high"],
+      defaultThinkingLevel: "medium",
+    });
+    expect(resolveGeminiImageOptions({ model })).toMatchObject({
+      resolution: "1k",
+      thinkingLevel: "medium",
+    });
+    expect(
+      resolveGeminiImageOptions({ model, ratio: "1:8", resolution: "1k" }),
+    ).toMatchObject({ aspectRatio: "1:8", resolution: "1k" });
+    expect(
+      calculateGeminiImageSize({ model, ratio: "1:8", resolution: "1k" }),
+    ).toEqual({ width: 384, height: 3072 });
+    expect(
+      resolveGeminiImageOptions({
+        model,
+        ratio: "1:8",
+        resolution: "2k",
+        thinkingLevel: "high",
+      }),
+    ).toMatchObject({ aspectRatio: "1:8", thinkingLevel: "high" });
+    expect(() =>
+      resolveGeminiImageOptions({ model, resolution: "auto" }),
+    ).toThrow("分辨率");
   });
   it("omits unsupported thinking options and leaves newer model budgets to their native defaults", () => {
     expect(getGeminiThinkingConfig("gemini-2.0-flash")).toBeUndefined();

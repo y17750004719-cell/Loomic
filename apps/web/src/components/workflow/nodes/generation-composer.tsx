@@ -48,6 +48,7 @@ export function GenerationComposer({
   const model = data.model ?? models[0]?.id ?? "";
   const imageModel = imageModels.find((item) => item.id === model);
   const videoModel = videoModels.find((item) => item.id === model);
+  const imageCapabilities = imageModel?.imageCapabilities;
   const loading = data.status === "queued" || data.status === "running";
   const incoming = resolveIncomingImages(id);
   const imageMode = incoming.length ? "image-to-image" : "text-to-image";
@@ -55,13 +56,32 @@ export function GenerationComposer({
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showParamsPopover, setShowParamsPopover] = useState(false);
   const patch = (value: Partial<WorkflowNodeData>) => updateNodeData(id, value);
-  const choices = getImageParameterChoices(model, imageModel, imageMode);
+  const resolutionChoices = getImageParameterChoices(
+    model,
+    imageModel,
+    imageMode,
+  ).resolutions;
+  const resolution = isVideo
+    ? (data.resolution ?? "720p")
+    : data.resolution && resolutionChoices.includes(data.resolution)
+      ? data.resolution
+      : imageCapabilities?.defaultResolution &&
+          resolutionChoices.includes(imageCapabilities.defaultResolution)
+        ? imageCapabilities.defaultResolution
+        : resolutionChoices.includes("2k")
+          ? "2k"
+          : (resolutionChoices[0] ?? "2k");
+  const choices = getImageParameterChoices(
+    model,
+    imageModel,
+    imageMode,
+    isVideo ? undefined : resolution,
+  );
   const ratio =
     Object.entries(choices.ratios).find(
       ([, value]) => value === (data.aspectRatio ?? "1:1"),
     )?.[0] ?? "custom";
   const customRatio = data.aspectRatio ?? "1:1";
-  const resolution = data.resolution ?? (isVideo ? "720p" : "2k");
   const outputOptions: ImageSettingsValue = {
     quality: data.quality,
     outputFormat: data.outputFormat,
@@ -80,7 +100,13 @@ export function GenerationComposer({
     imageMode,
   );
   const quality = normalizedOutputOptions.quality ?? data.quality ?? "high";
-  const imageCapabilities = imageModel?.imageCapabilities;
+  const thinkingLevel =
+    imageCapabilities?.thinkingLevels?.find(
+      (level) => level === data.thinkingLevel,
+    ) ??
+    imageCapabilities?.defaultThinkingLevel ??
+    imageCapabilities?.thinkingLevels?.[0] ??
+    "medium";
   const maxInputImages = imageCapabilities?.maxInputImages ?? 14;
   const canUseImageInputs =
     imageCapabilities?.inputModes.includes("image-to-image") ?? true;
@@ -120,7 +146,10 @@ export function GenerationComposer({
       model: nextModel,
       aspectRatio: options.aspectRatio,
       resolution: options.resolution,
-      quality: options.quality,
+      quality: output.quality,
+      thinkingLevel:
+        info?.imageCapabilities?.defaultThinkingLevel ??
+        info?.imageCapabilities?.thinkingLevels?.[0],
       ...output,
     });
   };
@@ -307,6 +336,7 @@ export function GenerationComposer({
           customRatio={customRatio}
           resolution={resolution}
           quality={quality}
+          thinkingLevel={thinkingLevel}
           outputFormat={data.outputFormat}
           outputOptions={normalizedOutputOptions}
           dimensions={dimensions}
@@ -326,6 +356,9 @@ export function GenerationComposer({
           handleCustomRatioChange={(aspectRatio) => patch({ aspectRatio })}
           handleResolutionChange={(resolution) => patch({ resolution })}
           handleQualityChange={(quality) => patch({ quality })}
+          handleThinkingLevelChange={(thinkingLevel) =>
+            patch({ thinkingLevel })
+          }
           handleOutputFormatChange={(outputFormat) =>
             patch(
               normalizeImageOutputOptionsForModel(
