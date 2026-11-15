@@ -104,6 +104,27 @@ describe("OpenAI image contracts", () => {
   });
 
   it.each([
+    "nano-banana",
+    "nano-banana-pro",
+    "relay/images:nano-banana-2",
+    "gemini-3-pro-image-preview",
+    "provider/google:gemini-2.5-flash-image",
+  ])("declares Nano ratio routing for OpenAI model %s", (model) => {
+    const capabilities = getOpenAIImageCapabilities(model);
+    expect(capabilities.supportsAspectRatio).toBe(true);
+    expect(capabilities.imageCapabilities).toMatchObject({
+      outputFormats: [],
+      qualities: ["auto", "low", "medium", "high"],
+      resolutions: ["auto"],
+      requestFields: ["aspect_ratio", "quality"],
+      inputModes: ["text-to-image", "image-to-image"],
+      maxOutputs: 1,
+    });
+    expect(capabilities.supportsQuality).toBe(true);
+    expect(capabilities.imageCapabilities).not.toHaveProperty("maxInputImages");
+  });
+
+  it.each([
     "gpt-image-2.6-sunburst",
     "gpt-image-2.6-flare",
     "gpt-image-2.6-flare-2026-11-14",

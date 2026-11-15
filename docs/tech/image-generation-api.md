@@ -58,6 +58,11 @@ Loomic 以 OpenAI Images API 的字段语义作为通用图像请求基准，再
 |---|---|---|
 | OpenAI Images API | 同步 `POST /v1/images/generations` 或 `/v1/images/edits` | Adapter 将共享字段映射到 OpenAI wire 字段，编辑使用 Edits 端点。SVG 能力由模型 profile 控制。 |
 | ZHENZHEN GPT Image G v2.6 | 异步 `POST /v1/image/generations`，随后轮询 `GET /v1/image/generations/{id}` | 路径使用单数 `image`；SVG/GIF 仅文生图且单张输出。SVG 使用固定作者模型 `gpt-5.4-mini`。 |
+| Gemini 原生图片 API | `generateContent`；Nano Banana 2.1 使用 Interactions API | Nano Banana 2 是 Gemini 3.1 Flash Image 的产品名称（模型 ID `gemini-3.1-flash-image`），共用同一能力规则：支持 0.5K/1K/2K/4K、14 张参考图及 `minimal`/`high` 思考等级，默认 `minimal`。Gemini 3.1 的 `thinkingLevel` 映射为 `thinkingConfig.thinkingLevel`。 |
+
+Nano Banana 2.1（`gemini-nano-banana-2.1`）是独立模型，不是 Gemini 3.1 Flash Image 的别名；官方能力表为其声明 `minimal`/`medium`/`high`，默认 `medium`，由 Interactions API 发送 `generation_config.thinking_level`。
+
+在 OpenAI 协议连接中使用 Nano Banana 时，模型能力声明开放 `aspect_ratio` 与 `quality`；质量使用 OpenAI 基础枚举 `auto`、`low`、`medium`、`high`，应用默认发送 `high`。请求不发送 `size` 或 `image_size`。供应商对字段和枚举的实际支持仍需真实调用验证。
 
 两种路径不会合并成一个传输实现。以后接入兼容 OpenAI 字段的网关时，可以复用共享字段映射，同时由该连接的协议 Adapter 决定 URL、是否异步及如何取回结果。
 
@@ -82,3 +87,5 @@ Loomic 以 OpenAI Images API 的字段语义作为通用图像请求基准，再
 - OpenAI Images Generations: https://developers.openai.com/api/reference/resources/images/methods/generate
 - OpenAI Images Edits: https://developers.openai.com/api/reference/resources/images/methods/edit
 - ZHENZHEN API 文档: https://api.seedance.nz/docs/llms.txt
+- Gemini image generation: https://ai.google.dev/gemini-api/docs/image-generation
+- Gemini 3.1 Flash Image model: https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image

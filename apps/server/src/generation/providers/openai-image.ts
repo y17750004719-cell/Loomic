@@ -52,7 +52,11 @@ export class OpenAIImageProvider implements ImageProvider {
       return {
         ...model,
         ...(capabilities.supportsOutputFormat
-          ? { supportsOutputFormat: true, optionsProvider: "openai" }
+          ? { supportsOutputFormat: true }
+          : {}),
+        ...(capabilities.supportsOutputFormat ||
+        capabilities.supportsAspectRatio
+          ? { optionsProvider: "openai" }
           : {}),
         ...(capabilities.supportsGifAnimation
           ? { supportsGifAnimation: true }
@@ -67,7 +71,7 @@ export class OpenAIImageProvider implements ImageProvider {
       apiKey,
       maxRetries: 0,
       timeout: 30 * 60 * 1000,
-      ...(baseURL ? { baseURL } : {}),
+      ...(baseURL ? { baseURL: normalizeOpenAIImageBaseURL(baseURL) } : {}),
       ...(options?.fetch ? { fetch: options.fetch } : {}),
     });
   }
@@ -96,9 +100,16 @@ export class OpenAIImageProvider implements ImageProvider {
     const openai = openAIImageOptionsSchema.parse(
       params.providerOptions?.openai ?? {},
     );
+    if (capabilities.supportsAspectRatio && openai.size)
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "Nano Banana OpenAI requests use aspect_ratio, not size.",
+      );
     const hasOutputOptions = Boolean(
       params.outputFormat ||
-        params.n !== undefined ||
+        (params.n !== undefined &&
+          !(capabilities.supportsAspectRatio && params.n === 1)) ||
         params.background ||
         params.outputCompression !== undefined ||
         params.complexity ||
@@ -211,11 +222,15 @@ export class OpenAIImageProvider implements ImageProvider {
         "unsupported_option",
         `input_fidelity is not supported for ${ruleModel} in this mode.`,
       );
-    if ((params.inputImages?.length ?? 0) > capabilities.maxInputImages)
+    if (
+      capabilities.imageCapabilities.maxInputImages !== undefined &&
+      (params.inputImages?.length ?? 0) >
+        capabilities.imageCapabilities.maxInputImages
+    )
       throw new GenerationError(
         this.name,
         "invalid_input",
-        `此模型最多支持 ${capabilities.maxInputImages} 张参考图。`,
+        `此模型最多支持 ${capabilities.imageCapabilities.maxInputImages} 张参考图。`,
       );
     try {
       calculateOpenAIImageSize({ ...params, model: ruleModel });
@@ -245,6 +260,7 @@ export class OpenAIImageProvider implements ImageProvider {
       this.models.find((item) => item.id === params.model)?.capabilityModel ??
       model;
     this.validateParams(params);
+    const capabilities = getOpenAIImageCapabilities(ruleModel);
     const options = resolveOpenAIImageOptions({ ...params, model: ruleModel });
     const { width, height, size } = calculateOpenAIImageSize({
       ...params,
@@ -253,6 +269,10 @@ export class OpenAIImageProvider implements ImageProvider {
     const openai = params.providerOptions?.openai as
       | OpenAIImageOptions
       | undefined;
+    const nanoRequestOptions =
+      capabilities.imageCapabilities.requestFields?.includes("quality")
+        ? { quality: options.quality }
+        : {};
     if (params.outputFormat === "gif") {
       structuredLogger.info("openai_gif_generation", {
         provider: this.name,
@@ -292,8 +312,12 @@ export class OpenAIImageProvider implements ImageProvider {
           image: images,
           prompt: params.prompt,
           model,
-          size: size as "1024x1024",
-          quality: options.quality,
+          ...(capabilities.supportsAspectRatio
+            ? { aspect_ratio: options.aspectRatio, ...nanoRequestOptions }
+            : {
+                size: size as "1024x1024",
+                quality: options.quality,
+              }),
           n: params.n ?? 1,
           ...getOpenAIImageRequestOptions(params, ruleModel),
           ...(openai?.inputFidelity
@@ -331,8 +355,12 @@ export class OpenAIImageProvider implements ImageProvider {
       const generateParams = {
         model,
         prompt: params.prompt,
-        size: size as "1024x1024",
-        quality: options.quality,
+        ...(capabilities.supportsAspectRatio
+          ? { aspect_ratio: options.aspectRatio, ...nanoRequestOptions }
+          : {
+              size: size as "1024x1024",
+              quality: options.quality,
+            }),
         n: params.n ?? 1,
         ...getOpenAIImageRequestOptions(params, ruleModel),
       };
@@ -372,6 +400,11 @@ export class OpenAIImageProvider implements ImageProvider {
       );
     }
   }
+}
+
+function normalizeOpenAIImageBaseURL(baseURL: string): string {
+  const trimmed = baseURL.replace(/\/+$/, "");
+  return /\/v\d+(?:beta\d*)?$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
 }
 
 function getOpenAIImageRequestOptions(

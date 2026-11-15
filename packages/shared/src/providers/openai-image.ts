@@ -6,6 +6,7 @@ import {
   parseImageRatio,
   resolveImageOptions,
 } from "../image-generation.js";
+import { getNanoBananaCapabilities } from "./nano-image.js";
 
 export type OpenAIImageBackground = "auto" | "opaque" | "transparent";
 export type OpenAIImageComplexity = "low" | "medium" | "high";
@@ -17,6 +18,8 @@ export interface OpenAIImageOptions {
 
 export function getOpenAIImageCapabilities(model: string) {
   const nativeModel = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
+  const nanoCapabilities = getNanoBananaCapabilities(nativeModel);
+  const nanoBanana = nanoCapabilities !== undefined;
   const supportsGifAnimation =
     /^(?:gpt-image-2\.6-(?:sunburst|flare)|zhenzhen-image-g-v2\.6-(?:sunburst|flare|lowprice))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
@@ -38,8 +41,11 @@ export function getOpenAIImageCapabilities(model: string) {
   const qualities = extendedQuality
     ? ["auto", "low", "medium", "high", "xhigh", "max"]
     : ["auto", "low", "medium", "high"];
-  const resolutions =
-    gptImage && !customSize ? ["1k", "auto"] : ["1k", "2k", "4k", "auto"];
+  const resolutions = nanoBanana
+    ? ["auto"]
+    : gptImage && !customSize
+      ? ["1k", "auto"]
+      : ["1k", "2k", "4k", "auto"];
   const inputFidelities: ("high" | "low")[] = /^gpt-image-1\.5(?:-|$)/.test(
     nativeModel,
   )
@@ -47,7 +53,7 @@ export function getOpenAIImageCapabilities(model: string) {
     : /^gpt-image-1-mini(?:-|$)/.test(nativeModel)
       ? ["low"]
       : [];
-  const imageCapabilities: ImageModelCapabilities = {
+  const imageCapabilities: ImageModelCapabilities = nanoCapabilities ?? {
     outputFormats: gptImage
       ? [
           "png",
@@ -57,7 +63,7 @@ export function getOpenAIImageCapabilities(model: string) {
           ...(supportsSvgOutput ? (["svg"] as const) : []),
         ]
       : [],
-    qualities,
+    qualities: gptImage ? qualities : [],
     resolutions,
     inputModes: gptImage ? ["text-to-image", "image-to-image"] : [],
     maxInputImages: gptImage ? 16 : 1,
@@ -95,13 +101,15 @@ export function getOpenAIImageCapabilities(model: string) {
   };
   return {
     supportsOutputFormat: gptImage,
+    supportsAspectRatio: nanoBanana,
+    supportsQuality: gptImage || nanoBanana,
     supportsGifAnimation,
     supportsSvgOutput,
     supportsComplexity,
     supportsCustomSize: customSize,
     qualities,
     resolutions,
-    maxInputImages: gptImage ? 16 : 1,
+    ...(!nanoBanana ? { maxInputImages: gptImage ? 16 : 1 } : {}),
     inputFidelities,
     imageCapabilities,
   };
@@ -112,24 +120,30 @@ export function resolveOpenAIImageOptions(
     ImageOutputOptions & { model?: string | undefined },
 ) {
   const caps = getOpenAIImageCapabilities(input.model ?? "");
-  const quality = input.quality ?? "high";
+  const quality = caps.supportsQuality ? (input.quality ?? "high") : "high";
   const nativeSize = (
     input.providerOptions?.openai as OpenAIImageOptions | undefined
   )?.size;
-  if (!caps.qualities.includes(quality))
+  if (caps.supportsAspectRatio && nativeSize)
+    throw new Error("Nano Banana OpenAI requests use aspect_ratio, not size.");
+  if (caps.supportsQuality && !caps.qualities.includes(quality))
     throw new Error(`此模型不支持质量 ${quality}。`);
   const resolved = resolveImageOptions({
     ...input,
     quality: "high",
-    resolution:
-      (nativeSize ? "auto" : input.resolution) ??
-      (input.outputFormat === "gif"
-        ? "auto"
-        : caps.resolutions.includes("2k")
-          ? "2k"
-          : "1k"),
+    resolution: caps.supportsAspectRatio
+      ? "auto"
+      : ((nativeSize ? "auto" : input.resolution) ??
+        (input.outputFormat === "gif"
+          ? "auto"
+          : caps.resolutions.includes("2k")
+            ? "2k"
+            : "1k")),
   });
-  if (!caps.resolutions.includes(resolved.resolution))
+  if (
+    !caps.supportsAspectRatio &&
+    !caps.resolutions.includes(resolved.resolution)
+  )
     throw new Error("此模型仅支持标准尺寸或 auto，请选择 1K 或自动尺寸。");
   return { ...resolved, quality };
 }
@@ -144,6 +158,8 @@ export function calculateOpenAIImageSize(
     input.providerOptions?.openai as OpenAIImageOptions | undefined
   )?.size;
   const caps = getOpenAIImageCapabilities(input.model ?? "");
+  if (caps.supportsAspectRatio)
+    return { width: 1024, height: 1024, size: "auto" };
   if (nativeSize === "auto" || (!nativeSize && options.resolution === "auto"))
     return { width: 1024, height: 1024, size: "auto" };
   let width: number;

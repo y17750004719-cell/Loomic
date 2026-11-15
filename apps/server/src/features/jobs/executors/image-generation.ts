@@ -120,6 +120,7 @@ registerExecutor(
       node_id?: string;
       input_images?: string[];
       quality?: string;
+      thinking_level?: "minimal" | "medium" | "high";
       ratio?: string;
       resolution?: string;
       custom_ratio?: string;
@@ -171,6 +172,7 @@ registerExecutor(
         outputFormat: payload.output_format,
         n: payload.n,
         background: payload.background,
+        thinkingLevel: payload.thinking_level,
         outputCompression: payload.output_compression,
         complexity: payload.complexity,
         moderation: payload.moderation,

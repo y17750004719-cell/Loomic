@@ -78,6 +78,68 @@ describe("custom provider rules in settings", () => {
       landscape: "3:2",
     });
   });
+
+  it("keeps native Gemini Nano capabilities separate from OpenAI quality fields", () => {
+    const model = {
+      id: "relay/image-gemini:nano-banana-2.1",
+      model: "nano-banana-2.1",
+      displayName: "Nano Banana 2.1",
+      description: "",
+      provider: "relay/image-gemini",
+      optionsProvider: "gemini",
+      imageCapabilities: {
+        outputFormats: ["png"],
+        qualities: [],
+        resolutions: ["1k", "2k", "4k"],
+        requestFields: ["aspectRatio", "imageSize"],
+        inputModes: ["text-to-image", "image-to-image"],
+        maxInputImages: 14,
+        maxOutputs: 1,
+      },
+    } as const;
+    const choices = getImageParameterChoices(model.id, model);
+    expect(choices.resolutions).toEqual(["1k", "2k", "4k"]);
+    expect(choices.ratios.wide).toBe("16:9");
+    expect(choices.qualities).toEqual([]);
+  });
+  it("uses OpenAI protocol metadata for Nano fields even when its model is Gemini-branded", () => {
+    const model = {
+      id: "relay/image:gemini-3-pro-image-preview",
+      model: "gemini-3-pro-image-preview",
+      displayName: "Nano Banana Pro",
+      description: "",
+      provider: "relay",
+      optionsProvider: "openai",
+      imageCapabilities: {
+        outputFormats: [],
+        qualities: ["auto", "low", "medium", "high"],
+        resolutions: ["auto"],
+        requestFields: ["aspect_ratio", "quality"],
+        inputModes: ["text-to-image", "image-to-image"],
+        maxOutputs: 1,
+      },
+    } as const;
+    expect(getImageParameterChoices(model.id, model).ratios.wide).toBe("16:9");
+    expect(getImageParameterChoices(model.id, model).qualities).toEqual([
+      "auto",
+      "low",
+      "medium",
+      "high",
+    ]);
+    expect(
+      normalizeImageOutputOptionsForModel(model, { quality: "max" }),
+    ).toEqual({ quality: "high" });
+    expect(
+      resolveImageOptionsForModel(
+        { model: model.id, ratio: "wide", resolution: "4k", quality: "high" },
+        model,
+      ),
+    ).toMatchObject({
+      aspectRatio: "16:9",
+      resolution: "auto",
+      quality: "high",
+    });
+  });
   it("gates ZHENZHEN SVG choices to text-to-image mode", () => {
     const model = {
       id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",

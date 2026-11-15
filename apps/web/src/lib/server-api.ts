@@ -516,9 +516,13 @@ export async function fetchImageModels(): Promise<{
 
 export type VideoModelInfo = {
   id: string;
+  model?: string;
   displayName: string;
   description: string;
   provider: string;
+  providerId?: string;
+  connectionId?: string;
+  protocol?: string;
   iconUrl?: string;
   capabilities?: {
     textToVideo: boolean;
@@ -584,6 +588,9 @@ export async function generateImageDirect(
           ? { connectionId: options.connectionId }
           : {}),
         ...(options?.quality ? { quality: options.quality } : {}),
+        ...(options?.thinkingLevel
+          ? { thinkingLevel: options.thinkingLevel }
+          : {}),
         ...(options?.ratio ? { ratio: options.ratio } : {}),
         ...(options?.resolution ? { resolution: options.resolution } : {}),
         ...(options?.customRatio ? { customRatio: options.customRatio } : {}),

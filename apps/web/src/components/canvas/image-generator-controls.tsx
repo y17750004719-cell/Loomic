@@ -1,7 +1,11 @@
 "use client";
 import { Popover } from "@base-ui/react/popover";
-import type { ImageOutputOptions } from "@loomic/shared";
+import type { ImageOutputOptions, ImageThinkingLevel } from "@loomic/shared";
 import { Check, ChevronDown, Link2, X } from "lucide-react";
+import {
+  getProviderModelGroupLabel,
+  groupProviderModels,
+} from "../../lib/model-grouping";
 import type { ImageModelInfo } from "../../lib/server-api";
 import type { getImageParameterChoices } from "../../providers/image-options";
 import { getImageOutputSummary } from "../../providers/image-options";
@@ -10,7 +14,9 @@ import { ImageProviderSettings } from "../../providers/image-settings";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { ImageSizeControls } from "./image-size-controls";
@@ -23,6 +29,11 @@ const QUALITIES = [
   { value: "medium", label: "中" },
   { value: "low", label: "低" },
 ] as const;
+const THINKING_LEVELS = [
+  { value: "minimal", label: "最低" },
+  { value: "medium", label: "中等" },
+  { value: "high", label: "高" },
+] as const;
 
 export type ImageGeneratorControlsProps = {
   model: string;
@@ -32,6 +43,7 @@ export type ImageGeneratorControlsProps = {
   sizeError: string | null;
   dimensions: { width: number; height: number } | undefined;
   quality: string;
+  thinkingLevel: ImageThinkingLevel;
   outputFormat: ImageOutputOptions["outputFormat"];
   outputOptions: ImageSettingsValue;
   loading: boolean;
@@ -43,6 +55,7 @@ export type ImageGeneratorControlsProps = {
   handleCustomRatioChange: (ratio: string) => void;
   handleResolutionChange: (resolution: string) => void;
   handleQualityChange: (quality: string) => void;
+  handleThinkingLevelChange: (level: ImageThinkingLevel) => void;
   handleOutputFormatChange: (format: string) => void;
   handleOutputOptionsChange: (options: ImageSettingsValue) => void;
   handleModelChange: (model: string) => void;
@@ -58,6 +71,7 @@ export function ImageGeneratorControls({
   sizeError,
   dimensions,
   quality,
+  thinkingLevel,
   outputFormat,
   outputOptions,
   loading,
@@ -69,6 +83,7 @@ export function ImageGeneratorControls({
   handleCustomRatioChange,
   handleResolutionChange,
   handleQualityChange,
+  handleThinkingLevelChange,
   handleOutputFormatChange,
   handleOutputOptionsChange,
   handleModelChange,
@@ -82,6 +97,7 @@ export function ImageGeneratorControls({
       : choices.formats.length === 4
         ? "grid-cols-4"
         : "grid-cols-3";
+  const modelGroups = groupProviderModels(models);
   return (
     <div className="mt-1 flex items-center justify-between gap-2">
       <Popover.Root>
@@ -117,6 +133,29 @@ export function ImageGeneratorControls({
                   <X aria-hidden="true" className="h-3.5 w-3.5" />
                 </Popover.Close>
               </div>
+              {choices.resolutions.length > 0 && (
+                <fieldset className="mb-5">
+                  <legend className="mb-2 text-xs font-medium">清晰度</legend>
+                  <div className="grid grid-cols-4 gap-2">
+                    {choices.resolutions.map((value) => {
+                      const label =
+                        value === "auto" ? "自动" : value.toUpperCase();
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-label={`清晰度 ${label}`}
+                          aria-pressed={resolution === value}
+                          onClick={() => handleResolutionChange(value)}
+                          className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${resolution === value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
               {currentModel?.optionsProvider !== "zhenzhen" &&
                 choices.qualities.length > 0 && (
                   <fieldset>
@@ -138,6 +177,28 @@ export function ImageGeneratorControls({
                     </div>
                   </fieldset>
                 )}
+              {!!currentModel?.imageCapabilities?.thinkingLevels?.length && (
+                <fieldset className="mb-5">
+                  <legend className="mb-2 text-xs font-medium">思考等级</legend>
+                  <div className="grid grid-cols-3 gap-2">
+                    {THINKING_LEVELS.filter((option) =>
+                      currentModel.imageCapabilities?.thinkingLevels?.includes(
+                        option.value,
+                      ),
+                    ).map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={thinkingLevel === option.value}
+                        onClick={() => handleThinkingLevelChange(option.value)}
+                        className={`h-8 rounded-md border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${thinkingLevel === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               {choices.formats.length > 0 && (
                 <fieldset className="mt-5">
                   <legend className="mb-2 text-xs font-medium">输出格式</legend>
@@ -179,7 +240,6 @@ export function ImageGeneratorControls({
                 choices={choices}
                 handleAspectRatioChange={handleAspectRatioChange}
                 handleCustomRatioChange={handleCustomRatioChange}
-                handleResolutionChange={handleResolutionChange}
               />
               {sizeError && (
                 <p role="alert" className="mt-2 text-xs text-destructive">
@@ -220,25 +280,38 @@ export function ImageGeneratorControls({
             positionerClassName="z-[110]"
             className="w-[260px] max-w-[calc(100vw-24px)]"
           >
-            {models.map((m) => (
-              <DropdownMenuItem
-                key={m.id}
-                onClick={() => handleModelChange(m.id)}
-                className="text-xs"
-              >
-                {m.iconUrl && (
-                  <img
-                    src={m.iconUrl}
-                    alt=""
-                    className="h-3.5 w-3.5 rounded-full"
-                  />
-                )}
-                <span className="flex-1">{m.displayName}</span>
-                {m.id === model && (
-                  <Check aria-hidden="true" className="h-3 w-3" />
-                )}
-              </DropdownMenuItem>
-            ))}
+            {[...modelGroups].map(([key, group]) =>
+              (() => {
+                const firstModel = group[0];
+                if (!firstModel) return null;
+                return (
+                  <DropdownMenuGroup key={key}>
+                    <DropdownMenuLabel className="px-2 py-1 text-[10px] uppercase tracking-wider text-muted-foreground/60">
+                      {getProviderModelGroupLabel(firstModel)}
+                    </DropdownMenuLabel>
+                    {group.map((m) => (
+                      <DropdownMenuItem
+                        key={m.id}
+                        onClick={() => handleModelChange(m.id)}
+                        className="text-xs"
+                      >
+                        {m.iconUrl && (
+                          <img
+                            src={m.iconUrl}
+                            alt=""
+                            className="h-3.5 w-3.5 rounded-full"
+                          />
+                        )}
+                        <span className="flex-1">{m.displayName}</span>
+                        {m.id === model && (
+                          <Check aria-hidden="true" className="h-3 w-3" />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                );
+              })(),
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
         {/* Generate button */}

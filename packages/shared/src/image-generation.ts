@@ -17,6 +17,7 @@ export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif" | "svg";
 export type ImageBackground = "auto" | "opaque" | "transparent";
 export type ImageComplexity = "low" | "medium" | "high";
 export type ImageGenerationMode = "text-to-image" | "image-to-image";
+export type ImageThinkingLevel = "minimal" | "medium" | "high";
 export type ImageSvgReasoningEffort =
   | "none"
   | "minimal"
@@ -35,9 +36,16 @@ export interface ImageModelCapabilities {
   outputFormats: readonly ImageOutputFormat[];
   qualities: readonly string[];
   resolutions: readonly string[];
+  defaultResolution?: string | undefined;
+  /** Native request-body fields supported by this model on its selected protocol. */
+  requestFields?: readonly string[] | undefined;
+  /** Provider-native aspect ratios accepted without converting to pixels. */
+  aspectRatios?: readonly string[] | undefined;
   inputModes: readonly ImageGenerationMode[];
-  maxInputImages: number;
+  maxInputImages?: number | undefined;
   maxOutputs: number;
+  thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
+  defaultThinkingLevel?: ImageThinkingLevel | undefined;
   supportsCustomSize?: boolean | undefined;
   complexityLevels?: readonly ImageComplexity[] | undefined;
   inputFidelities?: readonly ("high" | "low")[] | undefined;
@@ -73,6 +81,7 @@ export interface ImageGenerationOptions {
   ratio?: string | undefined;
   resolution?: string | undefined;
   quality?: string | undefined;
+  thinkingLevel?: ImageThinkingLevel | undefined;
   customRatio?: string | undefined;
 }
 

@@ -157,6 +157,7 @@ export const workflowCanvasNodeSchema = z.object({
     model: z.string().optional(),
     aspectRatio: z.string().optional(),
     quality: z.string().optional(),
+    thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
     resolution: z.string().optional(),
     duration: z.number().int().positive().optional(),
     enableAudio: z.boolean().optional(),

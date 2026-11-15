@@ -50,6 +50,10 @@ export const imageRequestFields = {
     .describe(
       "Sampling quality defaults to high. Common: auto/low/medium/high. GPT Image 2.5/2.6 Sunburst/Flare and ZHENZHEN support xhigh/max. Use only model-supported values.",
     ),
+  thinkingLevel: z
+    .enum(["minimal", "medium", "high"])
+    .optional()
+    .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
   ...imageOutputFields,
   providerOptions: z
     .object({

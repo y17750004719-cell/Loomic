@@ -31,6 +31,22 @@ export function useNodeExecution(
       )
         return;
       const isVideo = node.type === "video-generator";
+      const imageModelId = node.data.model ?? imageModels[0]?.id;
+      const imageCapabilities = imageModels.find(
+        (model) => model.id === imageModelId,
+      )?.imageCapabilities;
+      const imageResolution =
+        node.data.resolution &&
+        imageCapabilities?.resolutions.includes(node.data.resolution)
+          ? node.data.resolution
+          : (imageCapabilities?.defaultResolution ?? "2k");
+      const requestedThinkingLevel = node.data.thinkingLevel;
+      const thinkingLevel =
+        requestedThinkingLevel &&
+        imageCapabilities?.thinkingLevels?.includes(requestedThinkingLevel)
+          ? requestedThinkingLevel
+          : (imageCapabilities?.defaultThinkingLevel ??
+            imageCapabilities?.thinkingLevels?.[0]);
       activeRunsRef.current.add(nodeId);
       updateNodeData(nodeId, { status: "queued", error: undefined });
       try {
@@ -136,12 +152,11 @@ export function useNodeExecution(
             })
           : await createImageGenerationJob(accessToken, {
               ...common,
-              ...((node.data.model ?? imageModels[0]?.id)
-                ? { model: node.data.model ?? imageModels[0]?.id }
-                : {}),
+              ...(imageModelId ? { model: imageModelId } : {}),
               aspect_ratio: node.data.aspectRatio ?? "1:1",
               quality: node.data.quality ?? "high",
-              resolution: node.data.resolution ?? "2k",
+              resolution: imageResolution,
+              ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
               ...(node.data.outputFormat
                 ? { output_format: node.data.outputFormat }
                 : {}),

@@ -81,6 +81,126 @@ describe("OpenAIImageProvider", () => {
     });
   });
 
+  it("sends Nano Banana generations through OpenAI with aspect_ratio and quality", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.test/nano.png" }] }),
+    );
+    const modelId = "relay/image:nano-banana-pro";
+    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
+      fetch: fetchMock,
+      modelMap: { [modelId]: "nano-banana-pro" },
+      models: [
+        {
+          id: modelId,
+          model: "nano-banana-pro",
+          displayName: "Nano Banana Pro",
+          description: "",
+        },
+      ],
+    });
+
+    expect(provider.models[0]).toMatchObject({
+      optionsProvider: "openai",
+      imageCapabilities: {
+        requestFields: ["aspect_ratio", "quality"],
+        maxOutputs: 1,
+      },
+    });
+    await provider.generate({
+      model: modelId,
+      prompt: "A cat",
+      ratio: "wide",
+      resolution: "4k",
+      n: 1,
+    });
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body).toMatchObject({
+      model: "nano-banana-pro",
+      prompt: "A cat",
+      aspect_ratio: "16:9",
+      quality: "high",
+      n: 1,
+    });
+    expect(body).not.toHaveProperty("size");
+    expect(body).not.toHaveProperty("image_size");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://relay.test/v1/images/generations",
+    );
+  });
+
+  it("routes Nano Banana reference images to OpenAI edits and keeps aspect_ratio", async () => {
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    let fields: FormData | undefined;
+    fetchMock.mockImplementation(async (url, init) => {
+      fields = await new Request(url, init).formData();
+      return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
+    });
+    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
+      fetch: fetchMock,
+      modelMap: { "relay/image:nano-banana": "nano-banana" },
+      models: [
+        {
+          id: "relay/image:nano-banana",
+          model: "nano-banana",
+          displayName: "Nano Banana",
+          description: "",
+        },
+      ],
+    });
+
+    await provider.generate({
+      model: "relay/image:nano-banana",
+      prompt: "Make the sky blue",
+      ratio: "portrait",
+      quality: "low",
+      inputImages: [
+        `data:image/png;base64,${png.toString("base64")}`,
+        `data:image/png;base64,${png.toString("base64")}`,
+      ],
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://relay.test/v1/images/edits",
+    );
+    expect(fields?.get("aspect_ratio")).toBe("2:3");
+    expect(fields?.get("quality")).toBe("low");
+    expect(fields?.get("model")).toBe("nano-banana");
+    expect(fields?.get("size")).toBeNull();
+    expect(fields?.get("image_size")).toBeNull();
+    expect(
+      [...(fields?.values() ?? [])].filter(
+        (value) => typeof value !== "string",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("rejects unsupported Nano size and quality options before transport", async () => {
+    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
+      fetch: fetchMock,
+      modelMap: { "relay/image:nano-banana": "nano-banana" },
+    });
+    await expect(
+      provider.generate({
+        model: "relay/image:nano-banana",
+        prompt: "A cat",
+        providerOptions: { openai: { size: "1024x1024" } },
+      }),
+    ).rejects.toThrow("aspect_ratio, not size");
+    await expect(
+      provider.generate({
+        model: "relay/image:nano-banana",
+        prompt: "A cat",
+        quality: "max",
+      }),
+    ).rejects.toThrow("此模型不支持质量 max");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not send unsupported fidelity or silently resize explicit dimensions", async () => {
     const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
       fetch: fetchMock,
@@ -218,6 +338,29 @@ describe("OpenAIImageProvider", () => {
     const requestUrl =
       request instanceof Request ? request.url : String(request);
     expect(requestUrl).toBe("https://api.change2pro.com/v1/images/generations");
+  });
+
+  it("adds /v1 when an OpenAI image connection provides only a host", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ data: [{ url: "https://cdn.example/image.png" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const provider = new OpenAIImageProvider(
+      "image-key",
+      "https://gateway.change2pro.com",
+      { fetch: fetchMock },
+    );
+    await provider.generate({ model: "gpt-image-2", prompt: "A cat" });
+
+    const request = fetchMock.mock.calls[0]?.[0];
+    const requestUrl =
+      request instanceof Request ? request.url : String(request);
+    expect(requestUrl).toBe(
+      "https://gateway.change2pro.com/v1/images/generations",
+    );
   });
 
   it("converts b64_json responses to a data URL", async () => {

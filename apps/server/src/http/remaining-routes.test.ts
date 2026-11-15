@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSkillService } from "../features/skills/skill-service.js";
+import { GoogleImageProvider } from "../generation/providers/google-image.js";
 import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
 import {
   clearProviders,
@@ -373,6 +374,7 @@ describe("remaining HTTP routes", () => {
       payload: {
         prompt: "sunrise",
         model: TEST_IMAGE_MODEL,
+        resolution: "1k",
         output_format: "webp",
         provider_options: {
           openai: { background: "opaque", complexity: "low" },
@@ -389,6 +391,7 @@ describe("remaining HTTP routes", () => {
         idempotencyKey: "workflow-run-1",
         jobType: "image_generation",
         payload: expect.objectContaining({
+          resolution: "1k",
           output_format: "webp",
           input_images: [workflowReference],
           node_id: "workflow-node-1",
@@ -488,6 +491,72 @@ describe("remaining HTTP routes", () => {
           output_format: "webp",
           background: "transparent",
           output_compression: 80,
+        }),
+      }),
+    );
+  });
+
+  it("persists Nano Banana 2.1 Gemini defaults and explicit options in image jobs", async () => {
+    const instance = app();
+    const model = "google-official/gemini-nano-banana-2.1";
+    const jobService = { createJob: vi.fn(async () => job) };
+    registerImageProvider(
+      new GoogleImageProvider("test-key", {
+        name: "google/test",
+        models: [
+          {
+            id: model,
+            model: "gemini-nano-banana-2.1",
+            displayName: "Nano Banana 2.1",
+            description: "Test Gemini image model",
+          },
+        ],
+      }),
+    );
+    await registerJobRoutes(instance, {
+      auth: auth(),
+      jobService: jobService as never,
+      viewerService: viewerService(),
+    });
+
+    const defaults = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: { prompt: "sunrise", model, aspect_ratio: "1:8" },
+    });
+    expect(defaults.statusCode).toBe(201);
+    expect(jobService.createJob).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          resolution: "1k",
+          thinking_level: "medium",
+          aspect_ratio: "1:8",
+        }),
+      }),
+    );
+
+    const explicit = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: {
+        prompt: "sunrise",
+        model,
+        resolution: "4k",
+        thinking_level: "high",
+        aspect_ratio: "1:8",
+      },
+    });
+    expect(explicit.statusCode).toBe(201);
+    expect(jobService.createJob).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          resolution: "4k",
+          thinking_level: "high",
+          aspect_ratio: "1:8",
         }),
       }),
     );

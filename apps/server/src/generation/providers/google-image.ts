@@ -1,7 +1,8 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   calculateGeminiImageSize,
   getGeminiImageCapabilities,
+  isGeminiNanoBanana21,
   resolveGeminiImageOptions,
 } from "@loomic/shared";
 
@@ -26,13 +27,32 @@ const ICON_GOOGLE =
  * Replicate-hosted `google/*` models.
  */
 const MODEL_MAP: Record<string, string> = {
+  "google-official/gemini-nano-banana-2.1": "gemini-nano-banana-2.1",
   "google-official/gemini-2.5-flash-image": "gemini-2.5-flash-image",
   "google-official/gemini-3.1-flash-image-preview":
     "gemini-3.1-flash-image-preview",
   "google-official/gemini-3-pro-image-preview": "gemini-3-pro-image-preview",
 };
 
+const INTERACTIONS_IMAGE_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/tiff",
+  "image/bmp",
+  "image/heif",
+  "image/heic",
+] as const;
+
 const GOOGLE_IMAGE_MODELS: readonly ModelInfo[] = [
+  {
+    id: "google-official/gemini-nano-banana-2.1",
+    displayName: "Nano Banana 2.1",
+    description:
+      "Google Gemini image generation and editing. Supports 1K, 2K, and 4K, up to 14 reference images, and configurable thinking levels.",
+    iconUrl: ICON_GOOGLE,
+  },
   {
     id: "google-official/gemini-3-pro-image-preview",
     displayName: "Nano Banana Pro",
@@ -84,10 +104,39 @@ export class GoogleImageProvider implements ImageProvider {
 
   constructor(apiKey: string, options: GoogleImageProviderOptions = {}) {
     this.name = options.name ?? PROVIDER_NAME;
-    this.models = (options.models ?? GOOGLE_IMAGE_MODELS).map((model) => ({
-      ...model,
-      optionsProvider: "gemini",
-    }));
+    const modelMap = options.modelMap ?? MODEL_MAP;
+    this.models = (options.models ?? GOOGLE_IMAGE_MODELS).map((model) => {
+      const nativeModel =
+        model.capabilityModel ?? modelMap[model.id] ?? model.model ?? model.id;
+      const capabilities = getGeminiImageCapabilities(nativeModel);
+      return {
+        ...model,
+        optionsProvider: "gemini",
+        imageCapabilities: {
+          outputFormats: ["png"] as const,
+          qualities: [],
+          resolutions: capabilities.resolutions,
+          ...(capabilities.defaultResolution
+            ? { defaultResolution: capabilities.defaultResolution }
+            : {}),
+          requestFields: [
+            "aspectRatio",
+            ...(capabilities.supportsImageSize ? ["imageSize"] : []),
+            ...(capabilities.thinkingLevels ? ["thinkingLevel"] : []),
+          ],
+          aspectRatios: Object.values(capabilities.ratios),
+          inputModes: ["text-to-image", "image-to-image"] as const,
+          maxInputImages: capabilities.maxInputImages,
+          maxOutputs: 1,
+          ...(capabilities.thinkingLevels
+            ? {
+                thinkingLevels: capabilities.thinkingLevels,
+                defaultThinkingLevel: capabilities.defaultThinkingLevel,
+              }
+            : {}),
+        },
+      };
+    });
     this.modelMap = options.modelMap ?? MODEL_MAP;
     this.apiKey = apiKey;
     this.client = new GoogleGenAI({
@@ -127,7 +176,7 @@ export class GoogleImageProvider implements ImageProvider {
       throw new GenerationError(
         this.name,
         "unsupported_format",
-        "This Gemini generateContent route does not support choosing this output format.",
+        "This Gemini image route does not support choosing this output format.",
       );
     if (
       (params.inputImages?.length ?? 0) >
@@ -170,6 +219,14 @@ export class GoogleImageProvider implements ImageProvider {
     const parts: Array<
       { text: string } | { inlineData: { mimeType: string; data: string } }
     > = [{ text: params.prompt }];
+    const interactionInput: Array<
+      | { type: "text"; text: string }
+      | {
+          type: "image";
+          data: string;
+          mime_type: (typeof INTERACTIONS_IMAGE_MIME_TYPES)[number];
+        }
+    > = [{ type: "text", text: params.prompt }];
 
     if (params.inputImages?.length) {
       const fetched = await Promise.all(
@@ -179,58 +236,105 @@ export class GoogleImageProvider implements ImageProvider {
         parts.push({
           inlineData: { mimeType: img.mimeType, data: img.data },
         });
+        const imageMimeType = INTERACTIONS_IMAGE_MIME_TYPES.find(
+          (mimeType) =>
+            mimeType === img.mimeType.split(";")[0]?.trim().toLowerCase(),
+        );
+        if (!imageMimeType)
+          throw new GenerationError(
+            this.name,
+            "unsupported_input",
+            `Gemini Interactions does not support input image MIME type ${img.mimeType}.`,
+          );
+        interactionInput.push({
+          type: "image",
+          mime_type: imageMimeType,
+          data: img.data,
+        });
       }
     }
 
-    let response: Awaited<
-      ReturnType<typeof this.client.models.generateContent>
-    >;
+    let inlineData: { data?: string; mimeType?: string } | undefined;
     try {
-      response = await this.client.models.generateContent({
-        model: apiModel,
-        contents: [{ role: "user", parts }],
-        config: {
-          responseModalities: ["IMAGE"],
-          imageConfig: {
-            aspectRatio,
-            ...(imageSize ? { imageSize } : {}),
+      if (isGeminiNanoBanana21(ruleModel) && this.name === PROVIDER_NAME) {
+        const interaction = await this.client.interactions.create({
+          model: apiModel,
+          input: interactionInput,
+          response_format: {
+            type: "image",
+            aspect_ratio: aspectRatio,
+            image_size: options.resolution.toUpperCase(),
           },
-        },
-      });
+          generation_config: {
+            thinking_level: options.thinkingLevel ?? "medium",
+          },
+        });
+        const image = interaction.outputs?.find(
+          (output) => output.type === "image",
+        );
+        inlineData = image?.data
+          ? {
+              data: image.data,
+              ...(image.mime_type ? { mimeType: image.mime_type } : {}),
+            }
+          : undefined;
+      } else {
+        const response = await this.client.models.generateContent({
+          model: apiModel,
+          contents: [{ role: "user", parts }],
+          config: {
+            responseModalities: ["IMAGE"],
+            imageConfig: {
+              aspectRatio,
+              ...(imageSize ? { imageSize } : {}),
+            },
+            ...(options.thinkingLevel
+              ? {
+                  thinkingConfig: {
+                    thinkingLevel:
+                      options.thinkingLevel === "high"
+                        ? ThinkingLevel.HIGH
+                        : ThinkingLevel.MINIMAL,
+                  },
+                }
+              : {}),
+          },
+        });
+
+        // Check for safety blocks.
+        const candidate = response.candidates?.[0];
+        if (
+          candidate?.finishReason &&
+          SAFETY_FINISH_REASONS.has(candidate.finishReason)
+        ) {
+          throw new GenerationError(
+            this.name,
+            "safety_filter",
+            `Image generation blocked by safety filter (reason: ${candidate.finishReason})`,
+          );
+        }
+
+        if (response.promptFeedback?.blockReason) {
+          throw new GenerationError(
+            this.name,
+            "safety_filter",
+            `Prompt blocked by safety filter (reason: ${response.promptFeedback.blockReason})`,
+          );
+        }
+
+        const imagePart = candidate?.content?.parts?.find(
+          (part) => part.inlineData?.data,
+        );
+        inlineData = imagePart?.inlineData;
+      }
     } catch (err) {
+      if (err instanceof GenerationError) throw err;
       throw new GenerationError(
         this.name,
         "api_error",
         formatGeminiError(err, this.apiKey),
       );
     }
-
-    // Check for safety blocks.
-    const candidate = response.candidates?.[0];
-    if (
-      candidate?.finishReason &&
-      SAFETY_FINISH_REASONS.has(candidate.finishReason)
-    ) {
-      throw new GenerationError(
-        this.name,
-        "safety_filter",
-        `Image generation blocked by safety filter (reason: ${candidate.finishReason})`,
-      );
-    }
-
-    if (response.promptFeedback?.blockReason) {
-      throw new GenerationError(
-        this.name,
-        "safety_filter",
-        `Prompt blocked by safety filter (reason: ${response.promptFeedback.blockReason})`,
-      );
-    }
-
-    // Extract base64 image from response parts.
-    const imagePart = candidate?.content?.parts?.find(
-      (p) => p.inlineData?.data,
-    );
-    const inlineData = imagePart?.inlineData;
 
     if (!inlineData?.data) {
       throw new GenerationError(

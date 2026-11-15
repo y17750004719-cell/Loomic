@@ -2,19 +2,14 @@ import { Link2 } from "lucide-react";
 import { Input } from "../ui/input";
 import type { ImageGeneratorControlsProps } from "./image-generator-controls";
 
-const SIZE_PRESETS: readonly [string, string, string][] = [
-  ["square", "1k", "1:1"],
-  ["landscape", "1k", "3:2"],
-  ["portrait", "1k", "2:3"],
-  ["landscape43", "1k", "4:3"],
-  ["portrait43", "1k", "3:4"],
-  ["story", "1k", "9:16"],
-  ["square", "2k", "1:1(2k)"],
-  ["wide", "2k", "16:9(2k)"],
-  ["story", "2k", "9:16(2k)"],
-  ["wide", "4k", "16:9(4k)"],
-  ["story", "4k", "9:16(4k)"],
-  ["square", "auto", "auto"],
+const RATIO_PRESETS: readonly [string, string][] = [
+  ["square", "1:1"],
+  ["landscape", "3:2"],
+  ["portrait", "2:3"],
+  ["landscape43", "4:3"],
+  ["portrait43", "3:4"],
+  ["story", "9:16"],
+  ["wide", "16:9"],
 ];
 
 export function ImageSizeControls({
@@ -28,7 +23,6 @@ export function ImageSizeControls({
   choices,
   handleAspectRatioChange,
   handleCustomRatioChange,
-  handleResolutionChange,
 }: Pick<
   ImageGeneratorControlsProps,
   | "ratio"
@@ -41,8 +35,19 @@ export function ImageSizeControls({
   | "choices"
   | "handleAspectRatioChange"
   | "handleCustomRatioChange"
-  | "handleResolutionChange"
 >) {
+  const usesAspectRatio =
+    currentModel?.optionsProvider === "zhenzhen" ||
+    currentModel?.optionsProvider === "gemini" ||
+    currentModel?.imageCapabilities?.requestFields?.includes("aspect_ratio") ||
+    (choices.resolutions.length === 1 && choices.resolutions[0] === "auto");
+  const ratioOptions = usesAspectRatio
+    ? Object.entries(choices.ratios).map(
+        ([key, value]) => [key, value] as const,
+      )
+    : RATIO_PRESETS.filter(
+        ([presetRatio]) => presetRatio in choices.ratios,
+      ).map(([key, label]) => [key, choices.ratios[key] ?? label] as const);
   const exactSize = (
     outputOptions.providerOptions?.openai as { size?: string } | undefined
   )?.size;
@@ -90,55 +95,31 @@ export function ImageSizeControls({
       <fieldset className="mt-5">
         <legend className="mb-2 text-xs font-medium">宽高比</legend>
         <div className="grid grid-cols-4 gap-2">
-          {(currentModel?.optionsProvider === "zhenzhen" ||
-          currentModel?.optionsProvider === "gemini"
-            ? Object.entries(choices.ratios).map(
-                ([key, value]): [string, string, string] => [
-                  key,
-                  resolution,
-                  value,
-                ],
-              )
-            : SIZE_PRESETS.filter(
-                ([presetRatio, presetResolution]) =>
-                  presetRatio in choices.ratios &&
-                  choices.resolutions.includes(presetResolution),
-              )
-          )
-            .filter(([, value]) => choices.resolutions.includes(value))
-            .map(([presetRatio, presetResolution, label]) => {
-              const selected =
-                resolution === presetResolution &&
-                (resolution === "auto" || ratio === presetRatio);
-              const [w = 1, h = 1] = (
-                choices.ratios[presetRatio] ?? presetRatio
-              )
-                .split(":")
-                .map(Number);
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() =>
-                    handleAspectRatioChange(presetRatio, presetResolution)
-                  }
-                  className={`flex h-[70px] flex-col items-center justify-center gap-2 rounded-xl border text-[11px] transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${selected ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                >
-                  {presetResolution !== "auto" && (
-                    <span
-                      aria-hidden="true"
-                      className="rounded-[3px] border-[1.5px] border-current"
-                      style={{
-                        width: 16 * Math.min(w / h, 1),
-                        height: 16 * Math.min(h / w, 1),
-                      }}
-                    />
-                  )}
-                  {label}
-                </button>
-              );
-            })}
+          {ratioOptions.map(([presetRatio, label]) => {
+            const selected = ratio === presetRatio;
+            const [w = 1, h = 1] = (choices.ratios[presetRatio] ?? presetRatio)
+              .split(":")
+              .map(Number);
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => handleAspectRatioChange(presetRatio)}
+                className={`flex h-[70px] flex-col items-center justify-center gap-2 rounded-xl border text-[11px] transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${selected ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="rounded-[3px] border-[1.5px] border-current"
+                  style={{
+                    width: 16 * Math.min(w / h, 1),
+                    height: 16 * Math.min(h / w, 1),
+                  }}
+                />
+                {label}
+              </button>
+            );
+          })}
         </div>
       </fieldset>
       <details
@@ -157,18 +138,6 @@ export function ImageSizeControls({
             placeholder="16:9 或 1.78"
             className="h-8 min-w-0 flex-1 text-xs"
           />
-          <select
-            aria-label="分辨率"
-            value={resolution}
-            onChange={(event) => handleResolutionChange(event.target.value)}
-            className="h-8 rounded-md border border-border bg-popover px-2 text-xs text-foreground"
-          >
-            {choices.resolutions.map((value) => (
-              <option key={value} value={value}>
-                {value === "auto" ? "auto" : value.toUpperCase()}
-              </option>
-            ))}
-          </select>
         </div>
       </details>
     </>

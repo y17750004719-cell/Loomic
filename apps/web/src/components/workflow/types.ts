@@ -48,6 +48,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   model?: string | undefined;
   aspectRatio?: string | undefined;
   quality?: string | undefined;
+  thinkingLevel?: "minimal" | "medium" | "high" | undefined;
   resolution?: string | undefined;
   outputs?: WorkflowOutput[] | undefined;
   currentOutputId?: string | undefined;
