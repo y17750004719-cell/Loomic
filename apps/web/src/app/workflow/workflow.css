@@ -134,7 +134,7 @@
 .workflow-generator::after {
   position: absolute;
   inset: 0;
-  border: 2px solid transparent;
+  border: 1px solid transparent;
   border-radius: 8px;
   content: "";
   opacity: 0;
