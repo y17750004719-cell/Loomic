@@ -248,23 +248,6 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     setEdgeCut(null);
     canvasPasteTargetRef.current?.focus({ preventScroll: true });
   }, []);
-  const [windowSize, setWindowSize] = useState({ width: 1440, height: 900 });
-  useEffect(() => {
-    const resize = () =>
-      setWindowSize({ width: window.innerWidth, height: window.innerHeight });
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
-  const viewportBounds = useMemo(
-    () => ({
-      left: 0,
-      top: 0,
-      right: windowSize.width - rightInset,
-      bottom: windowSize.height,
-    }),
-    [windowSize, rightInset],
-  );
   const fitViewOptions = {
     duration: reducedMotion ? 0 : 220,
     padding: {
@@ -285,7 +268,6 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       resolveIncomingImages,
       runNode,
       selectOutput,
-      viewportBounds,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
     }),
     [
@@ -298,7 +280,6 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       resolveIncomingImages,
       runNode,
       selectOutput,
-      viewportBounds,
       chatOpen,
       breakpoint,
     ],

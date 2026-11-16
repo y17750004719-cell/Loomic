@@ -1,13 +1,10 @@
 "use client";
 
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 export function GeneratorComposer({
   kind = "image",
   position,
-  viewportBounds,
-  panelRef: suppliedPanelRef,
-  textareaRef: suppliedTextareaRef,
   prompt,
   onPromptChange,
   onGenerate,
@@ -19,11 +16,6 @@ export function GeneratorComposer({
 }: {
   kind?: "image" | "video";
   position: { x: number; y: number };
-  viewportBounds?:
-    | { left: number; top: number; right: number; bottom: number }
-    | undefined;
-  panelRef?: RefObject<HTMLDivElement | null>;
-  textareaRef?: RefObject<HTMLTextAreaElement | null>;
   prompt: string;
   onPromptChange: (value: string) => void;
   onGenerate: () => void;
@@ -33,10 +25,7 @@ export function GeneratorComposer({
   notice?: ReactNode;
   children: ReactNode;
 }) {
-  const localPanelRef = useRef<HTMLDivElement>(null);
-  const localTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const panelRef = suppliedPanelRef ?? localPanelRef;
-  const textareaRef = suppliedTextareaRef ?? localTextareaRef;
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isVideo = kind === "video";
 
   useEffect(() => {
@@ -46,46 +35,18 @@ export function GeneratorComposer({
     textarea.style.height = prompt
       ? `${Math.min(textarea.scrollHeight, 140)}px`
       : "44px";
-  }, [prompt, textareaRef]);
-
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const place = () => {
-      const bounds = viewportBounds ?? {
-        left: 0,
-        top: 0,
-        right: window.innerWidth,
-        bottom: window.innerHeight,
-      };
-      panel.style.maxWidth = `${Math.max(0, bounds.right - bounds.left - 24)}px`;
-      const { width, height } = panel.getBoundingClientRect();
-      panel.style.left = `${Math.max(bounds.left + width / 2 + 12, Math.min(position.x, bounds.right - width / 2 - 12))}px`;
-      panel.style.top = `${Math.max(bounds.top + 12, Math.min(position.y, bounds.bottom - height - 12))}px`;
-    };
-    place();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(place);
-    observer?.observe(panel);
-    window.addEventListener("resize", place);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [position.x, position.y, panelRef, viewportBounds]);
+  }, [prompt]);
 
   return (
     <div
-      ref={panelRef}
       data-generator-composer={kind}
       style={{
+        position: "fixed",
         left: position.x,
         top: position.y,
         transform: "translateX(-50%)",
       }}
-      className={`nodrag nowheel fixed z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px] border" : "w-[450px] overflow-y-auto rounded-xl border-[0.5px] p-2"}`}
+      className={`nodrag nowheel z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
       onKeyDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >

@@ -26,15 +26,14 @@ export function GenerationComposer({
   id,
   data,
   isVideo,
-  panelPosition,
+  position,
 }: {
   id: string;
   data: WorkflowNodeData;
   isVideo: boolean;
-  panelPosition: { x: number; y: number };
+  position: { x: number; y: number };
 }) {
   const {
-    viewportBounds,
     imageModels,
     videoModels,
     availableImages,
@@ -169,8 +168,7 @@ export function GenerationComposer({
   return (
     <GeneratorComposer
       kind={isVideo ? "video" : "image"}
-      position={panelPosition}
-      viewportBounds={viewportBounds}
+      position={position}
       prompt={data.prompt ?? ""}
       onPromptChange={(prompt) => patch({ prompt })}
       onGenerate={() => runNode(id)}
