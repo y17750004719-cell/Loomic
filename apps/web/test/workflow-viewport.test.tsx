@@ -66,6 +66,14 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       probes.store = actual.useStoreApi();
       return {
         ...actual.useReactFlow(),
+        flowToScreenPosition: (position: { x: number; y: number }) => {
+          const [viewportX, viewportY, zoom] = probes.store?.getState()
+            .transform ?? [0, 0, 1];
+          return {
+            x: position.x * zoom + viewportX,
+            y: position.y * zoom + viewportY,
+          };
+        },
         zoomTo: probes.zoomTo,
         fitView: probes.fitView,
       };
@@ -132,7 +140,7 @@ it("keeps graph and workspace rendering out of live viewport changes while updat
   expect(probes.store?.getState().connectionRadius).toBe(20);
 });
 
-it("pans only the selected composer and keeps node anchors free of zoom measurements", () => {
+it("tracks the node below the canvas layer while panning and zooming", () => {
   const context: WorkflowCanvasContextValue = {
     imageModels: [],
     videoModels: [],
@@ -178,16 +186,16 @@ it("pans only the selected composer and keeps node anchors free of zoom measurem
       </WorkflowCanvasContext.Provider>
     </ReactFlowProvider>,
   );
-  const domNode = document.createElement("div");
-  const resizes = probes.resizer.mock.calls.length;
-  act(() => probes.store?.setState({ domNode, transform: [30, 40, 1] }));
-  expect(probes.resizer).toHaveBeenCalledTimes(resizes);
   expect(probes.composer).toHaveBeenLastCalledWith(
-    expect.objectContaining({ panelPosition: { x: 330, y: 648 } }),
+    expect.objectContaining({ id: "generator", position: { x: 300, y: 608 } }),
+  );
+  act(() => probes.store?.setState({ transform: [30, 40, 1] }));
+  expect(probes.composer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: "generator", position: { x: 330, y: 648 } }),
   );
   act(() => probes.store?.setState({ transform: [30, 40, 0.5] }));
   expect(probes.composer).toHaveBeenLastCalledWith(
-    expect.objectContaining({ panelPosition: { x: 180, y: 348 } }),
+    expect.objectContaining({ id: "generator", position: { x: 180, y: 348 } }),
   );
   expect(probes.internals).not.toHaveBeenCalled();
 });

@@ -12,7 +12,7 @@ import {
 import { Download, LoaderCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import type { WorkflowNode, WorkflowNodeData } from "../types";
+import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import { GenerationComposer } from "./generation-composer";
 
@@ -24,21 +24,21 @@ function GenerationComposerOverlay({
   y,
 }: {
   id: string;
-  data: WorkflowNodeData;
+  data: WorkflowNode["data"];
   isVideo: boolean;
   x: number;
   y: number;
 }) {
-  // Only the selected composer needs to follow viewport translation.
   useViewport();
   const { flowToScreenPosition } = useReactFlow();
   const position = flowToScreenPosition({ x, y });
+
   return createPortal(
     <GenerationComposer
       id={id}
       data={data}
       isVideo={isVideo}
-      panelPosition={{ x: position.x, y: position.y + 8 }}
+      position={{ x: position.x, y: position.y + 8 }}
     />,
     document.body,
   );

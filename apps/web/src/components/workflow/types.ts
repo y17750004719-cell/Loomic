@@ -67,7 +67,6 @@ export type ImageReference = {
 export type WorkflowCanvasContextValue = {
   imageModels: ImageModelInfo[];
   videoModels: VideoModelInfo[];
-  viewportBounds?: { left: number; top: number; right: number; bottom: number };
   overlayBlocked?: boolean;
   availableImages: ImageReference[];
   startImageSelection: (nodeId: string) => void;
