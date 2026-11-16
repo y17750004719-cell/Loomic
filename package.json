@@ -15,7 +15,6 @@
     "sync:home-assets": "node scripts/sync-home-assets.mjs",
     "probe:providers": "node --env-file=.env.local scripts/probe-provider-models.mjs",
     "typecheck": "turbo run typecheck",
-    "migrate:supabase": "pnpm --filter @loomic/server migrate:supabase",
     "health": "node scripts/health-check.mjs",
     "migrate:sqlite": "pnpm --filter @loomic/server migrate:sqlite",
     "verify:sqlite": "pnpm --filter @loomic/server verify:sqlite",

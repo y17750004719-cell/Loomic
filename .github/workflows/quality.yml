@@ -21,7 +21,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @loomic/web exec vitest run test --coverage
       - run: pnpm --filter @loomic/server exec vitest run --coverage
-      - run: pnpm --filter @loomic/server benchmark:canvas
+      - run: pnpm --filter @loomic/server benchmark:media
 
   windows:
     runs-on: windows-latest

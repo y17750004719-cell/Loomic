@@ -12,7 +12,6 @@ COPY turbo.json ./
 # Copy only the package.json files needed by server + shared
 COPY apps/server/package.json apps/server/
 COPY packages/shared/package.json packages/shared/
-COPY packages/config/package.json packages/config/
 
 RUN pnpm install --frozen-lockfile --ignore-scripts
 
@@ -27,10 +26,9 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/server/node_modules ./apps/server/node_modules
 COPY --from=deps /app/packages/shared/node_modules ./packages/shared/node_modules
 
-# Copy source (tsconfig.base.json is needed by shared/config builds)
+# Copy source (tsconfig.base.json is needed by the shared build)
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
 COPY packages/shared/ packages/shared/
-COPY packages/config/ packages/config/
 COPY apps/server/ apps/server/
 
 # Build @loomic/shared (server depends on it)
