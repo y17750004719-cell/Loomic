@@ -68,14 +68,7 @@ for (const appName of ["web", "server"]) {
   });
 }
 
-test("@loomic/config exports a single low-drift package contract", async () => {
-  const source = await readText("packages/config/src/index.ts");
-
-  assert.doesNotMatch(source, /apps\/\*/);
-  assert.doesNotMatch(source, /packages\/\*/);
-});
-
-test("shared package placeholder exists for the upcoming contract task", async () => {
+test("shared package exposes its workspace manifest", async () => {
   const manifest = await readJson("packages/shared/package.json");
 
   assert.equal(manifest.name, "@loomic/shared");

@@ -35,7 +35,7 @@ provider 请使用设置页。运行时文件创建后，修改这些初始化�
 
 ## 文件、备份与回滚
 
-- 连接保存在运行服务账号的 `~/Loomic/provider_connections.json`，其中不含密钥。
+- 连接保存在 `<LOOMIC_DATA_ROOT>/provider_connections.json`（默认仓库内 `data/`），其中不含密钥。
 - 密钥以明文保存在同目录 `.env` 中，权限为 `0600`；这不是加密存储。
 - API 只返回脱敏预览。编辑时留空保留原密钥，Clear API key 后保存会清除密钥。
 - Server 与 Worker 必须以同一账号访问同一份配置。Server 保存后立即刷新，

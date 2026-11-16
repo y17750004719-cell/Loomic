@@ -166,8 +166,10 @@ data/
 ├── loomic.db                             # 项目、画布、聊天、队列、Agent 记忆与去重检查点
 ├── loomic.db-wal / loomic.db-shm          # SQLite 运行时文件，不能单独删除
 ├── provider_connections.json             # 供应商配置（继续保留为文件）
+├── .env                                  # Provider API 密钥
 ├── storage/                              # 原始媒体与按内容哈希保存的图片
-├── agent-files/                          # Agent 沙盒文件
+├── sandbox/、sandbox-dev/                # Agent 沙盒文件
+├── recovery-backups/                     # 手动画布恢复快照
 └── trash/                                # 软删除备份
 ```
 
@@ -175,15 +177,7 @@ data/
 
 **备份前先停止 Web、API 和 Worker，再复制整个 `data/` 目录**，恢复时也先停止服务。此目录包含密钥、聊天和媒体，已被 Git 忽略，请妥善保管。不要在服务运行时手工编辑数据库或只恢复一个有关联的文件。旧安装先运行 `pnpm migrate:sqlite`；操作步骤、验收与回退见 [SQLite 存储说明](docs/architecture/sqlite-storage.md)。
 
-### 从旧版本导入（仅迁移时需要数据库）
-
-正常启动不读取 `SUPABASE_*`。可选命令 `pnpm migrate:supabase` 只用于一次性导入；需要旧版的 `SUPABASE_DB_URL`、`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 和旧媒体路径 `LOOMIC_STORAGE_ROOT`。先停止旧版所有写入者，将旧配置保存在私有环境文件中，然后从 `apps/server/` 执行：
-
-```bash
-LOOMIC_DATA_ROOT=/absolute/path/Loomic/data-import node --env-file=/absolute/path/legacy.env --import tsx scripts/migrate-supabase-data.ts
-```
-
-`LOOMIC_DATA_ROOT` 相对项目根目录解析，建议直接使用绝对目标路径。导入目标必须为空，命令拒绝覆盖已有记录或内容不同的媒体。导入会保存源快照、复制媒体，并保留旧数据库和原文件。确认迁移后将根目录 `.env.local` 的 `LOOMIC_DATA_ROOT` 指向目标，移除 `SUPABASE_*` 再启动。PostgreSQL 相关包仅为这个显式迁移命令保留在开发依赖中。
+开发版不再提供旧 Supabase/Storage 数据导入，也不依赖 PostgreSQL。SQLite 的本地备份、恢复、校验和 JSON 文件迁移命令继续保留。
 
 ---
 

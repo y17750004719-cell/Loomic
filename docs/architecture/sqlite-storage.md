@@ -46,7 +46,7 @@ Windows 通过本地 API 端口、dev runner PID 和 PowerShell CIM 检查进程
 
 ```sh
 pnpm backup:data
-pnpm restore:data /absolute/path/to/data-backups/<时间>
+pnpm restore:data "/absolute/path/to/data-backups/2026-11-15T12-00-00-000Z"
 ```
 
 恢复会先保留当前目录为 `data-before-restore-<时间>`，再复制备份。迁移前备份包含旧数据格式，回退到迁移前版本代码后再启动；不要在 SQLite 版本中绕过迁移标记。回退后产生的新旧两份数据不会自动合并。
