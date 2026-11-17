@@ -58,13 +58,13 @@ export function ImageAttachmentBar({
                 onRetry && att.file ? "Retry upload" : "Image upload error"
               }
               disabled={!onRetry || !att.file}
-              className={`absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-red-500/20 ${onRetry && att.file ? "cursor-pointer" : "cursor-default"}`}
+              className={`absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-red-500/20 dark:bg-card/95 ${onRetry && att.file ? "cursor-pointer" : "cursor-default"}`}
               onClick={() => onRetry?.(att.id)}
               title={att.error}
             >
               <svg
                 aria-hidden="true"
-                className="h-3.5 w-3.5 text-red-500"
+                className="h-3.5 w-3.5 text-red-500 dark:text-destructive"
                 viewBox="0 0 20 20"
                 fill="currentColor"
               >
@@ -75,7 +75,7 @@ export function ImageAttachmentBar({
                 />
               </svg>
               {onRetry && att.file && (
-                <span className="text-[9px] font-medium text-red-600">
+                <span className="text-[9px] font-medium text-red-600 dark:text-destructive">
                   Retry
                 </span>
               )}

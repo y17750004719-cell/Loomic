@@ -30,9 +30,13 @@ const probes = vi.hoisted(() => ({
   internals: vi.fn(),
   composer: vi.fn(),
   reducedMotion: false,
+  resolvedTheme: "light",
   store: null as ReturnType<typeof useStoreApi> | null,
   zoomTo: vi.fn(),
   fitView: vi.fn(),
+}));
+vi.mock("next-themes", () => ({
+  useTheme: () => ({ resolvedTheme: probes.resolvedTheme }),
 }));
 vi.mock("@/lib/env", () => ({
   getServerBaseUrl: () => "http://localhost:3001",
@@ -90,6 +94,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
 beforeEach(() => {
   vi.clearAllMocks();
   probes.reducedMotion = false;
+  probes.resolvedTheme = "light";
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: vi.fn(() => ({
@@ -100,6 +105,33 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+it("shows the themed default swatch without overwriting a saved canvas color", () => {
+  const onChange = vi.fn();
+  const controls = (color: string | undefined) => (
+    <ReactFlowProvider>
+      <WorkflowViewportControls
+        backgroundColor={color}
+        onBackgroundColorChange={onChange}
+        rightInset={0}
+      />
+    </ReactFlowProvider>
+  );
+  const view = render(controls(undefined));
+  const swatch = screen.getByRole("button", {
+    name: "Background color",
+  }).firstElementChild;
+  expect(swatch).toHaveStyle({ backgroundColor: "#FFFFFF" });
+  probes.resolvedTheme = "dark";
+  view.rerender(controls(undefined));
+  expect(swatch).toHaveStyle({ backgroundColor: "#1A1A1A" });
+  view.rerender(controls("#d3f256"));
+  expect(swatch).toHaveStyle({ backgroundColor: "#d3f256" });
+  probes.resolvedTheme = "light";
+  view.rerender(controls("#d3f256"));
+  expect(swatch).toHaveStyle({ backgroundColor: "#d3f256" });
+  expect(onChange).not.toHaveBeenCalled();
+});
 
 it("keeps graph and workspace rendering out of live viewport changes while updating the zoom display", () => {
   render(

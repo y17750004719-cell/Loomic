@@ -30,6 +30,16 @@
   --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 75%, transparent);
 }
 
+.dark .workflow-flow {
+  --xy-attribution-background-color: color-mix(in oklch, var(--card) 95%, transparent);
+  --xy-selection-background-color: color-mix(in oklch, var(--primary) 12%, transparent);
+  --xy-selection-border: 1px solid var(--primary);
+}
+
+.dark .workflow-flow .react-flow__attribution a {
+  color: var(--muted-foreground);
+}
+
 .workflow-flow--picking-reference .react-flow__node {
   cursor: copy;
 }

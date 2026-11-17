@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HexColorPicker } from "react-colorful";
 
 import { CanvasPopover } from "./canvas-popover";
@@ -36,12 +36,21 @@ export function CanvasBackgroundPicker({
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [hexInput, setHexInput] = useState(
-    color.replace(/^#/, "").toUpperCase(),
+    color === "transparent" ? "" : color.replace(/^#/, "").toUpperCase(),
   );
+  useEffect(() => {
+    setHexInput(
+      color === "transparent" ? "" : color.replace(/^#/, "").toUpperCase(),
+    );
+  }, [color]);
 
   const handleHexSubmit = () => {
     const raw = hexInput.trim().replace(/^#/, "");
-    if (/^[0-9a-fA-F]{6}$/.test(raw)) onApply(`#${raw}`);
+    if (
+      /^[0-9a-fA-F]{6}$/.test(raw) &&
+      `#${raw}`.toLowerCase() !== color.toLowerCase()
+    )
+      onApply(`#${raw}`);
   };
   const handleApplyColor = (nextColor: string) => {
     onApply(nextColor);
@@ -136,6 +145,7 @@ export function CanvasBackgroundPicker({
               </span>
               <input
                 type="text"
+                aria-label="背景色十六进制值"
                 value={hexInput}
                 onChange={(event) => {
                   const value = event.target.value

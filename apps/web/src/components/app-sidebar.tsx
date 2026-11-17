@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { LoomicLogo } from "@/components/icons/loomic-logo";
+import { ThemeToggleButton } from "@/components/theme-toggle-button";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ function NavButton({
       {active && (
         <motion.span
           layoutId="sidebar-active"
-          className="absolute inset-0 rounded-full bg-accent/10 border-l-2 border-accent"
+          className="absolute inset-0 rounded-full bg-accent/10 border-l-2 border-accent dark:border-primary dark:bg-accent"
           transition={{ type: "spring", stiffness: 350, damping: 30 }}
         />
       )}
@@ -142,6 +143,8 @@ function MobileBottomBar() {
         );
       })}
 
+      <ThemeToggleButton />
+
       {/* Settings in bottom bar */}
       <Link
         href={SETTINGS_ITEM.href}
@@ -183,7 +186,7 @@ export function AppSidebar() {
   return (
     <>
       {/* Desktop sidebar rail -- hidden below md */}
-      <aside className="hidden md:flex h-screen w-[60px] flex-col items-center border-r border-border bg-card py-3 gap-1">
+      <aside className="hidden md:flex h-screen w-[60px] flex-col items-center border-r border-border bg-card py-3 gap-1 dark:bg-sidebar">
         {/* Logo */}
         <Link
           href="/home"
@@ -215,6 +218,8 @@ export function AppSidebar() {
         >
           <Settings2 aria-hidden="true" className="h-5 w-5" />
         </Link>
+
+        <ThemeToggleButton />
 
         {/* Settings / Profile */}
         <NavButton item={SETTINGS_ITEM} active={isActive(SETTINGS_ITEM.href)} />

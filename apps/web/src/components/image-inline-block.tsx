@@ -34,15 +34,15 @@ export const ImageInlineBlock = React.memo<ImageInlineBlockProps>(
         )}
 
         {image.error && (
-          <div className="absolute inset-0 bg-red-500/80 flex items-center justify-center rounded">
-            <span className="text-white text-xs">!</span>
+          <div className="absolute inset-0 bg-red-500/80 flex items-center justify-center rounded dark:bg-card/95">
+            <span className="text-white text-xs dark:text-destructive">!</span>
           </div>
         )}
 
         <button
           type="button"
           onClick={() => onRemove(image.id)}
-          className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white rounded-full text-xs opacity-0 group-hover:opacity-100 transition-opacity"
+          className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white rounded-full text-xs opacity-0 group-hover:opacity-100 transition-opacity dark:bg-destructive dark:text-background"
           aria-label="Remove image"
         >
           ×

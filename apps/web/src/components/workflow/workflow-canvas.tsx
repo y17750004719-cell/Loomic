@@ -370,7 +370,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
         )}
         <WorkflowViewportControls
           rightInset={rightInset}
-          backgroundColor={backgroundColor ?? "#FFFFFF"}
+          backgroundColor={backgroundColor}
           onBackgroundColorChange={setBackgroundColor}
         />
         <WorkflowWorkspaceChrome

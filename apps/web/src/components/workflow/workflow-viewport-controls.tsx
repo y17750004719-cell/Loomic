@@ -1,19 +1,21 @@
 import { CanvasBottomBarControls } from "@/components/canvas-bottom-bar";
 import { useReactFlow, useStore } from "@xyflow/react";
 import { useReducedMotion } from "framer-motion";
+import { useTheme } from "next-themes";
 
 export function WorkflowViewportControls({
   backgroundColor,
   onBackgroundColorChange,
   rightInset,
 }: {
-  backgroundColor: string;
+  backgroundColor: string | undefined;
   onBackgroundColorChange: (color: string) => void;
   rightInset: number;
 }) {
   const zoom = useStore((state) => state.transform[2]);
   const { fitView, zoomTo } = useReactFlow();
   const reducedMotion = useReducedMotion();
+  const { resolvedTheme } = useTheme();
   return (
     <div
       className="workflow-bottom-controls pointer-events-none absolute inset-0 z-20"
@@ -23,7 +25,10 @@ export function WorkflowViewportControls({
         {/* shortcut: layers/files stay disabled until their workflow panels are implemented. */}
         <CanvasBottomBarControls
           zoom={zoom}
-          backgroundColor={backgroundColor}
+          backgroundColor={
+            backgroundColor ??
+            (resolvedTheme === "dark" ? "#1A1A1A" : "#FFFFFF")
+          }
           onZoomChange={(value) =>
             void zoomTo(value, { duration: reducedMotion ? 0 : 180 })
           }

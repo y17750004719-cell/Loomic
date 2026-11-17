@@ -462,7 +462,7 @@ function ConnectionList({
                 </p>
               </div>
               <span
-                className={`inline-flex items-center gap-1 text-xs ${connection.hasKey ? "text-emerald-600" : "text-muted-foreground"}`}
+                className={`inline-flex items-center gap-1 text-xs ${connection.hasKey ? "text-emerald-600 dark:text-success" : "text-muted-foreground"}`}
               >
                 {connection.hasKey ? (
                   <Check aria-hidden="true" className="h-3.5 w-3.5" />
@@ -566,7 +566,7 @@ function ProviderSidebarButton({
           aria-label={
             builtin ? "API key configured" : "All API keys configured"
           }
-          className="ml-2 h-4 w-4 shrink-0 text-emerald-600"
+          className="ml-2 h-4 w-4 shrink-0 text-emerald-600 dark:text-success"
         />
       )}
     </button>
