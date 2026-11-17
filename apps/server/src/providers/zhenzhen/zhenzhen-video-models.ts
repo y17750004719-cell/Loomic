@@ -4,6 +4,37 @@ export function getZhenzhenVideoModel(
   model: string,
 ): VideoModelInfo | undefined {
   const id = model.toLowerCase();
+  if (/^minimax-h3-ow-(t2v|i2v|r2v)(-fast)?$/.test(id))
+    return {
+      id: model,
+      model,
+      displayName: model,
+      description: `${model}; asynchronous; text, up to 9 reference images and one reference video; 5/10/15s; 480p/720p (provider 768P)/1080p. Reference media are optional.`,
+      capabilities: {
+        textToVideo: true,
+        imageToVideo: true,
+        videoToVideo: true,
+        audio: false,
+      },
+      limits: {
+        maxDuration: 15,
+        allowedDurations: [5, 10, 15],
+        defaultDuration: 5,
+        allowedResolutions: ["480p", "720p", "1080p"],
+        maxResolution: "1080p",
+        allowedAspectRatios: [
+          "16:9",
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "9:16",
+          "21:9",
+        ],
+        maxInputImages: 9,
+      },
+    };
   const isV31 = id.startsWith("zhenzhen-video-v31-");
   const isOmni = id.startsWith("zhenzhen-video-g-omni-");
   const isLowprice = isOmni && id.endsWith("lowprice");

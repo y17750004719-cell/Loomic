@@ -43,8 +43,9 @@ ZHENZHEN 图片模型能力、参数校验和生成设置由专属模块维护�
 - `zhenzhen-video-g-omni-flash-lowprice` 和 `zhenzhen-video-g-omni-1.1-flash-lowprice`：4 / 6 / 8 / 10 秒，图片数量为 0 / 1 / 3；参考视频模式省略时长。
 - `zhenzhen-video-g-omni-1.2-flash-lowprice`：3–15 秒，360p / 720p / 1080p / 4k，最多 10 张图片。
 - `kling-v4-flash`：3–20 秒，720p，最多 10 张图片；当前工具支持一个参考视频。
+- `minimax-h3-ow-t2v`、`minimax-h3-ow-i2v`、`minimax-h3-ow-r2v` 及其 `-fast` 版本：5 / 10 / 15 秒，480p / 720p / 1080p（720p 映射供应商 768P），最多 9 张图片；三种命名均支持纯文字、参考图和参考视频，素材可选。当前工具支持一个参考视频，不接入音频输入或音频控制。
 
-MiniMax、Wan 的专用视频端点和音频 / 音乐 / 3D 功能不在本轮范围。模型获取会展示供应商目录，视频生成选择器只提供以上已接入的模型。
+其他 MiniMax、Wan 的专用视频端点和音频 / 音乐 / 3D 功能不在本轮范围。模型获取会展示供应商目录，视频生成选择器只提供以上已接入的模型。
 
 ## 配置与恢复
 

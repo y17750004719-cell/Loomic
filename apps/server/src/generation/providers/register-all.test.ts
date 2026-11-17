@@ -1,6 +1,8 @@
+import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { loadServerEnv } from "../../config/env.js";
+import { registerVideoModelRoutes } from "../../http/video-models.js";
 import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
 import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
@@ -53,6 +55,65 @@ describe("registerAllProviders OpenAI connections", () => {
       },
     ]);
     expect(getAvailableVideoModels()).toHaveLength(1);
+  });
+
+  it("exposes saved MiniMax H3 OW models through the video directory with ZHENZHEN routing", async () => {
+    const models = ["minimax-h3-ow-i2v-fast", "minimax-h3-ow-t2v"];
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "ZHENZHEN",
+              connectionId: "z-video",
+              protocol: "openai-video",
+              baseUrl: "https://api.seedance.nz/v1",
+              capabilities: ["video"],
+              apiKey: "video-key",
+              models: [...models, "minimax-h3-ow-i2v-fast"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      ),
+    );
+    const app = Fastify();
+    try {
+      await registerVideoModelRoutes(app);
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/video-models",
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().models).toHaveLength(2);
+      expect(response.json().models).toMatchObject(
+        models.map((model) => ({
+          id: `ZHENZHEN/z-video:${model}`,
+          model,
+          provider: "ZHENZHEN/z-video",
+          providerId: "ZHENZHEN",
+          connectionId: "z-video",
+          protocol: "openai-video",
+          capabilities: {
+            textToVideo: true,
+            imageToVideo: true,
+            videoToVideo: true,
+          },
+          limits: {
+            maxInputImages: 9,
+            allowedDurations: [5, 10, 15],
+            allowedResolutions: ["480p", "720p", "1080p"],
+          },
+        })),
+      );
+      for (const model of models)
+        expect(resolveVideoProviderName(`ZHENZHEN/z-video:${model}`)).toBe(
+          "ZHENZHEN/z-video",
+        );
+    } finally {
+      await app.close();
+    }
   });
 
   it("routes the existing ZHENZHEN connection to async without changing historical model IDs", () => {

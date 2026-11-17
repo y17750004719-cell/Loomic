@@ -18,8 +18,11 @@ export function classifyModel(modelId: string): "chat" | "image" | "video" {
       "wanx",
       "t2v",
       "i2v",
+      "r2v",
       "s2v",
       "seedance",
+      "minimax-h3",
+      "zhenzhen-upscaler",
     ].some((keyword) => lower.includes(keyword))
   ) {
     return "video";

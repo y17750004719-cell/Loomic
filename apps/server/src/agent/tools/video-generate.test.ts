@@ -90,6 +90,8 @@ describe("generate_video schema", () => {
     ["zhenzhen-video-gk-v15", 6],
     ["zhenzhen-video-v31-fast", 8],
     ["zhenzhen-video-g-omni-flash", undefined],
+    ["minimax-h3-ow-i2v-fast", 5],
+    ["minimax-h3-ow-t2v", 5],
   ])(
     "uses the selected %s default and reports pending jobs without failure",
     async (model, duration) => {

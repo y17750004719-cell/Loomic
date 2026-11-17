@@ -140,7 +140,12 @@ export class ZhenzhenVideoProvider implements VideoProvider {
     if (!profile.limits.durationMode && !(params.inputVideo && frameLowprice))
       body.seconds = String(params.duration ?? profile.limits.defaultDuration);
     const settings = topLevelOptions ? body : metadata;
-    if (params.resolution) settings.resolution = params.resolution;
+    if (params.resolution)
+      settings.resolution = model.toLowerCase().startsWith("minimax-h3-ow-")
+        ? params.resolution === "720p"
+          ? "768P"
+          : params.resolution.toUpperCase()
+        : params.resolution;
     if (params.aspectRatio)
       settings[topLevelOptions ? "aspect_ratio" : "ratio"] = params.aspectRatio;
     if (frameLowprice && params.inputImages?.length === 3)

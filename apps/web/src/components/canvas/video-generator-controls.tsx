@@ -105,7 +105,7 @@ export function VideoGeneratorControls({
                 <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   Aspect Ratio
                 </div>
-                <div className="flex gap-1">
+                <div className="flex flex-wrap gap-1">
                   {(
                     currentModel?.limits?.allowedAspectRatios ?? ASPECT_RATIOS
                   ).map((r) => (

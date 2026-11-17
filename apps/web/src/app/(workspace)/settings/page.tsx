@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentSection } from "@/components/agent-section";
+import { GenerationModelsSection } from "@/components/generation-models-section";
 import { ProfileSection } from "@/components/profile-section";
 import { ProviderSection } from "@/components/provider-section";
 import { SettingsSkeleton } from "@/components/skeletons/settings-skeleton";
@@ -16,12 +17,13 @@ import {
   updateWorkspaceSettings,
 } from "@/lib/server-api";
 
-type SettingsTab = "profile" | "agent" | "providers";
+type SettingsTab = "profile" | "agent" | "providers" | "models";
 
 const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "profile", label: "Profile" },
   { id: "agent", label: "Agent" },
   { id: "providers", label: "Providers" },
+  { id: "models", label: "Models" },
 ];
 
 function SettingsPageContent() {
@@ -136,7 +138,15 @@ function SettingsPageContent() {
         </div>
       </div>
 
-      <div className={activeTab === "providers" ? "max-w-4xl" : "max-w-xl"}>
+      <div
+        className={
+          activeTab === "models"
+            ? "max-w-6xl"
+            : activeTab === "providers"
+              ? "max-w-4xl"
+              : "max-w-xl"
+        }
+      >
         {activeTab === "profile" ? (
           <ProfileSection
             displayName={profile.displayName}
@@ -151,6 +161,8 @@ function SettingsPageContent() {
           />
         ) : activeTab === "providers" ? (
           <ProviderSection />
+        ) : activeTab === "models" ? (
+          <GenerationModelsSection />
         ) : null}
       </div>
     </div>
