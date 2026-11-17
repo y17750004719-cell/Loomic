@@ -62,14 +62,17 @@ const SOURCE_CONFIG: Record<
 function ToggleSwitch({
   checked,
   onChange,
+  label,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
+  label: string;
 }) {
   return (
     <button
       type="button"
       role="switch"
+      aria-label={label}
       aria-checked={checked}
       onClick={(e) => {
         e.stopPropagation();
@@ -81,7 +84,10 @@ function ToggleSwitch({
       )}
     >
       <motion.span
-        className="pointer-events-none block h-4 w-4 rounded-full bg-white shadow-sm sm:h-3.5 sm:w-3.5"
+        className={cn(
+          "pointer-events-none block h-4 w-4 rounded-full bg-white shadow-sm sm:h-3.5 sm:w-3.5",
+          checked ? "dark:bg-primary-foreground" : "dark:bg-foreground",
+        )}
         animate={{ x: checked ? 22 : 4 }}
         transition={{ type: "spring", stiffness: 500, damping: 30 }}
       />
@@ -158,6 +164,7 @@ export function SkillCard({
 
         <ToggleSwitch
           checked={skill.enabled ?? false}
+          label={`${skill.name} 技能`}
           onChange={handleToggle}
         />
       </div>
@@ -187,6 +194,7 @@ export function SkillCard({
               render={
                 <button
                   type="button"
+                  aria-label={`${skill.name} 更多操作`}
                   className="rounded-md p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-muted group-hover:opacity-100"
                   onClick={(e) => e.stopPropagation()}
                 />

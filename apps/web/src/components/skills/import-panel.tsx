@@ -200,7 +200,7 @@ export function ImportPanel({
             className="mt-4 flex items-center justify-between rounded-lg border border-border bg-muted/50 px-4 py-3"
           >
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 text-emerald-500" />
+              <CheckCircle2 className="size-4 text-emerald-500 dark:text-success" />
               <span className="text-sm font-medium text-foreground">
                 {importState.skillName}
               </span>

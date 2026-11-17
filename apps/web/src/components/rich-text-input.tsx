@@ -374,7 +374,7 @@ export const RichTextInput = forwardRef<
       />
       <style>
         {
-          "[contenteditable][data-placeholder]:empty::before { content: attr(data-placeholder); color: hsl(var(--muted-foreground)); pointer-events: none; position: absolute; }"
+          "[contenteditable][data-placeholder]:empty::before { content: attr(data-placeholder); color: var(--muted-foreground); pointer-events: none; position: absolute; }"
         }
       </style>
     </div>
