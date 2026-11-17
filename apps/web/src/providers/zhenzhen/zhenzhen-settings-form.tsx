@@ -308,8 +308,9 @@ export function ZhenzhenSettingsForm({
           <ModelsList models={models} />
         </div>
         <p className="text-xs text-muted-foreground">
-          Video generation currently supports GK v15, V31, Omni Flash and Kling
-          v4 Flash through /v1/videos. Other video APIs are not connected.
+          Video generation currently supports GK v15, V31, Omni Flash, Kling v4
+          Flash and MiniMax H3 OW through /v1/videos. Other video APIs are not
+          connected.
         </p>
         <details>
           <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

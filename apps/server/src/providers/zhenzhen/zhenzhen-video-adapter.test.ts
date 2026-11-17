@@ -89,6 +89,70 @@ describe("ZHENZHEN video", () => {
   });
 
   it.each([
+    "minimax-h3-ow-t2v",
+    "minimax-h3-ow-i2v",
+    "minimax-h3-ow-r2v",
+    "minimax-h3-ow-t2v-fast",
+    "minimax-h3-ow-i2v-fast",
+    "minimax-h3-ow-r2v-fast",
+  ])(
+    "supports optional reference media and native 768P requests for %s",
+    async (model) => {
+      const { provider, fetchImpl } = setup(model, [
+        Response.json({ id: "text-task" }),
+        Response.json({ id: "reference-task" }),
+      ]);
+      await provider.createPrediction({
+        model,
+        prompt: "A cat",
+        resolution: "720p",
+      });
+      expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+        model,
+        prompt: "A cat",
+        seconds: "5",
+        metadata: { resolution: "768P" },
+      });
+      await provider.createPrediction({
+        model,
+        prompt: "Edit",
+        duration: 10,
+        resolution: "1080p",
+        aspectRatio: "21:9",
+        inputImages: Array(9).fill("https://cdn/image.png"),
+        inputVideo: "https://cdn/source.mp4",
+      });
+      expect(JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body))).toEqual({
+        model,
+        prompt: "Edit",
+        seconds: "10",
+        images: Array(9).fill("https://cdn/image.png"),
+        metadata: {
+          resolution: "1080P",
+          ratio: "21:9",
+          video_url: "https://cdn/source.mp4",
+        },
+      });
+    },
+  );
+
+  it("maps MiniMax 480P without changing other ZHENZHEN video resolution fields", async () => {
+    const { provider, fetchImpl } = setup("minimax-h3-ow-t2v");
+    await provider.createPrediction({
+      model: "minimax-h3-ow-t2v",
+      prompt: "A cat",
+      duration: 15,
+      resolution: "480p",
+    });
+    expect(
+      JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({ seconds: "15", metadata: { resolution: "480P" } });
+    expect(
+      getZhenzhenVideoModel("minimax-h3-ow-fl2va-audio-drive-fast"),
+    ).toBeUndefined();
+  });
+
+  it.each([
     ["zhenzhen-video-gk-v15", { duration: 5 }],
     [
       "zhenzhen-video-v31-quality",
@@ -100,6 +164,12 @@ describe("ZHENZHEN video", () => {
       { inputImages: Array(2).fill("https://cdn/image.png") },
     ],
     ["zhenzhen-video-gk-v15", { inputVideo: "https://cdn/input.mp4" }],
+    ["minimax-h3-ow-i2v-fast", { duration: 6 }],
+    ["minimax-h3-ow-t2v", { resolution: "4k" as const }],
+    [
+      "minimax-h3-ow-t2v",
+      { inputImages: Array(10).fill("https://cdn/image.png") },
+    ],
   ])("validates model-specific constraints for %s", async (model, params) => {
     const { provider, fetchImpl } = setup(model);
     await expect(
