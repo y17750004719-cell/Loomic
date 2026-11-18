@@ -112,7 +112,7 @@ export function GenerationNode({
             src={activeOutput.videoUrl}
             controls
             playsInline
-            className="nodrag nowheel h-full w-full object-contain"
+            className="nowheel h-full w-full object-contain"
             aria-label="生成视频预览"
           />
         ) : activeOutput?.imageUrl ? (
