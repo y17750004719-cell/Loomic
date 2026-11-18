@@ -515,6 +515,8 @@ export async function fetchImageModels(): Promise<{
 }
 
 export type VideoModelInfo = {
+  addonId?: string;
+  rules?: unknown;
   id: string;
   model?: string;
   displayName: string;

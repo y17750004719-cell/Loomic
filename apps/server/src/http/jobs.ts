@@ -1,4 +1,8 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import {
+  getVideoAddon,
+  normalizeAddonImageOptions,
+} from "../addons/registry.js";
 
 import type { BackgroundJobStatus, BackgroundJobType } from "@loomic/shared";
 import {
@@ -22,7 +26,9 @@ import { parseImageRequestOptions } from "../generation/image-request.js";
 import {
   getDefaultImageModelId,
   getImageProvider,
+  getVideoProvider,
   resolveImageProviderName,
+  resolveVideoProviderName,
 } from "../generation/providers/registry.js";
 
 export async function registerJobRoutes(
@@ -42,7 +48,9 @@ export async function registerJobRoutes(
         const user = await options.auth.authenticate(request);
         if (!user) return sendUnauthenticated(reply);
 
-        const payload = createImageJobRequestSchema.parse(request.body);
+        const payload = createImageJobRequestSchema.parse(
+          normalizeAddonImageOptions(request.body, true),
+        );
         const model = payload.model ?? getDefaultImageModelId();
         let imageOptions: ReturnType<typeof parseImageRequestOptions>;
         try {
@@ -181,6 +189,51 @@ export async function registerJobRoutes(
         if (!user) return sendUnauthenticated(reply);
 
         const payload = createVideoJobRequestSchema.parse(request.body);
+        if (getVideoAddon(payload.model) && payload.model) {
+          try {
+            getVideoProvider(
+              resolveVideoProviderName(payload.model),
+            ).validateParams?.({
+              model: payload.model,
+              prompt: payload.prompt,
+              ...(payload.duration !== undefined
+                ? { duration: payload.duration }
+                : {}),
+              ...(payload.resolution ? { resolution: payload.resolution } : {}),
+              ...(payload.aspect_ratio
+                ? { aspectRatio: payload.aspect_ratio }
+                : {}),
+              ...(payload.input_images
+                ? { inputImages: payload.input_images }
+                : {}),
+              ...(payload.input_video
+                ? { inputVideo: payload.input_video }
+                : {}),
+              ...(payload.provider_options
+                ? { providerOptions: payload.provider_options }
+                : {}),
+              ...(payload.enable_audio !== undefined
+                ? { enableAudio: payload.enable_audio }
+                : {}),
+            });
+          } catch (error) {
+            return reply.code(400).send({
+              error: {
+                code: "invalid_request",
+                message:
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid provider fields.",
+              },
+            });
+          }
+        } else if (!payload.prompt.trim())
+          return reply.code(400).send({
+            error: {
+              code: "invalid_request",
+              message: "Prompt is required.",
+            },
+          });
         const viewer = await options.viewerService.ensureViewer(user);
 
         const job = await options.jobService.createJob(user, {
@@ -219,6 +272,9 @@ export async function registerJobRoutes(
               : {}),
             ...(payload.input_video !== undefined
               ? { input_video: payload.input_video }
+              : {}),
+            ...(payload.provider_options
+              ? { provider_options: payload.provider_options }
               : {}),
             ...(payload.enable_audio !== undefined
               ? { enable_audio: payload.enable_audio }

@@ -56,7 +56,8 @@ async function main() {
   );
   await providerSettingsStore.initialize(initialEnv.providerConnections);
   const env = loadServerEnv({
-    providerConnections: providerSettingsStore.getActiveConnections(),
+    // The master switch blocks new submissions; accepted jobs still finish.
+    providerConnections: providerSettingsStore.getActiveConnections(true),
   });
 
   // Register all generation providers (shared with app.ts)
@@ -166,7 +167,7 @@ async function main() {
           try {
             await providerSettingsStore.reload();
             env.providerConnections =
-              providerSettingsStore.getActiveConnections();
+              providerSettingsStore.getActiveConnections(true);
             clearProviders();
             registerAllProviders(env);
           } catch (error) {

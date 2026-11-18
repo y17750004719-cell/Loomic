@@ -6,6 +6,7 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
+import { getProviderAddon, providerAddons } from "../addons/registry.js";
 import type { ProviderConnection } from "../config/env.js";
 import {
   type ProviderSettingsPatch,
@@ -15,16 +16,15 @@ import {
   modelRulesSettingSchema,
 } from "../config/runtime-provider-config.js";
 import type { RequestAuthenticator } from "../database/user.js";
-import { isBuiltinConnection } from "../providers/builtin-registry.js";
+import {
+  getBuiltinProviders,
+  isBuiltinConnection,
+} from "../providers/builtin-registry.js";
 import { fetchDeepSeekModels } from "../providers/deepseek/deepseek-adapter.js";
 import {
   DEEPSEEK_CONFIG,
   isDeepSeekConnection,
 } from "../providers/deepseek/deepseek-config.js";
-import {
-  getZhenzhenConnectionConfig,
-  isZhenzhenConnection,
-} from "../providers/zhenzhen/zhenzhen-config.js";
 
 const updateSchema = z.object({
   providers: z.array(
@@ -235,6 +235,7 @@ function modelDiscoveryResponse(
   failures: Array<{ connectionId: string; message: string }>,
   metadata: DiscoveredModelMetadata[] = [],
   rules?: ModelRules,
+  classify?: (model: string) => "chat" | "image" | "video",
 ) {
   const raw = [...new Set(rawModels)];
   const models = {
@@ -243,7 +244,9 @@ function modelDiscoveryResponse(
     video: [] as string[],
   };
   for (const model of raw)
-    models[classifyConnectionModel(model, rules)].push(model);
+    models[
+      classify ? classify(model) : classifyConnectionModel(model, rules)
+    ].push(model);
   for (const category of Object.values(models)) category.sort();
   return {
     total: raw.length,
@@ -262,12 +265,28 @@ export async function registerProviderSettingsRoutes(
     onChange: (connections: ProviderConnection[]) => void;
   },
 ) {
+  function providerSettingsResponse(
+    connections = options.store.getConnections(),
+  ) {
+    return {
+      providers: connections
+        .filter((connection) => options.store.isConnectionEnabled(connection))
+        .map(publicProvider),
+      builtinProviderIds: getBuiltinProviders()
+        .filter((provider) => {
+          const addon = providerAddons.find(
+            (item) => item.builtin.providerId === provider.providerId,
+          );
+          return !addon || options.store.isAddonEnabled(addon.manifest.id);
+        })
+        .map((provider) => provider.providerId),
+    };
+  }
+
   app.get("/api/provider-settings", async (request, reply) => {
     const user = await options.auth.authenticate(request);
     if (!user) return sendUnauthorized(reply);
-    return reply.send({
-      providers: options.store.getConnections().map(publicProvider),
-    });
+    return reply.send(providerSettingsResponse());
   });
 
   app.get("/api/provider-settings/models", async (request, reply) => {
@@ -284,6 +303,7 @@ export async function registerProviderSettingsRoutes(
       .getConnections()
       .filter(
         (connection) =>
+          options.store.isConnectionEnabled(connection) &&
           (connection.enabled || isBuiltinConnection(connection)) &&
           connection.apiKey &&
           (connectionId === undefined ||
@@ -303,6 +323,7 @@ export async function registerProviderSettingsRoutes(
     const results = await Promise.allSettled(
       connections.map(fetchModelsFromProvider),
     );
+    const owners = new Map<string, ProviderConnection>();
     const rawModels: string[] = [];
     const metadata: DiscoveredModelMetadata[] = [];
     const failures: Array<{ connectionId: string; message: string }> = [];
@@ -319,6 +340,7 @@ export async function registerProviderSettingsRoutes(
         });
       } else if (result?.status === "fulfilled") {
         rawModels.push(...result.value.models);
+        for (const model of result.value.models) owners.set(model, connection);
         if ("metadata" in result.value)
           metadata.push(...(result.value.metadata ?? []));
       }
@@ -342,6 +364,13 @@ export async function registerProviderSettingsRoutes(
         failures,
         metadata,
         Object.assign({}, ...connections.map((item) => item.modelRules)),
+        (model) => {
+          const owner = owners.get(model);
+          return owner
+            ? (getProviderAddon(owner)?.classifyModel(model) ??
+                classifyConnectionModel(model, owner.modelRules))
+            : classifyModel(model);
+        },
       ),
     );
   });
@@ -357,6 +386,13 @@ export async function registerProviderSettingsRoutes(
           .code(400)
           .send({ message: "Invalid connection parameters." });
       }
+      const addon = providerAddons.find(
+        (item) => item.builtin.providerId === parsed.data.providerId,
+      );
+      if (addon && !options.store.isAddonEnabled(addon.manifest.id))
+        return reply
+          .code(409)
+          .send({ message: "Enable this plugin before fetching models." });
       const result = await fetchModelsFromProvider(parsed.data);
       if (result.error) {
         return reply.code(502).send({
@@ -377,6 +413,10 @@ export async function registerProviderSettingsRoutes(
           result.models,
           [],
           "metadata" in result ? result.metadata : [],
+          undefined,
+          providerAddons.find(
+            (addon) => addon.builtin.providerId === parsed.data.providerId,
+          )?.classifyModel,
         ),
       );
     },
@@ -396,7 +436,7 @@ export async function registerProviderSettingsRoutes(
       const connection = options.store
         .getConnections()
         .find((item) => item.connectionId === request.params.connectionId);
-      if (!connection) {
+      if (!connection || !options.store.isConnectionEnabled(connection)) {
         return reply
           .code(404)
           .send({ message: "Provider connection not found." });
@@ -410,16 +450,15 @@ export async function registerProviderSettingsRoutes(
             "Built-in model rules are owned by their dedicated provider.",
         });
       if (
-        isZhenzhenConnection(connection) &&
+        getProviderAddon(connection) &&
         parsed.data.models.some(
           (model) =>
-            classifyModel(model) !==
-            getZhenzhenConnectionConfig(connection.connectionId)
-              ?.capabilities[0],
+            getProviderAddon(connection)?.classifyModel(model) !==
+            connection.capabilities[0],
         )
       ) {
         return reply.code(400).send({
-          message: "Model category does not match this ZHENZHEN connection.",
+          message: "Model category does not match this add-on connection.",
         });
       }
       try {
@@ -437,7 +476,7 @@ export async function registerProviderSettingsRoutes(
           },
         ]);
         options.onChange(connections);
-        return reply.send({ providers: connections.map(publicProvider) });
+        return reply.send(providerSettingsResponse(connections));
       } catch (error) {
         app.log.error({ err: error }, "Failed to import provider models");
         return reply.code(500).send({ message: "Failed to save models." });
@@ -466,9 +505,23 @@ export async function registerProviderSettingsRoutes(
 
       try {
         const patches = parsed.data.providers as ProviderSettingsPatch[];
+        if (
+          patches.some((patch) =>
+            providerAddons.some(
+              (addon) =>
+                addon.connections.some(
+                  (connection) =>
+                    connection.connectionId === patch.connectionId,
+                ) && !options.store.isAddonEnabled(addon.manifest.id),
+            ),
+          )
+        )
+          return reply
+            .code(404)
+            .send({ message: "Provider connection not found." });
         const connections = await options.store.upsert(patches);
         options.onChange(connections);
-        return reply.send({ providers: connections.map(publicProvider) });
+        return reply.send(providerSettingsResponse(connections));
       } catch (error) {
         if (
           error instanceof Error &&
@@ -498,6 +551,10 @@ export async function registerProviderSettingsRoutes(
       const connection = options.store
         .getConnections()
         .find((item) => item.connectionId === request.params.connectionId);
+      if (connection && !options.store.isConnectionEnabled(connection))
+        return reply
+          .code(404)
+          .send({ message: "Provider connection not found." });
       if (connection && isBuiltinConnection(connection)) {
         return reply.code(400).send({
           message: `${connection.providerId} is built in and cannot be deleted. Clear its API key to deactivate it.`,
@@ -508,7 +565,7 @@ export async function registerProviderSettingsRoutes(
           request.params.connectionId,
         );
         options.onChange(connections);
-        return reply.send({ providers: connections.map(publicProvider) });
+        return reply.send(providerSettingsResponse(connections));
       } catch (error) {
         if (
           error instanceof Error &&
@@ -539,28 +596,21 @@ function isValidBuiltinPatch(
   patch: z.infer<typeof updateSchema>["providers"][number],
 ) {
   if (
-    (getZhenzhenConnectionConfig(patch.connectionId) ||
+    (providerAddons.find((addon) =>
+      addon.connections.some(
+        (connection) => connection.connectionId === patch.connectionId,
+      ),
+    ) ||
       patch.connectionId === DEEPSEEK_CONFIG.connectionId) &&
     Object.keys(patch.modelRules ?? {}).length
   )
     return false;
-  const zhenzhen = getZhenzhenConnectionConfig(patch.connectionId);
-  if (zhenzhen) {
-    return (
-      (patch.providerId === undefined ||
-        patch.providerId === zhenzhen.providerId) &&
-      (patch.protocol === undefined || patch.protocol === zhenzhen.protocol) &&
-      patch.baseUrl === zhenzhen.baseUrl &&
-      (patch.capabilities === undefined ||
-        (patch.capabilities.length === 1 &&
-          patch.capabilities[0] === zhenzhen.capabilities[0])) &&
-      !patch.webToolsEnabled &&
-      (patch.models === undefined ||
-        patch.models.every(
-          (model) => classifyModel(model) === zhenzhen.capabilities[0],
-        ))
-    );
-  }
+  const addon = providerAddons.find((addon) =>
+    addon.connections.some(
+      (connection) => connection.connectionId === patch.connectionId,
+    ),
+  );
+  if (addon) return addon.isValidSettingsPatch(patch);
   if (patch.connectionId !== DEEPSEEK_CONFIG.connectionId) return true;
   return (
     patch.providerId === DEEPSEEK_CONFIG.providerId &&

@@ -5,12 +5,9 @@
  * same set of image/video generation providers. This module is the single
  * source of truth so that adding a new provider only requires a change here.
  */
-import { classifyConnectionModel, classifyModel } from "@loomic/shared";
+import { classifyConnectionModel } from "@loomic/shared";
+import { bridgeAddon, getProviderAddon } from "../../addons/registry.js";
 import type { ServerEnv } from "../../config/env.js";
-import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
-import { isZhenzhenConnection } from "../../providers/zhenzhen/zhenzhen-config.js";
-import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
-import { getZhenzhenVideoModel } from "../../providers/zhenzhen/zhenzhen-video-models.js";
 import { GoogleImageProvider } from "./google-image.js";
 import { GoogleVertexImageProvider } from "./google-vertex-image.js";
 import { GoogleVertexVideoProvider } from "./google-vertex-video.js";
@@ -74,53 +71,12 @@ export function registerAllProviders(env: ServerEnv): void {
   for (const connection of env.providerConnections) {
     if (!connection.enabled || !connection.apiKey) continue;
     const providerName = `${connection.providerId}/${connection.connectionId}`;
-    if (
-      isZhenzhenConnection(connection) &&
-      connection.connectionId === "z-video"
-    ) {
-      const models = [...new Set(connection.models)].flatMap((model) => {
-        const info = getZhenzhenVideoModel(model);
-        return info
-          ? [
-              {
-                ...info,
-                id: `${providerName}:${model}`,
-                providerId: connection.providerId,
-                connectionId: connection.connectionId,
-                protocol: connection.protocol,
-              },
-            ]
-          : [];
-      });
-      registerVideoProvider(
-        new ZhenzhenVideoProvider(connection.apiKey, {
-          name: providerName,
-          models,
-        }),
-      );
-      continue;
-    }
-    if (
-      isZhenzhenConnection(connection) &&
-      connection.connectionId === "z-image"
-    ) {
-      registerImageProvider(
-        new ZhenzhenImageProvider(connection.apiKey, {
-          name: providerName,
-          models: [...new Set(connection.models)]
-            .filter((model) => classifyModel(model) === "image")
-            .map((model) => ({
-              id: `${providerName}:${model}`,
-              model,
-              displayName: model,
-              description:
-                "ZHENZHEN asynchronous image generation; GPT Image 2.6 supports text-only GIF, Nano Banana supports reference images.",
-              providerId: connection.providerId,
-              connectionId: connection.connectionId,
-              protocol: connection.protocol,
-            })),
-        }),
-      );
+    const addon = getProviderAddon(connection);
+    if (addon) {
+      const image = addon.createImageProvider(connection);
+      const video = addon.createVideoProvider(connection);
+      if (image) registerImageProvider(bridgeAddon(image));
+      if (video) registerVideoProvider(bridgeAddon(video));
       continue;
     }
     const videoModels = [...new Set(connection.models)].filter(

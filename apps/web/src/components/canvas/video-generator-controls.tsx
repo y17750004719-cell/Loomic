@@ -1,5 +1,5 @@
 "use client";
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import {
   getProviderModelGroupLabel,
   groupProviderModels,
@@ -7,6 +7,7 @@ import {
 import type { VideoModelInfo } from "../../lib/server-api";
 const ASPECT_RATIOS = ["16:9", "9:16"] as const;
 export type VideoGeneratorControlsProps = {
+  providerSettings?: ReactNode;
   model: string;
   aspectRatio: string;
   duration: number;
@@ -32,6 +33,7 @@ export type VideoGeneratorControlsProps = {
   onGenerate: () => void;
 };
 export function VideoGeneratorControls({
+  providerSettings,
   model,
   aspectRatio,
   duration,
@@ -101,79 +103,84 @@ export function VideoGeneratorControls({
           </button>
           {showParamsPopover && (
             <div className="absolute bottom-full left-0 z-50 mb-1 w-[220px] rounded-xl border-[0.5px] border-border bg-card p-3 shadow-card">
-              <div className="mb-3">
-                <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Aspect Ratio
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {(
-                    currentModel?.limits?.allowedAspectRatios ?? ASPECT_RATIOS
-                  ).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => handleAspectRatioChange(r)}
-                      className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                        r === aspectRatio
-                          ? "bg-muted text-foreground"
-                          : "text-muted-foreground hover:bg-muted/60"
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Duration
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {(currentModel?.limits?.durationMode === "auto"
-                    ? []
-                    : durationOptions
-                  ).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => handleDurationChange(d)}
-                      className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                        d === duration
-                          ? "bg-muted text-foreground"
-                          : "text-muted-foreground hover:bg-muted/60"
-                      }`}
-                    >
-                      {d}s
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="mt-3">
-                <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Resolution
-                </div>
-                <div className="flex gap-1">
-                  {resolutionOptions.map((value) => {
-                    const providerLabel = currentModel?.pricing?.rates.find(
-                      (rate) => rate.resolution === value,
-                    )?.displayResolution;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => handleResolutionChange(value)}
-                        className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                          value === resolution
-                            ? "bg-muted text-foreground"
-                            : "text-muted-foreground hover:bg-muted/60"
-                        }`}
-                      >
-                        {providerLabel ?? value}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {providerSettings ?? (
+                <>
+                  <div className="mb-3">
+                    <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Aspect Ratio
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        currentModel?.limits?.allowedAspectRatios ??
+                        ASPECT_RATIOS
+                      ).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => handleAspectRatioChange(r)}
+                          className={`rounded-lg px-3 py-1 text-xs transition-colors ${
+                            r === aspectRatio
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:bg-muted/60"
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Duration
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(currentModel?.limits?.durationMode === "auto"
+                        ? []
+                        : durationOptions
+                      ).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => handleDurationChange(d)}
+                          className={`rounded-lg px-3 py-1 text-xs transition-colors ${
+                            d === duration
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:bg-muted/60"
+                          }`}
+                        >
+                          {d}s
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-3">
+                    <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Resolution
+                    </div>
+                    <div className="flex gap-1">
+                      {resolutionOptions.map((value) => {
+                        const providerLabel = currentModel?.pricing?.rates.find(
+                          (rate) => rate.resolution === value,
+                        )?.displayResolution;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => handleResolutionChange(value)}
+                            className={`rounded-lg px-3 py-1 text-xs transition-colors ${
+                              value === resolution
+                                ? "bg-muted text-foreground"
+                                : "text-muted-foreground hover:bg-muted/60"
+                            }`}
+                          >
+                            {providerLabel ?? value}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

@@ -1,7 +1,7 @@
 import type { ImageModelInfo } from "../lib/server-api";
+import { getOptionsAddon } from "./addons";
 import type { ImageSettingsValue } from "./image-options";
 import { OpenAIImageSettings } from "./openai/image-settings";
-import { ZhenzhenImageSettings } from "./zhenzhen/image-settings";
 
 export type ImageProviderSettingsProps = {
   model: ImageModelInfo | undefined;
@@ -11,8 +11,8 @@ export type ImageProviderSettingsProps = {
 };
 
 export function ImageProviderSettings(props: ImageProviderSettingsProps) {
-  if (props.model?.optionsProvider === "zhenzhen")
-    return <ZhenzhenImageSettings {...props} />;
+  const addon = getOptionsAddon(props.model?.optionsProvider);
+  if (addon) return <addon.ImageSettings {...props} />;
   if (
     props.model?.optionsProvider === "openai" &&
     props.model.supportsOutputFormat

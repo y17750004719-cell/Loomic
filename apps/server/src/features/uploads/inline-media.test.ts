@@ -56,3 +56,32 @@ it("repairs only legacy MIME declarations, preserves bytes and rejects mismatche
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("restores persisted nested provider media without changing private task IDs", async () => {
+  const { restoreJobMedia } = await import("./inline-media.js");
+  const root = await mkdtemp(join(tmpdir(), "loomic-addon-media-"));
+  try {
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    const data = `data:image/png;base64,${png.toString("base64")}`;
+    const input = {
+      zhenzhen: {
+        content: [{ type: "image_url", image_url: { url: data } }],
+        metadata: { draft_task_id: "task-1" },
+      },
+    };
+    const assets: RecordData[] = [];
+    const stored = await externalizeMedia(input, root, assets, "workspace");
+    expect(JSON.stringify(stored)).not.toContain("base64");
+    const getAsset = (id: string) => assets.find((asset) => asset.id === id);
+    expect(await restoreJobMedia(stored, root, getAsset)).toMatchObject(input);
+    await expect(
+      restoreJobMedia(stored, root, () => undefined),
+    ).rejects.toThrow(/missing/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

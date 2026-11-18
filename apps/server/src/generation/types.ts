@@ -84,13 +84,14 @@ export interface LLMProvider {
 export interface VideoGenerateParams {
   prompt: string;
   model: string;
-  resolution?: "360p" | "480p" | "720p" | "1080p" | "4k";
+  resolution?: string;
   duration?: number;
   aspectRatio?: string;
   inputImages?: string[];
   inputVideo?: string;
   /** Enable audio generation (only supported by some providers). */
   enableAudio?: boolean;
+  providerOptions?: Record<string, unknown>;
 }
 
 export interface GeneratedVideo {
@@ -99,11 +100,14 @@ export interface GeneratedVideo {
   width: number;
   height: number;
   durationSeconds: number;
+  providerMetadata?: Record<string, unknown>;
 }
 
 export interface VideoProvider {
   readonly name: string;
-  readonly models: readonly VideoModelInfo[];
+  readonly models: readonly ModelInfo[];
+  /** Opaque provider-owned model metadata, passed through by model listing APIs. */
+  getModelDetails?(modelId: string): unknown;
   generate(params: VideoGenerateParams): Promise<GeneratedVideo>;
   validateParams?(params: VideoGenerateParams): void;
   createPrediction?(params: VideoGenerateParams): Promise<AsyncVideoPrediction>;
@@ -119,6 +123,7 @@ export interface AsyncVideoPrediction {
   width?: number;
   height?: number;
   durationSeconds?: number;
+  providerMetadata?: Record<string, unknown>;
 }
 
 export interface VideoPriceRate {

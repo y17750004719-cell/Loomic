@@ -1,0 +1,752 @@
+{
+  "source": "https://api.seedance.nz/docs/llms.txt",
+  "checkedAt": "2026-11-18",
+  "scope": "video generation and video upscaling; excludes image/audio/text and auxiliary APIs",
+  "models": [
+    {
+      "id": "seedance-2.0-standard-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-standard-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-standard-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-fast-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-fast-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-fast-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-mini-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-mini-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-mini-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-standard-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-standard-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-standard-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-fast-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-fast-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-fast-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-mini-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-mini-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.0-global-mini-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-standard-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-standard-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-standard-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-global-standard-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-global-standard-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-global-standard-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-standard-draft-to-video",
+      "protocol": "openai-video",
+      "operation": "finalize"
+    },
+    {
+      "id": "seedance-2.5-global-standard-draft-to-video",
+      "protocol": "openai-video",
+      "operation": "finalize"
+    },
+    {
+      "id": "seedance-2.5-flash-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-flash-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-flash-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-global-flash-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-global-flash-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "seedance-2.5-global-flash-multi",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-2.7-spicy-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-global-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-global-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-prime-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-prime-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-global-prime-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-global-prime-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-prime-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-global-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "wan-3.0-global-prime-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-upscaler",
+      "protocol": "openai-video",
+      "operation": "upscale"
+    },
+    {
+      "id": "happyhorse-1.1-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "happyhorse-1.1-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "happyhorse-1.1-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-std-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-pro-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-std-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-pro-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3-turbo-std-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3-turbo-pro-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3-turbo-std-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3-turbo-pro-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3-4k-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3-4k-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-std-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-pro-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-std-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-pro-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-std-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-pro-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-std-edit",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-pro-edit",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-4k-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-4k-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-o3-4k-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-std-motion",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-pro-motion",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v3.0-4k-motion",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-lip-sync-video",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-2.3-t2v-standard",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-2.3-t2v-pro",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-2.3-i2v-standard",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-2.3-i2v-pro",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-2.3-fast-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-2.3-fast-pro-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-multi",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-global-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-global-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-global-multi",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-max-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-max-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-max-turbo-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "hailuo-h3-max-turbo-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-v2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-draft-enhance",
+      "protocol": "task-video",
+      "operation": "finalize"
+    },
+    {
+      "id": "flux-3-video-global-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-global-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-global-v2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "flux-3-video-global-draft-enhance",
+      "protocol": "task-video",
+      "operation": "finalize"
+    },
+    {
+      "id": "minimax-h3-ow-fl2va-audio-drive-fast",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-ref2va-audio-drive-fast",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "FlashVSR_video_upscale",
+      "protocol": "task-video",
+      "operation": "upscale"
+    },
+    {
+      "id": "vosr2-video-upscale",
+      "protocol": "task-video",
+      "operation": "upscale"
+    },
+    {
+      "id": "vidu-q3-pro-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-turbo-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-pro-fast-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-pro-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-turbo-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-pro-fast-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-pro-start-end",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-turbo-start-end",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-pro-fast-start-end",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-mix-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-ad-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-drama-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-drama-short-play",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q3-ad-short-play",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q4-preview-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q4-preview-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q4-preview-global-r2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "vidu-q4-preview-global-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v4-t2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v4-i2v",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v4-omni",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "Topaz-Upscale-LowPirce",
+      "protocol": "task-video",
+      "operation": "upscale"
+    },
+    {
+      "id": "MiniMax-H3",
+      "protocol": "minimax-v2",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-muse",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen/motion-video",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen/motion-video-pro",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-comfyui-max",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-comfyui-max-10020",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-comfyui-max-10021",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-comfyui-wuxi",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-comfyui-charswap",
+      "protocol": "task-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-gk-v15",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-v31-fast",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-v31-quality",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-v31-lite",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-g-omni-flash",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-g-omni-flash-lowprice",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-g-omni-1.1-flash-lowprice",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "zhenzhen-video-g-omni-1.2-flash-lowprice",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "kling-v4-flash",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-t2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-t2v-fast",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-i2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-i2v-fast",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-r2v",
+      "protocol": "openai-video",
+      "operation": "generate"
+    },
+    {
+      "id": "minimax-h3-ow-r2v-fast",
+      "protocol": "openai-video",
+      "operation": "generate"
+    }
+  ]
+}

@@ -1,15 +1,7 @@
 import { normalizeLegacyOpenAIImageOptions } from "./openai-image.js";
-import { normalizeLegacyZhenzhenImageOptions } from "./zhenzhen-image.js";
-
-export function normalizeLegacyImageOutputOptions(value: unknown): unknown {
-  return normalizeLegacyZhenzhenImageOptions(
-    normalizeLegacyOpenAIImageOptions(value),
-  );
+export function normalizeLegacyImageOutputOptions(value: unknown) {
+  return normalizeLegacyOpenAIImageOptions(value);
 }
-
-export function normalizeLegacyImageJobOptions(value: unknown): unknown {
-  return normalizeLegacyZhenzhenImageOptions(
-    normalizeLegacyOpenAIImageOptions(value, true),
-    true,
-  );
+export function normalizeLegacyImageJobOptions(value: unknown) {
+  return normalizeLegacyOpenAIImageOptions(value, true);
 }

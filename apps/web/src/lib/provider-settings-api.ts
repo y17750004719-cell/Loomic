@@ -1,3 +1,4 @@
+import type { AddonManifest } from "@loomic/addon-sdk";
 import type { ModelContext, ModelRules } from "@loomic/shared";
 import { getServerBaseUrl } from "./env";
 
@@ -22,6 +23,37 @@ export type ProviderSettingsConnection = {
   keyPreview: string;
   isBuiltin?: boolean;
 };
+
+export type ProviderSettingsResponse = {
+  providers: ProviderSettingsConnection[];
+  builtinProviderIds: string[];
+};
+
+export type AddonSettings = AddonManifest & { enabled: boolean };
+
+export function fetchAddonSettings(accessToken: string) {
+  return requestProviderSettings<{ addons: AddonSettings[] }>(
+    accessToken,
+    undefined,
+    "/api/addons",
+  );
+}
+
+export function updateAddonSettings(
+  accessToken: string,
+  id: string,
+  enabled: boolean,
+) {
+  return requestProviderSettings<{ addons: AddonSettings[] }>(
+    accessToken,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    },
+    `/api/addons/${encodeURIComponent(id)}`,
+  );
+}
 
 export type ProviderSettingsPatch = {
   modelRules?: ModelRules;
@@ -61,9 +93,7 @@ export type TemporaryConnectionParams = {
   apiKey: string;
 };
 
-async function requestProviderSettings<
-  T = { providers: ProviderSettingsConnection[] },
->(
+async function requestProviderSettings<T = ProviderSettingsResponse>(
   accessToken: string,
   init?: RequestInit,
   path = "/api/provider-settings",

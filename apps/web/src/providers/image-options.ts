@@ -3,30 +3,22 @@ import {
   type ImageGenerationMode,
   type ImageGenerationOptions,
   type ImageOutputOptions,
-  ZHENZHEN_IMAGE_RATIOS,
   calculateGeminiImageSize,
   calculateImageSize,
   calculateOpenAIImageSize,
-  calculateZhenzhenImageSize,
   getGeminiImageCapabilities,
   getOpenAIImageCapabilities,
-  getZhenzhenImageCapabilities,
-  isZhenzhenImageModel,
   normalizeLegacyImageOutputOptions,
   resolveGeminiImageOptions,
   resolveImageOptions,
   resolveOpenAIImageOptions,
-  resolveZhenzhenImageOptions,
 } from "@loomic/shared";
 import type { ImageModelInfo } from "../lib/server-api";
+import { getImageAddon, getOptionsAddon } from "./addons";
 import {
   getOpenAIImageOutputSummary,
   normalizeOpenAIImageOutputOptions,
 } from "./openai/image-options";
-import {
-  getZhenzhenImageOutputSummary,
-  normalizeZhenzhenImageOutputOptions,
-} from "./zhenzhen/image-options";
 
 export type ImageSettingsValue = ImageOutputOptions &
   Pick<ImageGenerationOptions, "quality">;
@@ -36,8 +28,9 @@ export function getImageOutputSummary(
   value: ImageSettingsValue,
   quality?: string,
 ): string | undefined {
-  if (model?.optionsProvider === "zhenzhen" && model.supportsOutputFormat)
-    return getZhenzhenImageOutputSummary(value, quality);
+  const addon = getOptionsAddon(model?.optionsProvider);
+  if (addon && model?.supportsOutputFormat)
+    return addon.imageOutputSummary(value, quality);
   return model?.optionsProvider === "openai"
     ? getOpenAIImageOutputSummary(value)
     : undefined;
@@ -48,12 +41,25 @@ export function normalizeImageOutputOptionsForModel(
   value: ImageSettingsValue,
   mode: ImageGenerationMode = "text-to-image",
 ): ImageSettingsValue {
-  const normalized = normalizeLegacyImageOutputOptions({
-    ...value,
-  }) as ImageSettingsValue;
+  const addon =
+    getOptionsAddon(model?.optionsProvider) ?? getImageAddon(model?.id);
+  const legacyAddon =
+    addon ??
+    Object.keys(value.providerOptions ?? {})
+      .map(getOptionsAddon)
+      .find(Boolean);
+  const { model: _legacyModel, ...normalized } = (
+    legacyAddon
+      ? legacyAddon.normalizeLegacyImageOutputOptions({
+          ...value,
+          model: model?.id,
+        })
+      : normalizeLegacyImageOutputOptions(value)
+  ) as ImageSettingsValue & { model?: string };
   let result = normalized;
-  if (model?.optionsProvider === "zhenzhen")
-    result = normalizeZhenzhenImageOutputOptions(model, normalized);
+  const optionsAddon = getOptionsAddon(model?.optionsProvider);
+  if (model && optionsAddon)
+    result = optionsAddon.normalizeImageOutputOptions(model, normalized);
   else if (model && isGemini({ model: model.model ?? model.id }, model))
     result = {};
   else if (!model?.supportsOutputFormat)
@@ -112,8 +118,8 @@ export function resolveImageOptionsForModel(
   input: ImageParameters,
   info?: ImageModelInfo,
 ) {
-  if (isZhenzhenImageModel(input.model))
-    return resolveZhenzhenImageOptions(input);
+  const addon = getImageAddon(input.model);
+  if (addon) return addon.resolveImageOptions(input);
   const native = ruleModel(input, info);
   if (isGemini(input, info)) return resolveGeminiImageOptions(native);
   if (
@@ -128,8 +134,8 @@ export function calculateImageSizeForModel(
   input: ImageParameters,
   info?: ImageModelInfo,
 ) {
-  if (isZhenzhenImageModel(input.model))
-    return calculateZhenzhenImageSize(input);
+  const addon = getImageAddon(input.model);
+  if (addon) return addon.calculateImageSize(input);
   const native = ruleModel(input, info);
   if (isGemini(input, info)) {
     return calculateGeminiImageSize(native);
@@ -158,11 +164,12 @@ export function getImageParameterChoices(
   formats: readonly string[];
   qualities: readonly string[];
 } {
-  if (isZhenzhenImageModel(model)) {
-    const native = getZhenzhenImageCapabilities(model);
+  const addon = getImageAddon(model);
+  if (addon) {
+    const native = addon.getImageCapabilities(model);
     const capabilities = info?.imageCapabilities ?? native.imageCapabilities;
     return {
-      ratios: ZHENZHEN_IMAGE_RATIOS as Record<string, string>,
+      ratios: addon.imageRatios,
       resolutions: info?.imageCapabilities?.resolutions ?? native.resolutions,
       formats: capabilities.outputFormats.filter(
         (format) => format !== "svg" || capabilities.svg?.modes.includes(mode),

@@ -20,9 +20,11 @@ import {
   createAgent,
   todoListMiddleware,
 } from "langchain";
+import { classifyProviderModel } from "../addons/registry.js";
 import { resolveModelContext } from "../config/model-profiles.js";
 import { contextBudget } from "./context-budget.js";
 
+import { getProviderAddon } from "../addons/registry.js";
 import {
   DEFAULT_AGENT_MODEL,
   DEFAULT_GOOGLE_AGENT_MODEL,
@@ -31,8 +33,6 @@ import {
 import type { LocalClient } from "../database/user.js";
 import { createDeepSeekChatModel } from "../providers/deepseek/deepseek-adapter.js";
 import { isDeepSeekConnection } from "../providers/deepseek/deepseek-config.js";
-import { createZhenzhenChatModel } from "../providers/zhenzhen/zhenzhen-chat-adapter.js";
-import { isZhenzhenConnection } from "../providers/zhenzhen/zhenzhen-config.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import {
   type AgentBackendResult,
@@ -241,21 +241,20 @@ export function createStreamingChatModel(
       (candidate) =>
         candidate.providerId === providerId &&
         candidate.enabled &&
-        classifyConnectionModel(modelName, candidate.modelRules) === "chat" &&
+        classifyProviderModel(candidate, modelName) === "chat" &&
         candidate.models.includes(modelName) &&
         (candidate.connectionId === route || candidate.protocol === route),
     );
     provider = connection?.protocol ?? route ?? provider;
   }
 
-  if (
-    connection &&
-    isZhenzhenConnection(connection) &&
-    connection.protocol === "chat-completions"
-  ) {
+  const addon = connection ? getProviderAddon(connection) : undefined;
+  if (connection && addon && connection.protocol === "chat-completions") {
     if (!connection.apiKey)
-      throw new Error("ZHENZHEN API key is not configured.");
-    return createZhenzhenChatModel({
+      throw new Error(
+        `${addon.manifest.displayName} API key is not configured.`,
+      );
+    return addon.createChatModel({
       apiKey: connection.apiKey,
       modelName,
       maxTokens: outputReserve,

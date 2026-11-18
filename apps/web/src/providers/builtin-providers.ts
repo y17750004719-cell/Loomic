@@ -1,30 +1,15 @@
+import {
+  ZHENZHEN_CONFIG,
+  ZHENZHEN_CONNECTIONS,
+} from "@loomic/addon-zhenzhen/config";
+import { providerAddons } from "./addons";
+export { ZHENZHEN_CONNECTIONS };
 export const ZHENZHEN_BUILTIN_PROVIDER = {
+  ...ZHENZHEN_CONFIG,
   key: "builtin:zhenzhen",
-  providerId: "ZHENZHEN",
-  connectionId: "z-image",
   displayName: "ZHENZHEN",
-  description: "ZHENZHEN asynchronous image generation",
-  baseUrl: "https://api.seedance.nz/v1",
-  protocol: "openai-image" as const,
-  capabilities: ["image"] as const,
+  description: "ZHENZHEN chat, image and video generation",
 } as const;
-
-export const ZHENZHEN_CONNECTIONS = [
-  ZHENZHEN_BUILTIN_PROVIDER,
-  {
-    ...ZHENZHEN_BUILTIN_PROVIDER,
-    connectionId: "z-chat",
-    protocol: "chat-completions",
-    capabilities: ["chat"],
-  },
-  {
-    ...ZHENZHEN_BUILTIN_PROVIDER,
-    connectionId: "z-video",
-    protocol: "openai-video",
-    capabilities: ["video"],
-  },
-] as const;
-
 export const BUILTIN_PROVIDERS = [
   {
     key: "builtin:deepseek",
@@ -36,7 +21,7 @@ export const BUILTIN_PROVIDERS = [
     protocol: "responses" as const,
     capabilities: ["chat"] as const,
   },
-  ZHENZHEN_BUILTIN_PROVIDER,
+  ...providerAddons.map((addon) => addon.builtin),
 ] as const;
 
 export const DEEPSEEK_BUILTIN_KEY = "builtin:deepseek";

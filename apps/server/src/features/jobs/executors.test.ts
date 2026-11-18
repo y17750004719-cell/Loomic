@@ -56,13 +56,13 @@ vi.mock("../../generation/providers/registry.js", () => ({
   resolveVideoProviderName: () => "video-provider",
 }));
 
+import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import {
   getImageProvider,
   getVideoProvider,
 } from "../../generation/providers/registry.js";
 import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
-import { getZhenzhenVideoModel } from "../../providers/zhenzhen/zhenzhen-video-models.js";
 import { getExecutor } from "./job-executor.js";
 import "./executors/image-generation.js";
 import "./executors/video-generation.js";
@@ -688,7 +688,11 @@ it("resumes a persisted video download after restart without resubmission or dup
       "test",
     );
     const completed = await resumedService.getJobAdmin(job.id);
-    expect(completed).toMatchObject({ status: "succeeded", attempt_count: 2 });
+    expect(completed).toMatchObject({
+      status: "succeeded",
+      attempt_count: 2,
+      result: { provider_metadata: { taskId: "video-task" } },
+    });
     expect(vendorFetch).toHaveBeenCalledTimes(2);
     expect(download).toHaveBeenCalledTimes(2);
     const executor = getExecutor("video_generation");
@@ -706,7 +710,13 @@ it("resumes a persisted video download after restart without resubmission or dup
         expect.objectContaining({
           type: "video-generator",
           data: expect.objectContaining({
-            outputs: [expect.objectContaining({ jobId: job.id })],
+            outputs: [
+              expect.objectContaining({
+                jobId: job.id,
+                sourceModel: model,
+                providerMetadata: { taskId: "video-task" },
+              }),
+            ],
           }),
         }),
       ],

@@ -1,3 +1,4 @@
+import { providerPlugin } from "@loomic/addon-zhenzhen/server";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSkillService } from "../features/skills/skill-service.js";
@@ -6,6 +7,7 @@ import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
 import {
   clearProviders,
   registerImageProvider,
+  registerVideoProvider,
 } from "../generation/providers/registry.js";
 
 import { registerChatRoutes } from "./chat.js";
@@ -708,5 +710,57 @@ describe("remaining HTTP routes", () => {
     expect(responses.map((response) => response.statusCode)).toEqual([
       401, 401, 401, 401,
     ]);
+  });
+  it("validates private video fields before queueing and keeps finalization prompt empty", async () => {
+    const instance = app();
+    const model = "ZHENZHEN/z-video:seedance-2.5-standard-draft-to-video";
+    const provider = providerPlugin.createVideoProvider({
+      providerId: "ZHENZHEN",
+      connectionId: "z-video",
+      protocol: "openai-video",
+      baseUrl: "https://api.seedance.nz/v1",
+      capabilities: ["video"],
+      models: ["seedance-2.5-standard-draft-to-video"],
+      apiKey: "fake",
+      enabled: true,
+    });
+    if (!provider) throw new Error("Expected provider");
+    registerVideoProvider(provider);
+    const createJob = vi.fn(async (_user: unknown, _input: unknown) => ({
+      ...job,
+      job_type: "video_generation",
+    }));
+    await registerJobRoutes(instance, {
+      auth: auth(),
+      viewerService: viewerService(),
+      jobService: { createJob } as never,
+    });
+    const provider_options = {
+      zhenzhen: {
+        metadata: { draft_task_id: "draft-task", return_last_frame: false },
+      },
+    };
+    const response = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/video-generation",
+      payload: { model, prompt: "", provider_options },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(createJob.mock.calls[0]?.[1]).toMatchObject({
+      payload: { model, prompt: "", provider_options },
+    });
+    const invalid = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/video-generation",
+      payload: {
+        model,
+        prompt: "",
+        provider_options: {
+          zhenzhen: { metadata: { draft_task_id: "draft", unknown: true } },
+        },
+      },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(createJob).toHaveBeenCalledOnce();
   });
 });

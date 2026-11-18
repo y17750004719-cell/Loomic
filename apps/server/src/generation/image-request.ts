@@ -1,7 +1,6 @@
 import {
   calculateOpenAIImageSize,
   getOpenAIImageCapabilities,
-  isZhenzhenImageModel,
   resolveGeminiImageOptions,
   resolveOpenAIImageOptions,
 } from "@loomic/shared";
@@ -10,17 +9,13 @@ import type {
   ImageOutputOptions,
 } from "@loomic/shared";
 import { z } from "zod";
-import {
-  zhenzhenImageOptionsSchema,
-  zhenzhenImageRequestSchema,
-} from "../providers/zhenzhen/zhenzhen-image-options.js";
+import { getImageAddon } from "../addons/registry.js";
 import {
   imageGenerationFields,
   imageOptionsSchema,
   imageOutputFields,
   imageOutputOptionsSchema,
 } from "./image-options.js";
-import { openAIImageOptionsSchema } from "./providers/openai-image-options.js";
 import { getAvailableImageModels } from "./providers/registry.js";
 type ImageRequest = ImageGenerationOptions &
   ImageOutputOptions & {
@@ -56,22 +51,18 @@ export const imageRequestFields = {
     .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
   ...imageOutputFields,
   providerOptions: z
-    .object({
-      openai: openAIImageOptionsSchema.optional(),
-      zhenzhen: zhenzhenImageOptionsSchema.optional(),
-    })
-    .strict()
+    .record(z.string(), z.unknown())
     .optional()
     .describe(
-      "Provider-owned options: openai for custom OpenAI connections; zhenzhen for the ZHENZHEN built-in provider (including native size).",
+      "Provider-owned options; the selected provider validates its namespace and fields.",
     ),
 };
 
 export function parseImageRequestOptions(
   input: ImageRequest,
 ): ImageGenerationOptions & ImageOutputOptions {
-  if (isZhenzhenImageModel(input.model))
-    return zhenzhenImageRequestSchema.parse(input);
+  const addon = getImageAddon(input.model);
+  if (addon) return addon.parseImageOptions(input);
   const model = getAvailableImageModels().find(
     (item) => item.id === input.model,
   );

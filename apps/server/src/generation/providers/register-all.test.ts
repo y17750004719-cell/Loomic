@@ -1,9 +1,9 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import { loadServerEnv } from "../../config/env.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
-import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
 import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { registerAllProviders } from "./register-all.js";
@@ -51,7 +51,7 @@ describe("registerAllProviders OpenAI connections", () => {
     expect(getAvailableVideoModels()).toMatchObject([
       {
         id: "ZHENZHEN/z-video:zhenzhen-video-v31-quality",
-        limits: { maxInputImages: 2, allowedDurations: [8] },
+        details: { limits: { maxInputImages: 2, allowedDurations: [8] } },
       },
     ]);
     expect(getAvailableVideoModels()).toHaveLength(1);

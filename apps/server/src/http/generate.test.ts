@@ -16,7 +16,10 @@ vi.mock("../generation/image-generation.js", () => ({
   generateImage,
   assertImageOutputFormatSupported,
 }));
-vi.mock("../generation/utils.js", () => ({ downloadImageBuffer }));
+vi.mock("../generation/utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../generation/utils.js")>()),
+  downloadImageBuffer,
+}));
 vi.mock("../generation/providers/registry.js", () => ({
   getDefaultImageModelId,
   getAvailableImageModels: () => [],

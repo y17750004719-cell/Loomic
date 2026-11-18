@@ -54,6 +54,7 @@ registerExecutor(
       input_images?: string[];
       input_video?: string;
       enable_audio?: boolean;
+      provider_options?: Record<string, unknown>;
     };
 
     if (payload.input_images?.length) {
@@ -86,7 +87,21 @@ registerExecutor(
         },
       );
     }
-    if (!payload.prompt)
+    if (payload.provider_options)
+      payload.provider_options = await restoreJobMedia(
+        payload.provider_options,
+        ctx.env.localStorageRoot,
+        (id) => {
+          const row = ctx
+            .getAdminClient()
+            .database.sqlite.prepare(
+              "SELECT data FROM asset_objects WHERE id=?",
+            )
+            .get(id) as { data: string } | undefined;
+          return row ? JSON.parse(row.data) : undefined;
+        },
+      );
+    if (typeof payload.prompt !== "string")
       throw new Error(`Job ${jobId} has no prompt in payload`);
 
     const createdBy: string | null = jobRow.created_by ?? null;
@@ -119,16 +134,14 @@ registerExecutor(
       lap("replicate_call_start");
       const params = {
         prompt: payload.prompt,
+        ...(payload.provider_options
+          ? { providerOptions: payload.provider_options }
+          : {}),
         model,
         ...(payload.duration != null ? { duration: payload.duration } : {}),
         ...(payload.resolution
           ? {
-              resolution: payload.resolution as
-                | "360p"
-                | "480p"
-                | "720p"
-                | "1080p"
-                | "4k",
+              resolution: payload.resolution,
             }
           : {}),
         ...(payload.aspect_ratio ? { aspectRatio: payload.aspect_ratio } : {}),
@@ -278,6 +291,9 @@ registerExecutor(
           ? { duration_seconds: generated.durationSeconds }
           : {}),
         mime_type: generated.mimeType ?? "video/mp4",
+        ...(generated.providerMetadata
+          ? { provider_metadata: generated.providerMetadata }
+          : {}),
       };
       const placement =
         jobRow.canvas_id && !payload.node_id

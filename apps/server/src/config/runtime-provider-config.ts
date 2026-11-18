@@ -13,74 +13,13 @@ import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
 
 import {
-  ZHENZHEN_CONFIG,
-  ZHENZHEN_CONNECTIONS,
-  isZhenzhenConnection,
-} from "../providers/zhenzhen/zhenzhen-config.js";
+  getProviderAddon,
+  initializeAddonConnections,
+  providerAddons,
+} from "../addons/registry.js";
 import type { ProviderConnection } from "./env.js";
 
-export function initializeZhenzhenConnections(
-  current: ProviderConnection[],
-): ProviderConnection[] {
-  const next = [...current];
-  const sharedKey = current.find(
-    (connection) => isZhenzhenConnection(connection) && connection.apiKey,
-  )?.apiKey;
-  for (const config of ZHENZHEN_CONNECTIONS) {
-    const existing = next.find(
-      (connection) => connection.connectionId === config.connectionId,
-    );
-    if (existing) {
-      if (!isZhenzhenConnection(existing))
-        throw new Error(
-          `ZHENZHEN connection ID is already in use: ${config.connectionId}`,
-        );
-      continue;
-    }
-    next.push({
-      ...config,
-      capabilities: [...config.capabilities],
-      models: [],
-      enabled: false,
-      ...(sharedKey ? { apiKey: sharedKey } : {}),
-    });
-  }
-  return next;
-}
-
-function synchronizeZhenzhenKeys(
-  next: ProviderConnection[],
-  patches: ProviderSettingsPatch[],
-) {
-  const keyPatches = patches.filter(
-    (patch) =>
-      next.some(
-        (connection) =>
-          connection.connectionId === patch.connectionId &&
-          isZhenzhenConnection(connection),
-      ) &&
-      (patch.apiKey !== undefined || patch.clearApiKey),
-  );
-  if (!keyPatches.length) return;
-  const keys = new Set(
-    keyPatches.map((patch) =>
-      patch.clearApiKey ? undefined : patch.apiKey?.trim(),
-    ),
-  );
-  if (keys.size !== 1)
-    throw new Error(
-      "Invalid provider settings: ZHENZHEN uses one shared API key.",
-    );
-  const apiKey = [...keys][0];
-  for (const [index, connection] of next.entries()) {
-    if (!isZhenzhenConnection(connection)) continue;
-    if (apiKey) connection.apiKey = apiKey;
-    else {
-      const { apiKey: _apiKey, ...settings } = connection;
-      next[index] = { ...settings, enabled: false };
-    }
-  }
-}
+export { initializeAddonConnections as initializeZhenzhenConnections } from "../addons/registry.js";
 
 export const modelContextSettingSchema = z.custom<ModelContext>(
   (value) => modelContextSchema.safeParse(value).success,
@@ -153,8 +92,22 @@ export function createRuntimeProviderConfigStore(
   directory = resolveDataRoot(),
 ) {
   const configFile = join(directory, "provider_connections.json");
+  const addonsFile = join(directory, "addons.json");
   const envFile = join(directory, ".env");
   let connections: ProviderConnection[] = [];
+  let addonStates: Record<string, boolean> = {};
+  let addonWrite = Promise.resolve();
+
+  async function readAddonStates() {
+    try {
+      return z
+        .record(z.string(), z.boolean())
+        .parse(JSON.parse(await fs.readFile(addonsFile, "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    }
+  }
 
   async function readEnv(): Promise<string> {
     try {
@@ -196,9 +149,10 @@ export function createRuntimeProviderConfigStore(
     return stored.map((connection) => {
       const apiKey =
         envKeys[apiKeyEnvName(connection)] ??
-        (isZhenzhenConnection(connection)
-          ? envKeys[apiKeyEnvName(ZHENZHEN_CONFIG)]
-          : undefined);
+        providerAddons
+          .map((addon) => addon.keySource(connection))
+          .filter((source) => source !== undefined)
+          .map((source) => envKeys[apiKeyEnvName(source)])[0];
       return { ...connection, ...(apiKey ? { apiKey } : {}) };
     });
   }
@@ -235,7 +189,8 @@ export function createRuntimeProviderConfigStore(
       }
       await writeEnv({});
       connections = await readConnections();
-      const expanded = initializeZhenzhenConnections(connections);
+      addonStates = await readAddonStates();
+      const expanded = initializeAddonConnections(connections);
       if (expanded.length !== connections.length) {
         await fs
           .copyFile(configFile, `${configFile}.before-zhenzhen-chat-video`, 1)
@@ -249,8 +204,37 @@ export function createRuntimeProviderConfigStore(
     },
 
     async reload() {
-      connections = await readConnections();
+      const [nextConnections, nextAddonStates] = await Promise.all([
+        readConnections(),
+        readAddonStates(),
+      ]);
+      connections = nextConnections;
+      addonStates = nextAddonStates;
       return this.getConnections();
+    },
+
+    isAddonEnabled(id: string) {
+      return addonStates[id] !== false;
+    },
+
+    isConnectionEnabled(connection: ProviderConnection) {
+      const addon = getProviderAddon(connection);
+      return !addon || this.isAddonEnabled(addon.manifest.id);
+    },
+
+    setAddonEnabled(id: string, enabled: boolean) {
+      if (
+        !providerAddons.some((addon) => addon.manifest.id === id) ||
+        typeof enabled !== "boolean"
+      )
+        return Promise.reject(new Error("Invalid add-on settings."));
+      const write = addonWrite.then(async () => {
+        const next = { ...addonStates, [id]: enabled };
+        await atomicWrite(addonsFile, `${JSON.stringify(next, null, 2)}\n`);
+        addonStates = next;
+      });
+      addonWrite = write.catch(() => {});
+      return write;
     },
 
     getConnections() {
@@ -264,9 +248,10 @@ export function createRuntimeProviderConfigStore(
       }));
     },
 
-    getActiveConnections() {
+    getActiveConnections(includeDisabledAddons = false) {
       return this.getConnections().filter(
         (connection) =>
+          (includeDisabledAddons || this.isConnectionEnabled(connection)) &&
           connection.apiKey &&
           ((connection.enabled && connection.models.length > 0) ||
             connection.webToolsEnabled),
@@ -366,7 +351,7 @@ export function createRuntimeProviderConfigStore(
           };
         }
       }
-      synchronizeZhenzhenKeys(next, patches);
+      for (const addon of providerAddons) addon.synchronizeKeys(next, patches);
       await writeConnections(next);
       connections = next;
       return this.getConnections();
@@ -472,7 +457,7 @@ export function createRuntimeProviderConfigStore(
       storedConnectionsSchema.parse(
         next.map(({ apiKey: _apiKey, ...connection }) => connection),
       );
-      synchronizeZhenzhenKeys(next, patches);
+      for (const addon of providerAddons) addon.synchronizeKeys(next, patches);
       await writeConnections(next);
       connections = next;
       return this.getConnections();

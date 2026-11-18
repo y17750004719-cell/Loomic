@@ -1,11 +1,8 @@
+import { getProviderAddon, providerAddons } from "../addons/registry.js";
 import {
   DEEPSEEK_CONFIG,
   isDeepSeekConnection,
 } from "./deepseek/deepseek-config.js";
-import {
-  ZHENZHEN_CONFIG,
-  isZhenzhenConnection,
-} from "./zhenzhen/zhenzhen-config.js";
 
 export type BuiltinProviderDefinition = {
   providerId: string;
@@ -19,18 +16,16 @@ const BUILTIN_PROVIDERS: BuiltinProviderDefinition[] = [
     displayName: "DeepSeek",
     description: "DeepSeek official API",
   },
-  {
-    providerId: ZHENZHEN_CONFIG.providerId,
-    displayName: "ZHENZHEN",
-    description: "ZHENZHEN chat, asynchronous image and video generation",
-  },
+  ...providerAddons.map((addon) => addon.builtin),
 ];
 
 export function isBuiltinConnection(connection: {
   providerId: string;
   connectionId: string;
 }) {
-  return isDeepSeekConnection(connection) || isZhenzhenConnection(connection);
+  return (
+    isDeepSeekConnection(connection) || Boolean(getProviderAddon(connection))
+  );
 }
 
 export function getBuiltinProviders() {

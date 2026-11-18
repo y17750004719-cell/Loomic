@@ -183,7 +183,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         ...(type === "image-generator" || type === "video-generator"
           ? {
               prompt: "",
-              aspectRatio: type === "video-generator" ? "16:9" : "1:1",
+              ...(type === "image-generator" ? { aspectRatio: "1:1" } : {}),
               outputs: [],
               status: "idle" as const,
             }

@@ -231,13 +231,6 @@ describe("agent read-only enforcement", () => {
           id: "test-video",
           displayName: "Test video",
           description: "Test video",
-          capabilities: {
-            textToVideo: true,
-            imageToVideo: false,
-            videoToVideo: false,
-            audio: false,
-          },
-          limits: { maxDuration: 5, maxResolution: "720p", maxInputImages: 0 },
         },
       ],
       generate: vi.fn(),

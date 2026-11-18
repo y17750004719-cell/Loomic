@@ -200,5 +200,19 @@ export async function restoreJobMedia<T>(
     return (await Promise.all(
       value.map((v) => restoreJobMedia(v, storageRoot, getAsset)),
     )) as T;
+  if (
+    value &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      await Promise.all(
+        Object.entries(value).map(async ([key, item]) => [
+          key,
+          await restoreJobMedia(item, storageRoot, getAsset),
+        ]),
+      ),
+    ) as T;
+  }
   return value;
 }

@@ -20,6 +20,14 @@ export async function resolveAsyncVideo(
       width: Number(saved.width),
       height: Number(saved.height),
       durationSeconds: Number(saved.duration_seconds),
+      ...(saved.provider_metadata && typeof saved.provider_metadata === "object"
+        ? {
+            providerMetadata: saved.provider_metadata as Record<
+              string,
+              unknown
+            >,
+          }
+        : {}),
     };
   if (!provider.createPrediction || !provider.getPrediction)
     throw new GenerationError(
@@ -97,10 +105,14 @@ export async function resolveAsyncVideo(
           "供应商视频任务成功，但没有返回视频地址。",
         );
       const ratio = (params.aspectRatio ?? "16:9").split(":").map(Number);
-      const shortEdge =
-        params.resolution === "4k"
-          ? 2160
-          : Number.parseInt(params.resolution ?? "720p", 10);
+      const resolution = params.resolution?.toLowerCase() ?? "720p";
+      const shortEdge = resolution.includes("4k")
+        ? 2160
+        : resolution === "2k"
+          ? 1440
+          : resolution === "fhd"
+            ? 1080
+            : Number(/\d{3,4}/.exec(resolution)?.[0] ?? 720);
       const rw = ratio[0] || 16;
       const rh = ratio[1] || 9;
       const generated = {
@@ -111,6 +123,9 @@ export async function resolveAsyncVideo(
         height:
           prediction.height ?? Math.round((shortEdge * rh) / Math.min(rw, rh)),
         durationSeconds: prediction.durationSeconds ?? params.duration ?? 0,
+        ...(prediction.providerMetadata
+          ? { providerMetadata: prediction.providerMetadata }
+          : {}),
       };
       await persist({
         generation_completed_at: new Date().toISOString(),
@@ -120,6 +135,9 @@ export async function resolveAsyncVideo(
           width: generated.width,
           height: generated.height,
           duration_seconds: generated.durationSeconds,
+          ...(generated.providerMetadata
+            ? { provider_metadata: generated.providerMetadata }
+            : {}),
         },
       });
       return generated;

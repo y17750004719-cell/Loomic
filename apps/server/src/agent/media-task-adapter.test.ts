@@ -1,6 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { loadServerEnv } from "../config/env.js";
 import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
+import { registerAllProviders } from "../generation/providers/register-all.js";
 import {
   clearProviders,
   registerImageProvider,
@@ -156,6 +158,23 @@ function fixture() {
   };
 }
 
+it("blocks stale Agent submissions after the plugin is disabled", async () => {
+  const f = fixture();
+  await expect(
+    f.tasks.submitImageJob?.({
+      ...f.input,
+      model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
+    }),
+  ).rejects.toThrow("No provider registered");
+  await expect(
+    f.tasks.submitVideoJob?.({
+      prompt: "test",
+      model: "ZHENZHEN/z-video:MiniMax-H3",
+    }),
+  ).rejects.toThrow("No provider registered");
+  expect(f.createJob).not.toHaveBeenCalled();
+});
+
 it("preserves image idempotency, payload mapping and result metadata", async () => {
   const f = fixture();
   expect(
@@ -293,6 +312,25 @@ it("still returns generated video when canvas insertion fails", async () => {
 });
 
 it("reuses a video already inserted by the worker and only refreshes the canvas", async () => {
+  registerAllProviders(
+    loadServerEnv(
+      {
+        providerConnections: [
+          {
+            providerId: "ZHENZHEN",
+            connectionId: "z-video",
+            protocol: "openai-video",
+            baseUrl: "https://api.seedance.nz/v1",
+            apiKey: "test-key",
+            capabilities: ["video"],
+            models: ["zhenzhen-video-v31-fast"],
+            enabled: true,
+          },
+        ],
+      },
+      {},
+    ),
+  );
   const f = fixture();
   const result = await f.tasks.submitVideoJob?.({
     prompt: "Video",
