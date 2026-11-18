@@ -13,6 +13,55 @@ describe("runtime provider config store", () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
+  it("defaults plugins on and persists the master switch without rewriting connections or keys", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-addon-settings-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([
+      {
+        providerId: "ZHENZHEN",
+        connectionId: "z-video",
+        protocol: "openai-video",
+        baseUrl: "https://api.seedance.nz/v1",
+        capabilities: ["video"],
+        models: ["MiniMax-H3"],
+        apiKey: "saved-private-key",
+        enabled: true,
+      },
+    ]);
+    const beforeConnections = await readFile(
+      join(directory, "provider_connections.json"),
+      "utf8",
+    );
+    const beforeKeys = await readFile(join(directory, ".env"), "utf8");
+    expect(store.isAddonEnabled("zhenzhen")).toBe(true);
+    expect(store.getActiveConnections()).toHaveLength(1);
+    await store.setAddonEnabled("zhenzhen", false);
+    expect(store.getActiveConnections()).toEqual([]);
+    expect(store.getActiveConnections(true)).toMatchObject([
+      { connectionId: "z-video", apiKey: "saved-private-key" },
+    ]);
+    const restarted = createRuntimeProviderConfigStore(directory);
+    await restarted.initialize([]);
+    expect(restarted.isAddonEnabled("zhenzhen")).toBe(false);
+    expect(restarted.getActiveConnections()).toEqual([]);
+    await restarted.setAddonEnabled("zhenzhen", true);
+    await store.reload();
+    expect(store.getActiveConnections()).toEqual(
+      restarted.getActiveConnections(),
+    );
+    expect(store.getActiveConnections()).toHaveLength(1);
+    expect(
+      await readFile(join(directory, "provider_connections.json"), "utf8"),
+    ).toBe(beforeConnections);
+    expect(await readFile(join(directory, ".env"), "utf8")).toBe(beforeKeys);
+    await expect(
+      store.setAddonEnabled("missing-plugin", false),
+    ).rejects.toThrow("Invalid add-on settings");
+    await expect(
+      store.setAddonEnabled("zhenzhen", "false" as never),
+    ).rejects.toThrow("Invalid add-on settings");
+  });
+
   it("migrates ZHENZHEN idempotently, preserves images and shares key rotation and clearing", async () => {
     directory = await mkdtemp(join(tmpdir(), "loomic-zhenzhen-migration-"));
     const store = createRuntimeProviderConfigStore(directory);

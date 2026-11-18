@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import type { AvailableVideoModel } from "../../generation/providers/registry.js";
-import { getZhenzhenVideoModel } from "../../providers/zhenzhen/zhenzhen-video-models.js";
 import {
   type SubmitVideoJobFn,
   createVideoGenerateTool,

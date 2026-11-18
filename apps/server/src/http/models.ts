@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { classifyProviderModel } from "../addons/registry.js";
 import { createDefaultModelSpecifier } from "../agent/deep-agent.js";
 import { resolveModelContext } from "../config/model-profiles.js";
 
@@ -53,8 +54,7 @@ export async function registerModelRoutes(
       models.push(
         ...connection.models
           .filter(
-            (model) =>
-              classifyConnectionModel(model, connection.modelRules) === "chat",
+            (model) => classifyProviderModel(connection, model) === "chat",
           )
           .map((model) => ({
             id: `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`,

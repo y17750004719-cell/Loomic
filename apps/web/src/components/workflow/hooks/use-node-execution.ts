@@ -4,6 +4,7 @@ import {
   createImageGenerationJob,
   createVideoGenerationJob,
 } from "@/lib/server-api";
+import { getVideoAddon } from "@/providers/addons";
 import { useCallback, useRef } from "react";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
@@ -19,10 +20,20 @@ export function useNodeExecution(
   const runNode = useCallback(
     async (nodeId: string) => {
       const node = nodesRef.current.find((item) => item.id === nodeId);
+      const selectedModel =
+        node?.data.model ??
+        (node?.type === "video-generator"
+          ? videoModels[0]?.id
+          : imageModels[0]?.id);
+      const requiresPrompt =
+        node?.type !== "video-generator" ||
+        !selectedModel ||
+        getVideoAddon(selectedModel)?.requiresVideoPrompt(selectedModel) !==
+          false;
       if (
         !node ||
         (node.type !== "image-generator" && node.type !== "video-generator") ||
-        !node.data.prompt?.trim() ||
+        (!node.data.prompt?.trim() && requiresPrompt) ||
         node.data.uploading ||
         node.data.status === "queued" ||
         node.data.status === "running" ||
@@ -51,16 +62,26 @@ export function useNodeExecution(
       updateNodeData(nodeId, { status: "queued", error: undefined });
       try {
         await persistNow();
-        const connected = resolveIncomingImages(nodeId);
+        const videoModel = videoModels.find(
+          (item) => item.id === (node.data.model ?? videoModels[0]?.id),
+        );
+        const videoAddon = getVideoAddon(videoModel?.id);
+        const useImages =
+          !isVideo ||
+          !videoAddon ||
+          !videoModel ||
+          videoAddon.usesVideoFrames(videoModel.id);
+        const connected = useImages ? resolveIncomingImages(nodeId) : [];
         if (
+          useImages &&
           connected.length !==
-          edgesRef.current.filter((edge) => edge.target === nodeId).length
+            edgesRef.current.filter((edge) => edge.target === nodeId).length
         )
           throw new Error(
             "有上游节点尚未提供图片，请先上传素材或运行上游节点。",
           );
         const references = [
-          ...(isVideo && node.data.firstFrameAssetId
+          ...(useImages && isVideo && node.data.firstFrameAssetId
             ? [
                 {
                   assetId: node.data.firstFrameAssetId,
@@ -70,7 +91,7 @@ export function useNodeExecution(
               ]
             : []),
           ...connected,
-          ...(isVideo && node.data.lastFrameAssetId
+          ...(useImages && isVideo && node.data.lastFrameAssetId
             ? [
                 {
                   assetId: node.data.lastFrameAssetId,
@@ -80,12 +101,14 @@ export function useNodeExecution(
               ]
             : []),
         ];
-        const videoModel = videoModels.find(
-          (item) => item.id === (node.data.model ?? videoModels[0]?.id),
-        );
         if (isVideo && !videoModel)
           throw new Error("尚未配置可用的视频模型，请先配置视频 Provider。");
-        if (isVideo && node.data.lastFrameAssetId && references.length < 2)
+        if (
+          useImages &&
+          isVideo &&
+          node.data.lastFrameAssetId &&
+          references.length < 2
+        )
           throw new Error("请先设置首帧，再设置尾帧。");
         const imageModel = imageModels.find(
           (item) => item.id === (node.data.model ?? imageModels[0]?.id),
@@ -98,18 +121,20 @@ export function useNodeExecution(
         if (
           isVideo &&
           references.length &&
+          !videoAddon &&
           videoModel?.capabilities?.imageToVideo === false
         )
           throw new Error("当前模型不支持图片输入，请选择图生视频模型。");
         if (
           isVideo &&
+          !videoAddon &&
           !references.length &&
           videoModel?.capabilities?.textToVideo === false
         )
           throw new Error("当前模型需要参考图片。");
         const inputImages: string[] = [];
         let totalLength = 0;
-        for (const image of references) {
+        for (const image of useImages ? references : []) {
           const imageData = image.imageUrl?.startsWith("data:")
             ? image.imageUrl
             : await loadAssetImage(accessToken, image.assetId);
@@ -121,30 +146,73 @@ export function useNodeExecution(
         const common = {
           project_id: canvas.projectId,
           canvas_id: canvas.id,
-          prompt: node.data.prompt.trim(),
+          prompt: node.data.prompt?.trim() ?? "",
           ...(inputImages.length ? { input_images: inputImages } : {}),
           node_id: nodeId,
           idempotency_key: crypto.randomUUID(),
         };
+        const addonParams =
+          videoAddon && videoModel
+            ? videoAddon.prepareVideoRequest({
+                model: videoModel.id,
+                prompt: node.data.prompt?.trim() ?? "",
+                ...(inputImages.length ? { inputImages } : {}),
+                ...(node.data.duration !== undefined
+                  ? { duration: node.data.duration }
+                  : {}),
+                ...(node.data.resolution
+                  ? { resolution: node.data.resolution }
+                  : {}),
+                ...(node.data.aspectRatio
+                  ? { aspectRatio: node.data.aspectRatio }
+                  : {}),
+                ...(node.data.providerOptions
+                  ? { providerOptions: node.data.providerOptions }
+                  : {}),
+                ...(node.data.enableAudio !== undefined
+                  ? { enableAudio: node.data.enableAudio }
+                  : {}),
+              })
+            : undefined;
         const { job } = isVideo
           ? await createVideoGenerationJob(accessToken, {
               ...common,
               model: videoModel?.id,
-              aspect_ratio:
-                node.data.aspectRatio ??
-                videoModel?.limits?.allowedAspectRatios?.[0] ??
-                "16:9",
-              resolution:
-                node.data.resolution ??
-                supportedResolutions(videoModel)[0] ??
-                "720p",
-              ...(videoModel?.limits?.durationMode === "auto"
-                ? {}
+              ...(addonParams
+                ? {
+                    ...(addonParams.aspectRatio
+                      ? { aspect_ratio: addonParams.aspectRatio }
+                      : {}),
+                    ...(addonParams.resolution
+                      ? { resolution: addonParams.resolution }
+                      : {}),
+                    ...(addonParams.duration !== undefined
+                      ? { duration: addonParams.duration }
+                      : {}),
+                    ...(addonParams.providerOptions
+                      ? { provider_options: addonParams.providerOptions }
+                      : {}),
+                    ...(addonParams.enableAudio !== undefined
+                      ? { enable_audio: addonParams.enableAudio }
+                      : {}),
+                  }
                 : {
-                    duration:
-                      node.data.duration ??
-                      videoModel?.limits?.defaultDuration ??
-                      5,
+                    aspect_ratio:
+                      node.data.aspectRatio ??
+                      videoModel?.limits?.allowedAspectRatios?.[0] ??
+                      "16:9",
+                    resolution:
+                      node.data.resolution ??
+                      supportedResolutions(videoModel)[0] ??
+                      "720p",
+                    ...(videoModel?.limits?.durationMode === "auto"
+                      ? {}
+                      : {
+                          duration:
+                            node.data.duration ??
+                            videoModel?.limits?.defaultDuration ??
+                            5,
+                        }),
                   }),
               ...(node.data.enableAudio !== undefined
                 ? { enable_audio: node.data.enableAudio }

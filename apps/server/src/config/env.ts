@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ModelRules, classifyConnectionModel } from "@loomic/shared";
 import type { ModelContext } from "@loomic/shared";
+import { classifyProviderModel } from "../addons/registry.js";
 import {
   DEFAULT_DATA_ROOT,
   PROJECT_ROOT,
@@ -28,7 +29,7 @@ export function resolveDefaultAgentModel(env: {
   for (const connection of env.providerConnections ?? []) {
     if (!connection.enabled || !connection.apiKey) continue;
     const model = connection.models.find(
-      (id) => classifyConnectionModel(id, connection.modelRules) === "chat",
+      (id) => classifyProviderModel(connection, id) === "chat",
     );
     if (model)
       return `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`;

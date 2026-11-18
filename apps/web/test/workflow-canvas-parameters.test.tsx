@@ -1,3 +1,6 @@
+import { localMediaUrl } from "@/lib/local-media-url";
+import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
+import { workflowCanvasContentSchema } from "@loomic/shared";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -298,4 +301,93 @@ describe("workflow generation parameters", () => {
       resolution: "1080p",
     });
   });
+  it.each(["finalize", "upscale"])(
+    "prepares %s from a persisted result without stale options or immediate submission",
+    async (operation) => {
+      const sourceModel = "ZHENZHEN/z-video:seedance-2.5-standard-t2v";
+      const finalModel =
+        operation === "finalize"
+          ? "ZHENZHEN/z-video:seedance-2.5-standard-draft-to-video"
+          : "ZHENZHEN/z-video:zhenzhen-upscaler";
+      const detail = canvas();
+      detail.content.nodes = [
+        {
+          id: "video",
+          type: "video-generator",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Draft",
+            model: sourceModel,
+            prompt: "scene",
+            duration: 30,
+            resolution: "1080p",
+            aspectRatio: "16:9",
+            currentOutputId: "draft",
+            outputs: [
+              {
+                id: "draft",
+                assetId: "draft-asset",
+                jobId: "draft-job",
+                width: 1280,
+                height: 720,
+                mimeType: "video/mp4",
+                createdAt: "2026-11-17T00:00:00Z",
+                sourceModel,
+                providerOptions: { zhenzhen: { metadata: { draft: true } } },
+                providerMetadata: { taskId: "draft-task" },
+              },
+            ],
+          },
+        },
+      ];
+      detail.content.edges = [];
+      detail.content = workflowCanvasContentSchema.parse(detail.content);
+      const videoModels = [sourceModel, finalModel].map((id) => {
+        const profile = getZhenzhenVideoModel(id.split(":")[1] ?? "");
+        if (!profile) throw new Error("Expected video profile");
+        return { ...profile, id, provider: "ZHENZHEN/z-video" };
+      });
+      show(detail, videoModels);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name:
+            operation === "finalize" ? "用此样片准备成片" : "对此视频准备超分",
+        }),
+      );
+      expect(api.createVideoGenerationJob).not.toHaveBeenCalled();
+      api.createVideoGenerationJob.mockResolvedValue({
+        job: { id: "final-job", status: "queued" },
+      });
+      api.fetchJob.mockResolvedValue({
+        job: { id: "final-job", status: "queued" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "生成视频" }));
+      await waitFor(() =>
+        expect(api.createVideoGenerationJob).toHaveBeenCalledOnce(),
+      );
+      const request = api.createVideoGenerationJob.mock.calls[0]?.[1];
+      expect(request).toMatchObject({
+        model: finalModel,
+        prompt: "",
+        provider_options: {
+          zhenzhen: {
+            metadata:
+              operation === "finalize"
+                ? { draft_task_id: "draft-task" }
+                : {
+                    content: [
+                      {
+                        type: "video_url",
+                        video_url: { url: localMediaUrl("", "draft-asset") },
+                      },
+                    ],
+                  },
+          },
+        },
+      });
+      expect(request).not.toHaveProperty("duration");
+      expect(request).not.toHaveProperty("resolution");
+      expect(request).not.toHaveProperty("aspect_ratio");
+    },
+  );
 });

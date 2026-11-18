@@ -52,6 +52,7 @@ export type MediaResult = {
   height: number;
   mime_type: string;
   duration_seconds?: number;
+  provider_metadata?: Record<string, unknown>;
 };
 
 export function createGeneratedWorkflowNode(
@@ -150,6 +151,22 @@ export function createGeneratedWorkflowNode(
           mimeType: result.mime_type,
           createdAt: new Date().toISOString(),
           jobId,
+          ...(typeof payload.model === "string"
+            ? { sourceModel: payload.model }
+            : {}),
+          ...(payload.provider_options &&
+          typeof payload.provider_options === "object" &&
+          !Array.isArray(payload.provider_options)
+            ? {
+                providerOptions: payload.provider_options as Record<
+                  string,
+                  unknown
+                >,
+              }
+            : {}),
+          ...(result.provider_metadata
+            ? { providerMetadata: result.provider_metadata }
+            : {}),
           ...(result.duration_seconds !== undefined
             ? { durationSeconds: result.duration_seconds }
             : {}),

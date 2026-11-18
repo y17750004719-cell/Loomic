@@ -4,8 +4,10 @@ import { z } from "zod";
 import {
   type AvailableVideoModel,
   getAvailableVideoModels,
+  getVideoProvider,
   resolveVideoProviderName,
 } from "../../generation/providers/registry.js";
+import type { VideoGenerateParams } from "../../generation/types.js";
 import { generateVideo } from "../../generation/video-generation.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 
@@ -22,6 +24,7 @@ export type SubmitVideoJobFn = (input: {
   inputImages?: string[];
   inputVideo?: string;
   enableAudio?: boolean;
+  providerOptions?: Record<string, unknown>;
   title?: string;
 }) => Promise<{
   jobId: string;
@@ -33,6 +36,7 @@ export type SubmitVideoJobFn = (input: {
   height?: number;
   durationSeconds?: number;
   mimeType?: string;
+  providerMetadata?: Record<string, unknown>;
   error?: string;
 }>;
 
@@ -65,7 +69,6 @@ function buildVideoGenerateSchema(models: AvailableVideoModel[]) {
       ),
     prompt: z
       .string()
-      .min(1)
       .describe(
         "Detailed video generation prompt. Be specific about motion, camera angles, lighting, mood, action, and scene transitions.",
       ),
@@ -73,29 +76,27 @@ function buildVideoGenerateSchema(models: AvailableVideoModel[]) {
     duration: z
       .number()
       .int()
-      .min(3)
-      .max(30)
+      .min(1)
+      .max(600)
       .optional()
       .describe(
         "Video duration in seconds. Omit to use the selected model default; omit for automatic-duration models. See model descriptions for allowed durations.",
       ),
     resolution: z
-      .enum(["360p", "480p", "720p", "1080p", "4k"])
+      .string()
       .optional()
-      .default("720p")
       .describe(
         "Output resolution. 720p recommended for balance of quality and speed. 1080p/4k supported by Google Veo official models (8s duration required).",
       ),
     aspectRatio: z
-      .enum(["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"])
+      .string()
       .optional()
-      .default("16:9")
       .describe(
         "Video aspect ratio. 16:9 for landscape, 9:16 for portrait/mobile.",
       ),
     inputImages: z
       .array(z.string())
-      .max(16)
+      .max(50)
       .optional()
       .describe(
         "Reference image URLs for image-to-video. First image used as first frame. Only for models with I2V capability.",
@@ -106,10 +107,15 @@ function buildVideoGenerateSchema(models: AvailableVideoModel[]) {
       .describe(
         "Source video URL for video-to-video editing. Only for models advertising reference-video input.",
       ),
+    providerOptions: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe(
+        "Provider-owned fields. Consult the selected model description for the namespace and supported fields; never put model or API credentials here.",
+      ),
     enableAudio: z
       .boolean()
       .optional()
-      .default(true)
       .describe(
         "Generate synchronized audio (dialogue, sound effects, ambient). This option is only sent to models that advertise audio capability.",
       ),
@@ -123,6 +129,7 @@ type VideoGenerateInput = z.infer<ReturnType<typeof buildVideoGenerateSchema>>;
 
 type VideoGenerateResult = {
   summary: string;
+  providerMetadata?: Record<string, unknown>;
   title?: string;
   prompt?: string;
   canvasNodeId?: string;
@@ -180,8 +187,32 @@ export async function runVideoGenerate(
     };
   }
 
-  if (!selectedModel.limits.durationMode && input.duration === undefined)
+  if (selectedModel.capabilities && selectedModel.limits)
+    input = {
+      ...input,
+      resolution: input.resolution ?? "720p",
+      aspectRatio: input.aspectRatio ?? "16:9",
+      enableAudio: input.enableAudio ?? true,
+    };
+  if (
+    selectedModel.limits &&
+    !selectedModel.limits.durationMode &&
+    input.duration === undefined
+  )
     input = { ...input, duration: selectedModel.limits.defaultDuration ?? 5 };
+  if (!selectedModel.capabilities || !selectedModel.limits) {
+    try {
+      getVideoProvider(selectedModel.provider).validateParams?.(
+        toVideoGenerateParams(input),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        summary: `Video generation failed with model ${input.model}: ${message}`,
+        error: message,
+      };
+    }
+  }
   const capabilityError = validateCapabilities(input, selectedModel);
   if (capabilityError) {
     return {
@@ -190,9 +221,11 @@ export async function runVideoGenerate(
     };
   }
 
-  const enableAudio = selectedModel.capabilities.audio
-    ? input.enableAudio
-    : undefined;
+  const enableAudio = selectedModel.capabilities
+    ? selectedModel.capabilities.audio
+      ? input.enableAudio
+      : undefined
+    : input.enableAudio;
 
   // Job mode: submit to the local queue and wait for worker
   if (submitVideoJob) {
@@ -202,8 +235,11 @@ export async function runVideoGenerate(
         prompt: input.prompt,
         model: input.model,
         ...(input.duration !== undefined ? { duration: input.duration } : {}),
-        resolution: input.resolution,
-        aspectRatio: input.aspectRatio,
+        ...(input.resolution ? { resolution: input.resolution } : {}),
+        ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+        ...(input.providerOptions
+          ? { providerOptions: input.providerOptions }
+          : {}),
         ...(input.inputImages ? { inputImages: input.inputImages } : {}),
         ...(input.inputVideo ? { inputVideo: input.inputVideo } : {}),
         ...(enableAudio != null ? { enableAudio } : {}),
@@ -242,6 +278,9 @@ export async function runVideoGenerate(
           : {}),
         jobType: "video_generation",
         ...(jobResult.assetId ? { assetId: jobResult.assetId } : {}),
+        ...(jobResult.providerMetadata
+          ? { providerMetadata: jobResult.providerMetadata }
+          : {}),
         title: input.title,
         prompt: input.prompt,
         mimeType: jobResult.mimeType ?? "video/mp4",
@@ -270,7 +309,10 @@ export async function runVideoGenerate(
       prompt: input.prompt,
       model: input.model,
       ...(input.duration !== undefined ? { duration: input.duration } : {}),
-      aspectRatio: input.aspectRatio,
+      ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+      ...(input.providerOptions
+        ? { providerOptions: input.providerOptions }
+        : {}),
       ...(input.resolution ? { resolution: input.resolution } : {}),
       ...(input.inputImages ? { inputImages: input.inputImages } : {}),
       ...(input.inputVideo ? { inputVideo: input.inputVideo } : {}),
@@ -326,6 +368,8 @@ function validateCapabilities(
   input: VideoGenerateInput,
   model: AvailableVideoModel,
 ): string | undefined {
+  if (!model.capabilities || !model.limits) return;
+  if (!input.prompt.trim()) return "A video prompt is required";
   if (input.inputImages?.length && !model.capabilities.imageToVideo) {
     return `${model.displayName} does not support image-to-video input`;
   }
@@ -353,11 +397,13 @@ function validateCapabilities(
 
   if (
     model.limits.allowedResolutions &&
+    input.resolution !== undefined &&
     !model.limits.allowedResolutions.includes(input.resolution)
   )
     return `${model.displayName} supports resolutions: ${model.limits.allowedResolutions.join(", ")}`;
   if (
     model.limits.allowedAspectRatios &&
+    input.aspectRatio !== undefined &&
     !model.limits.allowedAspectRatios.includes(input.aspectRatio)
   )
     return `${model.displayName} supports ratios: ${model.limits.allowedAspectRatios.join(", ")}`;
@@ -371,11 +417,33 @@ function validateCapabilities(
     "2160p": 3,
   } as const;
   if (
-    resolutionRank[requestedResolution] >
+    (resolutionRank[requestedResolution as keyof typeof resolutionRank] ?? 0) >
     resolutionRank[model.limits.maxResolution]
   ) {
     return `${model.displayName} supports up to ${model.limits.maxResolution}`;
   }
 
   return undefined;
+}
+
+function toVideoGenerateParams(input: VideoGenerateInput): VideoGenerateParams {
+  return {
+    model: input.model,
+    prompt: input.prompt,
+    ...(input.duration !== undefined ? { duration: input.duration } : {}),
+    ...(input.resolution !== undefined ? { resolution: input.resolution } : {}),
+    ...(input.aspectRatio !== undefined
+      ? { aspectRatio: input.aspectRatio }
+      : {}),
+    ...(input.inputImages !== undefined
+      ? { inputImages: input.inputImages }
+      : {}),
+    ...(input.inputVideo !== undefined ? { inputVideo: input.inputVideo } : {}),
+    ...(input.providerOptions
+      ? { providerOptions: input.providerOptions }
+      : {}),
+    ...(input.enableAudio !== undefined
+      ? { enableAudio: input.enableAudio }
+      : {}),
+  };
 }

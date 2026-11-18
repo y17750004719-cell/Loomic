@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  normalizeLegacyImageJobOptions,
-  normalizeLegacyImageOutputOptions,
-} from "./image-options.js";
-import {
   calculateZhenzhenImageSize,
   getZhenzhenImageCapabilities,
   resolveZhenzhenImageOptions,
-} from "./zhenzhen-image.js";
+} from "../image-options.js";
+import {
+  normalizeLegacyImageJobOptions,
+  normalizeLegacyImageOutputOptions,
+} from "../legacy-image-options.js";
 
 describe("ZHENZHEN image contracts", () => {
   it("uses its documented model catalog instead of inferring capabilities from image 2.6", () => {

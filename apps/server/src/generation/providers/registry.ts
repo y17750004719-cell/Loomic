@@ -46,8 +46,12 @@ export interface AvailableModel extends ModelInfo {
   provider: string;
 }
 
-export interface AvailableVideoModel extends VideoModelInfo {
+export interface AvailableVideoModel extends ModelInfo {
   provider: string;
+  capabilities?: VideoModelInfo["capabilities"];
+  limits?: VideoModelInfo["limits"];
+  pricing?: VideoModelInfo["pricing"];
+  details?: unknown;
 }
 
 /** Returns all image models from all registered providers. */
@@ -60,7 +64,11 @@ export function getAvailableImageModels(): AvailableModel[] {
 /** Returns all video models from all registered providers. */
 export function getAvailableVideoModels(): AvailableVideoModel[] {
   return [...videoProviders.values()].flatMap((p) =>
-    p.models.map((m) => ({ ...m, provider: p.name })),
+    p.models.map((m) => ({
+      ...m,
+      provider: p.name,
+      ...(p.getModelDetails ? { details: p.getModelDetails(m.id) } : {}),
+    })),
   );
 }
 

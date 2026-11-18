@@ -40,6 +40,7 @@ describe("ProviderSection", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     fetchProviderSettings.mockResolvedValue({
+      builtinProviderIds: ["deepseek", "ZHENZHEN"],
       providers: [
         {
           providerId: "change2pro",
@@ -180,6 +181,44 @@ describe("ProviderSection", () => {
     ]);
   });
 
+  it("uses the backend provider catalog and restores the plugin entry only after enabling", async () => {
+    const user = userEvent.setup();
+    fetchProviderSettings.mockResolvedValueOnce({
+      builtinProviderIds: ["deepseek"],
+      providers: [],
+    });
+    fetchProviderSettings.mockResolvedValue({
+      builtinProviderIds: ["deepseek", "ZHENZHEN"],
+      providers: [
+        {
+          providerId: "ZHENZHEN",
+          connectionId: "z-video",
+          protocol: "openai-video",
+          baseUrl: "https://api.seedance.nz/v1",
+          capabilities: ["video"],
+          models: ["MiniMax-H3"],
+          enabled: true,
+          hasKey: true,
+          keyPreview: "********",
+          isBuiltin: true,
+        },
+      ],
+    });
+    const first = render(<ProviderSection />);
+    await screen.findByLabelText("Enable DeepSeek for chat");
+    expect(screen.queryByText("ZHENZHEN")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Enable ZHENZHEN for video"),
+    ).not.toBeInTheDocument();
+    first.unmount();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /ZHENZHEN Active/ }),
+    );
+    expect(screen.getByLabelText("Enable ZHENZHEN for video")).toBeEnabled();
+    expect(screen.getByLabelText("Enable ZHENZHEN for video")).toBeChecked();
+  });
+
   it("saves all three ZHENZHEN model groups with independent enable switches and one shared key", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
@@ -235,6 +274,7 @@ describe("ProviderSection", () => {
       isBuiltin: true,
     };
     fetchProviderSettings.mockResolvedValue({
+      builtinProviderIds: ["deepseek", "ZHENZHEN"],
       providers: [
         {
           providerId: "deepseek",
@@ -348,6 +388,7 @@ describe("ProviderSection", () => {
     async (provider) => {
       const user = userEvent.setup();
       fetchProviderSettings.mockResolvedValue({
+        builtinProviderIds: ["deepseek", "ZHENZHEN"],
         providers: [
           {
             providerId: provider.providerId,
@@ -476,6 +517,7 @@ describe("ProviderSection", () => {
 
   it("shows the official entry as not configured after its key is cleared", async () => {
     fetchProviderSettings.mockResolvedValueOnce({
+      builtinProviderIds: ["deepseek", "ZHENZHEN"],
       providers: [
         {
           providerId: "deepseek",
@@ -1173,5 +1215,36 @@ describe("ProviderSection", () => {
       "chat-responses",
       { models: ["gpt-6-sol"] },
     );
+  });
+  it("searches the local video catalog without fetching upstream models", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "选择内置视频型号" }));
+    await user.click(screen.getByRole("tab", { name: "Video Models (149)" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Search models" }),
+      "Topaz",
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Topaz-Upscale-LowPirce" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "kling-v4-omni" }),
+    ).not.toBeInTheDocument();
+    expect(fetchAvailableModels).not.toHaveBeenCalled();
+    expect(fetchModelsFromTemporaryConnection).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Topaz-Upscale-LowPirce" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Use Selected Models/ }),
+    );
+    expect(screen.getByText("Topaz-Upscale-LowPirce")).toBeInTheDocument();
+    expect(
+      screen.getByText("zhenzhen-image-g-v2.6-sunburst"),
+    ).toBeInTheDocument();
   });
 });

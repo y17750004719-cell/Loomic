@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentSection } from "@/components/agent-section";
 import { GenerationModelsSection } from "@/components/generation-models-section";
+import { PluginsSection } from "@/components/plugins-section";
 import { ProfileSection } from "@/components/profile-section";
 import { ProviderSection } from "@/components/provider-section";
 import { SettingsSkeleton } from "@/components/skeletons/settings-skeleton";
@@ -17,13 +18,14 @@ import {
   updateWorkspaceSettings,
 } from "@/lib/server-api";
 
-type SettingsTab = "profile" | "agent" | "providers" | "models";
+type SettingsTab = "profile" | "agent" | "providers" | "models" | "plugins";
 
 const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "profile", label: "Profile" },
   { id: "agent", label: "Agent" },
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
+  { id: "plugins", label: "Plugins" },
 ];
 
 function SettingsPageContent() {
@@ -40,6 +42,17 @@ function SettingsPageContent() {
   } | null>(null);
   const [defaultModel, setDefaultModel] = useState<string>("gpt-5.4-mini");
   const [pageLoading, setPageLoading] = useState(true);
+  const tabRefs = useRef<
+    Partial<Record<SettingsTab, HTMLButtonElement | null>>
+  >({});
+
+  useEffect(() => {
+    if (!pageLoading)
+      tabRefs.current[activeTab]?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+  }, [activeTab, pageLoading]);
 
   // Ref pattern: prevent token refresh from cascading through dependency arrays
   const accessTokenRef = useRef(session?.access_token);
@@ -124,7 +137,11 @@ function SettingsPageContent() {
           {tabs.map((tab) => (
             <button
               key={tab.id}
+              ref={(element) => {
+                tabRefs.current[tab.id] = element;
+              }}
               type="button"
+              aria-pressed={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={`min-h-[44px] whitespace-nowrap rounded-md px-4 py-1.5 text-sm transition-colors sm:min-h-0 sm:px-3 ${
                 activeTab === tab.id
@@ -163,6 +180,8 @@ function SettingsPageContent() {
           <ProviderSection />
         ) : activeTab === "models" ? (
           <GenerationModelsSection />
+        ) : activeTab === "plugins" ? (
+          <PluginsSection />
         ) : null}
       </div>
     </div>

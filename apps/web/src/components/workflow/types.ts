@@ -15,6 +15,9 @@ export type WorkflowOutput = {
   imageUrl?: string;
   videoUrl?: string;
   durationSeconds?: number;
+  providerMetadata?: Record<string, unknown>;
+  sourceModel?: string;
+  providerOptions?: Record<string, unknown>;
   width: number;
   height: number;
   mimeType: string;

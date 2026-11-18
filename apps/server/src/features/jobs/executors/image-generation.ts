@@ -1,10 +1,12 @@
 import { normalizeLegacyImageJobOptions } from "@loomic/shared";
 import type { ImageOutputFormat } from "@loomic/shared";
 import sharp from "sharp";
+import { normalizeAddonImageOptions } from "../../../addons/registry.js";
 import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 
+import { getImageAddon } from "../../../addons/registry.js";
 import { assertImageOutputFormatSupported } from "../../../generation/image-generation.js";
 import { parseImageRequestOptions } from "../../../generation/image-request.js";
 import {
@@ -22,7 +24,6 @@ import {
   downloadImageBuffer,
   getImageDimensions,
 } from "../../../generation/utils.js";
-import { getZhenzhenImageDimensions } from "../../../providers/zhenzhen/zhenzhen-image-options.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import {
   localAssetUrl,
@@ -113,7 +114,9 @@ registerExecutor(
       });
     lap("db_fetch");
 
-    const payload = normalizeLegacyImageJobOptions(jobRow.payload ?? {}) as {
+    const payload = normalizeLegacyImageJobOptions(
+      normalizeAddonImageOptions(jobRow.payload ?? {}, true),
+    ) as {
       prompt: string;
       model?: string;
       title?: string;
@@ -324,8 +327,9 @@ registerExecutor(
                 "供应商返回成功状态，但没有返回图片地址。",
               );
             }
-            const dimensions = model.startsWith("ZHENZHEN/z-image:")
-              ? getZhenzhenImageDimensions(params)
+            const addon = getImageAddon(model);
+            const dimensions = addon
+              ? addon.imageDimensions(params)
               : getImageDimensions(params);
             generated = {
               url,

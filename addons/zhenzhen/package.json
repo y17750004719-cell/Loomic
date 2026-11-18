@@ -1,0 +1,49 @@
+{
+  "name": "@loomic/addon-zhenzhen",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./manifest": "./addon.ts",
+    "./server/video-adapter": "./server/video-adapter.ts",
+    "./server/video-models": "./server/video-models.ts",
+    "./web": "./web/index.ts",
+    "./config": "./config.ts",
+    "./image-types": "./image-types.ts",
+    "./image-options": "./image-options.ts",
+    "./legacy-image-options": "./legacy-image-options.ts",
+    "./server/image-schema": "./server/image-schema.ts",
+    "./server/image-adapter": "./server/image-adapter.ts",
+    "./server/image-request-types": "./server/image-request-types.ts",
+    "./server/errors": "./server/errors.ts",
+    "./server/client": "./server/client.ts",
+    "./server/chat-adapter": "./server/chat-adapter.ts",
+    "./models": "./models.ts",
+    "./server/video-provider": "./server/video-provider.ts",
+    "./server": "./server/index.ts",
+    "./web/image-options": "./web/image-options.ts",
+    "./web/image-settings": "./web/image-settings.tsx",
+    "./web/settings-form": "./web/settings-form.tsx",
+    "./web/settings-host": "./web/settings-host.ts",
+    "./server/settings": "./server/settings.ts",
+    "./web/video-options": "./web/video-options.ts",
+    "./web/video-settings": "./web/video-settings.tsx"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "3.2.4",
+    "@types/react": "^19.0.8"
+  },
+  "dependencies": {
+    "zod": "^4.3.6",
+    "@langchain/openai": "^1.3.0",
+    "@loomic/addon-sdk": "workspace:*",
+    "lucide-react": "^1.0.1"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "loomicAddon": true
+}

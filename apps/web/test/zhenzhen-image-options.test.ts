@@ -97,4 +97,16 @@ describe("provider-owned image settings", () => {
       ),
     ).toEqual({ quality: "max" });
   });
+  it("migrates saved OpenAI namespace fields through the add-on before normalization", () => {
+    expect(
+      normalizeImageOutputOptionsForModel(model, {
+        outputFormat: "png",
+        providerOptions: { openai: { quality: "max", size: "1600x1200" } },
+      }),
+    ).toEqual({
+      outputFormat: "png",
+      quality: "max",
+      providerOptions: { zhenzhen: { size: "1600x1200" } },
+    });
+  });
 });

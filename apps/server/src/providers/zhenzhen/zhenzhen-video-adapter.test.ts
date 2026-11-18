@@ -1,6 +1,6 @@
+import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import { describe, expect, it, vi } from "vitest";
 import { ZhenzhenVideoProvider } from "./zhenzhen-video-adapter.js";
-import { getZhenzhenVideoModel } from "./zhenzhen-video-models.js";
 
 function setup(
   model: string,
@@ -89,6 +89,24 @@ describe("ZHENZHEN video", () => {
   });
 
   it.each([
+    ["data:application/pdf;base64,cGRm", "invalid_input"],
+    ["data:image/png;base64,not-base64!", "input_fetch_error"],
+  ])(
+    "rejects invalid inline reference media before upload: %s",
+    async (source, code) => {
+      const { provider, fetchImpl } = setup("zhenzhen-video-gk-v15");
+      await expect(
+        provider.createPrediction({
+          model: "zhenzhen-video-gk-v15",
+          prompt: "A cat",
+          inputImages: [source],
+        }),
+      ).rejects.toMatchObject({ code });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     "minimax-h3-ow-t2v",
     "minimax-h3-ow-i2v",
     "minimax-h3-ow-r2v",
@@ -149,7 +167,7 @@ describe("ZHENZHEN video", () => {
     ).toMatchObject({ seconds: "15", metadata: { resolution: "480P" } });
     expect(
       getZhenzhenVideoModel("minimax-h3-ow-fl2va-audio-drive-fast"),
-    ).toBeUndefined();
+    ).toMatchObject({ limits: { allowedResolutions: ["480p", "720p"] } });
   });
 
   it.each([

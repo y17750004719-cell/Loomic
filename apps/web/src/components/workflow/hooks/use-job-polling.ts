@@ -43,7 +43,28 @@ export function useJobPolling(
             id: crypto.randomUUID(),
             jobId: job.id,
             assetId,
+            ...(typeof job.payload?.model === "string"
+              ? { sourceModel: job.payload?.model }
+              : {}),
+            ...(job.payload?.provider_options &&
+            typeof job.payload?.provider_options === "object"
+              ? {
+                  providerOptions: job.payload?.provider_options as Record<
+                    string,
+                    unknown
+                  >,
+                }
+              : {}),
             ...media,
+            ...(result?.provider_metadata &&
+            typeof result.provider_metadata === "object"
+              ? {
+                  providerMetadata: result.provider_metadata as Record<
+                    string,
+                    unknown
+                  >,
+                }
+              : {}),
             ...(typeof result?.duration_seconds === "number"
               ? { durationSeconds: result.duration_seconds }
               : {}),

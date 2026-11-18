@@ -244,8 +244,7 @@ export function normalizeLegacyOpenAIImageOptions(
   if (gifOptions !== undefined && !isRecord(gifOptions)) return value;
   for (const [namespace, options] of Object.entries(nextProviders)) {
     if (options !== undefined && !isRecord(options)) return value;
-    if (!isRecord(options) || !["openai", "zhenzhen"].includes(namespace))
-      continue;
+    if (!isRecord(options) || namespace !== "openai") continue;
     const migrated = { ...options };
     for (const [field, rootKey] of rootKeys) {
       const nestedValue =

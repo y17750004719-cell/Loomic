@@ -52,6 +52,7 @@ import {
 } from "./features/uploads/upload-service.js";
 import { registerAllProviders } from "./generation/providers/register-all.js";
 import { clearProviders } from "./generation/providers/registry.js";
+import { registerAddonRoutes } from "./http/addons.js";
 import { registerAdminCleanupRoutes } from "./http/admin-cleanup.js";
 import { registerChatRoutes } from "./http/chat.js";
 import { registerFontsRoutes } from "./http/fonts.js";
@@ -100,6 +101,9 @@ export type BuildAppOptions = {
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const env = loadServerEnv(options.env);
+  if (options.providerSettingsStore)
+    env.providerConnections =
+      options.providerSettingsStore.getActiveConnections();
   const localMode = env.authMode === "local";
 
   // Register generation providers (shared with worker.ts)
@@ -261,19 +265,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ...(localMode ? { localStorageRoot: env.localStorageRoot } : {}),
   });
   if (options.providerSettingsStore) {
+    const store = options.providerSettingsStore;
+    const onChange = () => {
+      env.providerConnections = store.getActiveConnections();
+      clearProviders();
+      registerAllProviders(env);
+    };
+    void registerAddonRoutes(app, { auth, store, onChange });
     void registerProviderSettingsRoutes(app, {
       auth,
-      store: options.providerSettingsStore,
-      onChange(connections) {
-        env.providerConnections = connections.filter(
-          (connection) =>
-            connection.apiKey &&
-            ((connection.enabled && connection.models.length > 0) ||
-              connection.webToolsEnabled),
-        );
-        clearProviders();
-        registerAllProviders(env);
-      },
+      store,
+      onChange,
     });
   }
   void registerFontsRoutes(app, { env });

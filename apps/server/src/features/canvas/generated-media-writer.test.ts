@@ -101,7 +101,12 @@ it("atomically appends concurrent image/video results once and exposes real imag
     const imageJob = await f.job();
     const videoJob = await f.job(true);
     const image = await f.media();
-    const video = await f.media(true);
+    const video = {
+      ...(await f.media(true)),
+      provider_metadata: { taskId: "draft-task" },
+    };
+    const sourceModel = "ZHENZHEN/z-video:seedance-2.5-standard-t2v";
+    const providerOptions = { zhenzhen: { metadata: { draft: true } } };
     const initial = await f.load();
     const [a, b] = await Promise.all([
       insertGeneratedMedia(f.client, f.canvasId, imageJob.id, image, {
@@ -111,6 +116,8 @@ it("atomically appends concurrent image/video results once and exposes real imag
       }),
       insertGeneratedMedia(f.client, f.canvasId, videoJob.id, video, {
         prompt: "dance",
+        model: sourceModel,
+        provider_options: providerOptions,
         duration: 4,
         resolution: "720p",
       }),
@@ -137,7 +144,15 @@ it("atomically appends concurrent image/video results once and exposes real imag
           data: {
             duration: 4,
             resolution: "720p",
-            outputs: [{ assetId: video.asset_id, durationSeconds: 4 }],
+            outputs: [
+              {
+                assetId: video.asset_id,
+                durationSeconds: 4,
+                sourceModel,
+                providerOptions,
+                providerMetadata: { taskId: "draft-task" },
+              },
+            ],
           },
         },
       ],

@@ -9,7 +9,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { localMediaUrl } from "@/lib/local-media-url";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
+import { getVideoAddon, providerAddons } from "@/providers/addons";
 import {
   type ImageSettingsValue,
   calculateImageSizeForModel,
@@ -47,6 +49,17 @@ export function GenerationComposer({
   const model = data.model ?? models[0]?.id ?? "";
   const imageModel = imageModels.find((item) => item.id === model);
   const videoModel = videoModels.find((item) => item.id === model);
+  const videoAddon = getVideoAddon(model);
+  const output = data.outputs?.find((item) => item.id === data.currentOutputId);
+  const followUps =
+    isVideo && output
+      ? providerAddons.flatMap((addon) =>
+          addon.videoFollowUps(
+            { ...output, videoUrl: localMediaUrl("", output.assetId) },
+            videoModels.map((item) => item.id),
+          ),
+        )
+      : [];
   const imageCapabilities = imageModel?.imageCapabilities;
   const loading = data.status === "queued" || data.status === "running";
   const incoming = resolveIncomingImages(id);
@@ -54,6 +67,7 @@ export function GenerationComposer({
   const inputRef = useRef<HTMLInputElement>(null);
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showParamsPopover, setShowParamsPopover] = useState(false);
+  const [videoOptionsValid, setVideoOptionsValid] = useState(true);
   const patch = (value: Partial<WorkflowNodeData>) => updateNodeData(id, value);
   const resolutionChoices = getImageParameterChoices(
     model,
@@ -153,16 +167,32 @@ export function GenerationComposer({
     });
   };
   const changeVideoModel = (nextModel: string) => {
+    setVideoOptionsValid(true);
     const info = videoModels.find((item) => item.id === nextModel);
-    patch({
-      model: nextModel,
-      aspectRatio: info?.limits?.allowedAspectRatios?.[0] ?? "16:9",
-      duration:
-        info?.limits?.defaultDuration ??
-        info?.limits?.allowedDurations?.[0] ??
-        5,
-      resolution: supportedResolutions(info)[0] ?? "720p",
-    });
+    const addon = getVideoAddon(nextModel);
+    patch(
+      addon
+        ? {
+            model: nextModel,
+            duration: undefined,
+            resolution: undefined,
+            aspectRatio: undefined,
+            providerOptions: undefined,
+            enableAudio: undefined,
+            ...(addon.videoProfile(nextModel)?.rules?.operation !== "generate"
+              ? { prompt: "" }
+              : {}),
+          }
+        : {
+            model: nextModel,
+            aspectRatio: info?.limits?.allowedAspectRatios?.[0] ?? "16:9",
+            duration:
+              info?.limits?.defaultDuration ??
+              info?.limits?.allowedDurations?.[0] ??
+              5,
+            resolution: supportedResolutions(info)[0] ?? "720p",
+          },
+    );
     setShowModelDropdown(false);
   };
   return (
@@ -171,37 +201,41 @@ export function GenerationComposer({
       position={position}
       prompt={data.prompt ?? ""}
       onPromptChange={(prompt) => patch({ prompt })}
-      onGenerate={() => runNode(id)}
+      onGenerate={() => {
+        if (!isVideo || videoOptionsValid) runNode(id);
+      }}
       loading={loading}
       uploading={data.uploading === true}
       references={
         isVideo ? (
-          <fieldset disabled={loading || data.uploading}>
-            <VideoGeneratorFrames
-              firstFrame={
-                data.firstFrameUrl
-                  ? {
-                      dataUrl: data.firstFrameUrl,
-                      file: new File([], "first-frame.png"),
-                    }
-                  : null
-              }
-              lastFrame={
-                data.lastFrameUrl
-                  ? {
-                      dataUrl: data.lastFrameUrl,
-                      file: new File([], "last-frame.png"),
-                    }
-                  : null
-              }
-              onFirstFrame={(frame) => {
-                if (frame) uploadImage(id, frame.file, "first");
-              }}
-              onLastFrame={(frame) => {
-                if (frame) uploadImage(id, frame.file, "last");
-              }}
-            />
-          </fieldset>
+          videoAddon && !videoAddon.usesVideoFrames(model) ? null : (
+            <fieldset disabled={loading || data.uploading}>
+              <VideoGeneratorFrames
+                firstFrame={
+                  data.firstFrameUrl
+                    ? {
+                        dataUrl: data.firstFrameUrl,
+                        file: new File([], "first-frame.png"),
+                      }
+                    : null
+                }
+                lastFrame={
+                  data.lastFrameUrl
+                    ? {
+                        dataUrl: data.lastFrameUrl,
+                        file: new File([], "last-frame.png"),
+                      }
+                    : null
+                }
+                onFirstFrame={(frame) => {
+                  if (frame) uploadImage(id, frame.file, "first");
+                }}
+                onLastFrame={(frame) => {
+                  if (frame) uploadImage(id, frame.file, "last");
+                }}
+              />
+            </fieldset>
+          )
         ) : (
           <div className="mb-1 flex gap-2 overflow-x-auto px-1 py-1">
             {incoming.map(
@@ -285,6 +319,50 @@ export function GenerationComposer({
               正在上传参考图…
             </output>
           )}
+          {isVideo && output?.providerMetadata && (
+            <details className="px-2 py-1 text-xs">
+              <summary>视频结果信息</summary>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all">
+                {JSON.stringify(output.providerMetadata, null, 2)}
+              </pre>
+            </details>
+          )}
+          {isVideo && followUps.length > 0 && (
+            <div className="flex flex-wrap gap-2 px-2 py-1">
+              {followUps.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  disabled={loading}
+                  className="rounded border border-border px-2 py-1 text-xs hover:bg-muted"
+                  onClick={() => {
+                    const {
+                      inputImages: _images,
+                      inputVideo: _video,
+                      ...params
+                    } = action.params;
+                    setVideoOptionsValid(true);
+                    patch({
+                      model: params.model,
+                      prompt: params.prompt,
+                      duration: undefined,
+                      resolution: undefined,
+                      aspectRatio: undefined,
+                      enableAudio: undefined,
+                      providerOptions: params.providerOptions,
+                      firstFrameAssetId: undefined,
+                      lastFrameAssetId: undefined,
+                      firstFrameUrl: undefined,
+                      lastFrameUrl: undefined,
+                      error: undefined,
+                    });
+                  }}
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          )}
           {data.error && (
             <p
               role="alert"
@@ -298,6 +376,17 @@ export function GenerationComposer({
     >
       {isVideo ? (
         <VideoGeneratorControls
+          providerSettings={
+            videoAddon ? (
+              <videoAddon.VideoSettings
+                key={model}
+                model={model}
+                value={data}
+                onChange={patch}
+                onValidityChange={setVideoOptionsValid}
+              />
+            ) : undefined
+          }
           model={model}
           aspectRatio={data.aspectRatio ?? "16:9"}
           duration={data.duration ?? videoModel?.limits?.defaultDuration ?? 5}
@@ -320,12 +409,16 @@ export function GenerationComposer({
           handleResolutionChange={(resolution) => patch({ resolution })}
           handleModelChange={changeVideoModel}
           disabled={
-            !data.prompt?.trim() ||
+            !videoOptionsValid ||
+            (!data.prompt?.trim() &&
+              (!videoAddon || videoAddon.requiresVideoPrompt(model))) ||
             loading ||
             data.uploading === true ||
             !videoModel
           }
-          onGenerate={() => runNode(id)}
+          onGenerate={() => {
+            if (!isVideo || videoOptionsValid) runNode(id);
+          }}
         />
       ) : (
         <ImageGeneratorControls

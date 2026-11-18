@@ -12,14 +12,13 @@ import {
   fetchProviderSettings,
   updateProviderSettings,
 } from "@/lib/provider-settings-api";
+import { providerAddons } from "@/providers/addons";
 import {
   BUILTIN_PROVIDERS,
   DEEPSEEK_BUILTIN_KEY,
-  ZHENZHEN_BUILTIN_KEY,
   customProviderKey,
 } from "@/providers/builtin-providers";
 import { DeepSeekSettingsForm } from "@/providers/deepseek/deepseek-settings-form";
-import { ZhenzhenSettingsForm } from "@/providers/zhenzhen/zhenzhen-settings-form";
 import {
   ConnectionForm,
   type ProviderFormData,
@@ -46,6 +45,7 @@ export function ProviderSection() {
   const [connections, setConnections] = useState<ProviderSettingsConnection[]>(
     [],
   );
+  const [builtinProviderIds, setBuiltinProviderIds] = useState<string[]>([]);
   const [selectedProviderId, setSelectedProviderId] =
     useState<string>(DEEPSEEK_BUILTIN_KEY);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -60,7 +60,9 @@ export function ProviderSection() {
   const [saved, setSaved] = useState(false);
 
   const { builtinSummaries, customSummaries } = useMemo(() => {
-    const builtins = BUILTIN_PROVIDERS.map((definition) => {
+    const builtins = BUILTIN_PROVIDERS.filter((definition) =>
+      builtinProviderIds.includes(definition.providerId),
+    ).map((definition) => {
       const items = connections.filter(
         (item) => item.isBuiltin && item.providerId === definition.providerId,
       );
@@ -94,8 +96,13 @@ export function ProviderSection() {
       }))
       .sort((a, b) => a.providerId.localeCompare(b.providerId));
     return { builtinSummaries: builtins, customSummaries: custom };
-  }, [connections]);
+  }, [connections, builtinProviderIds]);
 
+  const selectedAddon = providerAddons.find(
+    (addon) =>
+      addon.builtin.key === selectedProviderId &&
+      builtinProviderIds.includes(addon.builtin.providerId),
+  );
   const selectedConnections = useMemo(() => {
     const builtin = BUILTIN_PROVIDERS.find(
       (provider) => provider.key === selectedProviderId,
@@ -119,9 +126,10 @@ export function ProviderSection() {
     if (!token) return;
     let current = true;
     fetchProviderSettings(token)
-      .then(({ providers }) => {
+      .then(({ providers, builtinProviderIds }) => {
         if (!current) return;
         setConnections(providers);
+        setBuiltinProviderIds(builtinProviderIds);
         const first = providers[0];
         setSelectedProviderId(
           first?.isBuiltin
@@ -362,11 +370,9 @@ export function ProviderSection() {
               setError(null);
             }}
           />
-        ) : !loading &&
-          viewMode === "list" &&
-          selectedProviderId === ZHENZHEN_BUILTIN_KEY ? (
-          <ZhenzhenSettingsForm
-            key="zhenzhen"
+        ) : !loading && viewMode === "list" && selectedAddon ? (
+          <selectedAddon.SettingsForm
+            key={selectedAddon.manifest.id}
             connections={selectedConnections}
             token={token}
             onSave={async (values) => {

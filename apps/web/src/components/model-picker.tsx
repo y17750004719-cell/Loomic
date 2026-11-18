@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
+import { Input } from "./ui/input";
 
 const categories = ["chat", "image", "video"] as const;
 const labels = {
@@ -28,6 +29,7 @@ export function ModelPicker({
   existingModels,
   connectionId,
   saveToForm = false,
+  initialCategory = "chat",
   onClose,
   onSave,
 }: {
@@ -36,11 +38,12 @@ export function ModelPicker({
   existingModels: string[];
   connectionId?: string;
   saveToForm?: boolean;
+  initialCategory?: "chat" | "image" | "video";
   onClose: () => void;
   onSave: (models: string[]) => Promise<void>;
 }) {
   const [activeCategory, setActiveCategory] =
-    useState<(typeof categories)[number]>("chat");
+    useState<(typeof categories)[number]>(initialCategory);
   const [selected, setSelected] = useState(
     () =>
       new Set(
@@ -49,13 +52,16 @@ export function ModelPicker({
         ),
       ),
   );
+  const [query, setQuery] = useState("");
+  const matches = (model: string) =>
+    model.toLowerCase().includes(query.trim().toLowerCase());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function selectCategory(checked: boolean) {
     setSelected((previous) => {
       const next = new Set(previous);
-      for (const model of models[activeCategory]) {
+      for (const model of models[activeCategory].filter(matches)) {
         if (checked) next.add(model);
         else next.delete(model);
       }
@@ -113,6 +119,13 @@ export function ModelPicker({
               .join(", ")}
           </output>
         )}
+        <Input
+          aria-label="Search models"
+          placeholder="Search models…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          disabled={saving}
+        />
         <Tabs.Root
           value={activeCategory}
           onValueChange={(value) =>
@@ -140,12 +153,12 @@ export function ModelPicker({
               value={category}
               className="max-h-[400px] overflow-y-auto py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {models[category].length === 0 ? (
+              {models[category].filter(matches).length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   No {category} models found.
                 </p>
               ) : (
-                models[category].map((model) => (
+                models[category].filter(matches).map((model) => (
                   <label
                     key={model}
                     className={`flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${selected.has(model) ? "bg-accent/50" : "hover:bg-muted"}`}
@@ -201,18 +214,22 @@ export function ModelPicker({
               variant="ghost"
               size="sm"
               onClick={() => selectCategory(true)}
-              disabled={saving || models[activeCategory].length === 0}
+              disabled={
+                saving || models[activeCategory].filter(matches).length === 0
+              }
             >
-              Select All
+              {query.trim() ? "Select Matches" : "Select All"}
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => selectCategory(false)}
-              disabled={saving || models[activeCategory].length === 0}
+              disabled={
+                saving || models[activeCategory].filter(matches).length === 0
+              }
             >
-              Deselect All
+              {query.trim() ? "Deselect Matches" : "Deselect All"}
             </Button>
           </div>
           <Button

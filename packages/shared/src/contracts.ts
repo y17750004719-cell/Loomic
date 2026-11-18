@@ -211,6 +211,9 @@ export const workflowCanvasNodeSchema = z.object({
           createdAt: z.string(),
           jobId: identifierSchema,
           durationSeconds: z.number().nonnegative().optional(),
+          sourceModel: z.string().optional(),
+          providerOptions: z.record(z.string(), z.unknown()).optional(),
+          providerMetadata: z.record(z.string(), z.unknown()).optional(),
         }),
       )
       .optional(),

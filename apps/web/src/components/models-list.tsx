@@ -14,14 +14,21 @@ const icons = { chat: MessageSquare, image: ImageIcon, video: Video };
 export function ModelsList({
   models,
   modelRules,
-}: { models: string[]; modelRules?: ModelRules | undefined }) {
+  classify,
+}: {
+  models: string[];
+  modelRules?: ModelRules | undefined;
+  classify?: (model: string) => "chat" | "image" | "video";
+}) {
   const grouped = {
     chat: [] as string[],
     image: [] as string[],
     video: [] as string[],
   };
   for (const model of new Set(models))
-    grouped[classifyConnectionModel(model, modelRules)].push(model);
+    grouped[
+      classify ? classify(model) : classifyConnectionModel(model, modelRules)
+    ].push(model);
 
   if (models.length === 0) {
     return (

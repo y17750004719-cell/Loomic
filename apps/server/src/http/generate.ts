@@ -1,5 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import {
+  getImageAddon,
+  getVideoAddon,
+  normalizeAddonImageOptions,
+} from "../addons/registry.js";
 
 import {
   applicationErrorCodeSchema,
@@ -32,7 +37,7 @@ import {
   resolveImageProviderName,
   resolveVideoProviderName,
 } from "../generation/providers/registry.js";
-import { downloadImageBuffer } from "../generation/utils.js";
+import { GenerationError, downloadImageBuffer } from "../generation/utils.js";
 
 const imageDataUrlSchema = z
   .string()
@@ -50,7 +55,8 @@ const imageDataUrlSchema = z
   }, "Image exceeds 10MB");
 
 const generateImageRequestSchema = z.preprocess(
-  normalizeLegacyImageOutputOptions,
+  (value) =>
+    normalizeLegacyImageOutputOptions(normalizeAddonImageOptions(value)),
   z
     .object({
       prompt: z.string().min(1),
@@ -63,7 +69,7 @@ const generateImageRequestSchema = z.preprocess(
     .superRefine((payload, context) => {
       validateImageRequestOptions(payload, context);
       if (
-        !payload.model?.startsWith("ZHENZHEN/z-image:") &&
+        !getImageAddon(payload.model) &&
         (payload.inputImages?.length ?? 0) > 16
       )
         context.addIssue({
@@ -90,14 +96,13 @@ const imageClientErrorCodes = new Set([
 
 const generateVideoRequestSchema = z
   .object({
-    prompt: z.string().min(1),
+    prompt: z.string(),
     model: z.string().optional(),
-    duration: z.number().int().min(3).max(30).optional(),
-    resolution: z.enum(["360p", "480p", "720p", "1080p", "4k"]).optional(),
-    aspectRatio: z
-      .enum(["16:9", "9:16", "1:1", "3:2", "2:3", "21:9"])
-      .optional(),
-    inputImages: z.array(imageDataUrlSchema).max(16).optional(),
+    duration: z.number().int().min(1).max(600).optional(),
+    resolution: z.string().optional(),
+    aspectRatio: z.string().optional(),
+    providerOptions: z.record(z.string(), z.unknown()).optional(),
+    inputImages: z.array(z.string()).max(50).optional(),
     inputVideo: z.string().url().optional(),
     keyframes: z
       .array(
@@ -110,9 +115,35 @@ const generateVideoRequestSchema = z
       .optional(),
   })
   .superRefine((payload, context) => {
+    if (!getVideoAddon(payload.model)) {
+      if (!payload.prompt.trim())
+        context.addIssue({
+          code: "custom",
+          path: ["prompt"],
+          message: "Prompt is required.",
+        });
+      for (const [index, image] of (payload.inputImages ?? []).entries()) {
+        const result = imageDataUrlSchema.safeParse(image);
+        if (!result.success)
+          context.addIssue({
+            code: "custom",
+            path: ["inputImages", index],
+            message: "Use a valid image data URL (up to 10MB).",
+          });
+      }
+      if (
+        payload.duration !== undefined &&
+        (payload.duration < 3 || payload.duration > 30)
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["duration"],
+          message: "Duration must be 3–30 seconds.",
+        });
+    }
     if (
       (payload.inputImages?.length ?? 0) + (payload.keyframes?.length ?? 0) >
-      (payload.model?.startsWith("ZHENZHEN/z-video:") ? 16 : 3)
+      (getVideoAddon(payload.model) ? 50 : 3)
     ) {
       context.addIssue({
         code: "custom",
@@ -340,12 +371,15 @@ export async function registerGenerateRoutes(
       const model = payload.model ?? "google-official/veo-3.1-generate-preview";
 
       try {
-        const provider = model.startsWith("ZHENZHEN/z-video:")
+        const provider = getVideoAddon(model)
           ? getVideoProvider(resolveVideoProviderName(model))
           : undefined;
         provider?.validateParams?.({
           model,
           prompt: payload.prompt,
+          ...(payload.providerOptions
+            ? { providerOptions: payload.providerOptions }
+            : {}),
           ...(payload.duration != null ? { duration: payload.duration } : {}),
           ...(payload.resolution ? { resolution: payload.resolution } : {}),
           ...(payload.aspectRatio ? { aspectRatio: payload.aspectRatio } : {}),
@@ -364,6 +398,9 @@ export async function registerGenerateRoutes(
           jobType: "video_generation",
           payload: {
             prompt: payload.prompt,
+            ...(payload.providerOptions
+              ? { provider_options: payload.providerOptions }
+              : {}),
             model,
             ...(payload.duration != null ? { duration: payload.duration } : {}),
             ...(payload.resolution ? { resolution: payload.resolution } : {}),
@@ -432,7 +469,12 @@ export async function registerGenerateRoutes(
         const message =
           error instanceof Error ? error.message : "Video generation failed.";
 
-        return reply.code(502).send(
+        const status =
+          error instanceof GenerationError &&
+          imageClientErrorCodes.has(error.code)
+            ? 400
+            : 502;
+        return reply.code(status).send(
           applicationErrorResponseSchema.parse({
             error: {
               code: "generation_failed",

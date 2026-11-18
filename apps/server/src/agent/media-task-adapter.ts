@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { normalizeLegacyImageOutputOptions } from "@loomic/shared";
+import {
+  getImageAddon,
+  getVideoAddon,
+  normalizeAddonImageOptions,
+} from "../addons/registry.js";
 import type { AuthenticatedUser, LocalClient } from "../database/user.js";
 
 import type { JobService } from "../features/jobs/job-service.js";
@@ -9,6 +14,7 @@ import { assertImageOutputFormatSupported } from "../generation/image-generation
 import {
   getImageProvider,
   resolveImageProviderName,
+  resolveVideoProviderName,
 } from "../generation/providers/registry.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 import { structuredLogger } from "../utils/structured-logger.js";
@@ -115,12 +121,13 @@ export function createMediaTaskAdapterFactory(options: {
         const workspaceId = ws.id;
 
         const normalizedInput = normalizeLegacyImageOutputOptions(
-          input,
+          normalizeAddonImageOptions(input),
         ) as typeof input;
         const { title: _title, ...generationInput } = normalizedInput;
         const idempotencyKey = `${runId}:${createHash("sha256").update(JSON.stringify(generationInput)).digest("hex")}`;
 
         run.signal.throwIfAborted();
+        if (getImageAddon(input.model)) resolveImageProviderName(input.model);
         const job = await jobSvc.createJob(user, {
           idempotencyKey,
           workspaceId,
@@ -269,6 +276,7 @@ export function createMediaTaskAdapterFactory(options: {
         const workspaceId = ws.id;
 
         run.signal.throwIfAborted();
+        if (getVideoAddon(input.model)) resolveVideoProviderName(input.model);
         const job = await jobSvc.createJob(user, {
           workspaceId,
           ...(canvasId ? { canvasId } : {}),
@@ -283,6 +291,9 @@ export function createMediaTaskAdapterFactory(options: {
             ...(input.aspectRatio ? { aspect_ratio: input.aspectRatio } : {}),
             ...(input.inputImages ? { input_images: input.inputImages } : {}),
             ...(input.inputVideo ? { input_video: input.inputVideo } : {}),
+            ...(input.providerOptions
+              ? { provider_options: input.providerOptions }
+              : {}),
             ...(input.enableAudio != null
               ? { enable_audio: input.enableAudio }
               : {}),
@@ -317,6 +328,7 @@ export function createMediaTaskAdapterFactory(options: {
             const result = current.result as {
               signed_url?: string;
               duration_seconds?: number;
+              provider_metadata?: Record<string, unknown>;
               canvas_node_id?: string;
               canvas_insert_error?: string;
               asset_id?: string;
@@ -337,6 +349,9 @@ export function createMediaTaskAdapterFactory(options: {
                 : {}),
               ...(result.canvas_insert_error
                 ? { canvasInsertError: result.canvas_insert_error }
+                : {}),
+              ...(result.provider_metadata
+                ? { providerMetadata: result.provider_metadata }
                 : {}),
               videoUrl: result.signed_url ?? "",
               width: result.width ?? 1280,

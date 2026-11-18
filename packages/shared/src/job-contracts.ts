@@ -82,7 +82,7 @@ export type ImageGenerationPayload = z.infer<
 
 export const videoGenerationPayloadSchema = z.object({
   node_id: z.string().min(1).max(200).optional(),
-  prompt: z.string().min(1),
+  prompt: z.string(),
   model: z.string().optional(),
   duration: z.number().int().optional(),
   resolution: z.string().optional(),
@@ -90,6 +90,7 @@ export const videoGenerationPayloadSchema = z.object({
   input_images: z.array(z.string()).optional(),
   input_video: z.string().optional(),
   enable_audio: z.boolean().optional(),
+  provider_options: z.record(z.string(), z.unknown()).optional(),
 });
 export type VideoGenerationPayload = z.infer<
   typeof videoGenerationPayloadSchema
@@ -102,7 +103,7 @@ export const createVideoJobRequestSchema = z.object({
   canvas_id: z.string().uuid().optional(),
   session_id: z.string().uuid().optional(),
   thread_id: z.string().optional(),
-  prompt: z.string().min(1),
+  prompt: z.string(),
   model: z.string().optional(),
   duration: z.number().int().optional(),
   resolution: z.string().optional(),
@@ -110,6 +111,7 @@ export const createVideoJobRequestSchema = z.object({
   input_images: z.array(z.string()).optional(),
   input_video: z.string().optional(),
   enable_audio: z.boolean().optional(),
+  provider_options: z.record(z.string(), z.unknown()).optional(),
 });
 export type CreateVideoJobRequest = z.infer<typeof createVideoJobRequestSchema>;
 

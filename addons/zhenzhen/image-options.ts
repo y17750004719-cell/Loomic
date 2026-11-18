@@ -2,7 +2,7 @@ import type {
   ImageGenerationOptions,
   ImageModelCapabilities,
   ImageOutputOptions,
-} from "../image-generation.js";
+} from "./image-types.js";
 
 export interface ZhenzhenImageOptions {
   size?: string;
