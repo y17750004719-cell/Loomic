@@ -52,9 +52,9 @@ vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
   },
 }));
 vi.mock("@/components/workflow/nodes/generation-composer", () => ({
-  GenerationComposer: (props: unknown) => {
+  GenerationComposer: (props: { id: string }) => {
     probes.composer(props);
-    return null;
+    return <div data-testid={`composer-${props.id}`} />;
   },
 }));
 vi.mock("@xyflow/react", async (importOriginal) => {
@@ -251,3 +251,111 @@ it("respects reduced motion for viewport buttons", () => {
     expect.objectContaining({ duration: 0 }),
   );
 });
+
+it.each([
+  ["image-generator", "video-generator"],
+  ["image-generator", "image-input"],
+  ["video-generator", "image-input"],
+] as const)(
+  "only opens the %s composer for a single selection alongside %s",
+  (type, otherType) => {
+    const context: WorkflowCanvasContextValue = {
+      imageModels: [],
+      videoModels: [],
+      availableImages: [],
+      startImageSelection: vi.fn(),
+      uploadImage: vi.fn(),
+      updateNodeData: vi.fn(),
+      resolveIncomingImages: () => [],
+      runNode: vi.fn(),
+      selectOutput: vi.fn(),
+    };
+    const nodes: [WorkflowNode, WorkflowNode] = [
+      {
+        id: "first",
+        type,
+        position: { x: 0, y: 0 },
+        selected: true,
+        data: { label: "First" },
+      },
+      {
+        id: "second",
+        type: otherType,
+        position: { x: 500, y: 0 },
+        selected: false,
+        data: { label: "Second" },
+      },
+    ];
+    function nodeProps(node: WorkflowNode): NodeProps<WorkflowNode> {
+      return {
+        ...node,
+        selected: node.selected === true,
+        dragging: false,
+        draggable: true,
+        selectable: true,
+        deletable: true,
+        isConnectable: true,
+        zIndex: 0,
+        positionAbsoluteX: node.position.x,
+        positionAbsoluteY: node.position.y,
+        width: 400,
+        height: 400,
+      };
+    }
+    function content(secondSelected = false) {
+      return (
+        <ReactFlowProvider initialNodes={nodes}>
+          <WorkflowCanvasContext.Provider value={context}>
+            <WorkflowViewportControls
+              backgroundColor="#fff"
+              onBackgroundColorChange={vi.fn()}
+              rightInset={0}
+            />
+            <GenerationNode {...nodeProps(nodes[0])} />
+            {otherType === "image-input" ? (
+              <ImageInputNode
+                {...nodeProps({ ...nodes[1], selected: secondSelected })}
+              />
+            ) : (
+              <GenerationNode
+                {...nodeProps({ ...nodes[1], selected: secondSelected })}
+              />
+            )}
+          </WorkflowCanvasContext.Provider>
+        </ReactFlowProvider>
+      );
+    }
+    const view = render(content());
+    expect(screen.getByTestId("composer-first")).toBeInTheDocument();
+    expect(screen.queryByTestId("composer-second")).not.toBeInTheDocument();
+
+    act(() => probes.store?.setState({ userSelectionActive: true }));
+    expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
+    act(() =>
+      probes.store?.setState({
+        nodes: nodes.map((node) => ({ ...node, selected: true })),
+        userSelectionActive: false,
+      }),
+    );
+    view.rerender(content(true));
+    expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("composer-second")).not.toBeInTheDocument();
+
+    act(() => probes.store?.setState({ nodes }));
+    view.rerender(content());
+    expect(screen.getByTestId("composer-first")).toBeInTheDocument();
+    act(() =>
+      probes.store?.setState({
+        nodes: nodes.map((node) => ({ ...node, selected: false })),
+      }),
+    );
+    view.rerender(
+      <ReactFlowProvider>
+        <WorkflowCanvasContext.Provider value={context}>
+          <GenerationNode {...nodeProps({ ...nodes[0], selected: false })} />
+        </WorkflowCanvasContext.Provider>
+      </ReactFlowProvider>,
+    );
+    expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
+  },
+);

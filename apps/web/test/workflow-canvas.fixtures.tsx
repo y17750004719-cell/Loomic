@@ -93,8 +93,19 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) =>
       children,
     useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
-    useStore: (selector: (state: ReactFlowState) => unknown) =>
-      selector({ transform: [0, 0, 1] } as ReactFlowState),
+    useStore: (
+      selector: (
+        state: Pick<
+          ReactFlowState,
+          "transform" | "nodes" | "userSelectionActive"
+        >,
+      ) => unknown,
+    ) =>
+      selector({
+        transform: [0, 0, 1],
+        nodes: flow.props.nodes ?? [],
+        userSelectionActive: false,
+      }),
     useUpdateNodeInternals: () => () => {},
     NodeResizer: (props: unknown) => {
       flow.resizer(props);
