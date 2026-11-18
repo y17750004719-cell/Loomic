@@ -57,6 +57,12 @@ export function GenerationNode({
   const { selectOutput, overlayBlocked } = useWorkflowCanvas();
   const isVideo = type === "video-generator";
   const zoom = useStore((state) => state.transform[2]);
+  const showComposer = useStore(
+    (state) =>
+      selected &&
+      !state.userSelectionActive &&
+      !state.nodes.some((node) => node.selected && node.id !== id),
+  );
   const defaultSize = isVideo
     ? getVideoDisplayDimensions(data.aspectRatio ?? "16:9")
     : getImageDisplayDimensions(data.aspectRatio ?? "1:1");
@@ -179,7 +185,7 @@ export function GenerationNode({
           className="workflow-generator-handle"
         />
       )}
-      {selected && !overlayBlocked && (
+      {showComposer && !overlayBlocked && (
         <GenerationComposerOverlay
           id={id}
           data={data}
