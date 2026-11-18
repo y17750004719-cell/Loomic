@@ -219,6 +219,9 @@ describe("workflow image loop", () => {
         "blob:workflow-video",
       ),
     );
+    const video = screen.getByLabelText("生成视频预览");
+    expect(video.closest(".nodrag")).toBeNull();
+    expect(video).toHaveAttribute("controls");
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());
     const stored = api.saveWorkflowCanvas.mock.calls.at(-1)?.[2];
