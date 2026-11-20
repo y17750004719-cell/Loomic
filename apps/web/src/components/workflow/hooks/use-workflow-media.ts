@@ -104,12 +104,9 @@ export function useWorkflowMedia(accessToken: string, graph: WorkflowGraph) {
             /* Leave the stored asset available for the next run. */
           }
         }
-        const output =
-          node.type === "image-generator" || node.type === "video-generator"
-            ? node.data.outputs?.find(
-                (item) => item.id === node.data.currentOutputId,
-              )
-            : undefined;
+        const output = node.data.outputs?.find(
+          (item) => item.id === node.data.currentOutputId,
+        );
         const assetId =
           node.type === "image-input" ? node.data.assetId : output?.assetId;
         if (

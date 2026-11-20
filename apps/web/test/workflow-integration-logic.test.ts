@@ -5,6 +5,7 @@ import {
 } from "@/components/workflow/utils/canvas-images";
 import {
   duplicateSelection,
+  historyKey,
   replayHistory,
 } from "@/components/workflow/utils/history";
 import {
@@ -12,7 +13,24 @@ import {
   reconcileWorkflowNodes,
 } from "@/components/workflow/utils/sync";
 import type { WorkflowCanvasContent } from "@loomic/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/providers/addon-nodes", async (importOriginal) => {
+  const registry =
+    await importOriginal<typeof import("@/providers/addon-nodes")>();
+  return {
+    ...registry,
+    getNodeDescriptor: (type: string) =>
+      type === "fixture-workflow"
+        ? {
+            type,
+            runtimeFields: ["submissionKey", "runtimeNotice"],
+            pendingField: "submissionKey",
+            idempotencyField: "submissionKey",
+          }
+        : registry.getNodeDescriptor(type),
+  };
+});
 
 const node = (id: string): WorkflowNode => ({
   id,
@@ -42,6 +60,36 @@ const agent = (): WorkflowNode => ({
 });
 
 describe("workflow editing while generation completes", () => {
+  it("ignores add-on runtime fields in undo history and resets pending fields on duplicates", () => {
+    const addonNode = {
+      ...node("workflow"),
+      type: "fixture-workflow",
+      selected: true,
+      data: {
+        label: "workflow",
+        submissionKey: "pending",
+        runtimeNotice: "unsupported",
+      },
+    };
+    expect(historyKey({ nodes: [addonNode], edges: [] })).toBe(
+      historyKey({
+        nodes: [
+          {
+            ...addonNode,
+            data: {
+              ...addonNode.data,
+              submissionKey: "later",
+              runtimeNotice: undefined,
+            },
+          },
+        ],
+        edges: [],
+      }),
+    );
+    const duplicate = duplicateSelection({ nodes: [addonNode], edges: [] });
+    expect(duplicate.nodes[1]?.data.submissionKey).toBeUndefined();
+  });
+
   it("undoes a move without rolling back output, progress or remotely appended nodes", () => {
     const before = node("editable");
     const after = { ...before, position: { x: 200, y: 100 } };

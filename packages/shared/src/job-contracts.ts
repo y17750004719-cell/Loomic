@@ -31,6 +31,7 @@ export type BackgroundJobStatus = z.infer<typeof backgroundJobStatusSchema>;
 export const backgroundJobTypeSchema = z.enum([
   "image_generation",
   "video_generation",
+  "workflow_run",
 ]);
 export type BackgroundJobType = z.infer<typeof backgroundJobTypeSchema>;
 

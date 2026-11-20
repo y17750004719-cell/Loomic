@@ -1,5 +1,6 @@
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
+import { addonNodes, nodeDescriptors } from "@/providers/addon-nodes";
 import {
   type WorkflowCanvasDetail,
   isValidWorkflowConnection,
@@ -90,21 +91,18 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
           ]
         : [];
     }
-    if (node.type === "image-generator") {
-      const output = node.data.outputs?.find(
-        (item) => item.id === node.data.currentOutputId,
-      );
-      return output
-        ? [
-            {
-              assetId: output.assetId,
-              ...(output.imageUrl ? { imageUrl: output.imageUrl } : {}),
-              label: "生成结果",
-            },
-          ]
-        : [];
-    }
-    return [];
+    const output = node.data.outputs?.find(
+      (item) => item.id === node.data.currentOutputId,
+    );
+    return output?.mimeType.startsWith("image/")
+      ? [
+          {
+            assetId: output.assetId,
+            ...(output.imageUrl ? { imageUrl: output.imageUrl } : {}),
+            label: "生成结果",
+          },
+        ]
+      : [];
   }, []);
 
   const resolveIncomingImages = (nodeId: string) => {
@@ -123,8 +121,8 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         new Map(
           nodes
             .flatMap((node): ImageReference[] =>
-              node.type === "image-generator"
-                ? (node.data.outputs ?? []).map((output, index) => ({
+              node.data.outputs
+                ? node.data.outputs.map((output, index) => ({
                     assetId: output.assetId,
                     ...(output.imageUrl ? { imageUrl: output.imageUrl } : {}),
                     label: `生成结果 ${index + 1}`,
@@ -137,19 +135,25 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     [nodes, imageForNode],
   );
 
+  const isValidConnection = useCallback((connection: Connection | Edge) => {
+    if (
+      !isValidWorkflowConnection(
+        nodesRef.current,
+        edgesRef.current,
+        connection,
+        nodeDescriptors,
+      )
+    )
+      return false;
+    return true;
+  }, []);
+
   const onConnect = useCallback(
     (connection: Connection) => {
-      if (
-        !isValidWorkflowConnection(
-          nodesRef.current,
-          edgesRef.current,
-          connection,
-        )
-      )
-        return;
-      setEdges((current) => addEdge(connection, current));
+      if (isValidConnection(connection))
+        setEdges((current) => addEdge(connection, current));
     },
-    [setEdges],
+    [setEdges, isValidConnection],
   );
 
   const addNode = useCallback(
@@ -171,7 +175,9 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       ) {
         position.x += 480;
       }
-      const data: WorkflowNodeData = {
+      const data: WorkflowNodeData = addonNodes
+        .find((n) => n.type === type)
+        ?.initialData() ?? {
         label:
           type === "image-input"
             ? "图片素材"
@@ -225,14 +231,6 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     },
     [screenToFlowPosition, setNodes, rightInset, getViewport, moveViewport],
   );
-
-  const isValidConnection = useCallback((connection: Connection | Edge) => {
-    return isValidWorkflowConnection(
-      nodesRef.current,
-      edgesRef.current,
-      connection,
-    );
-  }, []);
 
   return {
     nodes,

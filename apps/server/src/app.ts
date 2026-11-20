@@ -5,12 +5,17 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { createMediaTaskAdapterFactory } from "./agent/media-task-adapter.js";
 import { createSkillService } from "./features/skills/skill-service.js";
 
+import {
+  registerProviderAddonExecutors,
+  registerProviderAddonRoutes,
+} from "./addons/registry.js";
 import type { LoomicAgentFactory } from "./agent/deep-agent.js";
 import {
   type AgentPersistenceService,
   createAgentPersistenceService,
 } from "./agent/persistence/index.js";
 import { createAgentRunService } from "./agent/runtime.js";
+import { LOCAL_WORKSPACE_ID } from "./config/constants.js";
 import { type ServerEnv, loadServerEnv } from "./config/env.js";
 import type { RuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
 import {
@@ -271,6 +276,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       clearProviders();
       registerAllProviders(env);
     };
+    registerProviderAddonRoutes(app, {
+      auth,
+      store,
+      getAdminClient,
+      jobService,
+      workspaceId: LOCAL_WORKSPACE_ID,
+    });
+    registerProviderAddonExecutors();
     void registerAddonRoutes(app, { auth, store, onChange });
     void registerProviderSettingsRoutes(app, {
       auth,

@@ -17,7 +17,7 @@ export function getWorkflowImageItems(
               mimeType: "image/png",
             },
           ]
-        : node.type === "image-generator"
+        : node.data.outputs
           ? (node.data.outputs ?? [])
           : [];
     for (const output of outputs) {
@@ -43,9 +43,11 @@ export function selectedWorkflowImageIds(
   const assetFor = (node: WorkflowNode | undefined) =>
     node?.type === "image-input"
       ? node.data.assetId
-      : node?.type === "image-generator"
+      : node?.data.outputs
         ? node.data.outputs?.find(
-            (output) => output.id === node.data.currentOutputId,
+            (output) =>
+              output.id === node.data.currentOutputId &&
+              output.mimeType.startsWith("image/"),
           )?.assetId
         : undefined;
   return [

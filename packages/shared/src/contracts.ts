@@ -141,98 +141,150 @@ export const workflowCanvasNodeSchema = z.object({
   id: identifierSchema,
   width: z.number().finite().positive().optional(),
   height: z.number().finite().positive().optional(),
-  type: z.enum([
-    "image-input",
-    "image-generator",
-    "image-preview",
-    "video-generator",
-  ]),
+  type: identifierSchema.max(64),
   position: z.object({ x: z.number().finite(), y: z.number().finite() }),
-  data: z.object({
-    label: z.string().default("图片"),
-    origin: z.literal("agent").optional(),
-    assetId: identifierSchema.optional(),
-    fileName: z.string().optional(),
-    prompt: z.string().optional(),
-    model: z.string().optional(),
-    aspectRatio: z.string().optional(),
-    quality: z.string().optional(),
-    thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
-    resolution: z.string().optional(),
-    duration: z.number().int().positive().optional(),
-    enableAudio: z.boolean().optional(),
-    firstFrameAssetId: identifierSchema.optional(),
-    lastFrameAssetId: identifierSchema.optional(),
-    outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
-    n: z.number().int().min(1).max(10).optional(),
-    background: z.enum(["auto", "opaque", "transparent"]).optional(),
-    outputCompression: z.number().int().min(0).max(100).optional(),
-    complexity: z.enum(["low", "medium", "high"]).optional(),
-    moderation: z.enum(["auto", "low"]).optional(),
-    frameCount: z.number().int().min(2).max(16).optional(),
-    frameDurationMs: z.number().int().min(20).optional(),
-    svg: z
-      .object({
-        model: z.string().min(1).optional(),
-        reasoning: z
-          .object({
-            effort: z
-              .enum([
-                "none",
-                "minimal",
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-              ])
-              .optional(),
-          })
-          .strict()
-          .optional(),
-      })
-      .strict()
-      .optional(),
-    providerOptions: z.record(z.string(), z.unknown()).optional(),
-    status: z
-      .enum(["idle", "queued", "running", "succeeded", "failed"])
-      .optional(),
-    jobId: identifierSchema.optional(),
-    error: z.string().optional(),
-    currentOutputId: identifierSchema.optional(),
-    outputs: z
-      .array(
-        z.object({
-          id: identifierSchema,
-          assetId: identifierSchema,
-          width: z.number().positive(),
-          height: z.number().positive(),
-          mimeType: z.string(),
-          createdAt: z.string(),
-          jobId: identifierSchema,
-          durationSeconds: z.number().nonnegative().optional(),
-          sourceModel: z.string().optional(),
-          providerOptions: z.record(z.string(), z.unknown()).optional(),
-          providerMetadata: z.record(z.string(), z.unknown()).optional(),
-        }),
-      )
-      .optional(),
-  }),
+  data: z
+    .object({
+      label: z.string().default("图片"),
+      origin: z.literal("agent").optional(),
+      assetId: identifierSchema.optional(),
+      fileName: z.string().optional(),
+      prompt: z.string().optional(),
+      model: z.string().optional(),
+      aspectRatio: z.string().optional(),
+      quality: z.string().optional(),
+      thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
+      resolution: z.string().optional(),
+      duration: z.number().int().positive().optional(),
+      enableAudio: z.boolean().optional(),
+      firstFrameAssetId: identifierSchema.optional(),
+      lastFrameAssetId: identifierSchema.optional(),
+      outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+      n: z.number().int().min(1).max(10).optional(),
+      background: z.enum(["auto", "opaque", "transparent"]).optional(),
+      outputCompression: z.number().int().min(0).max(100).optional(),
+      complexity: z.enum(["low", "medium", "high"]).optional(),
+      moderation: z.enum(["auto", "low"]).optional(),
+      frameCount: z.number().int().min(2).max(16).optional(),
+      frameDurationMs: z.number().int().min(20).optional(),
+      svg: z
+        .object({
+          model: z.string().min(1).optional(),
+          reasoning: z
+            .object({
+              effort: z
+                .enum([
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                ])
+                .optional(),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict()
+        .optional(),
+      providerOptions: z.record(z.string(), z.unknown()).optional(),
+      status: z
+        .enum(["idle", "queued", "running", "succeeded", "failed"])
+        .optional(),
+      jobId: identifierSchema.optional(),
+      error: z.string().optional(),
+      currentOutputId: identifierSchema.optional(),
+      outputs: z
+        .array(
+          z.object({
+            id: identifierSchema,
+            assetId: identifierSchema,
+            width: z.number().positive(),
+            height: z.number().positive(),
+            mimeType: z.string(),
+            createdAt: z.string(),
+            jobId: identifierSchema,
+            durationSeconds: z.number().nonnegative().optional(),
+            sourceModel: z.string().optional(),
+            providerOptions: z.record(z.string(), z.unknown()).optional(),
+            providerMetadata: z.record(z.string(), z.unknown()).optional(),
+          }),
+        )
+        .optional(),
+    })
+    .passthrough(),
 });
 
 export const workflowCanvasEdgeSchema = z.object({
   id: identifierSchema,
   source: identifierSchema,
   target: identifierSchema,
-  sourceHandle: z.literal("image").nullable().optional(),
-  targetHandle: z.literal("image").nullable().optional(),
+  sourceHandle: z.string().min(1).max(256).nullable().optional(),
+  targetHandle: z.string().min(1).max(256).nullable().optional(),
   type: z.string().optional(),
 });
 
+export function connectedWorkflowImages(
+  nodes: readonly {
+    id: string;
+    type?: string;
+    data: {
+      assetId?: string | undefined;
+      currentOutputId?: string | undefined;
+      outputs?:
+        | readonly { id: string; assetId: string; mimeType: string }[]
+        | undefined;
+    };
+  }[],
+  edges: readonly {
+    source: string;
+    target: string;
+    targetHandle?: string | null | undefined;
+  }[],
+  nodeId: string,
+): Record<string, string> {
+  const bound: Record<string, string> = {};
+  for (const edge of edges.filter((e) => e.target === nodeId)) {
+    const source = nodes.find((n) => n.id === edge.source);
+    const output = source?.data.outputs?.find(
+      (o) => o.id === source.data.currentOutputId,
+    );
+    const asset =
+      source?.type === "image-input"
+        ? source.data.assetId
+        : output?.mimeType.startsWith("image/")
+          ? output.assetId
+          : undefined;
+    if (!edge.targetHandle || !asset)
+      throw new Error("上游节点需要选择一张图片。");
+    bound[edge.targetHandle] = asset;
+  }
+  return bound;
+}
+
 export function isValidWorkflowConnection(
-  nodes: readonly { id: string; type: string }[],
-  edges: readonly { source: string; target: string }[],
-  connection: { source: string; target: string },
+  nodes: readonly {
+    id: string;
+    type: string;
+    data?: Record<string, unknown> & {
+      outputs?: readonly { id: string; mimeType: string }[] | undefined;
+      currentOutputId?: string | undefined;
+    };
+  }[],
+  edges: readonly {
+    source: string;
+    target: string;
+    targetHandle?: string | null | undefined;
+  }[],
+  connection: {
+    source: string;
+    target: string;
+    targetHandle?: string | null | undefined;
+    sourceHandle?: string | null | undefined;
+  },
+  descriptors: readonly WorkflowConnectionDescriptor[] = [],
 ): boolean {
   const source = nodes.find((node) => node.id === connection.source);
   const target = nodes.find((node) => node.id === connection.target);
@@ -246,14 +298,63 @@ export function isValidWorkflowConnection(
   )
     return false;
   const incoming = edges.filter((edge) => edge.target === target.id);
+  const targetDescriptor = descriptors.find(
+    (descriptor) => descriptor.type === target.type,
+  );
+  const targetPorts =
+    targetDescriptor?.getPorts?.(target) ?? targetDescriptor?.ports;
+  const targetHasPorts = Boolean(
+    targetDescriptor?.getPorts ||
+      targetDescriptor?.ports ||
+      targetDescriptor?.dynamicInputs ||
+      (!targetDescriptor &&
+        connection.targetHandle &&
+        connection.targetHandle !== "image"),
+  );
+  const targetHasFixedInputs =
+    target.type === "image-preview" ||
+    target.type === "image-generator" ||
+    target.type === "video-generator";
+  const acceptsTargetHandle = targetDescriptor?.getPorts
+    ? targetPorts?.some((port) => port.input === connection.targetHandle)
+    : targetDescriptor
+      ? targetDescriptor.ports?.some(
+          (port) => port.input === connection.targetHandle,
+        ) ||
+        targetDescriptor.dynamicInputs ||
+        connection.targetHandle === "image"
+      : !targetHasFixedInputs || connection.targetHandle === "image";
   if (
-    incoming.some((edge) => edge.source === source.id) ||
+    (connection.sourceHandle && connection.sourceHandle !== "image") ||
+    (connection.targetHandle == null && targetHasPorts) ||
+    (connection.targetHandle && !acceptsTargetHandle) ||
+    incoming.some((edge) => {
+      return connection.targetHandle && targetHasPorts
+        ? edge.targetHandle === connection.targetHandle
+        : edge.source === source.id;
+    }) ||
     incoming.length >=
-      (target.type === "image-preview"
-        ? 1
-        : target.type === "video-generator"
-          ? 2
-          : 14)
+      (targetDescriptor?.maxInputs ??
+        (target.type === "image-preview"
+          ? 1
+          : target.type === "video-generator"
+            ? 2
+            : target.type === "image-generator"
+              ? 14
+              : 128)) ||
+    (() => {
+      const descriptor = descriptors.find((item) => item.type === source.type);
+      const output = source.data?.outputs?.find(
+        (item) => item.id === source.data?.currentOutputId,
+      );
+      return (
+        descriptor?.produces === "none" ||
+        descriptor?.produces === "video" ||
+        (descriptor?.produces === "both" &&
+          Boolean(output) &&
+          !output?.mimeType.startsWith("image/"))
+      );
+    })()
   )
     return false;
   const pending = [target.id];
@@ -270,62 +371,92 @@ export function isValidWorkflowConnection(
   return true;
 }
 
-export const workflowCanvasContentSchema = z
-  .object({
-    format: z.literal("loomic-workflow"),
-    version: z.literal(1),
-    nodes: z.array(workflowCanvasNodeSchema).max(500),
-    edges: z.array(workflowCanvasEdgeSchema).max(2000),
-    viewport: z.object({
-      x: z.number().finite(),
-      y: z.number().finite(),
-      zoom: z.number().finite().positive(),
-    }),
-    backgroundColor: z
-      .union([z.literal("transparent"), z.string().regex(/^#[0-9a-fA-F]{6}$/)])
-      .optional(),
-  })
-  .superRefine((content, context) => {
-    const nodeIds = new Set(content.nodes.map((node) => node.id));
-    if (nodeIds.size !== content.nodes.length) {
-      context.addIssue({
-        code: "custom",
-        path: ["nodes"],
-        message: "Workflow node IDs must be unique",
-      });
-    }
-    const edgeIds = new Set(content.edges.map((edge) => edge.id));
-    if (edgeIds.size !== content.edges.length) {
-      context.addIssue({
-        code: "custom",
-        path: ["edges"],
-        message: "Workflow edge IDs must be unique",
-      });
-    }
-    content.edges.forEach((edge, index) => {
-      if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
+type WorkflowConnectionDescriptor = {
+  type: string;
+  produces?: "image" | "video" | "both" | "none";
+  dynamicInputs?: boolean;
+  ports?: readonly {
+    input: string;
+    kind: "image" | "text" | "any";
+    required: boolean;
+  }[];
+  getPorts?: (node: {
+    type: string;
+    data?: Record<string, unknown>;
+  }) => readonly {
+    input: string;
+    kind: "image" | "text" | "any";
+    required: boolean;
+  }[];
+  maxInputs?: number;
+};
+
+export function createWorkflowCanvasContentSchema(
+  descriptors: readonly WorkflowConnectionDescriptor[] = [],
+) {
+  return z
+    .object({
+      format: z.literal("loomic-workflow"),
+      version: z.literal(1),
+      nodes: z.array(workflowCanvasNodeSchema).max(500),
+      edges: z.array(workflowCanvasEdgeSchema).max(2000),
+      viewport: z.object({
+        x: z.number().finite(),
+        y: z.number().finite(),
+        zoom: z.number().finite().positive(),
+      }),
+      backgroundColor: z
+        .union([
+          z.literal("transparent"),
+          z.string().regex(/^#[0-9a-fA-F]{6}$/),
+        ])
+        .optional(),
+    })
+    .superRefine((content, context) => {
+      const nodeIds = new Set(content.nodes.map((node) => node.id));
+      if (nodeIds.size !== content.nodes.length) {
         context.addIssue({
           code: "custom",
-          path: ["edges", index],
-          message: "Workflow edges must reference existing nodes",
+          path: ["nodes"],
+          message: "Workflow node IDs must be unique",
         });
       }
-      if (
-        !isValidWorkflowConnection(
-          content.nodes,
-          content.edges.slice(0, index),
-          edge,
-        )
-      ) {
+      const edgeIds = new Set(content.edges.map((edge) => edge.id));
+      if (edgeIds.size !== content.edges.length) {
         context.addIssue({
           code: "custom",
-          path: ["edges", index],
-          message:
-            "Invalid workflow connection: check direction, duplicates, image limits, and cycles",
+          path: ["edges"],
+          message: "Workflow edge IDs must be unique",
         });
       }
+      content.edges.forEach((edge, index) => {
+        if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
+          context.addIssue({
+            code: "custom",
+            path: ["edges", index],
+            message: "Workflow edges must reference existing nodes",
+          });
+        }
+        if (
+          !isValidWorkflowConnection(
+            content.nodes,
+            content.edges.slice(0, index),
+            edge,
+            descriptors,
+          )
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["edges", index],
+            message:
+              "Invalid workflow connection: check direction, duplicates, image limits, and cycles",
+          });
+        }
+      });
     });
-  });
+}
+
+export const workflowCanvasContentSchema = createWorkflowCanvasContentSchema();
 
 export const workflowCanvasDetailSchema = z.object({
   id: canvasIdSchema,

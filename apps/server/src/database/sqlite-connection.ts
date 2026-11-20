@@ -87,7 +87,7 @@ export function getSqlite(root: string, migration = false): Database.Database {
   const version = db
     .prepare("SELECT max(version) AS version FROM schema_migrations")
     .get() as { version: number | null };
-  if (version.version && version.version > 1) {
+  if (version.version && version.version > 2) {
     db.close();
     throw new Error("Database schema is newer than this application");
   }
@@ -127,8 +127,11 @@ export function getSqlite(root: string, migration = false): Database.Database {
           );
       db.prepare("INSERT OR IGNORE INTO schema_migrations VALUES (1)").run();
     }).immediate();
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_background_jobs_workflow_recovery
-    ON background_jobs(canvas_id, json_extract(data, '$.payload.node_id'), job_type, created_at DESC)`);
+  db.transaction(() => {
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_background_jobs_canvas_node_job_recovery
+      ON background_jobs(canvas_id, json_extract(data, '$.payload.node_id'), job_type, created_at DESC)`);
+    db.prepare("INSERT OR IGNORE INTO schema_migrations VALUES (2)").run();
+  }).immediate();
   const legacy = Object.keys(GROUPS).some((name) =>
     existsSync(join(location, `${name}.json`)),
   );

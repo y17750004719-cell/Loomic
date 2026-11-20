@@ -968,6 +968,7 @@ export type Database = {
       }
       create_job_and_enqueue: {
         Args: {
+          p_strict_idempotency?: boolean
           p_idempotency_key?: string
           p_canvas_id: string | null
           p_created_by: string
@@ -1042,6 +1043,7 @@ export type Database = {
       background_job_type:
         | "image_generation"
         | "video_generation"
+        | "workflow_run"
         | "code_execution"
       workspace_member_role: "owner" | "admin" | "member"
       workspace_type: "personal" | "team"

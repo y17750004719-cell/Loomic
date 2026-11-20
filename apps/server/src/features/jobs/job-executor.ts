@@ -1,3 +1,4 @@
+import type { JobPolicy } from "@loomic/addon-sdk";
 import type { BackgroundJobType } from "@loomic/shared";
 
 import type { ServerEnv } from "../../config/env.js";
@@ -20,6 +21,20 @@ export type ExecutorContext = {
    * Never throws; logs on failure.
    */
   renewVt: (vtSeconds: number) => Promise<void>;
+  assetStorage?: {
+    read(bucket: string, objectPath: string): Promise<Buffer>;
+    write(
+      bucket: string,
+      objectPath: string,
+      buffer: Buffer,
+      upsert?: boolean,
+    ): Promise<void>;
+  };
+  readMp4Metadata?: (buffer: Buffer) => {
+    width?: number;
+    height?: number;
+    durationSeconds?: number;
+  };
 };
 
 export type JobExecutor = (
@@ -28,17 +43,62 @@ export type JobExecutor = (
   ctx: ExecutorContext,
 ) => Promise<Record<string, unknown>>;
 
-const executors = new Map<BackgroundJobType, JobExecutor>();
+export type JobExecutorRegistration = {
+  executor?: JobExecutor;
+  policy: JobPolicy;
+};
+
+const defaultPolicies: Partial<Record<BackgroundJobType, JobPolicy>> = {
+  image_generation: {
+    queue: "image_generation_jobs",
+    incrementAttempt: true,
+    visibilityTimeoutSeconds: 120,
+    cancel: "immediate",
+    failureMode: "fail",
+  },
+  video_generation: {
+    queue: "video_generation_jobs",
+    incrementAttempt: true,
+    visibilityTimeoutSeconds: 300,
+    cancel: "immediate",
+    failureMode: "retry",
+  },
+};
+const executors = new Map<BackgroundJobType, JobExecutorRegistration>(
+  Object.entries(defaultPolicies).map(([jobType, policy]) => [
+    jobType as BackgroundJobType,
+    { policy },
+  ]),
+);
 
 export function registerExecutor(
   jobType: BackgroundJobType,
   executor: JobExecutor,
+  policy = defaultPolicies[jobType],
 ): void {
-  executors.set(jobType, executor);
+  if (!policy) throw new Error(`Missing JobPolicy for ${jobType}`);
+  executors.set(jobType, { executor, policy });
 }
 
 export function getExecutor(
   jobType: BackgroundJobType,
 ): JobExecutor | undefined {
+  return executors.get(jobType)?.executor;
+}
+
+export function getExecutorRegistration(
+  jobType: BackgroundJobType,
+): JobExecutorRegistration | undefined {
   return executors.get(jobType);
+}
+
+export function getJobPolicy(jobType: BackgroundJobType) {
+  return executors.get(jobType)?.policy;
+}
+
+export function getExecutorRegistrations() {
+  return [...executors.entries()].map(([jobType, registration]) => ({
+    jobType,
+    ...registration,
+  }));
 }

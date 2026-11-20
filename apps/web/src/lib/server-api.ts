@@ -796,6 +796,21 @@ export async function fetchJob(
   return (await response.json()) as JobResponse;
 }
 
+export async function cancelJob(
+  accessToken: string,
+  jobId: string,
+): Promise<JobResponse> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/jobs/${jobId}/cancel`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+    },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as JobResponse;
+}
+
 // --- Skills API ---
 
 export async function fetchSkills(

@@ -13,6 +13,22 @@ import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 
 describe("workflow image loop", () => {
+  it("shows and lets the user remove a node from an unavailable plugin", () => {
+    const detail = canvas();
+    const node = detail.content.nodes[0];
+    assert(node);
+    node.type = "missing-plugin-node";
+
+    show(detail);
+
+    expect(screen.getByText("此节点来自未安装的插件")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
+    expect(getFlow().deleteElements).toHaveBeenCalledWith({
+      nodes: [{ id: node.id }],
+    });
+    expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
+  });
+
   it("corrects stretched results, locks resizing, and restores saved proportional dimensions", async () => {
     const detail = canvas();
     const generator = detail.content.nodes[0];

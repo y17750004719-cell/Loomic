@@ -52,13 +52,8 @@ export function providerConnectionRoute(
 export type AgentBackendMode = "filesystem" | "state";
 export type AuthMode = "local";
 
-export type ProviderProtocol =
-  | "responses"
-  | "chat-completions"
-  | "openai-image"
-  | "openai-video"
-  | "gemini";
-export type ProviderCapability = "chat" | "image" | "video";
+export type ProviderProtocol = string;
+export type ProviderCapability = "chat" | "image" | "video" | "workflow";
 
 export type ProviderConnection = {
   modelRules?: ModelRules | undefined;

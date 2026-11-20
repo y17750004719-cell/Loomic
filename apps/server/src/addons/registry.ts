@@ -1,17 +1,97 @@
 import { defineProviderPlugins } from "@loomic/addon-sdk";
-import type { AddonConnection } from "@loomic/addon-sdk";
+import type {
+  AddonConnection,
+  NodeDescriptor,
+  ProtocolDescriptor,
+} from "@loomic/addon-sdk";
 import { classifyConnectionModel } from "@loomic/shared";
+import type { FastifyInstance } from "fastify";
+import { registerExecutor } from "../features/jobs/job-executor.js";
 import { GenerationError } from "../generation/utils.js";
 import { discoveredProviderAddons } from "./generated.js";
 // This is the only build-time provider registration list. Both server and worker use it.
 export const providerAddons = defineProviderPlugins(discoveredProviderAddons);
+const builtinProtocols = new Set([
+  "responses",
+  "chat-completions",
+  "openai-image",
+  "openai-video",
+  "gemini",
+]);
+export function isKnownProviderProtocol(protocol: string) {
+  return (
+    builtinProtocols.has(protocol) ||
+    providerAddons.some((addon) =>
+      (addon as { protocols?: readonly ProtocolDescriptor[] }).protocols?.some(
+        (descriptor) => descriptor.protocol === protocol,
+      ),
+    )
+  );
+}
+export function getProtocolDescriptor(protocol: string) {
+  return providerAddons
+    .flatMap(
+      (addon) =>
+        (addon as { protocols?: readonly ProtocolDescriptor[] }).protocols ??
+        [],
+    )
+    .find((descriptor) => descriptor.protocol === protocol);
+}
+const builtinNodeDescriptors: readonly NodeDescriptor[] = [
+  { type: "image-input", produces: "image", maxInputs: 0 },
+  {
+    type: "image-generator",
+    jobType: "image_generation",
+    produces: "image",
+    maxInputs: 14,
+  },
+  {
+    type: "video-generator",
+    jobType: "video_generation",
+    produces: "video",
+    maxInputs: 2,
+  },
+  { type: "image-preview", produces: "none", maxInputs: 1 },
+];
+export function getNodeDescriptors(): readonly NodeDescriptor[] {
+  return [
+    ...builtinNodeDescriptors,
+    ...providerAddons.flatMap(
+      (addon) => (addon as { nodes?: readonly NodeDescriptor[] }).nodes ?? [],
+    ),
+  ];
+}
+
+export function registerProviderAddonRoutes<TOptions>(
+  app: FastifyInstance,
+  options: TOptions,
+) {
+  for (const addon of providerAddons)
+    if ("registerRoutes" in addon)
+      (
+        addon.registerRoutes as (
+          app: FastifyInstance,
+          options: TOptions,
+        ) => unknown
+      )(app, options);
+}
+
+export function registerProviderAddonExecutors() {
+  for (const addon of providerAddons)
+    if ("registerExecutors" in addon)
+      (addon.registerExecutors as (register: typeof registerExecutor) => void)(
+        registerExecutor,
+      );
+}
+
 export function getProviderAddon(
   connection: Pick<AddonConnection, "providerId" | "connectionId">,
 ) {
   return providerAddons.find((addon) => addon.ownsConnection(connection));
 }
+const mediaAddons = providerAddons.filter((addon) => "ownsImage" in addon);
 export function getImageAddon(model: unknown) {
-  return providerAddons.find((addon) => addon.ownsImage(model));
+  return mediaAddons.find((addon) => addon.ownsImage(model));
 }
 /** Translate provider errors at the host boundary; provider code never imports host errors. */
 export function bridgeAddon<T extends { name: string }>(provider: T): T {
@@ -43,10 +123,12 @@ export function bridgeAddon<T extends { name: string }>(provider: T): T {
 export function initializeAddonConnections(
   connections: import("../config/env.js").ProviderConnection[],
 ) {
-  return providerAddons.reduce(
-    (current, addon) => addon.initializeConnections(current),
-    connections,
-  );
+  return providerAddons.reduce((current, addon) => {
+    const initialize = addon.initializeConnections as (
+      connections: typeof current,
+    ) => typeof current;
+    return initialize(current);
+  }, connections);
 }
 
 export function normalizeAddonImageOptions(
@@ -63,7 +145,7 @@ export function normalizeAddonImageOptions(
 }
 
 export function getVideoAddon(model: unknown) {
-  return providerAddons.find((addon) => addon.ownsVideo(model));
+  return mediaAddons.find((addon) => addon.ownsVideo(model));
 }
 
 export function classifyProviderModel(
@@ -74,7 +156,9 @@ export function classifyProviderModel(
   model: string,
 ) {
   return (
-    getProviderAddon(connection)?.classifyModel(model) ??
+    mediaAddons
+      .find((addon) => addon.ownsConnection(connection))
+      ?.classifyModel(model) ??
     classifyConnectionModel(model, connection.modelRules)
   );
 }

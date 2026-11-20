@@ -5,6 +5,19 @@ import { workflowThumbnailAssetId } from "./workflow-thumbnail.js";
 it("uses the first image node and its selected output, with an empty fallback", () => {
   expect(workflowThumbnailAssetId(emptyWorkflowContent)).toBeUndefined();
   expect(workflowThumbnailAssetId({ invalid: true })).toBeUndefined();
+  expect(
+    workflowThumbnailAssetId({
+      ...emptyWorkflowContent,
+      nodes: [
+        {
+          id: "orphan",
+          type: "missing-addon-node",
+          position: { x: 0, y: 0 },
+          data: { label: "Unavailable", pluginField: true },
+        },
+      ],
+    }),
+  ).toBeUndefined();
   const input = {
     id: "input",
     type: "image-input",

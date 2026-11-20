@@ -1,13 +1,9 @@
 import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
 import type { ImageOutputOptions, WorkflowCanvasDetail } from "@loomic/shared";
 import type { Node } from "@xyflow/react";
+import type { Edge } from "@xyflow/react";
 import type { RefObject } from "react";
-
-export type WorkflowNodeType =
-  | "image-input"
-  | "image-generator"
-  | "image-preview"
-  | "video-generator";
+export type WorkflowNodeType = string;
 
 export type WorkflowOutput = {
   id: string;
@@ -68,6 +64,12 @@ export type ImageReference = {
 };
 
 export type WorkflowCanvasContextValue = {
+  accessToken: string;
+  canvas: WorkflowCanvasDetail;
+  nodesRef: { current: WorkflowNode[] };
+  edgesRef: { current: Edge[] };
+  setEdges: (update: (edges: Edge[]) => Edge[]) => void;
+  cancelJob: (jobId: string) => Promise<void>;
   imageModels: ImageModelInfo[];
   videoModels: VideoModelInfo[];
   overlayBlocked?: boolean;
@@ -78,6 +80,8 @@ export type WorkflowCanvasContextValue = {
   resolveIncomingImages: (nodeId: string) => ImageReference[];
   runNode: (nodeId: string) => void;
   selectOutput: (nodeId: string, outputId: string) => void;
+  addonHost: unknown;
+  addonCanvasContexts: Record<string, unknown>;
 };
 
 export type WorkflowCanvasProps = {

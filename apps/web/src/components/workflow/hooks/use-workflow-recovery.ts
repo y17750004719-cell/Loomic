@@ -1,8 +1,22 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas } from "@/lib/server-api";
+import { getAddonNode, getNodeDescriptor } from "@/providers/addon-nodes";
 import { useEffect } from "react";
-import type { WorkflowCanvasProps } from "../types";
+import type { WorkflowCanvasProps, WorkflowNode } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
+
+function hasPendingRun(node: WorkflowNode) {
+  if (!node.type || !getNodeDescriptor(node.type)?.jobType) return false;
+  const descriptor = getNodeDescriptor(node.type);
+  const addon = getAddonNode(node.type);
+  return (
+    addon?.canvasExtension?.hasPendingRun?.(node) ??
+    Boolean(
+      descriptor?.pendingField &&
+        (node.data as Record<string, unknown>)[descriptor.pendingField],
+    )
+  );
+}
 
 export function useWorkflowRecovery(
   { canvas, accessToken }: Pick<WorkflowCanvasProps, "canvas" | "accessToken">,
@@ -11,9 +25,11 @@ export function useWorkflowRecovery(
   useEffect(() => {
     const unresolved = canvas.content.nodes.filter(
       (node) =>
-        (node.type === "image-generator" || node.type === "video-generator") &&
+        node.type &&
+        getNodeDescriptor(node.type)?.jobType &&
         !node.data.jobId &&
-        ["queued", "running"].includes(String(node.data.status)),
+        (["queued", "running"].includes(String(node.data.status)) ||
+          hasPendingRun(node as WorkflowNode)),
     );
     if (!unresolved.length) return;
     let cancelled = false;
@@ -28,10 +44,18 @@ export function useWorkflowRecovery(
         if (cancelled) return;
         for (const node of unresolved) {
           const current = nodesRef.current.find((item) => item.id === node.id);
+          if (!current || current.data.jobId) continue;
+          const descriptor = current.type
+            ? getNodeDescriptor(current.type)
+            : undefined;
+          const pendingField = descriptor?.pendingField;
+          const samePending = pendingField
+            ? (current.data as Record<string, unknown>)[pendingField] ===
+              (node.data as Record<string, unknown>)[pendingField]
+            : ["queued", "running"].includes(String(current.data.status));
           if (
-            !current ||
-            current.data.jobId ||
-            !["queued", "running"].includes(String(current.data.status))
+            !["queued", "running"].includes(String(current.data.status)) &&
+            !samePending
           )
             continue;
           const result = recovered.content.nodes.find(
@@ -42,6 +66,9 @@ export function useWorkflowRecovery(
               typeof result?.data.jobId === "string"
                 ? result.data.jobId
                 : undefined,
+            ...(result?.data.jobId && pendingField
+              ? { [pendingField]: undefined }
+              : {}),
             status: result?.data.jobId ? "queued" : "idle",
             error: undefined,
           });

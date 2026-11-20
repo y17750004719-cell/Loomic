@@ -6,7 +6,12 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 
-import { getProviderAddon, providerAddons } from "../addons/registry.js";
+import {
+  classifyProviderModel,
+  getProviderAddon,
+  isKnownProviderProtocol,
+  providerAddons,
+} from "../addons/registry.js";
 import type { ProviderConnection } from "../config/env.js";
 import {
   type ProviderSettingsPatch,
@@ -43,16 +48,10 @@ const updateSchema = z.object({
           .min(1)
           .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
           .optional(),
-        protocol: z
-          .enum([
-            "responses",
-            "chat-completions",
-            "openai-image",
-            "openai-video",
-            "gemini",
-          ])
+        protocol: z.string().min(1).max(64).optional(),
+        capabilities: z
+          .array(z.enum(["chat", "image", "video", "workflow"]))
           .optional(),
-        capabilities: z.array(z.enum(["chat", "image", "video"])).optional(),
         models: z.array(z.string().trim().min(1)).optional(),
         modelRules: modelRulesSettingSchema.optional(),
         enabled: z.boolean().optional(),
@@ -367,7 +366,7 @@ export async function registerProviderSettingsRoutes(
         (model) => {
           const owner = owners.get(model);
           return owner
-            ? (getProviderAddon(owner)?.classifyModel(model) ??
+            ? (classifyProviderModel(owner, model) ??
                 classifyConnectionModel(model, owner.modelRules))
             : classifyModel(model);
         },
@@ -414,9 +413,7 @@ export async function registerProviderSettingsRoutes(
           [],
           "metadata" in result ? result.metadata : [],
           undefined,
-          providerAddons.find(
-            (addon) => addon.builtin.providerId === parsed.data.providerId,
-          )?.classifyModel,
+          addon && "classifyModel" in addon ? addon.classifyModel : undefined,
         ),
       );
     },
@@ -453,7 +450,7 @@ export async function registerProviderSettingsRoutes(
         getProviderAddon(connection) &&
         parsed.data.models.some(
           (model) =>
-            getProviderAddon(connection)?.classifyModel(model) !==
+            classifyProviderModel(connection, model) !==
             connection.capabilities[0],
         )
       ) {
@@ -611,6 +608,7 @@ function isValidBuiltinPatch(
     ),
   );
   if (addon) return addon.isValidSettingsPatch(patch);
+  if (patch.protocol && !isKnownProviderProtocol(patch.protocol)) return false;
   if (patch.connectionId !== DEEPSEEK_CONFIG.connectionId) return true;
   return (
     patch.providerId === DEEPSEEK_CONFIG.providerId &&

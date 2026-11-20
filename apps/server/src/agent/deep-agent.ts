@@ -249,7 +249,12 @@ export function createStreamingChatModel(
   }
 
   const addon = connection ? getProviderAddon(connection) : undefined;
-  if (connection && addon && connection.protocol === "chat-completions") {
+  if (
+    connection &&
+    addon &&
+    "createChatModel" in addon &&
+    connection.protocol === "chat-completions"
+  ) {
     if (!connection.apiKey)
       throw new Error(
         `${addon.manifest.displayName} API key is not configured.`,

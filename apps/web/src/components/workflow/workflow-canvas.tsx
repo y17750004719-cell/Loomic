@@ -5,6 +5,13 @@ import {
   CanvasToolbar,
 } from "@/components/canvas/canvas-toolbar";
 import { useBreakpoint } from "@/hooks/use-breakpoint";
+import { sanitizeErrorMessage } from "@/lib/error-message";
+import { cancelJob as cancelBackgroundJob } from "@/lib/server-api";
+import {
+  addonNodes,
+  useDiscoveredCanvasContexts,
+} from "@/providers/addon-nodes";
+import { connectedWorkflowImages } from "@loomic/shared";
 import {
   type Edge,
   ReactFlow,
@@ -93,9 +100,51 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     graph,
   );
   const { uploadImage } = useWorkflowUpload(props, graph);
-  const runNode = useNodeExecution(props, graph, persistNow);
+  const runNodeRef = useRef<(nodeId: string) => void | Promise<void>>(() => {});
+  const addonHost = useMemo(
+    () => ({
+      accessToken,
+      canvas: { id: canvas.id, projectId: canvas.projectId },
+      nodesRef: graph.nodesRef,
+      edgesRef: graph.edgesRef,
+      setEdges: graph.setEdges,
+      updateNodeData: (nodeId: string, patch: Record<string, unknown>) =>
+        updateNodeData(nodeId, patch),
+      cancelJob: async (jobId: string) => {
+        await cancelBackgroundJob(accessToken, jobId);
+      },
+      availableImages,
+      runNode: (nodeId: string) => runNodeRef.current(nodeId),
+      selectOutput: (nodeId: string, outputId: string) => {
+        void selectOutput(nodeId, outputId);
+      },
+      persistNow,
+      sanitizeErrorMessage,
+      resolveIncomingValues: (nodeId: string) =>
+        connectedWorkflowImages(
+          graph.nodesRef.current,
+          graph.edgesRef.current,
+          nodeId,
+        ),
+    }),
+    [
+      accessToken,
+      canvas.id,
+      canvas.projectId,
+      graph.nodesRef,
+      graph.edgesRef,
+      graph.setEdges,
+      updateNodeData,
+      availableImages,
+      selectOutput,
+      persistNow,
+    ],
+  );
+  const addonCanvasContexts = useDiscoveredCanvasContexts(addonHost);
+  const runNode = useNodeExecution(props, graph, persistNow, addonHost);
+  runNodeRef.current = runNode;
   useWorkflowRecovery(props, graph);
-  useJobPolling(accessToken, graph, loadOutputMedia);
+  useJobPolling(accessToken, graph, loadOutputMedia, addonHost);
   const { fitView, screenToFlowPosition } = useReactFlow<WorkflowNode, Edge>();
   const images = useMemo(() => getWorkflowImageItems(nodes), [nodes]);
   const selectedImageIds = useMemo(
@@ -259,6 +308,12 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   };
   const contextValue = useMemo<WorkflowCanvasContextValue>(
     () => ({
+      accessToken,
+      canvas,
+      nodesRef: graph.nodesRef,
+      edgesRef: graph.edgesRef,
+      setEdges: graph.setEdges,
+      cancelJob: addonHost.cancelJob,
       imageModels,
       videoModels,
       availableImages,
@@ -268,9 +323,18 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       resolveIncomingImages,
       runNode,
       selectOutput,
+      addonHost,
+      addonCanvasContexts,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
     }),
     [
+      accessToken,
+      canvas,
+      graph.nodesRef,
+      graph.edgesRef,
+      graph.setEdges,
+      addonHost,
+      addonCanvasContexts,
       imageModels,
       videoModels,
       availableImages,
@@ -402,6 +466,19 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             addNode("image-generator");
             setActiveTool("selection");
           }}
+          workflowTools={addonNodes
+            .filter((node) => {
+              const context = addonCanvasContexts[node.manifest.id];
+              return !node.isEnabled || node.isEnabled(context);
+            })
+            .map((n) => ({
+              type: n.type,
+              label: n.menuLabel,
+              create: () => {
+                addNode(n.type);
+                setActiveTool("selection");
+              },
+            }))}
           onCreateVideo={() => {
             addNode("video-generator");
             setActiveTool("selection");

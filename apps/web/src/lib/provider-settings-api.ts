@@ -7,15 +7,10 @@ export type ProviderSettingsConnection = {
   modelContexts?: Record<string, ModelContext>;
   providerId: string;
   connectionId: string;
-  protocol:
-    | "responses"
-    | "chat-completions"
-    | "openai-image"
-    | "openai-video"
-    | "gemini";
+  protocol: string;
   baseUrl: string;
   /** API capabilities; model categories are inferred separately. */
-  capabilities: Array<"chat" | "image" | "video">;
+  capabilities: Array<"chat" | "image" | "video" | "workflow">;
   models: string[];
   enabled: boolean;
   webToolsEnabled?: boolean;

@@ -57,4 +57,44 @@ describe("read-only canvas inspection", () => {
     expect(await tool.invoke({})).toMatchObject({ error: expect.any(String) });
     expect(createUserClient).not.toHaveBeenCalled();
   });
+
+  it("summarizes nodes from an unavailable add-on without rejecting the canvas", async () => {
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      maybeSingle: vi.fn(async () => ({
+        data: {
+          name: "Demo",
+          version: 1,
+          content: {
+            format: "loomic-workflow",
+            version: 1,
+            nodes: [
+              {
+                id: "orphan",
+                type: "missing-addon-node",
+                position: { x: 0, y: 0 },
+                data: { label: "Unavailable", pluginField: "private" },
+              },
+            ],
+            edges: [],
+            viewport: { x: 0, y: 0, zoom: 1 },
+          },
+        },
+        error: null,
+      })),
+    };
+    const result = await runInspectCanvas(
+      { from: vi.fn(() => query) } as never,
+      "canvas-1",
+    );
+
+    expect(result).toMatchObject({
+      nodeCount: 1,
+      nodes: [
+        { id: "orphan", type: "missing-addon-node", label: "Unavailable" },
+      ],
+    });
+    expect(JSON.stringify(result)).not.toContain("pluginField");
+  });
 });
