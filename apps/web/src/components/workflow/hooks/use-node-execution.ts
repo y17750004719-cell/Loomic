@@ -4,6 +4,7 @@ import {
   createImageGenerationJob,
   createVideoGenerationJob,
 } from "@/lib/server-api";
+import { getAddonNode } from "@/providers/addon-nodes";
 import { getVideoAddon } from "@/providers/addons";
 import { useCallback, useRef } from "react";
 import type { WorkflowCanvasProps } from "../types";
@@ -14,12 +15,24 @@ export function useNodeExecution(
   { accessToken, canvas, imageModels, videoModels = [] }: WorkflowCanvasProps,
   graph: WorkflowGraph,
   persistNow: () => Promise<void>,
+  addonHost: unknown,
 ) {
   const { nodesRef, edgesRef, updateNodeData, resolveIncomingImages } = graph;
   const activeRunsRef = useRef(new Set<string>());
   const runNode = useCallback(
     async (nodeId: string) => {
       const node = nodesRef.current.find((item) => item.id === nodeId);
+      const addonNode = node?.type ? getAddonNode(node.type) : undefined;
+      if (addonNode) {
+        if (activeRunsRef.current.has(nodeId)) return;
+        activeRunsRef.current.add(nodeId);
+        try {
+          await addonNode.canvasExtension?.runNode?.(addonHost as never, node);
+        } finally {
+          activeRunsRef.current.delete(nodeId);
+        }
+        return;
+      }
       const selectedModel =
         node?.data.model ??
         (node?.type === "video-generator"
@@ -270,6 +283,7 @@ export function useNodeExecution(
     [
       nodesRef,
       edgesRef,
+      addonHost,
       accessToken,
       canvas.id,
       canvas.projectId,

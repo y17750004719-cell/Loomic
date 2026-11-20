@@ -4,14 +4,9 @@ import type {
   BackgroundJobType,
   Json,
 } from "@loomic/shared";
+import { getExecutorRegistration } from "./job-executor.js";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
-
-// Queue name mapping
-const QUEUE_MAP: Record<BackgroundJobType, string> = {
-  image_generation: "image_generation_jobs",
-  video_generation: "video_generation_jobs",
-};
 
 export class JobServiceError extends Error {
   readonly statusCode: number;
@@ -35,6 +30,7 @@ export class JobServiceError extends Error {
 
 export type CreateJobInput = {
   idempotencyKey?: string;
+  strictIdempotency?: boolean;
   workspaceId: string;
   projectId?: string;
   canvasId?: string;
@@ -116,12 +112,19 @@ export function createJobService(options: {
   return {
     async createJob(user, input) {
       const client = options.createUserClient(user.accessToken);
-      const queueName = QUEUE_MAP[input.jobType];
+      const queueName = getExecutorRegistration(input.jobType)?.policy.queue;
+      if (!queueName)
+        throw new JobServiceError(
+          "job_create_failed",
+          "No queue is registered for this job type.",
+          500,
+        );
 
       const { data, error } = await client.operation("create_job_and_enqueue", {
         ...(input.idempotencyKey
           ? { p_idempotency_key: input.idempotencyKey }
           : {}),
+        ...(input.strictIdempotency ? { p_strict_idempotency: true } : {}),
         p_workspace_id: input.workspaceId,
         p_project_id: input.projectId ?? null,
         p_canvas_id: input.canvasId ?? null,
@@ -134,6 +137,12 @@ export function createJobService(options: {
       });
 
       const job = Array.isArray(data) ? data[0] : data;
+      if (error?.code === "23505")
+        throw new JobServiceError(
+          "job_create_failed",
+          "运行请求与已有请求冲突。",
+          409,
+        );
       if (error || !job) {
         throw new JobServiceError(
           "job_create_failed",
@@ -193,7 +202,56 @@ export function createJobService(options: {
 
     async cancelJob(user, jobId) {
       const client = options.createUserClient(user.accessToken);
-      const { data: job, error } = await client
+      const database = client.database;
+      const existingJob = await client
+        .from("background_jobs")
+        .select(SELECT_COLS)
+        .eq("id", jobId)
+        .eq("created_by", user.id)
+        .maybeSingle();
+      if (existingJob.error || !existingJob.data)
+        throw new JobServiceError("job_not_found", "Job not found.", 404);
+      const policy = getExecutorRegistration(
+        existingJob.data.job_type as BackgroundJobType,
+      )?.policy;
+      const remoteAck =
+        policy?.cancel === "remote-ack" &&
+        database &&
+        (await database.withWriteLock(() =>
+          database.sqlite
+            .transaction(() => {
+              const row = database.sqlite
+                .prepare(
+                  "SELECT data FROM background_jobs WHERE id=? AND json_extract(data,'$.created_by')=? AND job_type=?",
+                )
+                .get(jobId, user.id, existingJob.data?.job_type) as
+                | { data: string }
+                | undefined;
+              if (!row) return;
+              const rowJob = JSON.parse(row.data);
+              if (!["queued", "running", "failed"].includes(rowJob.status))
+                throw new JobServiceError(
+                  "job_cancel_failed",
+                  "任务已经结束。",
+                  409,
+                );
+              const fields = rowJob.generation_started_at
+                ? {
+                    cancel_requested: true,
+                    error_message: "已请求取消，远端状态待确认。",
+                  }
+                : { status: "canceled", canceled_at: new Date().toISOString() };
+              database.sqlite
+                .prepare(
+                  "UPDATE background_jobs SET data=json_patch(data,?) WHERE id=?",
+                )
+                .run(JSON.stringify(fields), jobId);
+              return mapJobRow({ ...rowJob, ...fields });
+            })
+            .immediate(),
+        ));
+      if (remoteAck) return remoteAck;
+      const { data: canceledJob, error } = await client
         .from("background_jobs")
         .update({ status: "canceled", canceled_at: new Date().toISOString() })
         .eq("id", jobId)
@@ -208,14 +266,14 @@ export function createJobService(options: {
           500,
         );
       }
-      if (!job) {
+      if (!canceledJob) {
         throw new JobServiceError(
           "job_not_found",
           "Job not found or already completed.",
           404,
         );
       }
-      return mapJobRow(job as unknown as Record<string, unknown>);
+      return mapJobRow(canceledJob as unknown as Record<string, unknown>);
     },
 
     async getJobAdmin(jobId) {

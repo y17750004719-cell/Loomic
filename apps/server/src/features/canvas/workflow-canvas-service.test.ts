@@ -3,6 +3,30 @@ import { describe, expect, it, vi } from "vitest";
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import { createWorkflowCanvasService } from "./workflow-canvas-service.js";
 
+vi.mock("../../addons/registry.js", async (importOriginal) => {
+  const registry =
+    await importOriginal<typeof import("../../addons/registry.js")>();
+  return {
+    ...registry,
+    getNodeDescriptors: () => [
+      ...registry.getNodeDescriptors(),
+      {
+        type: "fixture-workflow",
+        getPorts: (node: { data?: Record<string, unknown> }) =>
+          typeof node.data?.inputName === "string"
+            ? [
+                {
+                  input: node.data.inputName,
+                  kind: "image" as const,
+                  required: true,
+                },
+              ]
+            : [],
+      },
+    ],
+  };
+});
+
 const user: AuthenticatedUser = {
   id: "user-1",
   email: "member@example.test",
@@ -69,7 +93,13 @@ describe("workflow canvas storage", () => {
     expect(prepare).not.toHaveBeenCalled();
     const loaded = await service.getCanvas(user, canvasId, true);
     expect(loaded.content.nodes[0]?.data.jobId).toBe("queued-job");
-    expect(get).toHaveBeenCalledWith(canvasId, "generator", "image_generation");
+    expect(get).toHaveBeenCalledWith(
+      canvasId,
+      "generator",
+      "image_generation",
+      null,
+      null,
+    );
   });
 
   it("loads only workflow canvases", async () => {
@@ -100,6 +130,49 @@ describe("workflow canvas storage", () => {
       code: "invalid_content",
       statusCode: 409,
     });
+  });
+
+  it("round-trips data from a node whose add-on is unavailable", async () => {
+    const orphanedContent = {
+      ...content,
+      nodes: [
+        {
+          id: "orphan",
+          type: "missing-addon-node",
+          position: { x: 10, y: 20 },
+          data: { label: "Unavailable", pluginField: { retained: true } },
+        },
+      ],
+    };
+    const { query, service } = setup();
+    query.single
+      .mockResolvedValueOnce({
+        data: {
+          id: canvasId,
+          name: "Workflow",
+          project_id: "22222222-2222-4222-8222-222222222222",
+          content: orphanedContent,
+          version: 1,
+          canvas_type: "workflow",
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: { version: 1, canvas_type: "workflow" },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: { version: 2 }, error: null });
+
+    const loaded = await service.getCanvas(user, canvasId);
+    expect(loaded.content.nodes[0]?.data).toMatchObject({
+      pluginField: { retained: true },
+    });
+    await expect(
+      service.saveCanvasContent(user, canvasId, loaded.content, 1),
+    ).resolves.toEqual({ version: 2 });
+    expect(query.update).toHaveBeenCalledWith(
+      expect.objectContaining({ content: orphanedContent }),
+    );
   });
 
   it("saves workflow content with version checks and type isolation", async () => {
@@ -173,6 +246,44 @@ describe("workflow canvas storage", () => {
     ).rejects.toMatchObject({ code: "invalid_content", statusCode: 400 });
     expect(query.update).not.toHaveBeenCalled();
     expect(query.single).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects undeclared dynamic plugin input handles before saving", async () => {
+    const { query, service } = setup();
+    const invalid = {
+      ...content,
+      nodes: [
+        {
+          id: "input",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: { label: "Image" },
+        },
+        {
+          id: "workflow",
+          type: "fixture-workflow",
+          position: { x: 1, y: 0 },
+          data: {
+            label: "Workflow",
+            inputName: "image-slot",
+          },
+        },
+      ],
+      edges: [
+        {
+          id: "edge",
+          source: "input",
+          target: "workflow",
+          sourceHandle: "image",
+          targetHandle: "not-declared",
+        },
+      ],
+    };
+
+    await expect(
+      service.saveCanvasContent(user, canvasId, invalid),
+    ).rejects.toMatchObject({ code: "invalid_content", statusCode: 400 });
+    expect(query.single).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -35,6 +35,28 @@ const probes = vi.hoisted(() => ({
   zoomTo: vi.fn(),
   fitView: vi.fn(),
 }));
+
+function createCanvasContext(): WorkflowCanvasContextValue {
+  return {
+    accessToken: "token",
+    canvas: {} as never,
+    nodesRef: { current: [] },
+    edgesRef: { current: [] },
+    setEdges: vi.fn(),
+    cancelJob: vi.fn(async () => {}),
+    imageModels: [],
+    videoModels: [],
+    availableImages: [],
+    startImageSelection: vi.fn(),
+    uploadImage: vi.fn(),
+    updateNodeData: vi.fn(),
+    resolveIncomingImages: () => [],
+    runNode: vi.fn(),
+    selectOutput: vi.fn(),
+    addonHost: {},
+    addonCanvasContexts: {},
+  };
+}
 vi.mock("next-themes", () => ({
   useTheme: () => ({ resolvedTheme: probes.resolvedTheme }),
 }));
@@ -173,17 +195,7 @@ it("keeps graph and workspace rendering out of live viewport changes while updat
 });
 
 it("tracks the node below the canvas layer while panning and zooming", () => {
-  const context: WorkflowCanvasContextValue = {
-    imageModels: [],
-    videoModels: [],
-    availableImages: [],
-    startImageSelection: vi.fn(),
-    uploadImage: vi.fn(),
-    updateNodeData: vi.fn(),
-    resolveIncomingImages: () => [],
-    runNode: vi.fn(),
-    selectOutput: vi.fn(),
-  };
+  const context = createCanvasContext();
   const nodeProps: NodeProps<WorkflowNode> = {
     id: "generator",
     type: "image-generator",
@@ -259,17 +271,7 @@ it.each([
 ] as const)(
   "only opens the %s composer for a single selection alongside %s",
   (type, otherType) => {
-    const context: WorkflowCanvasContextValue = {
-      imageModels: [],
-      videoModels: [],
-      availableImages: [],
-      startImageSelection: vi.fn(),
-      uploadImage: vi.fn(),
-      updateNodeData: vi.fn(),
-      resolveIncomingImages: () => [],
-      runNode: vi.fn(),
-      selectOutput: vi.fn(),
-    };
+    const context = createCanvasContext();
     const nodes: [WorkflowNode, WorkflowNode] = [
       {
         id: "first",

@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { registerProviderAddonExecutors } from "./addons/registry.js";
 import { closeSqlite } from "./database/sqlite-connection.js";
 import { MediaPersistenceService } from "./features/uploads/media-persistence-service.js";
 
@@ -16,14 +17,18 @@ if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
 import { createRuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
+import { readMp4Metadata } from "./features/jobs/executors/async-video.js";
 import {
   type ExecutorContext,
   getExecutor,
+  getExecutorRegistrations,
+  getJobPolicy,
 } from "./features/jobs/job-executor.js";
 import { createJobService } from "./features/jobs/job-service.js";
 import { createLocalClient } from "./local-client.js";
 import { createLocalClientFactory } from "./local-client.js";
 import { type FileQueueMessage, createFileQueue } from "./queue/file-queue.js";
+import { readLocalAsset, writeLocalAsset } from "./storage/local-assets.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 // Import executors to trigger registration via side effects
@@ -36,18 +41,20 @@ import type { BackgroundJobType } from "@loomic/shared";
 import { registerAllProviders } from "./generation/providers/register-all.js";
 import { clearProviders } from "./generation/providers/registry.js";
 
+registerProviderAddonExecutors();
+
 // 代码执行由 LocalShellBackend 的内置 execute 工具直接处理，不走 local queue。
-const QUEUES = ["image_generation_jobs", "video_generation_jobs"] as const;
-
-const QUEUE_TO_TYPE: Record<string, BackgroundJobType> = {
-  image_generation_jobs: "image_generation",
-  video_generation_jobs: "video_generation",
-};
-
-const VT_BY_QUEUE: Record<string, number> = {
-  image_generation_jobs: 120,
-  video_generation_jobs: 300,
-};
+const registrations = getExecutorRegistrations();
+const QUEUES = [...new Set(registrations.map(({ policy }) => policy.queue))];
+const QUEUE_TO_TYPE = Object.fromEntries(
+  registrations.map(({ jobType, policy }) => [policy.queue, jobType]),
+) as Record<string, BackgroundJobType>;
+const VT_BY_QUEUE = Object.fromEntries(
+  registrations.map(({ policy }) => [
+    policy.queue,
+    policy.visibilityTimeoutSeconds ?? 120,
+  ]),
+);
 
 async function main() {
   const initialEnv = loadServerEnv();
@@ -94,6 +101,24 @@ async function main() {
     queueClient,
     getAdminClient,
     env,
+    assetStorage: {
+      read: (bucket: string, objectPath: string) =>
+        readLocalAsset(env.localStorageRoot, bucket, objectPath),
+      write: (
+        bucket: string,
+        objectPath: string,
+        buffer: Buffer,
+        upsert?: boolean,
+      ) =>
+        writeLocalAsset(
+          env.localStorageRoot,
+          bucket,
+          objectPath,
+          buffer,
+          upsert,
+        ),
+    },
+    readMp4Metadata,
   };
 
   const CONCURRENCY_BY_QUEUE: Record<string, number> = {
@@ -241,9 +266,10 @@ export async function processMessage(
   }
 
   const job = await ctx.jobService.getJobAdmin(jobId);
+  const policy = getJobPolicy(jobType);
   if (
     ["canceled", "succeeded", "dead_letter"].includes(job.status) ||
-    (jobType === "image_generation" && job.status === "failed")
+    (policy?.failureMode === "fail" && job.status === "failed")
   ) {
     await ctx.queueClient.archive(queue, msg.msg_id);
     return;
@@ -263,7 +289,7 @@ export async function processMessage(
   });
 
   const executor = getExecutor(jobType);
-  if (!executor) {
+  if (!executor || !policy) {
     structuredLogger.error("worker_executor_missing", { tag, jobId, jobType });
     await ctx.jobService.markFailed(
       jobId,
@@ -275,8 +301,20 @@ export async function processMessage(
   }
 
   // Increment attempt count
-  const { attempt_count, max_attempts } =
-    await ctx.jobService.incrementAttempt(jobId);
+  const attempts = policy.incrementAttempt
+    ? await ctx.jobService.incrementAttempt(jobId)
+    : undefined;
+  const heartbeatSeconds = policy.heartbeatSeconds;
+  const heartbeat = heartbeatSeconds
+    ? setInterval(
+        () =>
+          void ctx.renewVt(
+            policy.visibilityTimeoutSeconds ??
+              Math.max(heartbeatSeconds * 4, 120),
+          ),
+        heartbeatSeconds * 1000,
+      )
+    : undefined;
 
   let jobCompleted = false;
   try {
@@ -299,7 +337,15 @@ export async function processMessage(
     const errorMessage = err instanceof Error ? err.message : String(err);
     const errorCode = (err as { code?: string })?.code ?? "executor_error";
 
-    if (jobType === "image_generation") {
+    if (policy.retrySignal?.code === errorCode) {
+      jobCompleted = true;
+      await ctx.renewVt(
+        (err as { delay?: number }).delay ??
+          policy.retrySignal.defaultDelaySeconds,
+      );
+      return;
+    }
+    if (policy.failureMode === "fail") {
       await ctx.jobService.markFailed(jobId, errorCode, errorMessage);
       await ctx.queueClient.archive(queue, msg.msg_id);
       jobCompleted = true;
@@ -325,6 +371,8 @@ export async function processMessage(
       "provider_generation_failed",
       "provider_result_missing",
     ]);
+    const { attempt_count, max_attempts } =
+      attempts ?? (await ctx.jobService.incrementAttempt(jobId));
     const shouldDeadLetter =
       attempt_count >= max_attempts || NON_RETRYABLE_CODES.has(errorCode);
 
@@ -354,6 +402,7 @@ export async function processMessage(
       });
     }
   } finally {
+    clearInterval(heartbeat);
     // shortcut: This status check does not protect against concurrent updates.
     if (!jobCompleted) {
       try {

@@ -2,12 +2,15 @@ import { ModelPicker } from "@/components/model-picker";
 import { ModelsList } from "@/components/models-list";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getServerBaseUrl } from "@/lib/env";
 import {
+  type ProviderSettingsConnection,
+  type ProviderSettingsPatch,
   fetchAvailableModels,
   fetchModelsFromTemporaryConnection,
 } from "@/lib/provider-settings-api";
-import { defineProviderPlugins } from "@loomic/addon-sdk";
-import { type ComponentProps, createElement } from "react";
+import { useCallback } from "react";
+import { type ComponentType, createElement } from "react";
 import { discoveredProviderAddons } from "./generated-addons";
 
 const settingsHost = {
@@ -18,21 +21,78 @@ const settingsHost = {
   fetchAvailableModels,
   fetchModelsFromTemporaryConnection,
 };
-export const providerAddons = defineProviderPlugins(
-  discoveredProviderAddons.map((addon) => ({
-    ...addon,
-    SettingsForm: (
-      props: Omit<ComponentProps<typeof addon.SettingsForm>, "host">,
-    ) => createElement(addon.SettingsForm, { ...props, host: settingsHost }),
-  })),
+type SettingsProps = {
+  connections: ProviderSettingsConnection[];
+  token: string | undefined;
+  onSave: (values: ProviderSettingsPatch[]) => Promise<void>;
+};
+type AddonRequestSettingsProps = SettingsProps & {
+  request: <T>(path: string, body?: unknown) => Promise<T>;
+};
+type HostedSettingsProps = SettingsProps & { host: typeof settingsHost };
+function useAddonRequest(addonId: string, token: string | undefined) {
+  return useCallback(
+    async <T>(path: string, body?: unknown) => {
+      if (!token) throw new Error("请先登录。");
+      const response = await fetch(
+        `${getServerBaseUrl()}/api/${addonId}/${path}`,
+        {
+          method: body === undefined ? "GET" : "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok)
+        throw Object.assign(new Error(result.message ?? "插件请求失败。"), {
+          status: response.status,
+        });
+      return result as T;
+    },
+    [addonId, token],
+  );
+}
+export const providerAddons = discoverSettings();
+function discoverSettings() {
+  return discoveredProviderAddons.map((addon) => {
+    if (
+      "settingsRequires" in addon &&
+      addon.settingsRequires === "addon-request"
+    ) {
+      return {
+        ...addon,
+        SettingsForm: function AddonRequestSettings(props: SettingsProps) {
+          const request = useAddonRequest(addon.manifest.id, props.token);
+          const Form =
+            addon.SettingsForm as unknown as ComponentType<AddonRequestSettingsProps>;
+          return createElement(Form, {
+            ...props,
+            request,
+          });
+        },
+      };
+    }
+    const Form =
+      addon.SettingsForm as unknown as ComponentType<HostedSettingsProps>;
+    return {
+      ...addon,
+      SettingsForm: (props: SettingsProps) =>
+        createElement(Form, { ...props, host: settingsHost }),
+    };
+  });
+}
+export const mediaAddons = providerAddons.filter(
+  (addon) => "ownsImage" in addon,
 );
 export function getImageAddon(model: unknown) {
-  return providerAddons.find((addon) => addon.ownsImage(model));
+  return mediaAddons.find((a) => a.ownsImage(model));
+}
+export function getVideoAddon(model: unknown) {
+  return mediaAddons.find((a) => a.ownsVideo(model));
 }
 export function getOptionsAddon(provider: string | undefined) {
-  return providerAddons.find((addon) => addon.manifest.id === provider);
-}
-
-export function getVideoAddon(model: unknown) {
-  return providerAddons.find((addon) => addon.ownsVideo(model));
+  return mediaAddons.find((a) => a.manifest.id === provider);
 }

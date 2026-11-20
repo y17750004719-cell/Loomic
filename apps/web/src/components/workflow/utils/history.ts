@@ -1,3 +1,4 @@
+import { getNodeDescriptor } from "@/providers/addon-nodes";
 import type { Edge } from "@xyflow/react";
 import type { WorkflowNode } from "../types";
 
@@ -16,12 +17,16 @@ const runtimeKeys = new Set([
 const equal = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 function editable(node: WorkflowNode) {
+  const runtimeFields = new Set([
+    ...runtimeKeys,
+    ...(node.type ? (getNodeDescriptor(node.type)?.runtimeFields ?? []) : []),
+  ]);
   return {
     position: node.position,
     width: node.width,
     height: node.height,
     data: Object.fromEntries(
-      Object.entries(node.data).filter(([key]) => !runtimeKeys.has(key)),
+      Object.entries(node.data).filter(([key]) => !runtimeFields.has(key)),
     ),
   };
 }
@@ -123,20 +128,29 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
   );
   if (graph.edges.length + internalEdges.length > 2000) return graph;
   const ids = new Map(selected.map((node) => [node.id, crypto.randomUUID()]));
-  const clones = selected.map((node) => ({
-    ...node,
-    id: ids.get(node.id) as string,
-    selected: true,
-    position: { x: node.position.x + 20, y: node.position.y + 20 },
-    data: {
+  const clones = selected.map((node) => {
+    const data: Record<string, unknown> = {
       ...node.data,
       status: "idle" as const,
       jobId: undefined,
       error: undefined,
       uploading: undefined,
       origin: undefined,
-    },
-  }));
+    };
+    const descriptor = node.type ? getNodeDescriptor(node.type) : undefined;
+    for (const field of [
+      descriptor?.pendingField,
+      descriptor?.idempotencyField,
+    ])
+      if (field) data[field] = undefined;
+    return {
+      ...node,
+      id: ids.get(node.id) as string,
+      selected: true,
+      position: { x: node.position.x + 20, y: node.position.y + 20 },
+      data: data as WorkflowNode["data"],
+    } as WorkflowNode;
+  });
   return {
     nodes: [
       ...graph.nodes.map((node) => ({ ...node, selected: false })),

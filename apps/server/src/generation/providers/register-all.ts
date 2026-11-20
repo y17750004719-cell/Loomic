@@ -73,6 +73,7 @@ export function registerAllProviders(env: ServerEnv): void {
     const providerName = `${connection.providerId}/${connection.connectionId}`;
     const addon = getProviderAddon(connection);
     if (addon) {
+      if (!("createImageProvider" in addon)) continue;
       const image = addon.createImageProvider(connection);
       const video = addon.createVideoProvider(connection);
       if (image) registerImageProvider(bridgeAddon(image));

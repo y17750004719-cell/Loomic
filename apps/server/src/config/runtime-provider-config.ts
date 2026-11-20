@@ -13,10 +13,13 @@ import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
 
 import {
+  getProtocolDescriptor,
   getProviderAddon,
   initializeAddonConnections,
+  isKnownProviderProtocol,
   providerAddons,
 } from "../addons/registry.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 import type { ProviderConnection } from "./env.js";
 
 export { initializeAddonConnections as initializeZhenzhenConnections } from "../addons/registry.js";
@@ -40,16 +43,10 @@ const providerConnectionSchema = z.object({
     .string()
     .min(1)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  protocol: z.enum([
-    "responses",
-    "chat-completions",
-    "openai-image",
-    "openai-video",
-    "gemini",
-  ]),
+  protocol: z.string().min(1).max(64),
   baseUrl: z.string().url().refine(isHttpUrl),
   capabilities: z
-    .array(z.enum(["chat", "image", "video"]))
+    .array(z.enum(["chat", "image", "video", "workflow"]))
     .describe("API capabilities, not the category of each configured model"),
   models: z.array(z.string().min(1)),
   enabled: z.boolean(),
@@ -143,14 +140,34 @@ export function createRuntimeProviderConfigStore(
   async function readConnections(): Promise<ProviderConnection[]> {
     const content = await fs.readFile(configFile, "utf8");
     const stored = storedConnectionsSchema.parse(JSON.parse(content));
+    const known = stored.map((connection) => {
+      if (isKnownProviderProtocol(connection.protocol)) return connection;
+      structuredLogger.warn("provider_connection_unknown_protocol_disabled", {
+        connectionId: connection.connectionId,
+        providerId: connection.providerId,
+        protocol: connection.protocol,
+      });
+      return connection.enabled
+        ? { ...connection, enabled: false }
+        : connection;
+    });
+    if (
+      known.some(
+        (connection, index) => connection.enabled !== stored[index]?.enabled,
+      )
+    ) {
+      await atomicWrite(configFile, `${JSON.stringify(known, null, 2)}\n`);
+    }
     const envText = await readEnv();
     const envKeys = parseDotenv(envText);
     await fs.chmod(envFile, 0o600);
-    return stored.map((connection) => {
+    return known.map((connection) => {
       const apiKey =
         envKeys[apiKeyEnvName(connection)] ??
         providerAddons
-          .map((addon) => addon.keySource(connection))
+          .map((addon) =>
+            "keySource" in addon ? addon.keySource(connection) : undefined,
+          )
           .filter((source) => source !== undefined)
           .map((source) => envKeys[apiKeyEnvName(source)])[0];
       return { ...connection, ...(apiKey ? { apiKey } : {}) };
@@ -158,6 +175,16 @@ export function createRuntimeProviderConfigStore(
   }
 
   async function writeConnections(next: ProviderConnection[]) {
+    if (
+      next.some(
+        (connection) =>
+          connection.enabled && !isKnownProviderProtocol(connection.protocol),
+      )
+    ) {
+      throw new Error(
+        "Cannot enable a provider connection with an unknown protocol.",
+      );
+    }
     const stored = storedConnectionsSchema.parse(
       next.map(({ apiKey: _apiKey, ...connection }) => connection),
     );
@@ -253,7 +280,10 @@ export function createRuntimeProviderConfigStore(
         (connection) =>
           (includeDisabledAddons || this.isConnectionEnabled(connection)) &&
           connection.apiKey &&
-          ((connection.enabled && connection.models.length > 0) ||
+          ((connection.enabled &&
+            (connection.models.length > 0 ||
+              getProtocolDescriptor(connection.protocol)?.requiresModels ===
+                false)) ||
             connection.webToolsEnabled),
       );
     },
@@ -282,8 +312,9 @@ export function createRuntimeProviderConfigStore(
               patch.providerId,
             ).success) ||
           (patch.protocol !== undefined &&
-            !providerConnectionSchema.shape.protocol.safeParse(patch.protocol)
-              .success) ||
+            (!providerConnectionSchema.shape.protocol.safeParse(patch.protocol)
+              .success ||
+              !isKnownProviderProtocol(patch.protocol))) ||
           (patch.capabilities !== undefined &&
             !providerConnectionSchema.shape.capabilities.safeParse(
               patch.capabilities,
@@ -351,7 +382,12 @@ export function createRuntimeProviderConfigStore(
           };
         }
       }
-      for (const addon of providerAddons) addon.synchronizeKeys(next, patches);
+      for (const addon of providerAddons)
+        if ("synchronizeKeys" in addon)
+          addon.synchronizeKeys(
+            next as Parameters<typeof addon.synchronizeKeys>[0],
+            patches,
+          );
       await writeConnections(next);
       connections = next;
       return this.getConnections();
@@ -457,7 +493,12 @@ export function createRuntimeProviderConfigStore(
       storedConnectionsSchema.parse(
         next.map(({ apiKey: _apiKey, ...connection }) => connection),
       );
-      for (const addon of providerAddons) addon.synchronizeKeys(next, patches);
+      for (const addon of providerAddons)
+        if ("synchronizeKeys" in addon)
+          addon.synchronizeKeys(
+            next as Parameters<typeof addon.synchronizeKeys>[0],
+            patches,
+          );
       await writeConnections(next);
       connections = next;
       return this.getConnections();
@@ -472,7 +513,8 @@ export function createRuntimeProviderConfigStore(
         throw new Error("Connection already exists.");
       }
       const parsed = providerConnectionSchema.safeParse(connection);
-      if (!parsed.success) throw new Error("Invalid provider connection.");
+      if (!parsed.success || !isKnownProviderProtocol(connection.protocol))
+        throw new Error("Invalid provider connection.");
       const next = [...connections, connection];
       await writeConnections(next);
       connections = next;
@@ -523,18 +565,11 @@ function isValidPatch(patch: ProviderSettingsPatch) {
     isHttpUrl(patch.baseUrl) &&
     (!patch.providerId ||
       /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(patch.providerId)) &&
-    (!patch.protocol ||
-      [
-        "responses",
-        "chat-completions",
-        "openai-image",
-        "openai-video",
-        "gemini",
-      ].includes(patch.protocol)) &&
+    (!patch.protocol || isKnownProviderProtocol(patch.protocol)) &&
     (!patch.capabilities ||
       (patch.capabilities.length > 0 &&
         patch.capabilities.every((capability) =>
-          ["chat", "image", "video"].includes(capability),
+          ["chat", "image", "video", "workflow"].includes(capability),
         ))) &&
     (!patch.models || patch.models.every((model) => model.trim().length > 0)) &&
     (patch.webToolsEnabled === undefined ||

@@ -1,5 +1,9 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchJob } from "@/lib/server-api";
+import {
+  getAddonNodeByJobType,
+  getNodeDescriptor,
+} from "@/providers/addon-nodes";
 import type { BackgroundJob } from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
 import type { WorkflowOutput } from "../types";
@@ -10,11 +14,24 @@ export function useJobPolling(
   accessToken: string,
   graph: WorkflowGraph,
   loadOutputMedia: LoadOutputMedia,
+  addonHost: unknown,
 ) {
   const { nodes, nodesRef, updateNodeData } = graph;
   const pollingJobsRef = useRef(new Set<string>());
+  const addonHostRef = useRef(addonHost);
+  addonHostRef.current = addonHost;
   const settleJob = useCallback(
     async (nodeId: string, job: BackgroundJob) => {
+      const addon = getAddonNodeByJobType(job.job_type);
+      if (
+        addon?.canvasExtension?.settleJob &&
+        (await addon.canvasExtension.settleJob(
+          addonHostRef.current as never,
+          nodeId,
+          job,
+        ))
+      )
+        return;
       if (job.status === "succeeded") {
         const result = job.result;
         const assetId = result?.asset_id;
@@ -119,8 +136,7 @@ export function useJobPolling(
   const pendingJobKey = nodes
     .filter(
       (node) =>
-        (node.type === "image-generator" || node.type === "video-generator") &&
-        node.data.jobId,
+        node.type && getNodeDescriptor(node.type)?.jobType && node.data.jobId,
     )
     .map((node) => node.data.jobId)
     .join("|");
@@ -130,7 +146,7 @@ export function useJobPolling(
     const poll = async () => {
       for (const node of nodesRef.current) {
         const jobId =
-          node.type === "image-generator" || node.type === "video-generator"
+          node.type && getNodeDescriptor(node.type)?.jobType
             ? node.data.jobId
             : undefined;
         if (!jobId || pollingJobsRef.current.has(jobId)) continue;

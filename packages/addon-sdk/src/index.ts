@@ -6,23 +6,26 @@ export interface AddonManifest {
   apiVersion: 1;
   extensions: readonly ("provider" | "node")[];
 }
+export interface ProtocolDescriptor {
+  protocol: string;
+  requiresModels: boolean;
+  capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
+}
 export interface AddonConnection {
   providerId: string;
   connectionId: string;
-  protocol:
-    | "responses"
-    | "chat-completions"
-    | "openai-image"
-    | "openai-video"
-    | "gemini";
+  protocol: string;
   baseUrl: string;
-  capabilities: readonly ("chat" | "image" | "video")[];
+  capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
   models: readonly string[];
   enabled: boolean;
   apiKey?: string;
 }
 export interface ProviderPlugin {
   manifest: AddonManifest;
+  settingsRequires?: "addon-request";
+  protocols?: readonly ProtocolDescriptor[];
+  nodes?: readonly NodeDescriptor[];
   connections: readonly Omit<
     AddonConnection,
     "models" | "enabled" | "apiKey"
@@ -30,13 +33,72 @@ export interface ProviderPlugin {
   ownsConnection(
     connection: Pick<AddonConnection, "providerId" | "connectionId">,
   ): boolean;
-  classifyModel(model: string): "chat" | "image" | "video";
+  classifyModel?(model: string): "chat" | "image" | "video";
 }
 /** Node extensions are a separate contract; a provider never registers canvas components. */
 export interface NodePlugin<TComponent> {
   manifest: AddonManifest;
   type: string;
   component: TComponent;
+  menuLabel: string;
+  initialData(): { label: string };
+  descriptor?: NodeDescriptor;
+  canvasExtension?: CanvasExtension;
+  isEnabled?(context: unknown): boolean;
+}
+export interface NodePortSpec {
+  input: string;
+  kind: "image" | "text" | "any";
+  required: boolean;
+}
+export interface NodeDescriptor {
+  type: string;
+  jobType?: string;
+  produces?: "image" | "video" | "both" | "none";
+  ports?: readonly NodePortSpec[];
+  getPorts?: (node: {
+    type: string;
+    data?: Record<string, unknown>;
+  }) => readonly NodePortSpec[];
+  dynamicInputs?: boolean;
+  maxInputs?: number;
+  runtimeFields?: readonly string[];
+  pendingField?: string;
+  idempotencyField?: string;
+}
+export interface JobPolicy {
+  queue: string;
+  incrementAttempt: boolean;
+  heartbeatSeconds?: number;
+  visibilityTimeoutSeconds?: number;
+  retrySignal?: { code: string; defaultDelaySeconds: number };
+  cancel: "immediate" | "remote-ack";
+  failureMode: "fail" | "retry";
+}
+export interface CanvasHost<Node = unknown, Job = unknown> {
+  accessToken: string;
+  canvas: { id: string; projectId: string };
+  nodesRef: { current: Node[] };
+  edgesRef: { current: unknown[] };
+  setEdges(update: (edges: unknown[]) => unknown[]): void;
+  updateNodeData(nodeId: string, patch: Record<string, unknown>): void;
+  cancelJob(jobId: string): Promise<void>;
+  availableImages: { assetId: string; label: string }[];
+  runNode(nodeId: string): void | Promise<void>;
+  selectOutput(nodeId: string, outputId: string): void;
+  persistNow(): Promise<void>;
+  sanitizeErrorMessage(error: unknown, fallback: string): string;
+  resolveIncomingValues(nodeId: string): Record<string, string>;
+}
+export interface CanvasExtension<Node = unknown, Job = unknown> {
+  useCanvasContext?(host: CanvasHost<Node, Job>): unknown;
+  runNode?(host: CanvasHost<Node, Job>, node: Node): Promise<void>;
+  settleJob?(
+    host: CanvasHost<Node, Job>,
+    nodeId: string,
+    job: Job,
+  ): Promise<boolean>;
+  hasPendingRun?(node: Node): boolean;
 }
 export function defineProviderPlugin<T extends ProviderPlugin>(plugin: T): T {
   if (
@@ -58,16 +120,32 @@ export function defineProviderPlugins<T extends ProviderPlugin>(
 ): T[] {
   const ids = new Set<string>();
   const routes = new Set<string>();
+  const protocols = new Set<string>();
+  const nodeTypes = new Set<string>();
   for (const plugin of plugins) {
     defineProviderPlugin(plugin);
     if (ids.has(plugin.manifest.id))
       throw new Error(`Duplicate add-on ID: ${plugin.manifest.id}`);
     ids.add(plugin.manifest.id);
+    for (const descriptor of plugin.protocols ?? []) {
+      if (!/^[a-z][a-z0-9-]*$/.test(descriptor.protocol))
+        throw new Error(`Invalid provider protocol: ${descriptor.protocol}`);
+      if (protocols.has(descriptor.protocol))
+        throw new Error(`Duplicate provider protocol: ${descriptor.protocol}`);
+      protocols.add(descriptor.protocol);
+    }
     for (const connection of plugin.connections) {
       const route = connection.connectionId;
       if (routes.has(route))
         throw new Error(`Duplicate add-on connection: ${route}`);
       routes.add(route);
+    }
+    for (const node of plugin.nodes ?? []) {
+      if (!/^[a-z][a-z0-9-]*$/.test(node.type))
+        throw new Error(`Invalid canvas node type: ${node.type}`);
+      if (nodeTypes.has(node.type))
+        throw new Error(`Duplicate canvas node type: ${node.type}`);
+      nodeTypes.add(node.type);
     }
   }
   return plugins;

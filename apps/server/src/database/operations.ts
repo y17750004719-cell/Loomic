@@ -103,11 +103,10 @@ export function runOperation(
       args.p_workspace_id !== LOCAL_WORKSPACE_ID
     )
       throw dataError("Expected the local user and workspace", "42501");
-    const queues: Record<string, string> = {
-      image_generation: "image_generation_jobs",
-      video_generation: "video_generation_jobs",
-    };
-    if (queues[String(args.p_job_type)] !== args.p_queue_name)
+    if (
+      typeof args.p_queue_name !== "string" ||
+      !/^[a-z][a-z0-9_]*_jobs$/.test(args.p_queue_name)
+    )
       throw dataError("Queue does not match job type");
     const project = tableRows(state, "projects").find(
       (p) => p.id === args.p_project_id,
@@ -153,13 +152,22 @@ export function runOperation(
           (job.idempotency_key === args.p_idempotency_key ||
             (Array.isArray(job.idempotency_keys) &&
               job.idempotency_keys.includes(args.p_idempotency_key)) ||
-            (["queued", "running"].includes(String(job.status)) &&
+            (!args.p_strict_idempotency &&
+              ["queued", "running"].includes(String(job.status)) &&
               isDeepStrictEqual(
                 payload(job.payload),
                 payload(args.p_payload),
               ))),
       );
       if (existing) {
+        if (
+          args.p_strict_idempotency &&
+          !isDeepStrictEqual(payload(existing.payload), payload(args.p_payload))
+        )
+          throw dataError(
+            "Idempotency key conflicts with prior job input",
+            "23505",
+          );
         const keys = Array.isArray(existing.idempotency_keys)
           ? existing.idempotency_keys
           : [];
@@ -172,10 +180,9 @@ export function runOperation(
       }
     }
     const input = Object.fromEntries(
-      Object.entries(args).map(([key, value]) => [
-        key.replace(/^p_/, ""),
-        value,
-      ]),
+      Object.entries(args)
+        .filter(([key]) => key !== "p_strict_idempotency")
+        .map(([key, value]) => [key.replace(/^p_/, ""), value]),
     );
     const job = insertRecord(state, "background_jobs", {
       ...input,

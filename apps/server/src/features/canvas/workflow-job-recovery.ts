@@ -1,4 +1,6 @@
 import type { WorkflowCanvasContent } from "@loomic/shared";
+import type { BackgroundJobType } from "@loomic/shared";
+import { getNodeDescriptors } from "../../addons/registry.js";
 import type { LocalClient } from "../../database/user.js";
 
 export async function recoverWorkflowJobs(
@@ -6,26 +8,40 @@ export async function recoverWorkflowJobs(
   canvasId: string,
   content: WorkflowCanvasContent,
 ) {
-  const unresolved = content.nodes.filter(
-    (node) =>
-      (node.type === "image-generator" || node.type === "video-generator") &&
-      !node.data.jobId &&
-      ["queued", "running"].includes(String(node.data.status)),
-  );
+  const descriptors = getNodeDescriptors();
+  const unresolved = content.nodes.filter((node) => {
+    const descriptor = descriptors.find((item) => item.type === node.type);
+    const data = node.data as Record<string, unknown>;
+    return (
+      descriptor?.jobType &&
+      !data.jobId &&
+      (["queued", "running"].includes(String(data.status)) ||
+        Boolean(descriptor.pendingField && data[descriptor.pendingField]))
+    );
+  });
   if (!unresolved.length) return;
   await client.database.ready();
   // A tab can close after enqueueing but before saving the job ID; fetch only the latest ID per unresolved node.
   const latestJob = client.database.sqlite.prepare(`
     SELECT id FROM background_jobs
     WHERE canvas_id = ? AND json_extract(data, '$.payload.node_id') = ? AND job_type = ?
+      AND (? IS NULL OR json_extract(data,'$.idempotency_key') = ?)
       AND coalesce(deleted_at, '') = ''
     ORDER BY created_at DESC, rowid DESC LIMIT 1
   `);
   for (const node of unresolved) {
+    const descriptor = descriptors.find((item) => item.type === node.type);
+    if (!descriptor?.jobType) continue;
+    const data = node.data as Record<string, unknown>;
+    const idempotencyKey = descriptor.idempotencyField
+      ? data[descriptor.idempotencyField]
+      : null;
     const latest = latestJob.get(
       canvasId,
       node.id,
-      node.type === "video-generator" ? "video_generation" : "image_generation",
+      descriptor.jobType as BackgroundJobType,
+      idempotencyKey ?? null,
+      idempotencyKey ?? null,
     ) as { id: string } | undefined;
     const outputs = node.data.outputs as { jobId: string }[] | undefined;
     if (latest && !outputs?.some((output) => output.jobId === latest.id))

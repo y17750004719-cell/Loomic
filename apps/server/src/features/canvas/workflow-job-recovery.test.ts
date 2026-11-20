@@ -2,11 +2,28 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkflowCanvasContent } from "@loomic/shared";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { loadServerEnv } from "../../config/env.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { recoverWorkflowJobs } from "./workflow-job-recovery.js";
+
+vi.mock("../../addons/registry.js", async (importOriginal) => {
+  const registry =
+    await importOriginal<typeof import("../../addons/registry.js")>();
+  return {
+    ...registry,
+    getNodeDescriptors: () => [
+      ...registry.getNodeDescriptors(),
+      {
+        type: "fixture-workflow",
+        jobType: "workflow_run",
+        pendingField: "submissionKey",
+        idempotencyField: "submissionKey",
+      },
+    ],
+  };
+});
 
 it("uses an index to recover the latest task per unresolved node without loading historical payloads", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-recovery-"));
@@ -60,6 +77,22 @@ it("uses an index to recover the latest task per unresolved node without loading
             job_type: type,
             created_at: date,
             payload: { node_id: node },
+          }),
+        );
+      for (const [id, key, date] of [
+        ["fixture-old", "old-run", "2026-02-01"],
+        ["fixture-current", "current-run", "2026-03-01"],
+        ["fixture-newer-other-run", "other-run", "2026-04-01"],
+      ])
+        insert.run(
+          id,
+          JSON.stringify({
+            id,
+            canvas_id: "canvas",
+            job_type: "workflow_run",
+            created_at: date,
+            payload: { node_id: "fixture-node" },
+            idempotency_key: key,
           }),
         );
     })();
@@ -119,9 +152,22 @@ it("uses an index to recover the latest task per unresolved node without loading
             ],
           },
         },
+        {
+          id: "fixture-node",
+          type: "fixture-workflow",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "fixture-node",
+            status: "queued",
+            submissionKey: "current-run",
+          },
+        },
       ],
     };
     await recoverWorkflowJobs(client, "canvas", content);
+    expect(
+      db.prepare("SELECT max(version) AS version FROM schema_migrations").get(),
+    ).toEqual({ version: 2 });
     expect(
       content.nodes.map((node) => [node.data.jobId, node.data.status]),
     ).toEqual([
@@ -131,6 +177,7 @@ it("uses an index to recover the latest task per unresolved node without loading
       ["keep-me", "queued"],
       [undefined, "idle"],
       [undefined, "idle"],
+      ["fixture-current", "queued"],
     ]);
     const plan = db
       .prepare(`EXPLAIN QUERY PLAN SELECT id FROM background_jobs
@@ -138,7 +185,7 @@ it("uses an index to recover the latest task per unresolved node without loading
       AND coalesce(deleted_at, '') = '' ORDER BY created_at DESC, rowid DESC LIMIT 1`)
       .all("canvas", "image", "image_generation");
     expect(JSON.stringify(plan)).toContain(
-      "USING INDEX idx_background_jobs_workflow_recovery",
+      "USING INDEX idx_background_jobs_canvas_node_job_recovery",
     );
   } finally {
     closeSqlite(root);

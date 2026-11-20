@@ -4,13 +4,18 @@ import type {
   WorkflowCanvasDetail,
 } from "@loomic/shared";
 import {
-  workflowCanvasContentSchema,
+  createWorkflowCanvasContentSchema,
   workflowCanvasDetailSchema,
 } from "@loomic/shared";
 
+import { getNodeDescriptors } from "../../addons/registry.js";
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import { CanvasServiceError } from "./canvas-service-error.js";
 import { recoverWorkflowJobs } from "./workflow-job-recovery.js";
+
+const workflowCanvasContentSchema = createWorkflowCanvasContentSchema(
+  getNodeDescriptors(),
+);
 
 const emptyWorkflowContent = {
   format: "loomic-workflow",

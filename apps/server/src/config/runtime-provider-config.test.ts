@@ -1,16 +1,81 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { structuredLogger } from "../utils/structured-logger.js";
 import { createRuntimeProviderConfigStore } from "./runtime-provider-config.js";
 
 describe("runtime provider config store", () => {
   let directory: string;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  it("warns and disables stored connections with unknown protocols", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-unknown-protocol-"));
+    const initial = createRuntimeProviderConfigStore(directory);
+    await initial.initialize([
+      {
+        providerId: "image-fixture",
+        connectionId: "image-fixture",
+        protocol: "openai-image",
+        baseUrl: "https://images.example.test",
+        capabilities: ["image"],
+        models: [],
+        enabled: true,
+      },
+    ]);
+    const configPath = join(directory, "provider_connections.json");
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as Array<
+      Record<string, unknown>
+    >;
+    const connection = stored[0];
+    if (!connection) throw new Error("Missing seeded provider connection.");
+    connection.protocol = "missing-workflow-protocol";
+    await writeFile(configPath, `${JSON.stringify(stored, null, 2)}\n`);
+
+    const warn = vi
+      .spyOn(structuredLogger, "warn")
+      .mockImplementation(() => {});
+    const restarted = createRuntimeProviderConfigStore(directory);
+    await restarted.initialize([]);
+
+    expect(
+      restarted
+        .getConnections()
+        .find((item) => item.connectionId === "image-fixture"),
+    ).toMatchObject({
+      protocol: "missing-workflow-protocol",
+      enabled: false,
+    });
+    const persisted = JSON.parse(await readFile(configPath, "utf8")) as Array<
+      Record<string, unknown>
+    >;
+    expect(
+      persisted.find((item) => item.connectionId === "image-fixture"),
+    ).toMatchObject({ protocol: "missing-workflow-protocol", enabled: false });
+    expect(warn).toHaveBeenCalledWith(
+      "provider_connection_unknown_protocol_disabled",
+      {
+        connectionId: "image-fixture",
+        providerId: "image-fixture",
+        protocol: "missing-workflow-protocol",
+      },
+    );
+    await expect(
+      restarted.upsert([
+        {
+          providerId: "image-fixture",
+          connectionId: "image-fixture",
+          protocol: "missing-workflow-protocol",
+          baseUrl: "https://images.example.test",
+        },
+      ]),
+    ).rejects.toThrow("Invalid provider settings");
   });
 
   it("defaults plugins on and persists the master switch without rewriting connections or keys", async () => {
@@ -76,9 +141,16 @@ describe("runtime provider config store", () => {
       enabled: true,
     };
     await store.initialize([image]);
-    expect(store.getConnections()).toHaveLength(3);
+    expect(
+      store.getConnections().filter((c) => c.providerId === "ZHENZHEN"),
+    ).toHaveLength(3);
     expect(store.getConnections()[0]).toEqual(image);
-    expect(store.getConnections().slice(1)).toMatchObject([
+    expect(
+      store
+        .getConnections()
+        .filter((c) => c.providerId === "ZHENZHEN")
+        .slice(1),
+    ).toMatchObject([
       {
         connectionId: "z-chat",
         protocol: "chat-completions",
@@ -111,20 +183,23 @@ describe("runtime provider config store", () => {
       },
     ]);
     expect(
-      (await restarted.reload()).every(
-        (connection) => connection.apiKey === "rotated-key",
-      ),
+      (await restarted.reload())
+        .filter((c) => c.providerId === "ZHENZHEN")
+        .every((connection) => connection.apiKey === "rotated-key"),
     ).toBe(true);
     await restarted.upsert([
       { connectionId: "z-image", baseUrl: image.baseUrl, clearApiKey: true },
     ]);
     expect(
-      (await restarted.reload()).every(
-        (connection) => !connection.apiKey && !connection.enabled,
-      ),
+      (await restarted.reload())
+        .filter((c) => c.providerId === "ZHENZHEN")
+        .every((connection) => !connection.apiKey && !connection.enabled),
     ).toBe(true);
     expect(restarted.getConnections()[0]?.models).toEqual(image.models);
-    expect(restarted.getConnections()[1]?.models).toEqual(["zhenzhen/gk-4.6"]);
+    expect(
+      restarted.getConnections().find((c) => c.connectionId === "z-chat")
+        ?.models,
+    ).toEqual(["zhenzhen/gk-4.6"]);
     expect(
       await readFile(join(directory, "provider_connections.json"), "utf8"),
     ).not.toContain("rotated-key");

@@ -1,8 +1,43 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getExecutor = vi.hoisted(() => vi.fn());
+const getJobPolicy = vi.hoisted(() =>
+  vi.fn((jobType: string) => {
+    const policies: Record<string, unknown> = {
+      image_generation: {
+        queue: "image_generation_jobs",
+        incrementAttempt: true,
+        cancel: "immediate",
+        failureMode: "fail",
+      },
+      video_generation: {
+        queue: "video_generation_jobs",
+        incrementAttempt: true,
+        cancel: "immediate",
+        failureMode: "retry",
+      },
+      workflow_run: {
+        queue: "workflow_run_jobs",
+        incrementAttempt: false,
+        heartbeatSeconds: 30,
+        visibilityTimeoutSeconds: 120,
+        retrySignal: { code: "fixture_pending", defaultDelaySeconds: 5 },
+        cancel: "remote-ack",
+        failureMode: "retry",
+      },
+    };
+    return policies[jobType];
+  }),
+);
+const getExecutorRegistrations = vi.hoisted(() => () => [
+  { jobType: "image_generation", policy: { queue: "image_generation_jobs" } },
+  { jobType: "video_generation", policy: { queue: "video_generation_jobs" } },
+  { jobType: "workflow_run", policy: { queue: "workflow_run_jobs" } },
+]);
 vi.mock("./features/jobs/job-executor.js", () => ({
   getExecutor,
+  getJobPolicy,
+  getExecutorRegistrations,
   registerExecutor: vi.fn(),
 }));
 vi.mock("./utils/structured-logger.js", () => ({
@@ -92,6 +127,27 @@ describe("worker message processing", () => {
       );
     },
   );
+
+  it("polls a workflow without spending a retry or archiving its queue message", async () => {
+    const { ctx, jobService, queueClient } = context();
+    ctx.renewVt = vi.fn(async () => {});
+    getExecutor.mockReturnValue(
+      vi
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error(), { code: "fixture_pending", delay: 35 }),
+        ),
+    );
+    await processMessage(
+      "workflow_run_jobs",
+      message({ job_id: "job-1", job_type: "workflow_run" }),
+      ctx,
+      "test",
+    );
+    expect(ctx.renewVt).toHaveBeenCalledWith(35);
+    expect(jobService.incrementAttempt).not.toHaveBeenCalled();
+    expect(queueClient.archive).not.toHaveBeenCalled();
+  });
 
   it("archives malformed messages", async () => {
     const { ctx, queueClient } = context();

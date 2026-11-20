@@ -7,6 +7,7 @@ import {
   DEFAULT_RUN_FAILED_MESSAGE,
   type Database,
   contextStatusSchema,
+  createWorkflowCanvasContentSchema,
   errorCodeValues,
   healthResponseSchema,
   imageBlockSchema,
@@ -94,6 +95,85 @@ describe("@loomic/shared contracts", () => {
     ).toBe(false);
   });
 
+  it("accepts distinct plugin input handles from the same source", () => {
+    const nodes = [
+      { id: "input", type: "image-input" },
+      { id: "plugin", type: "vendor-workflow" },
+    ];
+    const first = {
+      source: "input",
+      target: "plugin",
+      sourceHandle: "image",
+      targetHandle: "slot-a",
+    };
+    expect(isValidWorkflowConnection(nodes, [], first)).toBe(true);
+    expect(
+      isValidWorkflowConnection(nodes, [first], {
+        ...first,
+        targetHandle: "slot-b",
+      }),
+    ).toBe(true);
+    expect(isValidWorkflowConnection(nodes, [first], first)).toBe(false);
+  });
+
+  it("validates plugin handles from supplied node descriptors", () => {
+    const schema = createWorkflowCanvasContentSchema([
+      {
+        type: "vendor-workflow",
+        produces: "both",
+        getPorts: (node) =>
+          Array.isArray(node.data?.workflowFields)
+            ? (
+                node.data.workflowFields as {
+                  slotId: string;
+                }[]
+              ).map((field) => ({
+                input: field.slotId,
+                kind: "image" as const,
+                required: false,
+              }))
+            : [],
+        maxInputs: 1,
+      },
+    ]);
+    const content = {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        {
+          id: "input",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: {},
+        },
+        {
+          id: "workflow",
+          type: "vendor-workflow",
+          position: { x: 1, y: 0 },
+          data: { workflowFields: [{ slotId: "slot-a" }] },
+        },
+      ],
+      edges: [
+        {
+          id: "edge",
+          source: "input",
+          target: "workflow",
+          sourceHandle: "image",
+          targetHandle: "slot-a",
+        },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+
+    expect(schema.safeParse(content).success).toBe(true);
+    expect(
+      schema.safeParse({
+        ...content,
+        edges: [{ ...content.edges[0], targetHandle: "unknown" }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("validates workflow graph references and unique IDs", () => {
     const content = {
       format: "loomic-workflow",
@@ -149,6 +229,55 @@ describe("@loomic/shared contracts", () => {
         nodes: [content.nodes[0], { ...content.nodes[1], id: "input" }],
       }).success,
     ).toBe(false);
+  });
+
+  it("preserves unknown plugin node data and validates declared ports", () => {
+    const content = {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        {
+          id: "generator",
+          type: "vendor-workflow",
+          position: { x: 0, y: 0 },
+          data: { label: "Workflow", pluginField: { retained: true } },
+        },
+        {
+          id: "preview",
+          type: "image-preview",
+          position: { x: 10, y: 10 },
+          data: { label: "Preview" },
+        },
+      ],
+      edges: [
+        {
+          id: "edge",
+          source: "generator",
+          target: "preview",
+          sourceHandle: "image",
+          targetHandle: "image",
+        },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    expect(
+      workflowCanvasContentSchema.parse(content).nodes[0]?.data,
+    ).toMatchObject({
+      pluginField: { retained: true },
+    });
+    expect(
+      isValidWorkflowConnection(
+        content.nodes,
+        [],
+        {
+          source: "generator",
+          target: "preview",
+          sourceHandle: "image",
+          targetHandle: "image",
+        },
+        [{ type: "vendor-workflow", produces: "image", ports: [] }],
+      ),
+    ).toBe(true);
   });
 
   it("validates metering events without requiring new fields on legacy completions", () => {

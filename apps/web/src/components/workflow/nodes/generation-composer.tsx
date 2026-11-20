@@ -11,7 +11,7 @@ import {
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
-import { getVideoAddon, providerAddons } from "@/providers/addons";
+import { getVideoAddon, mediaAddons } from "@/providers/addons";
 import {
   type ImageSettingsValue,
   calculateImageSizeForModel,
@@ -53,7 +53,7 @@ export function GenerationComposer({
   const output = data.outputs?.find((item) => item.id === data.currentOutputId);
   const followUps =
     isVideo && output
-      ? providerAddons.flatMap((addon) =>
+      ? mediaAddons.flatMap((addon) =>
           addon.videoFollowUps(
             { ...output, videoUrl: localMediaUrl("", output.assetId) },
             videoModels.map((item) => item.id),

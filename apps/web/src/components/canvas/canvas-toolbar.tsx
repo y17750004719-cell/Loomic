@@ -31,6 +31,7 @@ export function CanvasToolbar({
   onToolChange,
   onCreateImage,
   onCreateVideo,
+  workflowTools,
   chatOpen = false,
   sidebarWidth = 400,
 }: {
@@ -38,6 +39,7 @@ export function CanvasToolbar({
   onToolChange: (tool: CanvasTool) => void;
   onCreateImage: () => void;
   onCreateVideo: () => void;
+  workflowTools?: { type: string; label: string; create: () => void }[];
   chatOpen?: boolean;
   sidebarWidth?: number;
 }) {
@@ -73,6 +75,16 @@ export function CanvasToolbar({
           </button>
         );
       })}
+      {workflowTools?.map((tool) => (
+        <button
+          type="button"
+          className="rounded px-2 py-1 text-sm hover:bg-muted"
+          key={tool.type}
+          onClick={tool.create}
+        >
+          {tool.label}
+        </button>
+      ))}
       <div className="mx-0.5 h-6 w-px bg-border" />
       <button
         type="button"

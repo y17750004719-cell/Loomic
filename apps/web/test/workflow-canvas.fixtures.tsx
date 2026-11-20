@@ -106,6 +106,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
         nodes: flow.props.nodes ?? [],
         userSelectionActive: false,
       }),
+    useNodeConnections: () => [],
     useUpdateNodeInternals: () => () => {},
     NodeResizer: (props: unknown) => {
       flow.resizer(props);
@@ -243,9 +244,18 @@ beforeEach(() => {
   vi.resetAllMocks();
   flow.screenToFlowPosition.mockImplementation((point) => point);
   flow.deleteElements.mockImplementation(
-    async ({ edges }: { edges: { id: string }[] }) => {
+    async ({
+      edges = [],
+      nodes = [],
+    }: {
+      edges?: { id: string }[];
+      nodes?: { id: string }[];
+    }) => {
       flow.props.onEdgesChange?.(
         edges.map(({ id }) => ({ type: "remove", id })),
+      );
+      flow.props.onNodesChange?.(
+        nodes.map(({ id }) => ({ type: "remove", id })),
       );
     },
   );
