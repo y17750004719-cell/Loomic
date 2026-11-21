@@ -176,6 +176,14 @@ type RunningHubPollContext = Pick<
   "nodesRef" | "updateNodeData"
 >;
 
+export function preferredRunningHubOutput<T extends { mimeType: string }>(
+  outputs: readonly T[],
+) {
+  return (
+    outputs.find((output) => output.mimeType.startsWith("image/")) ?? outputs[0]
+  );
+}
+
 export async function settleRunningHubJob(
   rawHost: unknown,
   nodeId: string,
@@ -225,8 +233,8 @@ export async function settleRunningHubJob(
       (output) => output.id === current.data.currentOutputId,
     )
       ? current.data.currentOutputId
-      : terminal && job.status === "succeeded" && fresh.length === 1
-        ? fresh[0]?.id
+      : job.status === "succeeded"
+        ? (preferredRunningHubOutput(fresh)?.id ?? current.data.currentOutputId)
         : current.data.currentOutputId,
     resultNotice: unsupported.length
       ? `不支持的结果格式：${unsupported.join("、")}`

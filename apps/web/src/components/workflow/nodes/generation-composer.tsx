@@ -4,16 +4,7 @@ import {
 } from "@/components/canvas/generator-composer";
 import { ImageGeneratorControls } from "@/components/canvas/image-generator-controls";
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
-import {
-  ImageInputThumbnail,
-  VideoGeneratorFrames,
-} from "@/components/canvas/video-generator-frames";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
@@ -25,10 +16,10 @@ import {
   normalizeImageOutputOptionsForModel,
   resolveImageOptionsForModel,
 } from "@/providers/image-options";
-import { Image as ImageIcon, ImageUp } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { WorkflowNodeData } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
+import { ReferenceImageMenu } from "./reference-image-menu";
 
 export function GenerationComposer({
   id,
@@ -44,11 +35,9 @@ export function GenerationComposer({
   const {
     imageModels,
     videoModels,
-    availableImages,
     updateNodeData,
     resolveIncomingImages,
     runNode,
-    startImageSelection,
     uploadImage,
   } = useWorkflowCanvas();
   const models = isVideo ? videoModels : imageModels;
@@ -70,7 +59,6 @@ export function GenerationComposer({
   const loading = data.status === "queued" || data.status === "running";
   const incoming = resolveIncomingImages(id);
   const imageMode = incoming.length ? "image-to-image" : "text-to-image";
-  const inputRef = useRef<HTMLInputElement>(null);
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showParamsPopover, setShowParamsPopover] = useState(false);
   const [videoOptionsValid, setVideoOptionsValid] = useState(true);
@@ -255,68 +243,18 @@ export function GenerationComposer({
                   />
                 ),
             )}
-            <input
-              ref={inputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+            <ReferenceImageMenu
+              nodeId={id}
+              label="上传图片"
+              ariaLabel="上传参考图"
               disabled={
+                data.uploading === true ||
+                loading ||
                 !canUseImageInputs ||
                 svgTextOnly ||
                 incoming.length >= maxInputImages
               }
-              className="hidden"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (file) uploadImage(id, file);
-                event.currentTarget.value = "";
-              }}
             />
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                type="button"
-                disabled={
-                  data.uploading ||
-                  loading ||
-                  !canUseImageInputs ||
-                  svgTextOnly ||
-                  incoming.length >= maxInputImages
-                }
-                render={
-                  <ImageInputThumbnail
-                    kind="image"
-                    label="上传图片"
-                    aria-label="上传参考图"
-                  />
-                }
-              />
-              <DropdownMenuContent
-                align="start"
-                positionerClassName="z-[110]"
-                className="w-44"
-              >
-                <DropdownMenuItem
-                  disabled={data.uploading || loading}
-                  onClick={() => inputRef.current?.click()}
-                >
-                  <ImageUp aria-hidden="true" />
-                  上传图片
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={
-                    availableImages.length === 0 ||
-                    data.uploading === true ||
-                    loading ||
-                    !canUseImageInputs ||
-                    svgTextOnly ||
-                    incoming.length >= maxInputImages
-                  }
-                  onClick={() => startImageSelection(id)}
-                >
-                  <ImageIcon aria-hidden="true" />
-                  从画布选择
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
           </>
         )
       }

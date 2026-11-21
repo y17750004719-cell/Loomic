@@ -29,6 +29,30 @@ import { constrainGenerationDimensions } from "../utils/generation-dimensions";
 
 export const groupedImageHandle = "__canvas_image_input__";
 
+export function connectWorkflowImageReference(
+  nodes: WorkflowNode[],
+  edges: Edge[],
+  source: string,
+  target: string,
+  portId: string,
+): Edge[] | undefined {
+  const otherEdges = edges.filter(
+    (edge) => edge.target !== target || edge.targetHandle !== portId,
+  );
+  const connection = {
+    source,
+    target,
+    sourceHandle: "image",
+    targetHandle: portId,
+  };
+  if (
+    !isValidWorkflowConnection(nodes, otherEdges, connection, nodeDescriptors)
+  ) {
+    return undefined;
+  }
+  return addEdge(connection, otherEdges);
+}
+
 export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
   const initialNodes = useMemo<WorkflowNode[]>(
     () =>

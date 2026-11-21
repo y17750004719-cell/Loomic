@@ -1,8 +1,10 @@
 "use client";
 import { type Node, type NodeProps, useNodeConnections } from "@xyflow/react";
+import { useEffect } from "react";
 import { manifest, workflowNodeDescriptor } from "../addon.js";
 import type { Definition, Values } from "../workflow.js";
 import {
+  preferredRunningHubOutput,
   runRunningHubNode,
   settleRunningHubJob,
   useRunningHubCanvas,
@@ -32,6 +34,16 @@ export function RunningHubCanvasNode({
   const links = useNodeConnections({ handleType: "target" });
   const outgoing = useNodeConnections({ handleType: "source" });
   const output = data.outputs?.find((item) => item.id === data.currentOutputId);
+  const fallbackOutputId =
+    !output && !data.jobId && data.outputs
+      ? preferredRunningHubOutput(data.outputs)?.id
+      : undefined;
+  const { updateNodeData } = host;
+  useEffect(() => {
+    if (fallbackOutputId) {
+      updateNodeData(id, { currentOutputId: fallbackOutputId });
+    }
+  }, [fallbackOutputId, id, updateNodeData]);
   const incompatible =
     outgoing.length > 0 && output && !output.mimeType.startsWith("image/");
 

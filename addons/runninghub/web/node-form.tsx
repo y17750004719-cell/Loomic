@@ -139,9 +139,7 @@ export function WorkflowNode({
           portId: field.slotId,
           label: field.label,
           imageUrl: images.find((image) => image.assetId === assetId)?.imageUrl,
-          content: (
-            <fieldset disabled={active || !enabled}>{control(field)}</fieldset>
-          ),
+          disabled: active || !enabled,
         };
       })}
       textInputs={
