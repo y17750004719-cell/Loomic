@@ -185,14 +185,162 @@ describe("workflow image loop", () => {
   );
 
   it.skipIf(!hasRunningHub)(
-    "fits the selected RunningHub image and restores it for the connected preview",
+    "uploads and picks canvas images from the menu for the selected RunningHub slot",
+    async () => {
+      const detail = canvas();
+      const node = detail.content.nodes[0];
+      assert(node);
+      node.type = "runninghub-workflow";
+      const fields = ["参考图", "原始图"].map((label, index) => ({
+        slotId: `image-${index}`,
+        nodeId: String(index),
+        fieldName: "image",
+        classType: "LoadImage",
+        label,
+        kind: "image",
+        required: true,
+      }));
+      Object.assign(node.data, {
+        definitionId: "workflow-1",
+        revision: 1,
+        workflowFields: fields,
+      });
+      detail.content.nodes = [
+        node,
+        {
+          id: "source",
+          type: "image-input",
+          position: { x: 400, y: 0 },
+          data: { label: "画布素材", assetId: crypto.randomUUID() },
+        },
+      ];
+      detail.content.edges = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) =>
+          String(input).endsWith("/api/runninghub/definitions")
+            ? {
+                ok: true,
+                json: async () => ({
+                  definitions: [
+                    {
+                      id: "workflow-1",
+                      name: "双图工作流",
+                      revision: 1,
+                      fields,
+                    },
+                  ],
+                  enabled: true,
+                  configured: true,
+                }),
+              }
+            : {
+                ok: true,
+                blob: async () =>
+                  new Blob([String(input)], { type: "image/png" }),
+              },
+        ),
+      );
+      const uploadedAssetId = crypto.randomUUID();
+      api.uploadFile.mockResolvedValue({ asset: { id: uploadedAssetId } });
+      show(detail);
+      const original = screen.getByRole("button", { name: "原始图" });
+      await waitFor(() => expect(original).toBeEnabled());
+      fireEvent.click(original);
+      expect(
+        screen.getByRole("menuitem", { name: "上传图片" }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("menuitem", { name: "从画布选择" }));
+      expect(screen.getByText("图片/视频选择模式")).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "选择画布节点 source" }),
+      );
+      expect(screen.queryByText("图片/视频选择模式")).not.toBeInTheDocument();
+
+      const reference = screen.getByRole("button", { name: "参考图" });
+      const fileInput = reference.previousElementSibling;
+      assert(fileInput instanceof HTMLInputElement);
+      const chooseFile = vi.spyOn(fileInput, "click");
+      fireEvent.click(reference);
+      fireEvent.click(screen.getByRole("menuitem", { name: "上传图片" }));
+      expect(chooseFile).toHaveBeenCalledOnce();
+      fireEvent.change(fileInput, {
+        target: {
+          files: [new File(["image"], "reference.png", { type: "image/png" })],
+        },
+      });
+      await waitFor(() => expect(getFlow().props.edges).toHaveLength(2));
+      const uploaded = getFlow().props.nodes?.find(
+        (item) => item.data.assetId === uploadedAssetId,
+      );
+      assert(uploaded);
+      expect(getFlow().props.edges).toEqual([
+        expect.objectContaining({
+          source: "source",
+          target: node.id,
+          targetHandle: "image-1",
+        }),
+        expect.objectContaining({
+          source: uploaded.id,
+          target: node.id,
+          targetHandle: "image-0",
+        }),
+      ]);
+    },
+  );
+
+  it.skipIf(!hasRunningHub)(
+    "automatically shows the first new RunningHub image when a job returns multiple outputs",
+    async () => {
+      const detail = canvas();
+      const node = detail.content.nodes[0];
+      assert(node);
+      node.type = "runninghub-workflow";
+      Object.assign(node.data, { jobId: "runninghub-job", status: "running" });
+      api.fetchJob.mockResolvedValue({
+        job: {
+          id: "runninghub-job",
+          job_type: "workflow_run",
+          status: "succeeded",
+          created_at: "2026-11-10T00:00:00Z",
+          result: {
+            outputs: ["new-first", "new-second"].map((id) => ({
+              id,
+              asset_id: id,
+              width: 896,
+              height: 1152,
+              mime_type: "image/png",
+            })),
+          },
+        },
+      });
+      show(detail);
+      const region = within(screen.getByRole("region", { name: node.id }));
+      await waitFor(() => {
+        expect(
+          region.getByRole("button", { name: "选择第 3 个生成结果" }),
+        ).toHaveAttribute("aria-pressed", "true");
+        expect(region.getByRole("img", { name: "生成结果" })).toHaveAttribute(
+          "src",
+          expect.stringContaining("data:image/png"),
+        );
+      });
+      expect(api.getAssetUrl).toHaveBeenCalledWith("token", "new-first");
+      expect(
+        region.getByRole("button", { name: "选择第 4 个生成结果" }),
+      ).toHaveAttribute("aria-pressed", "false");
+    },
+  );
+
+  it.skipIf(!hasRunningHub)(
+    "restores an unselected RunningHub image and preserves later output changes",
     async () => {
       const detail = canvas();
       const node = detail.content.nodes[0];
       const [portrait, landscape] = node?.data.outputs ?? [];
       assert(node && portrait && landscape);
       node.type = "runninghub-workflow";
-      node.data.currentOutputId = "one";
+      node.data.currentOutputId = undefined;
       node.data.prompt = "草稿提示词";
       node.width = 400;
       node.height = 300;

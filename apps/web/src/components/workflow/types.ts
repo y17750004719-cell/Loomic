@@ -79,8 +79,12 @@ export type WorkflowCanvasContextValue = {
     finish(portId?: string): void;
   } | null;
   availableImages: ImageReference[];
-  startImageSelection: (nodeId: string) => void;
-  uploadImage: (nodeId: string, file: File, slot?: "first" | "last") => void;
+  startImageSelection: (nodeId: string, portId?: string) => void;
+  uploadImage: (
+    nodeId: string,
+    file: File,
+    slot?: "first" | "last" | { portId: string },
+  ) => void;
   updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
   resolveIncomingImages: (nodeId: string) => ImageReference[];
   runNode: (nodeId: string) => void;

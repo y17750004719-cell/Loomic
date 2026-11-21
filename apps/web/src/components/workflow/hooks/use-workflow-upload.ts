@@ -1,9 +1,16 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { uploadFile } from "@/lib/server-api";
 import { useCallback } from "react";
-import type { WorkflowCanvasProps, WorkflowNode } from "../types";
+import type {
+  WorkflowCanvasContextValue,
+  WorkflowCanvasProps,
+  WorkflowNode,
+} from "../types";
 import { loadAssetImage } from "../utils/media";
-import type { WorkflowGraph } from "./use-workflow-graph";
+import {
+  type WorkflowGraph,
+  connectWorkflowImageReference,
+} from "./use-workflow-graph";
 
 export function useWorkflowUpload(
   {
@@ -14,8 +21,8 @@ export function useWorkflowUpload(
   graph: WorkflowGraph,
 ) {
   const { nodesRef, edgesRef, updateNodeData, setNodes, setEdges } = graph;
-  const uploadImage = useCallback(
-    async (nodeId: string, file: File, slot?: "first" | "last") => {
+  const uploadImage = useCallback<WorkflowCanvasContextValue["uploadImage"]>(
+    async (nodeId, file, slot) => {
       const node = nodesRef.current.find((item) => item.id === nodeId);
       if (
         !node ||
@@ -58,7 +65,7 @@ export function useWorkflowUpload(
         );
         const imageUrl = await loadAssetImage(accessToken, uploaded.asset.id);
         if (!nodesRef.current.some((item) => item.id === nodeId)) return;
-        if (slot) {
+        if (typeof slot === "string") {
           updateNodeData(
             nodeId,
             slot === "first"
@@ -68,7 +75,7 @@ export function useWorkflowUpload(
                 }
               : { lastFrameAssetId: uploaded.asset.id, lastFrameUrl: imageUrl },
           );
-        } else if (node.type === "image-generator") {
+        } else if (slot || node.type === "image-generator") {
           const input: WorkflowNode = {
             id: crypto.randomUUID(),
             type: "image-input",
@@ -88,16 +95,28 @@ export function useWorkflowUpload(
             },
           };
           const nextNodes = [...nodesRef.current, input];
-          const nextEdges = [
-            ...edgesRef.current,
-            {
-              id: crypto.randomUUID(),
-              source: input.id,
-              target: nodeId,
-              sourceHandle: "image",
-              targetHandle: "image",
-            },
-          ];
+          const nextEdges = slot
+            ? connectWorkflowImageReference(
+                nextNodes,
+                edgesRef.current,
+                input.id,
+                nodeId,
+                slot.portId,
+              )
+            : [
+                ...edgesRef.current,
+                {
+                  id: crypto.randomUUID(),
+                  source: input.id,
+                  target: nodeId,
+                  sourceHandle: "image",
+                  targetHandle: "image",
+                },
+              ];
+          if (!nextEdges) {
+            updateNodeData(nodeId, { error: "图片输入位已更改，请重新选择。" });
+            return;
+          }
           nodesRef.current = nextNodes;
           edgesRef.current = nextEdges;
           setNodes(nextNodes);

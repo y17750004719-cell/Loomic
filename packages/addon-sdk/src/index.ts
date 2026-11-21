@@ -64,7 +64,9 @@ export interface CanvasGenerationProps<Content> {
     portId: string;
     label: string;
     imageUrl?: string | undefined;
-    content: Content;
+    disabled?: boolean;
+    /** Omit to use the canvas reference image menu. */
+    content?: Content;
   }[];
   textInputs?: readonly {
     id: string;

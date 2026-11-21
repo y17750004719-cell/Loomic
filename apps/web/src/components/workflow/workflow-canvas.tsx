@@ -9,6 +9,7 @@ import { sanitizeErrorMessage } from "@/lib/error-message";
 import { cancelJob as cancelBackgroundJob } from "@/lib/server-api";
 import {
   addonNodes,
+  getNodeDescriptor,
   useDiscoveredCanvasContexts,
 } from "@/providers/addon-nodes";
 import { connectedWorkflowImages } from "@loomic/shared";
@@ -25,7 +26,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEdgeBoxSelection } from "./hooks/use-edge-box-selection";
 import { useJobPolling } from "./hooks/use-job-polling";
 import { useNodeExecution } from "./hooks/use-node-execution";
-import { useWorkflowGraph } from "./hooks/use-workflow-graph";
+import {
+  connectWorkflowImageReference,
+  useWorkflowGraph,
+} from "./hooks/use-workflow-graph";
 import { useWorkflowHistory } from "./hooks/use-workflow-history";
 import { useWorkflowMedia } from "./hooks/use-workflow-media";
 import { useWorkflowPersistence } from "./hooks/use-workflow-persistence";
@@ -62,9 +66,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const canvasPasteTargetRef = useRef<HTMLElement>(null);
   const [imageImportError, setImageImportError] = useState<string | null>(null);
-  const [referenceSelectionNodeId, setReferenceSelectionNodeId] = useState<
-    string | null
-  >(null);
+  const [referenceSelection, setReferenceSelection] = useState<{
+    nodeId: string;
+    portId?: string | undefined;
+  } | null>(null);
   const [edgeCut, setEdgeCut] = useState<{
     id: string;
     position: { x: number; y: number };
@@ -74,6 +79,9 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const {
     nodes,
     edges,
+    nodesRef,
+    edgesRef,
+    setEdges,
     onNodesChange,
     onEdgesChange,
     onConnect,
@@ -152,13 +160,13 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     () => selectedWorkflowImageIds(nodes, edges),
     [nodes, edges],
   );
-  const startImageSelection = useCallback((nodeId: string) => {
-    setReferenceSelectionNodeId(nodeId);
+  const startImageSelection = useCallback((nodeId: string, portId?: string) => {
+    setReferenceSelection({ nodeId, portId });
   }, []);
   const handleCanvasNodeClick = useCallback(
     (_event: React.MouseEvent, clickedNode: WorkflowNode) => {
       setEdgeCut(null);
-      if (!referenceSelectionNodeId) return;
+      if (!referenceSelection) return;
       const sourceNode =
         clickedNode.type === "image-preview"
           ? nodes.find(
@@ -167,25 +175,40 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
                 edges.find((edge) => edge.target === clickedNode.id)?.source,
             )
           : clickedNode;
+      if (!sourceNode) return;
+      const produces = getNodeDescriptor(sourceNode.type)?.produces;
       const hasImage =
-        sourceNode?.type === "image-input"
+        sourceNode.type === "image-input"
           ? typeof sourceNode.data.assetId === "string"
-          : sourceNode?.type === "image-generator"
-            ? sourceNode.data.outputs?.some(
-                (output) =>
-                  output.id === sourceNode.data.currentOutputId &&
-                  output.mimeType.startsWith("image/"),
-              )
-            : false;
-      if (!sourceNode || !hasImage) return;
+          : (produces === "image" || produces === "both") &&
+            sourceNode.data.outputs?.some(
+              (output) =>
+                output.id === sourceNode.data.currentOutputId &&
+                output.mimeType.startsWith("image/"),
+            );
+      if (!hasImage) return;
+      if (referenceSelection.portId) {
+        const next = connectWorkflowImageReference(
+          nodesRef.current,
+          edgesRef.current,
+          sourceNode.id,
+          referenceSelection.nodeId,
+          referenceSelection.portId,
+        );
+        if (!next) return;
+        edgesRef.current = next;
+        setEdges(next);
+        setReferenceSelection(null);
+        return;
+      }
       onConnect({
         source: sourceNode.id,
-        target: referenceSelectionNodeId,
+        target: referenceSelection.nodeId,
         sourceHandle: "image",
         targetHandle: "image",
       });
     },
-    [referenceSelectionNodeId, nodes, edges, onConnect],
+    [referenceSelection, nodes, edges, nodesRef, edgesRef, setEdges, onConnect],
   );
   useEffect(() => {
     if (
@@ -196,11 +219,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   }, [edgeCut, edges]);
   useEffect(() => {
     if (
-      referenceSelectionNodeId &&
-      !nodes.some((node) => node.id === referenceSelectionNodeId)
+      referenceSelection &&
+      !nodes.some((node) => node.id === referenceSelection.nodeId)
     )
-      setReferenceSelectionNodeId(null);
-  }, [referenceSelectionNodeId, nodes]);
+      setReferenceSelection(null);
+  }, [referenceSelection, nodes]);
   const onToolChange = useCallback((tool: CanvasTool) => {
     if (tool === "image") {
       imageInputRef.current?.click();
@@ -210,7 +233,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setReferenceSelectionNodeId(null);
+      setReferenceSelection(null);
       setEdgeCut(null);
     };
     window.addEventListener("keydown", handleEscape, true);
@@ -370,7 +393,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             onConnect={onConnect}
             onNodeClick={handleCanvasNodeClick}
             onEdgeClick={(event, edge) => {
-              if (referenceSelectionNodeId) return;
+              if (referenceSelection) return;
               setEdgeCut({
                 id: edge.id,
                 position: screenToFlowPosition({
@@ -387,18 +410,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             selectionMode={SelectionMode.Partial}
             defaultViewport={canvas.content.viewport}
             panOnDrag={activeTool === "hand" ? true : [1, 2]}
-            selectionOnDrag={
-              activeTool === "selection" && !referenceSelectionNodeId
-            }
-            elementsSelectable={!referenceSelectionNodeId}
-            nodesDraggable={activeTool !== "hand" && !referenceSelectionNodeId}
-            nodesConnectable={
-              activeTool !== "hand" && !referenceSelectionNodeId
-            }
+            selectionOnDrag={activeTool === "selection" && !referenceSelection}
+            elementsSelectable={!referenceSelection}
+            nodesDraggable={activeTool !== "hand" && !referenceSelection}
+            nodesConnectable={activeTool !== "hand" && !referenceSelection}
             fitView={nodes.length === 0}
             minZoom={0.2}
             maxZoom={2}
-            className={`workflow-flow${referenceSelectionNodeId ? " workflow-flow--picking-reference" : ""}`}
+            className={`workflow-flow${referenceSelection ? " workflow-flow--picking-reference" : ""}`}
             style={{
               backgroundColor: backgroundColor ?? "var(--background)",
             }}
@@ -413,7 +432,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
               )}
           </ReactFlow>
         </section>
-        {referenceSelectionNodeId && (
+        {referenceSelection && (
           <output
             style={{ left: `calc(50% - ${rightInset / 2}px)` }}
             className="absolute left-1/2 top-3 z-40 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-card/95 px-3 py-2 text-sm text-foreground shadow-card backdrop-blur"
@@ -422,7 +441,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             <span className="whitespace-nowrap">图片/视频选择模式</span>
             <button
               type="button"
-              onClick={() => setReferenceSelectionNodeId(null)}
+              onClick={() => setReferenceSelection(null)}
               aria-label="退出"
               title="退出图片/视频选择模式（Esc）"
               className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

@@ -20,6 +20,7 @@ import { groupedImageHandle } from "../hooks/use-workflow-graph";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import { GenerationFrame } from "./generation-node";
+import { ReferenceImageMenu } from "./reference-image-menu";
 import { WorkflowPort } from "./workflow-node-frame";
 
 export function AddonGenerationFrame({
@@ -35,7 +36,8 @@ export function AddonGenerationFrame({
   const { id, data, type, isConnectable } = node;
   const pending = imageConnection?.nodeId === id ? imageConnection : null;
   const loading = data.status === "queued" || data.status === "running";
-  const canRun = content.canRun && !loading && !pending;
+  const uploading = data.uploading === true;
+  const canRun = content.canRun && !loading && !uploading && !pending;
   const { selection } = content;
   const ports = descriptor?.getPorts?.({ type, data }) ?? descriptor?.ports;
   const imagePorts = ports?.filter((port) => port.kind === "image") ?? [];
@@ -90,10 +92,11 @@ export function AddonGenerationFrame({
           position={position}
           textInputs={content.textInputs ?? []}
           loading={loading}
+          uploading={uploading}
           references={
             content.imageInputs.length > 0 &&
             content.imageInputs.map(
-              ({ portId, label, imageUrl, content: input }) =>
+              ({ portId, label, imageUrl, disabled, content: input }) =>
                 pending ? (
                   <ImageInputThumbnail
                     key={portId}
@@ -103,6 +106,15 @@ export function AddonGenerationFrame({
                     disabled={!pending.ports.includes(portId)}
                     className="enabled:ring-1 enabled:ring-inset enabled:ring-primary disabled:opacity-50"
                     onClick={() => pending.finish(portId)}
+                  />
+                ) : input === undefined ? (
+                  <ReferenceImageMenu
+                    key={portId}
+                    nodeId={id}
+                    portId={portId}
+                    label={label}
+                    imageUrl={imageUrl}
+                    disabled={loading || uploading || disabled === true}
                   />
                 ) : (
                   <ComposerPopover
