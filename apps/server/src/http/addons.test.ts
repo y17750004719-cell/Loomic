@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { providerAddons } from "../addons/registry.js";
 import { buildApp } from "../app.js";
 import { loadServerEnv } from "../config/env.js";
 import { createRuntimeProviderConfigStore } from "../config/runtime-provider-config.js";
@@ -186,7 +187,13 @@ describe("plugin settings", () => {
     const settings = (
       await f.app.inject({ method: "GET", url: "/api/provider-settings" })
     ).json();
-    expect(settings.builtinProviderIds).toEqual(["deepseek"]);
+    const builtinIds = [
+      "deepseek",
+      ...providerAddons.map((addon) => addon.builtin.providerId),
+    ];
+    expect(settings.builtinProviderIds).toEqual(
+      builtinIds.filter((id) => id !== "ZHENZHEN"),
+    );
     expect(
       settings.providers.some(
         (connection: { providerId: string }) =>
@@ -269,10 +276,7 @@ describe("plugin settings", () => {
     const restoredSettings = (
       await f.app.inject({ method: "GET", url: "/api/provider-settings" })
     ).json();
-    expect(restoredSettings.builtinProviderIds).toEqual([
-      "deepseek",
-      "ZHENZHEN",
-    ]);
+    expect(restoredSettings.builtinProviderIds).toEqual(builtinIds);
     expect(restoredSettings.providers).toContainEqual(
       expect.objectContaining({
         connectionId: "z-video",

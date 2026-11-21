@@ -1,8 +1,11 @@
 import type { NextConfig } from "next";
+import { dependencies } from "./package.json";
 
 const nextConfig: NextConfig = {
   output: "export",
-  transpilePackages: ["@loomic/addon-zhenzhen", "@loomic/addon-sdk"],
+  transpilePackages: Object.keys(dependencies).filter((name) =>
+    name.startsWith("@loomic/addon-"),
+  ),
   webpack(config) {
     // Add-ons expose TypeScript sources with NodeNext .js import specifiers.
     config.resolve.extensionAlias = {

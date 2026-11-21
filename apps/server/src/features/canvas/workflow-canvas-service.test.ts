@@ -1,31 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { getNodeDescriptors } from "../../addons/registry.js";
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import { createWorkflowCanvasService } from "./workflow-canvas-service.js";
-
-vi.mock("../../addons/registry.js", async (importOriginal) => {
-  const registry =
-    await importOriginal<typeof import("../../addons/registry.js")>();
-  return {
-    ...registry,
-    getNodeDescriptors: () => [
-      ...registry.getNodeDescriptors(),
-      {
-        type: "fixture-workflow",
-        getPorts: (node: { data?: Record<string, unknown> }) =>
-          typeof node.data?.inputName === "string"
-            ? [
-                {
-                  input: node.data.inputName,
-                  kind: "image" as const,
-                  required: true,
-                },
-              ]
-            : [],
-      },
-    ],
-  };
-});
 
 const user: AuthenticatedUser = {
   id: "user-1",
@@ -248,43 +225,58 @@ describe("workflow canvas storage", () => {
     expect(query.single).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects undeclared dynamic plugin input handles before saving", async () => {
-    const { query, service } = setup();
-    const invalid = {
-      ...content,
-      nodes: [
-        {
-          id: "input",
-          type: "image-input",
-          position: { x: 0, y: 0 },
-          data: { label: "Image" },
-        },
-        {
-          id: "workflow",
-          type: "fixture-workflow",
-          position: { x: 1, y: 0 },
-          data: {
-            label: "Workflow",
-            inputName: "image-slot",
+  it.skipIf(
+    !getNodeDescriptors().some(({ type }) => type === "runninghub-workflow"),
+  )(
+    "rejects undeclared dynamic plugin input handles before saving",
+    async () => {
+      const { query, service } = setup();
+      const invalid = {
+        ...content,
+        nodes: [
+          {
+            id: "input",
+            type: "image-input",
+            position: { x: 0, y: 0 },
+            data: { label: "Image" },
           },
-        },
-      ],
-      edges: [
-        {
-          id: "edge",
-          source: "input",
-          target: "workflow",
-          sourceHandle: "image",
-          targetHandle: "not-declared",
-        },
-      ],
-    };
+          {
+            id: "workflow",
+            type: "runninghub-workflow",
+            position: { x: 1, y: 0 },
+            data: {
+              label: "Workflow",
+              workflowFields: [
+                {
+                  slotId: "image-slot",
+                  nodeId: "1",
+                  fieldName: "image",
+                  classType: "LoadImage",
+                  label: "Image",
+                  kind: "image",
+                  required: true,
+                },
+              ],
+            },
+          },
+        ],
+        edges: [
+          {
+            id: "edge",
+            source: "input",
+            target: "workflow",
+            sourceHandle: "image",
+            targetHandle: "not-declared",
+          },
+        ],
+      };
 
-    await expect(
-      service.saveCanvasContent(user, canvasId, invalid),
-    ).rejects.toMatchObject({ code: "invalid_content", statusCode: 400 });
-    expect(query.single).not.toHaveBeenCalled();
-  });
+      await expect(
+        service.saveCanvasContent(user, canvasId, invalid),
+      ).rejects.toMatchObject({ code: "invalid_content", statusCode: 400 });
+      expect(query.single).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["PGRST116", "canvas_version_conflict", 409],

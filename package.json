@@ -22,7 +22,9 @@
     "restore:data": "pnpm --filter @loomic/server restore:data",
     "benchmark:sqlite": "pnpm --filter @loomic/server benchmark:sqlite",
     "clear:projects": "pnpm --filter @loomic/server clear:projects",
-    "addons:generate": "node scripts/generate-addons.mjs"
+    "addons:generate": "node scripts/generate-addons.mjs",
+    "addons:install": "node scripts/manage-addons.mjs install",
+    "addons:uninstall": "node scripts/manage-addons.mjs uninstall"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

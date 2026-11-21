@@ -1,14 +1,147 @@
-import { type NodeTypes, useReactFlow } from "@xyflow/react";
+import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
+import {
+  type NodeTypes,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import {
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { AddonGenerationFrame } from "../nodes/addon-generation-frame";
 import { GenerationNode } from "../nodes/generation-node";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
+import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
 
 import { addonNodes } from "@/providers/addon-nodes";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
+
+const PortContext = createContext<{
+  inputs: ReadonlySet<string>;
+  connectable: boolean;
+}>({ inputs: new Set(), connectable: false });
+
+const GenerationContext = createContext<{
+  node: NodeProps;
+  descriptor?: NodeDescriptor | undefined;
+} | null>(null);
+
+const canvasUi: CanvasNodeUi<ReactNode, ReactElement> = {
+  Generation(content) {
+    const context = useContext(GenerationContext);
+    if (!context) return <></>;
+    return (
+      <AddonGenerationFrame
+        node={context.node as NodeProps<WorkflowNode>}
+        descriptor={context.descriptor}
+        content={content}
+      />
+    );
+  },
+  InputRow({ portId, label, children }) {
+    const { inputs, connectable } = useContext(PortContext);
+    return (
+      <div className="workflow-input-row">
+        {inputs.has(portId) && (
+          <WorkflowPort
+            type="target"
+            id={portId}
+            title={label}
+            connectable={connectable}
+          />
+        )}
+        {children}
+      </div>
+    );
+  },
+  ImageOutputPort({ connectable, label }) {
+    const ports = useContext(PortContext);
+    return (
+      <WorkflowPort
+        type="source"
+        id="image"
+        title={label}
+        connectable={connectable && ports.connectable}
+      />
+    );
+  },
+};
+
+function AddonNodeFrame({
+  node,
+  descriptor,
+  children,
+}: {
+  node: NodeProps;
+  descriptor: NodeDescriptor | undefined;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const id = node.id;
+  useLayoutEffect(() => {
+    const frame = ref.current;
+    if (!frame) return;
+    let lastLayout: string | undefined;
+    const measure = () => {
+      const layout = JSON.stringify(
+        Array.from(
+          frame.querySelectorAll<HTMLElement>(".workflow-handle"),
+          (port) => [
+            port.dataset.handleid,
+            port.dataset.handlepos,
+            port.offsetLeft,
+            port.offsetTop,
+          ],
+        ),
+      );
+      if (layout === lastLayout) return;
+      lastLayout = layout;
+      updateNodeInternals(id);
+    };
+    // The canvas observes node dimensions. Port positions can change without a node resize.
+    const changes = new MutationObserver(measure);
+    changes.observe(frame, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    frame.addEventListener("load", measure, true);
+    measure();
+    return () => {
+      changes.disconnect();
+      frame.removeEventListener("load", measure, true);
+    };
+  }, [id, updateNodeInternals]);
+
+  const ports =
+    descriptor?.getPorts?.({ type: descriptor.type, data: node.data }) ??
+    descriptor?.ports;
+  return (
+    <WorkflowNodeFrame
+      ref={ref}
+      className="bg-card text-card-foreground shadow-card"
+    >
+      <PortContext.Provider
+        value={{
+          inputs: new Set(ports?.map((port) => port.input)),
+          connectable: node.isConnectable,
+        }}
+      >
+        {children}
+      </PortContext.Provider>
+    </WorkflowNodeFrame>
+  );
+}
 
 const addonNodeTypes = Object.fromEntries(
   addonNodes.map((node) => [
@@ -18,11 +151,30 @@ const addonNodeTypes = Object.fromEntries(
       const Component = node.component as ComponentType<
         Record<string, unknown>
       >;
-      return createElement(Component, {
-        ...props,
-        host: addonHost,
-        canvasState: addonCanvasContexts[node.manifest.id],
-      });
+      const content = (
+        <Component
+          {...props}
+          host={addonHost}
+          canvasState={addonCanvasContexts[node.manifest.id]}
+          {...(node.canvasFrame ? { canvasUi } : {})}
+        />
+      );
+      if (node.canvasFrame === "generation") {
+        return (
+          <GenerationContext.Provider
+            value={{ node: props, descriptor: node.descriptor }}
+          >
+            {content}
+          </GenerationContext.Provider>
+        );
+      }
+      return node.canvasFrame ? (
+        <AddonNodeFrame node={props} descriptor={node.descriptor}>
+          {content}
+        </AddonNodeFrame>
+      ) : (
+        content
+      );
     },
   ]),
 );

@@ -26,6 +26,9 @@ const TOOL_LABELS: Record<CanvasTool, string> = {
   image: "图片 (9)",
 };
 
+const iconButtonClass =
+  "flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1";
+
 export function CanvasToolbar({
   activeTool,
   onToolChange,
@@ -39,7 +42,12 @@ export function CanvasToolbar({
   onToolChange: (tool: CanvasTool) => void;
   onCreateImage: () => void;
   onCreateVideo: () => void;
-  workflowTools?: { type: string; label: string; create: () => void }[];
+  workflowTools?: {
+    type: string;
+    label: string;
+    iconSrc?: string | undefined;
+    create: () => void;
+  }[];
   chatOpen?: boolean;
   sidebarWidth?: number;
 }) {
@@ -78,11 +86,26 @@ export function CanvasToolbar({
       {workflowTools?.map((tool) => (
         <button
           type="button"
-          className="rounded px-2 py-1 text-sm hover:bg-muted"
+          title={tool.label}
+          aria-label={tool.label}
+          className={
+            tool.iconSrc
+              ? iconButtonClass
+              : "rounded px-2 py-1 text-sm hover:bg-muted"
+          }
           key={tool.type}
           onClick={tool.create}
         >
-          {tool.label}
+          {tool.iconSrc ? (
+            <img
+              src={tool.iconSrc}
+              alt=""
+              className="size-4"
+              draggable={false}
+            />
+          ) : (
+            tool.label
+          )}
         </button>
       ))}
       <div className="mx-0.5 h-6 w-px bg-border" />
@@ -91,7 +114,7 @@ export function CanvasToolbar({
         title="AI 生成图片"
         aria-label="图片生成"
         onClick={onCreateImage}
-        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+        className={iconButtonClass}
       >
         <Sparkles className="size-4" />
       </button>
@@ -100,7 +123,7 @@ export function CanvasToolbar({
         title="AI 生成视频"
         aria-label="视频生成"
         onClick={onCreateVideo}
-        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-foreground/60 outline-none transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+        className={iconButtonClass}
       >
         <Video className="size-4" />
       </button>

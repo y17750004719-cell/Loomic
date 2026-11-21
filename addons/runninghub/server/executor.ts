@@ -1,0 +1,353 @@
+import { randomUUID } from "node:crypto";
+import { overrides, runningHubClient } from "@loomic/addon-runninghub/client";
+import type { Definition, Values } from "@loomic/addon-runninghub/workflow";
+import type { AddonConnection } from "@loomic/addon-sdk";
+import type Database from "better-sqlite3";
+import { fileTypeFromBuffer } from "file-type";
+import sharp from "sharp";
+export type RunningHubExecutorContext = {
+  getAdminClient(): {
+    database: {
+      sqlite: Database.Database;
+      withWriteLock<T>(operation: () => T | Promise<T>): Promise<T>;
+    };
+  };
+  env: { providerConnections: AddonConnection[] };
+  renewVt(vtSeconds: number): Promise<void>;
+  assetStorage?: {
+    read(bucket: string, objectPath: string): Promise<Buffer>;
+    write(
+      bucket: string,
+      objectPath: string,
+      buffer: Buffer,
+      upsert?: boolean,
+    ): Promise<void>;
+  };
+  readMp4Metadata?: (buffer: Buffer) => {
+    width?: number;
+    height?: number;
+    durationSeconds?: number;
+  };
+};
+type Item = {
+  id: string;
+  url: string;
+  outputType: string;
+  asset_id?: string;
+  width?: number;
+  height?: number;
+  mime_type?: string;
+  duration_seconds?: number;
+  unsupported?: boolean;
+};
+type Row = {
+  workspace_id: string;
+  project_id: string;
+  created_by: string;
+  status: string;
+  payload: { definition: Definition; inputs: Values };
+  generation_started_at?: string;
+  vendor_prediction_id?: string;
+  vendor_output?: Item[];
+  cancel_requested?: boolean;
+  cancel_sent?: boolean;
+};
+const formats: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  mp4: "video/mp4",
+};
+function fail(code: string, message: string): never {
+  throw Object.assign(new Error(message), { code });
+}
+function pending(message: string, delay = 5): never {
+  throw Object.assign(new Error(message), { code: "workflow_pending", delay });
+}
+const reference = (url: string) => {
+  const u = new URL(url);
+  return u.origin + u.pathname;
+};
+async function download(url: string) {
+  const u = new URL(url);
+  if (
+    u.protocol !== "https:" ||
+    u.username ||
+    u.password ||
+    (u.port && !(u.hostname === "hbxy.runninghub.cn" && u.port === "11143")) ||
+    (u.hostname !== "rh-comfyui01.tos-cn-beijing.volces.com" &&
+      !/(^|\.)(runninghub\.(cn|ai)|myqcloud\.com|aliyuncs\.com|runninghub\.com|rh-images\.xiaoyaoyou\.com)$/i.test(
+        u.hostname,
+      ))
+  )
+    throw new Error("返回了尚不支持的素材域名。");
+  const res = await fetch(u, {
+    redirect: "error",
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!res.ok || !res.body) throw new Error(`结果下载失败 (${res.status})`);
+  const cap = 256 * 1024 * 1024;
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > cap) throw new Error("结果文件超过 256 MB。");
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks);
+}
+export async function executeWorkflow(
+  jobId: string,
+  _message: Record<string, unknown>,
+  ctx: RunningHubExecutorContext,
+) {
+  const admin = ctx.getAdminClient();
+  const db = admin.database.sqlite;
+  const read = (): Row =>
+    JSON.parse(
+      (
+        db
+          .prepare("SELECT data FROM background_jobs WHERE id=?")
+          .get(jobId) as { data: string }
+      ).data,
+    );
+  const patchLocked = (fields: Record<string, unknown>) =>
+    db
+      .prepare("UPDATE background_jobs SET data=json_patch(data,?) WHERE id=?")
+      .run(JSON.stringify(fields), jobId);
+  const lock = <T>(op: () => T) => admin.database.withWriteLock(op);
+  const patch = (fields: Record<string, unknown>) =>
+    lock(() => patchLocked(fields));
+  const checkpoint = (item: Item) => {
+    const items = read().vendor_output;
+    if (!items) throw new Error("缺少结果清单。");
+    const index = items.findIndex((x) => x.id === item.id);
+    if (index < 0) throw new Error("结果清单已更改。");
+    if (!items[index]?.asset_id) items[index] = item;
+    patchLocked({
+      vendor_output: items,
+      result: {
+        outputs: items
+          .filter((x) => x.asset_id || x.unsupported)
+          .map(publicItem),
+      },
+    });
+  };
+  const row = read();
+  if (row.status === "canceled") return {};
+  const { definition, inputs } = row.payload;
+  if (!ctx.assetStorage || !ctx.readMp4Metadata)
+    fail("executor_context_unavailable", "宿主未提供素材存储服务。");
+  const key = ctx.env.providerConnections.find(
+    (c) =>
+      c.providerId === "runninghub" &&
+      c.connectionId === (definition.connectionId ?? "runninghub"),
+  )?.apiKey;
+  if (!key) fail("provider_not_found", "请检查 RunningHub 凭证。");
+  const api = runningHubClient(key);
+  let taskId = row.vendor_prediction_id;
+  if (!taskId) {
+    if (row.generation_started_at) {
+      if (Date.now() - Date.parse(row.generation_started_at) < 90000)
+        pending("正在等待提交回执。");
+      fail(
+        "provider_recovery_unavailable",
+        `提交结果待核对，请先在 RunningHub 查看任务记录。本地任务 ${jobId}`,
+      );
+    }
+    const graph = await api.inspect(definition.workflowId);
+    if (graph.signature !== definition.signature)
+      fail("invalid_input", "远端工作流已更新，请重新导入并核对字段。");
+    const fields = await overrides(definition.fields, inputs, async (id) => {
+      const asset = db
+        .prepare(
+          "SELECT data FROM asset_objects WHERE id=? AND workspace_id=? AND deleted_at IS NULL",
+        )
+        .get(id, row.workspace_id) as { data: string } | undefined;
+      if (!asset) fail("invalid_input", "输入素材已不可用。");
+      const a = JSON.parse(asset.data);
+      if (!String(a.mime_type).startsWith("image/"))
+        fail("invalid_input", "需要图片素材。");
+      const buffer = await ctx.assetStorage?.read(a.bucket, a.object_path);
+      if (!buffer) fail("invalid_input", "输入素材已不可用。");
+      return api.upload(
+        new Blob([new Uint8Array(buffer)], { type: a.mime_type }),
+        `image.${String(a.mime_type).split("/")[1]}`,
+      );
+    });
+    const claimed = await lock(() =>
+      db
+        .prepare(
+          "UPDATE background_jobs SET data=json_set(data,'$.generation_started_at',?,'$.vendor_name','runninghub') WHERE id=? AND status='running' AND json_extract(data,'$.generation_started_at') IS NULL AND coalesce(json_extract(data,'$.cancel_requested'),0)=0",
+        )
+        .run(new Date().toISOString(), jobId),
+    );
+    if (!claimed.changes) pending("正在确认任务状态。");
+    let initialStatus: string | undefined;
+    try {
+      const created = await api.create(definition.workflowId, fields);
+      taskId = created.taskId;
+      initialStatus = created.taskStatus;
+    } catch (e) {
+      if (e instanceof Error && "rejected" in e)
+        fail("provider_submit_failed", String((e as Error).message));
+      fail(
+        "provider_recovery_unavailable",
+        `提交结果待核对，请先在 RunningHub 查看任务记录。本地任务 ${jobId}`,
+      );
+    }
+    await patch({
+      vendor_prediction_id: taskId,
+      vendor_initial_status: initialStatus,
+    });
+  }
+  let items = row.vendor_output;
+  if (!items) {
+    const current = read();
+    if (current.cancel_requested && !current.cancel_sent) {
+      try {
+        await api.cancel(taskId);
+        await patch({ cancel_sent: true });
+      } catch {
+        /* A finished task can reject cancellation. Query it below. */
+      }
+    }
+    let remote: Awaited<ReturnType<typeof api.query>>;
+    try {
+      remote = await api.query(taskId);
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (
+        e instanceof TypeError ||
+        (e instanceof Error &&
+          ["TimeoutError", "AbortError"].includes(e.name)) ||
+        status === 429 ||
+        (status && status >= 500)
+      ) {
+        const retry = Number((e as { retryAfter?: string }).retryAfter);
+        pending("查询暂时不可用。", Math.max(5, Math.min(600, retry || 10)));
+      }
+      throw e;
+    }
+    if (["CANCELLED", "CANCELED"].includes(remote.status)) {
+      await patch({
+        status: "canceled",
+        error_message: "远端已确认取消。",
+        canceled_at: new Date().toISOString(),
+      });
+      return {};
+    }
+    if (remote.status === "FAILED")
+      fail(
+        "provider_generation_failed",
+        `RunningHub 任务失败 (${remote.errorCode ?? "FAILED"})${current.cancel_requested ? "；此前已请求取消，远端未单独确认取消。" : ""}`,
+      );
+    if (
+      ![
+        "SUCCESS",
+        "QUEUED",
+        "RUNNING",
+        "PENDING",
+        "CREATE",
+        "WAITING",
+      ].includes(remote.status)
+    )
+      throw new Error("RunningHub 返回了无法识别的任务状态。");
+    if (remote.status !== "SUCCESS")
+      pending(
+        current.cancel_requested
+          ? "已请求取消，等待远端确认。"
+          : "等待 RunningHub 生成。",
+      );
+    if (!remote.results?.length)
+      fail("provider_result_missing", "工作流没有返回结果。");
+    const results = remote.results;
+    items = await lock(() => {
+      const existing = read().vendor_output;
+      if (existing) return existing;
+      const manifest = results.map((x) => ({ ...x, id: randomUUID() }));
+      patchLocked({
+        vendor_output: manifest,
+        generation_completed_at: new Date().toISOString(),
+      });
+      return manifest;
+    });
+  }
+  for (const item of items) {
+    if (item.asset_id || item.unsupported) continue;
+    const mime = formats[item.outputType.toLowerCase()];
+    if (!mime) {
+      item.unsupported = true;
+      await lock(() => checkpoint(item));
+      continue;
+    }
+    await ctx.renewVt(180);
+    let bytes: Buffer;
+    try {
+      bytes = await download(item.url);
+    } catch (e) {
+      const fresh = await api.query(taskId);
+      const matches = fresh.results?.filter(
+        (x) =>
+          x.outputType === item.outputType &&
+          reference(x.url) === reference(item.url),
+      );
+      const renewed = matches?.length === 1 ? matches[0] : undefined;
+      if (!renewed || renewed.url === item.url) throw e;
+      item.url = renewed.url;
+      await lock(() => checkpoint(item));
+      bytes = await download(item.url);
+    }
+    if ((await fileTypeFromBuffer(bytes))?.mime !== mime)
+      throw new Error("结果文件内容与远端返回的格式不一致。");
+    const video = mime === "video/mp4" ? ctx.readMp4Metadata(bytes) : undefined;
+    const { width, height } = video ?? (await sharp(bytes).metadata());
+    if (!width || !height) throw new Error("结果文件缺少有效的媒体尺寸。");
+    const path = `${row.workspace_id}/generated/${jobId}/${item.id}.${item.outputType.toLowerCase()}`;
+    await ctx.assetStorage.write("project-assets", path, bytes, true);
+    await lock(() =>
+      db
+        .transaction(() => {
+          const data = {
+            id: item.id,
+            workspace_id: row.workspace_id,
+            project_id: row.project_id,
+            created_by: row.created_by,
+            bucket: "project-assets",
+            object_path: path,
+            mime_type: mime,
+            byte_size: bytes.length,
+            created_at: new Date().toISOString(),
+          };
+          db.prepare(
+            "INSERT OR IGNORE INTO asset_objects(_key,data) VALUES (?,?)",
+          ).run(item.id, JSON.stringify(data));
+          Object.assign(item, {
+            asset_id: item.id,
+            width,
+            height,
+            ...(video?.durationSeconds
+              ? { duration_seconds: video.durationSeconds }
+              : {}),
+            mime_type: mime,
+          });
+          checkpoint(item);
+        })
+        .immediate(),
+    );
+  }
+  await patch({ download_completed_at: new Date().toISOString() });
+  return { outputs: items.map(publicItem) };
+}
+function publicItem({ url: _, ...rest }: Item) {
+  return rest;
+}

@@ -21,7 +21,7 @@ const getJobPolicy = vi.hoisted(() =>
         incrementAttempt: false,
         heartbeatSeconds: 30,
         visibilityTimeoutSeconds: 120,
-        retrySignal: { code: "fixture_pending", defaultDelaySeconds: 5 },
+        retrySignal: { code: "workflow_pending", defaultDelaySeconds: 5 },
         cancel: "remote-ack",
         failureMode: "retry",
       },
@@ -135,7 +135,7 @@ describe("worker message processing", () => {
       vi
         .fn()
         .mockRejectedValue(
-          Object.assign(new Error(), { code: "fixture_pending", delay: 35 }),
+          Object.assign(new Error(), { code: "workflow_pending", delay: 35 }),
         ),
     );
     await processMessage(

@@ -1,62 +1,87 @@
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import {
-  Handle,
   type NodeProps,
-  NodeResizer,
-  Position,
   useReactFlow,
   useStore,
   useViewport,
 } from "@xyflow/react";
 import { Download, LoaderCircle } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import { GenerationComposer } from "./generation-composer";
+import {
+  WorkflowNodeFrame,
+  WorkflowNodeResizer,
+  WorkflowPort,
+} from "./workflow-node-frame";
 
 function GenerationComposerOverlay({
-  id,
-  data,
-  isVideo,
   x,
   y,
+  composer,
 }: {
-  id: string;
-  data: WorkflowNode["data"];
-  isVideo: boolean;
   x: number;
   y: number;
+  composer(position: { x: number; y: number }): ReactNode;
 }) {
   useViewport();
   const { flowToScreenPosition } = useReactFlow();
   const position = flowToScreenPosition({ x, y });
-
   return createPortal(
-    <GenerationComposer
-      id={id}
-      data={data}
-      isVideo={isVideo}
-      position={{ x: position.x, y: position.y + 8 }}
-    />,
+    composer({ x: position.x, y: position.y + 8 }),
     document.body,
   );
 }
 
-export function GenerationNode({
-  id,
-  data,
-  selected,
-  type,
-  width,
-  height,
-  positionAbsoluteX,
-  positionAbsoluteY,
-}: NodeProps<WorkflowNode>) {
+export function GenerationNode(props: NodeProps<WorkflowNode>) {
+  const isVideo = props.type === "video-generator";
+  return (
+    <GenerationFrame
+      node={props}
+      isVideo={isVideo}
+      ports={
+        <>
+          <WorkflowPort type="target" id="image" title="输入图片" />
+          {!isVideo && (
+            <WorkflowPort type="source" id="image" title="输出图片" />
+          )}
+        </>
+      }
+      composer={(position) => (
+        <GenerationComposer
+          id={props.id}
+          data={props.data}
+          isVideo={isVideo}
+          position={position}
+        />
+      )}
+    />
+  );
+}
+
+export function GenerationFrame({
+  node: {
+    id,
+    data,
+    selected,
+    width,
+    height,
+    positionAbsoluteX,
+    positionAbsoluteY,
+  },
+  isVideo = false,
+  ports,
+  composer,
+}: {
+  node: NodeProps<WorkflowNode>;
+  isVideo?: boolean;
+  ports: ReactNode;
+  composer(position: { x: number; y: number }): ReactNode;
+}) {
   const { selectOutput, overlayBlocked } = useWorkflowCanvas();
-  const isVideo = type === "video-generator";
-  const zoom = useStore((state) => state.transform[2]);
   const showComposer = useStore(
     (state) =>
       selected &&
@@ -75,38 +100,17 @@ export function GenerationNode({
   const hasPreview = Boolean(activeOutput?.imageUrl || activeOutput?.videoUrl);
   const loading = data.status === "queued" || data.status === "running";
   return (
-    <div
-      className="workflow-generator"
+    <WorkflowNodeFrame
       data-generator-kind={isVideo ? "video" : "image"}
-      style={
-        {
-          width: previewWidth,
-          height: previewHeight,
-          "--workflow-zoom": zoom,
-        } as CSSProperties
-      }
+      style={{
+        width: previewWidth,
+        height: previewHeight,
+      }}
     >
-      <NodeResizer
-        isVisible={selected}
-        keepAspectRatio
-        minWidth={80}
-        minHeight={80}
-        lineStyle={{ borderWidth: 8 / zoom, borderColor: "transparent" }}
-        handleStyle={{
-          backgroundColor: "transparent",
-          border: "1px solid transparent",
-          borderRadius: 2,
-        }}
-      />
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="image"
-        title="输入图片"
-        className="workflow-generator-handle"
-      />
+      <WorkflowNodeResizer selected={selected} />
+      {ports}
       <div className="workflow-generator-preview" data-empty={!hasPreview}>
-        {isVideo && activeOutput?.videoUrl ? (
+        {activeOutput?.videoUrl ? (
           // biome-ignore lint/a11y/useMediaCaption: Generated media has no caption track.
           <video
             src={activeOutput.videoUrl}
@@ -168,32 +172,21 @@ export function GenerationNode({
             <a
               className="ml-auto inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
               href={activeOutput.videoUrl ?? activeOutput.imageUrl}
-              download={isVideo ? "video.mp4" : "image.png"}
+              download={activeOutput.videoUrl ? "video.mp4" : "image.png"}
             >
               <Download size={12} />
-              下载{isVideo ? "视频" : "图片"}
+              下载{activeOutput.videoUrl ? "视频" : "图片"}
             </a>
           )}
         </div>
       )}
-      {!isVideo && (
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="image"
-          title="输出图片"
-          className="workflow-generator-handle"
-        />
-      )}
       {showComposer && !overlayBlocked && (
         <GenerationComposerOverlay
-          id={id}
-          data={data}
-          isVideo={isVideo}
+          composer={composer}
           x={positionAbsoluteX + previewWidth / 2}
           y={positionAbsoluteY + previewHeight}
         />
       )}
-    </div>
+    </WorkflowNodeFrame>
   );
 }

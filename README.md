@@ -157,6 +157,17 @@ pnpm build
 
 API、Worker 和 Agent 结构化日志写入 `apps/server/logs/pipeline-YYYY-MM-DD.log`；可通过 `LOOMIC_LOG_FILE` 指定其他文件（相对项目根目录，指定后需自行轮转）。运行失败事件的 `error.details.errorCode` 与 `agent_runs.error_code` 可区分网络、供应商 5xx、超时和取消。
 
+### 管理本地插件
+
+把插件包放到 `addons/` 后，在仓库根目录运行以下命令。以 RunningHub 为例：
+
+```bash
+pnpm addons:install runninghub
+pnpm addons:uninstall runninghub
+```
+
+命令会同步前后端构建依赖和注册表。执行前停止 Loomic，执行后重新启动，发布时重新构建。卸载保留插件源码、连接配置、API Key 和工作流数据。重装后沿用原来的设置。「设置 → 插件」中的启用开关继续控制已安装插件是否启用。ZHENZHEN 目前是宿主的内置依赖，可在设置页停用。
+
 ### 数据与备份
 
 默认 `LOOMIC_DATA_ROOT=./data`，相对路径始终以项目根目录为基准：

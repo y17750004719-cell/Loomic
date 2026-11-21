@@ -2,6 +2,7 @@
 import { Popover } from "@base-ui/react/popover";
 import type { ImageOutputOptions, ImageThinkingLevel } from "@loomic/shared";
 import { Check, ChevronDown, Link2, X } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   getProviderModelGroupLabel,
   groupProviderModels,
@@ -20,6 +21,23 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { ImageSizeControls } from "./image-size-controls";
+
+export const imageGeneratorDropdownClass =
+  "flex h-8 min-w-0 items-center rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
+
+export function ImageGeneratorDropdownLabel({
+  children,
+}: { children: ReactNode }) {
+  return (
+    <>
+      <span className="truncate">{children}</span>
+      <ChevronDown
+        aria-hidden="true"
+        className="h-3 w-3 shrink-0 text-muted-foreground"
+      />
+    </>
+  );
+}
 
 const QUALITIES = [
   { value: "auto", label: "自动" },
@@ -99,20 +117,16 @@ export function ImageGeneratorControls({
         : "grid-cols-3";
   const modelGroups = groupProviderModels(models);
   return (
-    <div className="mt-1 flex items-center justify-between gap-2">
+    <>
       <Popover.Root>
         <Popover.Trigger
           aria-label="图像设置"
-          className="flex h-8 min-w-0 items-center gap-1 rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          className={`${imageGeneratorDropdownClass} gap-1`}
         >
-          <span className="truncate">
+          <ImageGeneratorDropdownLabel>
             {getImageOutputSummary(currentModel, outputOptions, quality) ??
               `${choices.qualities.length ? `${QUALITIES.find((option) => option.value === quality)?.label ?? quality} · ` : ""}${resolution === "auto" ? "auto" : `${ratio === "custom" ? customRatio : (choices.ratios[ratio] ?? ratio)} · ${resolution.toUpperCase()}`}`}
-          </span>
-          <ChevronDown
-            aria-hidden="true"
-            className="h-3 w-3 shrink-0 text-muted-foreground"
-          />
+          </ImageGeneratorDropdownLabel>
         </Popover.Trigger>
         <Popover.Portal container={portalContainer}>
           <Popover.Positioner
@@ -255,7 +269,7 @@ export function ImageGeneratorControls({
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label="选择图像模型"
-            className="flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            className={`${imageGeneratorDropdownClass} gap-1.5`}
           >
             {currentModel?.iconUrl && (
               <img
@@ -264,14 +278,10 @@ export function ImageGeneratorControls({
                 className="h-3.5 w-3.5 shrink-0 rounded-full"
               />
             )}
-            <span className="truncate">
+            <ImageGeneratorDropdownLabel>
               {currentModel?.displayName ??
                 model.split(":").pop()?.split("/").pop()}
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              className="h-3 w-3 shrink-0 text-muted-foreground"
-            />
+            </ImageGeneratorDropdownLabel>
           </DropdownMenuTrigger>
           <DropdownMenuContent
             side="top"
@@ -314,28 +324,48 @@ export function ImageGeneratorControls({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* Generate button */}
-        <button
-          type="button"
-          aria-label="生成图片"
-          onClick={() => void handleGenerate()}
-          disabled={!prompt.trim() || !!sizeError || loading || uploading}
-          className="flex h-8 min-w-12 items-center justify-center gap-1 rounded-full bg-primary p-2 text-primary-foreground transition-colors hover:bg-primary/80 hover:accent-glow disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-        >
-          {loading ? (
-            <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
-          ) : (
-            <svg
-              aria-hidden="true"
-              className="h-3.5 w-[9.3px] shrink-0"
-              viewBox="0 0 8 10"
-              fill="currentColor"
-            >
-              <path d="M6.9 4.36H5.385V.76c0-.84-.447-1.01-.991-.38L4 .835.677 4.685c-.457.525-.265.955.422.955h1.517v3.6c0 .84.446 1.01.991.38L4 9.165l3.323-3.85c.456-.525.265-.955-.422-.955" />
-            </svg>
-          )}
-        </button>
+        <GenerateButton
+          label="生成图片"
+          run={handleGenerate}
+          loading={loading}
+          disabled={!prompt.trim() || !!sizeError || uploading}
+        />
       </div>
-    </div>
+    </>
+  );
+}
+
+export function GenerateButton({
+  label,
+  run,
+  disabled,
+  loading,
+}: {
+  label: string;
+  run(): void;
+  disabled: boolean;
+  loading: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={run}
+      disabled={disabled || loading}
+      className="flex h-8 min-w-12 items-center justify-center gap-1 rounded-full bg-primary p-2 text-primary-foreground transition-colors hover:bg-primary/80 hover:accent-glow disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+    >
+      {loading ? (
+        <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
+      ) : (
+        <svg
+          aria-hidden="true"
+          className="h-3.5 w-[9.3px] shrink-0"
+          viewBox="0 0 8 10"
+          fill="currentColor"
+        >
+          <path d="M6.9 4.36H5.385V.76c0-.84-.447-1.01-.991-.38L4 .835.677 4.685c-.457.525-.265.955.422.955h1.517v3.6c0 .84.446 1.01.991.38L4 9.165l3.323-3.85c.456-.525.265-.955-.422-.955" />
+        </svg>
+      )}
+    </button>
   );
 }

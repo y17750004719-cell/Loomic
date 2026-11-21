@@ -73,6 +73,11 @@ export type WorkflowCanvasContextValue = {
   imageModels: ImageModelInfo[];
   videoModels: VideoModelInfo[];
   overlayBlocked?: boolean;
+  imageConnection?: {
+    nodeId: string;
+    ports: string[];
+    finish(portId?: string): void;
+  } | null;
   availableImages: ImageReference[];
   startImageSelection: (nodeId: string) => void;
   uploadImage: (nodeId: string, file: File, slot?: "first" | "last") => void;

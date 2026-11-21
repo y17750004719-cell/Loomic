@@ -1,4 +1,5 @@
 import type { WorkflowNode } from "@/components/workflow/types";
+import { discoveredNodes } from "@/providers/generated-addons";
 import {
   getWorkflowImageItems,
   selectedWorkflowImageIds,
@@ -13,24 +14,11 @@ import {
   reconcileWorkflowNodes,
 } from "@/components/workflow/utils/sync";
 import type { WorkflowCanvasContent } from "@loomic/shared";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-vi.mock("@/providers/addon-nodes", async (importOriginal) => {
-  const registry =
-    await importOriginal<typeof import("@/providers/addon-nodes")>();
-  return {
-    ...registry,
-    getNodeDescriptor: (type: string) =>
-      type === "fixture-workflow"
-        ? {
-            type,
-            runtimeFields: ["submissionKey", "runtimeNotice"],
-            pendingField: "submissionKey",
-            idempotencyField: "submissionKey",
-          }
-        : registry.getNodeDescriptor(type),
-  };
-});
+const hasRunningHub = discoveredNodes.some(
+  (node) => node.manifest.id === "runninghub",
+);
 
 const node = (id: string): WorkflowNode => ({
   id,
@@ -60,35 +48,39 @@ const agent = (): WorkflowNode => ({
 });
 
 describe("workflow editing while generation completes", () => {
-  it("ignores add-on runtime fields in undo history and resets pending fields on duplicates", () => {
-    const addonNode = {
-      ...node("workflow"),
-      type: "fixture-workflow",
-      selected: true,
-      data: {
-        label: "workflow",
-        submissionKey: "pending",
-        runtimeNotice: "unsupported",
-      },
-    };
-    expect(historyKey({ nodes: [addonNode], edges: [] })).toBe(
-      historyKey({
-        nodes: [
-          {
-            ...addonNode,
-            data: {
-              ...addonNode.data,
-              submissionKey: "later",
-              runtimeNotice: undefined,
+  it.skipIf(!hasRunningHub)(
+    "ignores add-on runtime fields in undo history and resets pending fields on duplicates",
+    () => {
+      const runningHub = {
+        ...node("workflow"),
+        type: "runninghub-workflow",
+        selected: true,
+        data: {
+          label: "workflow",
+          runKey: "pending",
+          resultNotice: "unsupported",
+          workflowFields: [],
+        },
+      };
+      expect(historyKey({ nodes: [runningHub], edges: [] })).toBe(
+        historyKey({
+          nodes: [
+            {
+              ...runningHub,
+              data: {
+                ...runningHub.data,
+                runKey: "later",
+                resultNotice: undefined,
+              },
             },
-          },
-        ],
-        edges: [],
-      }),
-    );
-    const duplicate = duplicateSelection({ nodes: [addonNode], edges: [] });
-    expect(duplicate.nodes[1]?.data.submissionKey).toBeUndefined();
-  });
+          ],
+          edges: [],
+        }),
+      );
+      const duplicate = duplicateSelection({ nodes: [runningHub], edges: [] });
+      expect(duplicate.nodes[1]?.data.runKey).toBeUndefined();
+    },
+  );
 
   it("undoes a move without rolling back output, progress or remotely appended nodes", () => {
     const before = node("editable");

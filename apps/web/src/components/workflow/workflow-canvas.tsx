@@ -120,11 +120,12 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       },
       persistNow,
       sanitizeErrorMessage,
-      resolveIncomingValues: (nodeId: string) =>
+      resolveIncomingValues: (nodeId: string, allowMissing = false) =>
         connectedWorkflowImages(
           graph.nodesRef.current,
           graph.edgesRef.current,
           nodeId,
+          allowMissing,
         ),
     }),
     [
@@ -325,6 +326,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       selectOutput,
       addonHost,
       addonCanvasContexts,
+      imageConnection: graph.imageConnection,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
     }),
     [
@@ -335,6 +337,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       graph.setEdges,
       addonHost,
       addonCanvasContexts,
+      graph.imageConnection,
       imageModels,
       videoModels,
       availableImages,
@@ -474,6 +477,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             .map((n) => ({
               type: n.type,
               label: n.menuLabel,
+              iconSrc: n.menuIconSrc,
               create: () => {
                 addNode(n.type);
                 setActiveTool("selection");

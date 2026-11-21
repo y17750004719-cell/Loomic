@@ -44,7 +44,7 @@
   cursor: copy;
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle) {
+.workflow-flow .workflow-handle {
   --workflow-handle-scale: 0.65;
   min-width: 0;
   min-height: 0;
@@ -59,18 +59,30 @@
   transition: opacity 160ms ease, visibility 160ms;
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-left {
+.workflow-flow .workflow-handle.react-flow__handle-left {
   --workflow-handle-enter-x: calc(16px / var(--workflow-zoom, 1));
   left: 0;
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-right {
+.workflow-flow .workflow-handle.react-flow__handle-right {
   --workflow-handle-enter-x: calc(-16px / var(--workflow-zoom, 1));
   right: 0;
 }
 
+.workflow-input-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* Keep the row's vertical position and resolve the horizontal inset against the frame. */
+.workflow-flow .workflow-input-row > .workflow-handle.react-flow__handle-left {
+  top: auto;
+  bottom: auto;
+}
+
 /* Keep the anchor geometry fixed during zoom; size only the hit area and icon. */
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle)::before {
+.workflow-flow .workflow-handle::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -79,23 +91,23 @@
   transform: translateY(-50%);
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-left::before {
+.workflow-flow .workflow-handle.react-flow__handle-left::before {
   right: 0;
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-right::before {
+.workflow-flow .workflow-handle.react-flow__handle-right::before {
   left: 0;
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-left::after {
+.workflow-flow .workflow-handle.react-flow__handle-left::after {
   right: calc(16px / var(--workflow-zoom, 1));
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle).react-flow__handle-right::after {
+.workflow-flow .workflow-handle.react-flow__handle-right::after {
   left: calc(16px / var(--workflow-zoom, 1));
 }
 
-.workflow-flow :is(.workflow-handle, .workflow-generator-handle)::after {
+.workflow-flow .workflow-handle::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -112,8 +124,8 @@
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.workflow-flow .react-flow__node:is(:hover, :focus-visible) :is(.workflow-handle, .workflow-generator-handle),
-.workflow-flow:has(.react-flow__connection, .react-flow__handle.clickconnecting) :is(.workflow-handle, .workflow-generator-handle) {
+.workflow-flow .react-flow__node:is(:hover, :focus-visible) .workflow-handle.connectable,
+.workflow-flow:has(.react-flow__connection, .react-flow__handle.clickconnecting) .workflow-handle.connectable {
   --workflow-handle-scale: 1;
   --workflow-handle-x: 0px;
   opacity: 1;
@@ -121,7 +133,7 @@
 }
 
 @media (hover: none) {
-  .workflow-flow :is(.workflow-handle, .workflow-generator-handle) {
+  .workflow-flow .workflow-handle.connectable {
     --workflow-handle-scale: 1;
     --workflow-handle-x: 0px;
     opacity: 1;
@@ -130,22 +142,24 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workflow-flow :is(.workflow-handle, .workflow-generator-handle),
-  .workflow-flow :is(.workflow-handle, .workflow-generator-handle)::after {
+  .workflow-flow .workflow-handle,
+  .workflow-flow .workflow-handle::after,
+  .workflow-flow .workflow-node-frame::after {
     transition: none;
   }
 }
 
-.workflow-generator {
+.workflow-node-frame {
   position: relative;
+  border-radius: 8px;
   overflow: visible;
 }
 
-.workflow-generator::after {
+.workflow-node-frame::after {
   position: absolute;
   inset: 0;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: inherit;
   content: "";
   opacity: 0;
   pointer-events: none;
@@ -153,33 +167,33 @@
   z-index: 1;
 }
 
-.workflow-flow .react-flow__node:hover .workflow-generator::after {
+.workflow-flow .react-flow__node:hover .workflow-node-frame::after {
   border-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
   opacity: 1;
 }
 
-.workflow-flow .react-flow__node.selected .workflow-generator::after {
+.workflow-flow .react-flow__node.selected .workflow-node-frame::after {
   border-color: var(--muted-foreground);
   opacity: 1;
 }
 
-.workflow-generator .react-flow__resize-control {
+.workflow-node-frame .react-flow__resize-control {
   z-index: 2;
 }
 
-.workflow-generator .react-flow__resize-control.top {
+.workflow-node-frame .react-flow__resize-control.top {
   top: calc(-4px / var(--workflow-zoom));
 }
 
-.workflow-generator .react-flow__resize-control.bottom {
+.workflow-node-frame .react-flow__resize-control.bottom {
   bottom: calc(-4px / var(--workflow-zoom));
 }
 
-.workflow-generator .react-flow__resize-control.left {
+.workflow-node-frame .react-flow__resize-control.left {
   left: calc(-4px / var(--workflow-zoom));
 }
 
-.workflow-generator .react-flow__resize-control.right {
+.workflow-node-frame .react-flow__resize-control.right {
   right: calc(-4px / var(--workflow-zoom));
 }
 
@@ -199,7 +213,7 @@
   background: var(--muted);
 }
 
-.workflow-generator .react-flow__resize-control.handle {
+.workflow-node-frame .react-flow__resize-control.handle {
   width: 8px;
   height: 8px;
   border: 1px solid transparent;
@@ -207,28 +221,28 @@
   background: transparent;
 }
 
-.workflow-generator .react-flow__resize-control.line {
+.workflow-node-frame .react-flow__resize-control.line {
   border-color: transparent;
 }
 
-.workflow-generator .react-flow__resize-control.line.top,
-.workflow-generator .react-flow__resize-control.line.bottom {
+.workflow-node-frame .react-flow__resize-control.line.top,
+.workflow-node-frame .react-flow__resize-control.line.bottom {
   left: calc(-4px / var(--workflow-zoom));
   width: calc(100% + 8px / var(--workflow-zoom));
 }
 
-.workflow-generator .react-flow__resize-control.line.left,
-.workflow-generator .react-flow__resize-control.line.right {
+.workflow-node-frame .react-flow__resize-control.line.left,
+.workflow-node-frame .react-flow__resize-control.line.right {
   top: calc(-4px / var(--workflow-zoom));
   height: calc(100% + 8px / var(--workflow-zoom));
 }
 
-.workflow-generator .react-flow__resize-control.handle:not(.top):not(.bottom),
-.workflow-generator .react-flow__resize-control.handle:not(.left):not(.right) {
+.workflow-node-frame .react-flow__resize-control.handle:not(.top):not(.bottom),
+.workflow-node-frame .react-flow__resize-control.handle:not(.left):not(.right) {
   display: none;
 }
 
-.workflow-flow .react-flow__node:focus-visible .workflow-node,
+.workflow-flow .react-flow__node:focus-visible :is(.workflow-node, .workflow-node-frame),
 .workflow-flow .react-flow__edge:focus-visible path {
   outline: 2px solid var(--ring);
   outline-offset: 3px;

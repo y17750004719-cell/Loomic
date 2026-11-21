@@ -273,7 +273,7 @@ describe("workflow image uploads and references", () => {
       '[data-node-kind="image-input"]',
     );
     assert(frame);
-    expect(frame).toHaveClass("workflow-generator");
+    expect(frame).toHaveClass("workflow-node-frame");
     expect(frame.querySelector(".workflow-generator-preview")).toHaveAttribute(
       "data-empty",
       "false",
