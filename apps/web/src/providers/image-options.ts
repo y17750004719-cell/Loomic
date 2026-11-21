@@ -98,6 +98,118 @@ export function normalizeImageOutputOptionsForModel(
   ) as ImageSettingsValue;
 }
 
+export type WorkflowImageSettings = ImageSettingsValue & {
+  aspectRatio?: string | undefined;
+  resolution?: string | undefined;
+  thinkingLevel?: "minimal" | "medium" | "high" | undefined;
+};
+
+export function readWorkflowImageSettings(
+  value: WorkflowImageSettings,
+): WorkflowImageSettings {
+  const {
+    aspectRatio,
+    resolution,
+    thinkingLevel,
+    quality,
+    outputFormat,
+    providerOptions,
+    background,
+    outputCompression,
+    complexity,
+    moderation,
+    frameCount,
+    frameDurationMs,
+    svg,
+  } = value;
+  return {
+    aspectRatio,
+    resolution,
+    thinkingLevel,
+    quality,
+    outputFormat,
+    providerOptions,
+    background,
+    outputCompression,
+    complexity,
+    moderation,
+    frameCount,
+    frameDurationMs,
+    svg,
+  };
+}
+
+export function normalizeWorkflowImageSettings(
+  model: string,
+  info: ImageModelInfo | undefined,
+  value: WorkflowImageSettings,
+  mode: ImageGenerationMode,
+): WorkflowImageSettings {
+  const output = normalizeImageOutputOptionsForModel(
+    info,
+    readWorkflowImageSettings({
+      ...value,
+      aspectRatio: undefined,
+      resolution: undefined,
+      thinkingLevel: undefined,
+    }),
+    mode,
+  );
+  const choices = getImageParameterChoices(model, info, mode);
+  const capabilities = info?.imageCapabilities;
+  const defaultResolution = capabilities?.defaultResolution ?? "2k";
+  const resolution =
+    value.resolution && choices.resolutions.includes(value.resolution)
+      ? value.resolution
+      : choices.resolutions.includes(defaultResolution)
+        ? defaultResolution
+        : choices.resolutions[0];
+  const aspectRatio = resolveImageOptionsForModel(
+    {
+      model,
+      customRatio: value.aspectRatio,
+      resolution,
+      ...output,
+      ...(value.aspectRatio
+        ? {
+            ratio: (Object.entries(choices.ratios).find(
+              ([, ratio]) => ratio === value.aspectRatio,
+            )?.[0] ?? "custom") as ImageGenerationOptions["ratio"],
+          }
+        : {}),
+    },
+    info,
+  ).aspectRatio;
+  const quality =
+    output.quality && choices.qualities.includes(output.quality)
+      ? output.quality
+      : choices.qualities.includes("high")
+        ? "high"
+        : choices.qualities[0];
+  const thinkingLevel =
+    capabilities?.thinkingLevels?.find(
+      (level) => level === value.thinkingLevel,
+    ) ??
+    capabilities?.defaultThinkingLevel ??
+    capabilities?.thinkingLevels?.[0];
+  const outputFormat =
+    output.outputFormat && choices.formats.includes(output.outputFormat)
+      ? output.outputFormat
+      : undefined;
+  return {
+    ...output,
+    aspectRatio,
+    resolution,
+    quality,
+    thinkingLevel,
+    outputFormat,
+    svg: outputFormat === "svg" ? output.svg : undefined,
+    frameCount: outputFormat === "gif" ? output.frameCount : undefined,
+    frameDurationMs:
+      outputFormat === "gif" ? output.frameDurationMs : undefined,
+  };
+}
+
 type ImageParameters = ImageGenerationOptions &
   ImageOutputOptions & { model?: string };
 

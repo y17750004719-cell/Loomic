@@ -1,3 +1,4 @@
+import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
 import { Download } from "lucide-react";
@@ -8,6 +9,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function ImagePreviewNode({
   id,
@@ -24,16 +26,18 @@ export function ImagePreviewNode({
       aria-label={data.label}
       data-node-kind="image-preview"
       style={{
-        width: width ?? defaultSize.width,
-        height: height ?? defaultSize.height,
+        width: width && width > 0 ? width : defaultSize.width,
+        height: height && height > 0 ? height : defaultSize.height,
       }}
     >
       <WorkflowNodeResizer selected={selected} />
       <WorkflowPort type="target" id="image" title="接收图片" />
-      <div className="workflow-generator-preview" data-empty={!image?.imageUrl}>
-        {image?.imageUrl ? (
-          <img
-            src={image.imageUrl}
+      <div className="workflow-generator-preview" data-empty={!image}>
+        {image ? (
+          <WorkflowPreviewImage
+            key={image.assetId}
+            assetId={image.assetId}
+            fallback={image.imageUrl}
             alt={image.label}
             className="h-full w-full object-contain"
           />
@@ -41,9 +45,9 @@ export function ImagePreviewNode({
           <span className="sr-only">连接图片节点以预览</span>
         )}
       </div>
-      {selected && image?.imageUrl && (
+      {selected && image && (
         <a
-          href={image.imageUrl}
+          href={assetDownloadUrl(image.assetId)}
           download
           className="nodrag absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
         >

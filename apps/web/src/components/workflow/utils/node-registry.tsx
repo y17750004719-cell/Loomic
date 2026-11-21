@@ -1,8 +1,12 @@
+import { ComposerBoundaryContext } from "@/components/canvas/composer-boundary";
 import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
 import {
+  type InternalNode,
   type NodeTypes,
   useReactFlow,
+  useStore,
   useUpdateNodeInternals,
+  useViewport,
 } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
 import {
@@ -13,9 +17,15 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
-import { AddonGenerationFrame } from "../nodes/addon-generation-frame";
-import { GenerationNode } from "../nodes/generation-node";
+import { createPortal } from "react-dom";
+import {
+  AddonGenerationComposer,
+  AddonGenerationFrame,
+} from "../nodes/addon-generation-frame";
+import { GenerationComposer } from "../nodes/generation-composer";
+import { GenerationNode, generationFrameSize } from "../nodes/generation-node";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
@@ -34,10 +44,24 @@ const GenerationContext = createContext<{
   descriptor?: NodeDescriptor | undefined;
 } | null>(null);
 
+const ComposerPositionContext = createContext<{ x: number; y: number } | null>(
+  null,
+);
+
 const canvasUi: CanvasNodeUi<ReactNode, ReactElement> = {
   Generation(content) {
     const context = useContext(GenerationContext);
+    const position = useContext(ComposerPositionContext);
     if (!context) return <></>;
+    if (position) {
+      return (
+        <AddonGenerationComposer
+          node={context.node as NodeProps<WorkflowNode>}
+          content={content}
+          position={position}
+        />
+      );
+    }
     return (
       <AddonGenerationFrame
         node={context.node as NodeProps<WorkflowNode>}
@@ -211,3 +235,84 @@ export const nodeTypes: NodeTypes = new Proxy(knownNodeTypes, {
     return Reflect.get(target, property, receiver) ?? UnknownWorkflowNode;
   },
 });
+
+const generationAddonTypes = new Set(
+  addonNodes
+    .filter((addon) => addon.canvasFrame === "generation")
+    .map((addon) => addon.type),
+);
+
+export function SelectedGenerationComposer() {
+  const { overlayBlocked } = useWorkflowCanvas();
+  const node = useStore((state) => {
+    if (state.userSelectionActive) return;
+    let selected: WorkflowNode | undefined;
+    for (const candidate of state.nodes as WorkflowNode[]) {
+      if (!candidate.selected) continue;
+      if (selected) return;
+      selected = candidate;
+    }
+    if (
+      selected &&
+      (selected.type === "image-generator" ||
+        selected.type === "video-generator" ||
+        generationAddonTypes.has(selected.type))
+    ) {
+      return state.nodeLookup.get(selected.id) as InternalNode<WorkflowNode>;
+    }
+  });
+  if (!node || overlayBlocked) return null;
+  return <GenerationComposerOverlay key={node.id} node={node} />;
+}
+
+function GenerationComposerOverlay({
+  node,
+}: { node: InternalNode<WorkflowNode> }) {
+  const { composerBoundaryRef } = useWorkflowCanvas();
+  const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    setPortalTarget(composerBoundaryRef?.current ?? null);
+  }, [composerBoundaryRef]);
+  const viewport = useViewport();
+  if (composerBoundaryRef && !portalTarget) return null;
+
+  const isVideo = node.type === "video-generator";
+  const { x, y } = node.internals.positionAbsolute;
+  const size = generationFrameSize({ ...node, ...node.measured }, isVideo);
+  const position = {
+    x: viewport.x + (x + size.width / 2) * viewport.zoom,
+    y: viewport.y + (y + size.height) * viewport.zoom + 8,
+  };
+  const AddonNode = addonNodeTypes[node.type];
+  return createPortal(
+    <ComposerBoundaryContext.Provider
+      value={composerBoundaryRef ? { boundaryRef: composerBoundaryRef } : null}
+    >
+      {AddonNode ? (
+        <ComposerPositionContext.Provider value={position}>
+          <AddonNode
+            {...node}
+            {...size}
+            selected
+            dragging={node.dragging ?? false}
+            draggable={node.draggable ?? true}
+            selectable={node.selectable ?? true}
+            deletable={node.deletable ?? true}
+            isConnectable={node.connectable ?? true}
+            zIndex={node.internals.z}
+            positionAbsoluteX={x}
+            positionAbsoluteY={y}
+          />
+        </ComposerPositionContext.Provider>
+      ) : (
+        <GenerationComposer
+          id={node.id}
+          data={node.data}
+          isVideo={isVideo}
+          position={position}
+        />
+      )}
+    </ComposerBoundaryContext.Provider>,
+    portalTarget ?? document.body,
+  );
+}

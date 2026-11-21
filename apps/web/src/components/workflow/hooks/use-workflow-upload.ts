@@ -6,7 +6,6 @@ import type {
   WorkflowCanvasProps,
   WorkflowNode,
 } from "../types";
-import { loadAssetImage } from "../utils/media";
 import {
   type WorkflowGraph,
   connectWorkflowImageReference,
@@ -63,7 +62,6 @@ export function useWorkflowUpload(
           canvas.projectId,
           canvas.id,
         );
-        const imageUrl = await loadAssetImage(accessToken, uploaded.asset.id);
         if (!nodesRef.current.some((item) => item.id === nodeId)) return;
         if (typeof slot === "string") {
           updateNodeData(
@@ -71,9 +69,12 @@ export function useWorkflowUpload(
             slot === "first"
               ? {
                   firstFrameAssetId: uploaded.asset.id,
-                  firstFrameUrl: imageUrl,
+                  firstFrameUrl: undefined,
                 }
-              : { lastFrameAssetId: uploaded.asset.id, lastFrameUrl: imageUrl },
+              : {
+                  lastFrameAssetId: uploaded.asset.id,
+                  lastFrameUrl: undefined,
+                },
           );
         } else if (slot || node.type === "image-generator") {
           const input: WorkflowNode = {
@@ -90,7 +91,6 @@ export function useWorkflowUpload(
             data: {
               label: "图片素材",
               assetId: uploaded.asset.id,
-              imageUrl,
               fileName: file.name,
             },
           };
@@ -124,7 +124,8 @@ export function useWorkflowUpload(
         } else {
           updateNodeData(nodeId, {
             assetId: uploaded.asset.id,
-            imageUrl,
+            imageUrl: undefined,
+            aspectRatio: undefined,
             fileName: file.name,
             status: "idle",
             error: undefined,

@@ -13,3 +13,11 @@ export function localMediaUrl(url: string, assetId?: string): string {
   }
   return url;
 }
+
+export function assetPreviewUrl(assetId: string, size: 256 | 768) {
+  return `${getServerBaseUrl()}/api/uploads/${encodeURIComponent(assetId)}/preview?size=${size}`;
+}
+
+export function assetDownloadUrl(assetId: string) {
+  return `${localMediaUrl("", assetId)}?download=1`;
+}

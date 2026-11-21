@@ -1,7 +1,7 @@
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
 import { ArrowUpFromLine, LoaderCircle } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import {
@@ -9,6 +9,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function ImageInputNode({
   id,
@@ -17,6 +18,7 @@ export function ImageInputNode({
   width,
   height,
 }: NodeProps<WorkflowNode>) {
+  const [failedAssetId, setFailedAssetId] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
   const { uploadImage, updateNodeData } = useWorkflowCanvas();
   const defaultSize = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
@@ -29,25 +31,42 @@ export function ImageInputNode({
       }}
     >
       <WorkflowNodeResizer selected={selected} />
-      <div className="workflow-generator-preview" data-empty={!data.imageUrl}>
-        {data.imageUrl ? (
-          <img
-            src={data.imageUrl}
+      <div
+        className="workflow-generator-preview"
+        data-empty={!data.assetId && !data.imageUrl}
+      >
+        {data.assetId &&
+        (failedAssetId !== data.assetId || data.uploading === true) ? (
+          <WorkflowPreviewImage
+            key={data.assetId}
+            assetId={data.assetId}
+            fallback={data.imageUrl}
             alt={data.fileName ?? "已上传图片"}
             className="h-full w-full object-contain"
             onLoad={(event) => {
               const image = event.currentTarget;
-              if (image.naturalWidth > 0 && image.naturalHeight > 0)
+              if (
+                !data.aspectRatio &&
+                image.naturalWidth > 0 &&
+                image.naturalHeight > 0
+              )
                 updateNodeData(id, {
                   aspectRatio: `${image.naturalWidth}:${image.naturalHeight}`,
                 });
             }}
-            onError={() =>
+            onError={() => {
+              setFailedAssetId(data.assetId);
               updateNodeData(id, {
                 imageUrl: undefined,
                 error: "图片加载失败，请重新上传。",
-              })
-            }
+              });
+            }}
+          />
+        ) : data.imageUrl ? (
+          <img
+            src={data.imageUrl}
+            alt={data.fileName ?? "已上传图片"}
+            className="h-full w-full object-contain"
           />
         ) : (
           <button

@@ -6,6 +6,7 @@ import {
 } from "@/lib/server-api";
 import { getAddonNode } from "@/providers/addon-nodes";
 import { getVideoAddon } from "@/providers/addons";
+import { normalizeWorkflowImageSettings } from "@/providers/image-options";
 import { useCallback, useRef } from "react";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
@@ -56,21 +57,6 @@ export function useNodeExecution(
         return;
       const isVideo = node.type === "video-generator";
       const imageModelId = node.data.model ?? imageModels[0]?.id;
-      const imageCapabilities = imageModels.find(
-        (model) => model.id === imageModelId,
-      )?.imageCapabilities;
-      const imageResolution =
-        node.data.resolution &&
-        imageCapabilities?.resolutions.includes(node.data.resolution)
-          ? node.data.resolution
-          : (imageCapabilities?.defaultResolution ?? "2k");
-      const requestedThinkingLevel = node.data.thinkingLevel;
-      const thinkingLevel =
-        requestedThinkingLevel &&
-        imageCapabilities?.thinkingLevels?.includes(requestedThinkingLevel)
-          ? requestedThinkingLevel
-          : (imageCapabilities?.defaultThinkingLevel ??
-            imageCapabilities?.thinkingLevels?.[0]);
       activeRunsRef.current.add(nodeId);
       updateNodeData(nodeId, { status: "queued", error: undefined });
       try {
@@ -98,7 +84,7 @@ export function useNodeExecution(
             ? [
                 {
                   assetId: node.data.firstFrameAssetId,
-                  imageUrl: node.data.firstFrameUrl,
+
                   label: "首帧",
                 },
               ]
@@ -108,7 +94,7 @@ export function useNodeExecution(
             ? [
                 {
                   assetId: node.data.lastFrameAssetId,
-                  imageUrl: node.data.lastFrameUrl,
+
                   label: "尾帧",
                 },
               ]
@@ -148,9 +134,7 @@ export function useNodeExecution(
         const inputImages: string[] = [];
         let totalLength = 0;
         for (const image of useImages ? references : []) {
-          const imageData = image.imageUrl?.startsWith("data:")
-            ? image.imageUrl
-            : await loadAssetImage(accessToken, image.assetId);
+          const imageData = await loadAssetImage(accessToken, image.assetId);
           totalLength += imageData.length;
           if (totalLength > 24 * 1024 * 1024)
             throw new Error("参考图片总大小不能超过 18 MB。");
@@ -187,6 +171,14 @@ export function useNodeExecution(
                   : {}),
               })
             : undefined;
+        const imageSettings = isVideo
+          ? {}
+          : normalizeWorkflowImageSettings(
+              imageModelId ?? "",
+              imageModel,
+              node.data,
+              references.length ? "image-to-image" : "text-to-image",
+            );
         const { job } = isVideo
           ? await createVideoGenerationJob(accessToken, {
               ...common,
@@ -234,35 +226,19 @@ export function useNodeExecution(
           : await createImageGenerationJob(accessToken, {
               ...common,
               ...(imageModelId ? { model: imageModelId } : {}),
-              aspect_ratio: node.data.aspectRatio ?? "1:1",
-              quality: node.data.quality ?? "high",
-              resolution: imageResolution,
-              ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
-              ...(node.data.outputFormat
-                ? { output_format: node.data.outputFormat }
-                : {}),
-              ...(node.data.background
-                ? { background: node.data.background }
-                : {}),
-              ...(node.data.outputCompression !== undefined
-                ? { output_compression: node.data.outputCompression }
-                : {}),
-              ...(node.data.complexity
-                ? { complexity: node.data.complexity }
-                : {}),
-              ...(node.data.moderation
-                ? { moderation: node.data.moderation }
-                : {}),
-              ...(node.data.frameCount !== undefined
-                ? { frame_count: node.data.frameCount }
-                : {}),
-              ...(node.data.frameDurationMs !== undefined
-                ? { frame_duration_ms: node.data.frameDurationMs }
-                : {}),
-              ...(node.data.svg ? { svg: node.data.svg } : {}),
-              ...(node.data.providerOptions
-                ? { provider_options: node.data.providerOptions }
-                : {}),
+              aspect_ratio: imageSettings.aspectRatio ?? "1:1",
+              resolution: imageSettings.resolution ?? "2k",
+              quality: imageSettings.quality,
+              thinking_level: imageSettings.thinkingLevel,
+              output_format: imageSettings.outputFormat,
+              background: imageSettings.background,
+              output_compression: imageSettings.outputCompression,
+              complexity: imageSettings.complexity,
+              moderation: imageSettings.moderation,
+              frame_count: imageSettings.frameCount,
+              frame_duration_ms: imageSettings.frameDurationMs,
+              svg: imageSettings.svg,
+              provider_options: imageSettings.providerOptions,
             });
         updateNodeData(nodeId, {
           status: job.status === "queued" ? "queued" : "running",

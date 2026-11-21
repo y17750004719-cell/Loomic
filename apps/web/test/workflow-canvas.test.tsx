@@ -322,10 +322,10 @@ describe("workflow image loop", () => {
         ).toHaveAttribute("aria-pressed", "true");
         expect(region.getByRole("img", { name: "生成结果" })).toHaveAttribute(
           "src",
-          expect.stringContaining("data:image/png"),
+          expect.stringContaining("/api/uploads/new-first/preview?size=768"),
         );
       });
-      expect(api.getAssetUrl).toHaveBeenCalledWith("token", "new-first");
+      expect(api.getAssetUrl).not.toHaveBeenCalledWith("token", "new-first");
       expect(
         region.getByRole("button", { name: "选择第 4 个生成结果" }),
       ).toHaveAttribute("aria-pressed", "false");
@@ -390,13 +390,10 @@ describe("workflow image loop", () => {
             .querySelector(".workflow-generator-preview img"),
         ).toHaveAttribute(
           "src",
-          screen
-            .getByRole("region", { name: node.id })
-            .querySelector(".workflow-generator-preview img")
-            ?.getAttribute("src"),
+          expect.stringContaining("/api/uploads/asset-two/preview?size=768"),
         ),
       );
-      expect(api.getAssetUrl).toHaveBeenCalledWith("token", "asset-two");
+      expect(api.getAssetUrl).not.toHaveBeenCalledWith("token", "asset-two");
     },
   );
   it("corrects stretched results, locks resizing, and restores saved proportional dimensions", async () => {
@@ -602,7 +599,7 @@ describe("workflow image loop", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("生成视频预览")).toHaveAttribute(
         "src",
-        "blob:workflow-video",
+        expect.stringContaining("/api/uploads/video-asset/file"),
       ),
     );
     const video = screen.getByLabelText("生成视频预览");
@@ -618,9 +615,8 @@ describe("workflow image loop", () => {
     expect(stored.nodes[0].data.firstFrameAssetId).toBe("frame-asset");
     expect(JSON.stringify(stored)).not.toMatch(/blob:|data:image/);
     view.unmount();
-    expect(VideoURL.revokeObjectURL).toHaveBeenCalledWith(
-      "blob:workflow-video",
-    );
+    expect(VideoURL.createObjectURL).not.toHaveBeenCalled();
+    expect(api.getAssetUrl).toHaveBeenCalledWith("token", "frame-asset");
   });
 
   it("switches historical outputs downstream and persists IDs without embedded image bytes", async () => {
@@ -629,7 +625,7 @@ describe("workflow image loop", () => {
     await waitFor(() =>
       expect(preview.getByRole("img")).toHaveAttribute(
         "src",
-        expect.stringContaining("data:image/png"),
+        expect.stringContaining("/api/uploads/asset-two/preview?size=768"),
       ),
     );
     const previousImage = preview.getByRole("img").getAttribute("src");

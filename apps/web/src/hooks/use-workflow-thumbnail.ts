@@ -1,4 +1,4 @@
-import { fetchAsset } from "@/components/workflow/utils/media";
+import { assetPreviewUrl } from "@/lib/local-media-url";
 import { uploadThumbnail } from "@/lib/server-api";
 import type { WorkflowCanvasContent } from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
@@ -18,7 +18,9 @@ export function thumbnailAssetId(nodes: WorkflowCanvasContent["nodes"]) {
 
 export async function workflowThumbnail(accessToken: string, assetId?: string) {
   const response = assetId
-    ? await fetchAsset(accessToken, assetId)
+    ? await fetch(assetPreviewUrl(assetId, 768), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
     : await fetch("/workflow-placeholder.png");
   if (!response.ok) throw new Error("Thumbnail image unavailable");
   const image = await createImageBitmap(await response.blob());

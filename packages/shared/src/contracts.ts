@@ -137,6 +137,35 @@ export const projectSummarySchema = z.object({
   updatedAt: timestampSchema,
 });
 
+const workflowImageSettings = z.object({
+  aspectRatio: z.string().optional(),
+  quality: z.string().optional(),
+  thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
+  resolution: z.string().optional(),
+  outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+  background: z.enum(["auto", "opaque", "transparent"]).optional(),
+  outputCompression: z.number().int().min(0).max(100).optional(),
+  complexity: z.enum(["low", "medium", "high"]).optional(),
+  moderation: z.enum(["auto", "low"]).optional(),
+  frameCount: z.number().int().min(2).max(16).optional(),
+  frameDurationMs: z.number().int().min(20).optional(),
+  svg: z
+    .object({
+      model: z.string().min(1).optional(),
+      reasoning: z
+        .object({
+          effort: z
+            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+            .optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict()
+    .optional(),
+  providerOptions: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const workflowCanvasNodeSchema = z.object({
   id: identifierSchema,
   width: z.number().finite().positive().optional(),
@@ -151,45 +180,16 @@ export const workflowCanvasNodeSchema = z.object({
       fileName: z.string().optional(),
       prompt: z.string().optional(),
       model: z.string().optional(),
-      aspectRatio: z.string().optional(),
-      quality: z.string().optional(),
-      thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
-      resolution: z.string().optional(),
+      ...workflowImageSettings.shape,
       duration: z.number().int().positive().optional(),
       enableAudio: z.boolean().optional(),
       firstFrameAssetId: identifierSchema.optional(),
       lastFrameAssetId: identifierSchema.optional(),
-      outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
       n: z.number().int().min(1).max(10).optional(),
-      background: z.enum(["auto", "opaque", "transparent"]).optional(),
-      outputCompression: z.number().int().min(0).max(100).optional(),
-      complexity: z.enum(["low", "medium", "high"]).optional(),
-      moderation: z.enum(["auto", "low"]).optional(),
-      frameCount: z.number().int().min(2).max(16).optional(),
-      frameDurationMs: z.number().int().min(20).optional(),
-      svg: z
-        .object({
-          model: z.string().min(1).optional(),
-          reasoning: z
-            .object({
-              effort: z
-                .enum([
-                  "none",
-                  "minimal",
-                  "low",
-                  "medium",
-                  "high",
-                  "xhigh",
-                  "max",
-                ])
-                .optional(),
-            })
-            .strict()
-            .optional(),
-        })
-        .strict()
+      imageSettingsByModel: z
+        .record(z.string().min(1).max(512), workflowImageSettings)
+        .refine((settings) => Object.keys(settings).length <= 24)
         .optional(),
-      providerOptions: z.record(z.string(), z.unknown()).optional(),
       status: z
         .enum(["idle", "queued", "running", "succeeded", "failed"])
         .optional(),

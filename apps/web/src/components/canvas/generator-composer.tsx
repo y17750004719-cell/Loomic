@@ -103,12 +103,12 @@ export function GeneratorComposer({
     <div
       data-generator-composer={kind}
       style={{
-        position: "fixed",
+        position: "absolute",
         left: position.x,
         top: position.y,
         transform: "translateX(-50%)",
       }}
-      className={`nodrag nowheel z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
+      className={`nodrag nowheel pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
       onKeyDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >
@@ -150,5 +150,40 @@ export function GeneratorComposer({
         </div>
       )}
     </div>
+  );
+}
+
+export function GenerateButton({
+  label,
+  run,
+  disabled,
+  loading,
+}: {
+  label: string;
+  run(): void;
+  disabled: boolean;
+  loading: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={run}
+      disabled={disabled || loading}
+      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 hover:accent-glow disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+    >
+      {loading ? (
+        <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
+      ) : (
+        <svg
+          aria-hidden="true"
+          className="h-3.5 w-[9.3px] shrink-0"
+          viewBox="0 0 8 10"
+          fill="currentColor"
+        >
+          <path d="M6.9 4.36H5.385V.76c0-.84-.447-1.01-.991-.38L4 .835.677 4.685c-.457.525-.265.955.422.955h1.517v3.6c0 .84.446 1.01.991.38L4 9.165l3.323-3.85c.456-.525.265-.955-.422-.955" />
+        </svg>
+      )}
+    </button>
   );
 }

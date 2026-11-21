@@ -93,20 +93,49 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     useStoreApi: () => store,
     EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) =>
       children,
+    useNodesInitialized: () => true,
     useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
     useStore: (
       selector: (
         state: Pick<
           ReactFlowState,
-          "transform" | "nodes" | "userSelectionActive"
+          "transform" | "nodes" | "nodeLookup" | "userSelectionActive"
         >,
       ) => unknown,
-    ) =>
-      selector({
+    ) => {
+      const nodes = flow.props.nodes ?? [];
+      const selected =
+        nodes.find((node) => node.selected) ??
+        nodes.find((node) =>
+          [
+            "image-generator",
+            "video-generator",
+            "runninghub-workflow",
+          ].includes(node.type),
+        );
+      return selector({
         transform: [0, 0, 1],
-        nodes: flow.props.nodes ?? [],
+        nodes: nodes.map((node) => ({
+          ...node,
+          selected: node.id === selected?.id,
+        })),
+        nodeLookup: new Map(
+          nodes.map((node) => [
+            node.id,
+            {
+              ...node,
+              measured: {},
+              internals: {
+                positionAbsolute: node.position,
+                z: 0,
+                userNode: node,
+              },
+            },
+          ]),
+        ),
         userSelectionActive: false,
-      }),
+      });
+    },
     useNodeConnections: () => [],
     useUpdateNodeInternals: () => flow.updateNodeInternals,
     NodeResizer: (props: unknown) => {

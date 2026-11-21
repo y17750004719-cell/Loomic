@@ -1,3 +1,4 @@
+import { assetPreviewUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import {
@@ -115,7 +116,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         ? [
             {
               assetId: node.data.assetId,
-              ...(node.data.imageUrl ? { imageUrl: node.data.imageUrl } : {}),
+              imageUrl: assetPreviewUrl(node.data.assetId, 256),
               label: node.data.fileName ?? "图片素材",
             },
           ]
@@ -128,7 +129,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       ? [
           {
             assetId: output.assetId,
-            ...(output.imageUrl ? { imageUrl: output.imageUrl } : {}),
+            imageUrl: assetPreviewUrl(output.assetId, 256),
             label: "生成结果",
           },
         ]
@@ -154,7 +155,9 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
               node.data.outputs
                 ? node.data.outputs.map((output, index) => ({
                     assetId: output.assetId,
-                    ...(output.imageUrl ? { imageUrl: output.imageUrl } : {}),
+                    ...(output.mimeType.startsWith("image/") && {
+                      imageUrl: assetPreviewUrl(output.assetId, 256),
+                    }),
                     label: `生成结果 ${index + 1}`,
                   }))
                 : imageForNode(node),

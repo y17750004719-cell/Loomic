@@ -1,4 +1,5 @@
 "use client";
+import { useComposerBoundary } from "@/components/canvas/composer-boundary";
 import { Popover } from "@base-ui/react/popover";
 import type { ImageOutputOptions, ImageThinkingLevel } from "@loomic/shared";
 import { Check, ChevronDown, Link2, X } from "lucide-react";
@@ -20,6 +21,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { GenerateButton } from "./generator-composer";
 import { ImageSizeControls } from "./image-size-controls";
 
 export const imageGeneratorDropdownClass =
@@ -109,6 +111,7 @@ export function ImageGeneratorControls({
   handleGenerate,
   portalContainer,
 }: ImageGeneratorControlsProps) {
+  const collisionBoundary = useComposerBoundary();
   const formatGrid =
     choices.formats.length >= 5
       ? "grid-cols-5"
@@ -130,12 +133,13 @@ export function ImageGeneratorControls({
         </Popover.Trigger>
         <Popover.Portal container={portalContainer}>
           <Popover.Positioner
+            collisionBoundary={collisionBoundary}
             side="top"
             align="start"
             sideOffset={10}
             className="z-[110]"
           >
-            <Popover.Popup className="max-h-[min(600px,var(--available-height))] w-[304px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-card outline-none">
+            <Popover.Popup className="max-h-[min(600px,var(--available-height))] w-[304px] max-w-[min(calc(100vw-24px),var(--available-width))] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-card outline-none">
               <div className="mb-4 flex items-center justify-between">
                 <Popover.Title className="text-sm font-semibold">
                   图像设置
@@ -284,11 +288,12 @@ export function ImageGeneratorControls({
             </ImageGeneratorDropdownLabel>
           </DropdownMenuTrigger>
           <DropdownMenuContent
+            collisionBoundary={collisionBoundary}
             side="top"
             align="end"
             sideOffset={8}
             positionerClassName="z-[110]"
-            className="w-[260px] max-w-[calc(100vw-24px)]"
+            className="w-[260px] max-w-[min(calc(100vw-24px),var(--available-width))]"
           >
             {[...modelGroups].map(([key, group]) =>
               (() => {
@@ -332,40 +337,5 @@ export function ImageGeneratorControls({
         />
       </div>
     </>
-  );
-}
-
-export function GenerateButton({
-  label,
-  run,
-  disabled,
-  loading,
-}: {
-  label: string;
-  run(): void;
-  disabled: boolean;
-  loading: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={run}
-      disabled={disabled || loading}
-      className="flex h-8 min-w-12 items-center justify-center gap-1 rounded-full bg-primary p-2 text-primary-foreground transition-colors hover:bg-primary/80 hover:accent-glow disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-    >
-      {loading ? (
-        <div className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
-      ) : (
-        <svg
-          aria-hidden="true"
-          className="h-3.5 w-[9.3px] shrink-0"
-          viewBox="0 0 8 10"
-          fill="currentColor"
-        >
-          <path d="M6.9 4.36H5.385V.76c0-.84-.447-1.01-.991-.38L4 .835.677 4.685c-.457.525-.265.955.422.955h1.517v3.6c0 .84.446 1.01.991.38L4 9.165l3.323-3.85c.456-.525.265-.955-.422-.955" />
-        </svg>
-      )}
-    </button>
   );
 }

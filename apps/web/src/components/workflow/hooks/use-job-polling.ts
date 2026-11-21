@@ -8,12 +8,10 @@ import type { BackgroundJob } from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
 import type { WorkflowOutput } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
-import type { LoadOutputMedia } from "./use-workflow-media";
 
 export function useJobPolling(
   accessToken: string,
   graph: WorkflowGraph,
-  loadOutputMedia: LoadOutputMedia,
   addonHost: unknown,
 ) {
   const { nodes, nodesRef, updateNodeData } = graph;
@@ -51,7 +49,6 @@ export function useJobPolling(
           });
           return;
         }
-        const media = await loadOutputMedia(assetId, mimeType);
         const current = nodesRef.current.find((node) => node.id === nodeId);
         const outputs = current?.data.outputs ?? [];
         const existing = outputs.find((output) => output.jobId === job.id);
@@ -72,7 +69,6 @@ export function useJobPolling(
                   >,
                 }
               : {}),
-            ...media,
             ...(result?.provider_metadata &&
             typeof result.provider_metadata === "object"
               ? {
@@ -130,7 +126,7 @@ export function useJobPolling(
         error: undefined,
       });
     },
-    [loadOutputMedia, updateNodeData, nodesRef],
+    [updateNodeData, nodesRef],
   );
 
   const pendingJobKey = nodes
