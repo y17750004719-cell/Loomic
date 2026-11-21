@@ -6,6 +6,7 @@ import {
   type Field,
   type Values,
   isMedia,
+  sourceLabel,
   validateValues,
 } from "../workflow.js";
 import { FieldControl } from "./field-control.js";
@@ -66,15 +67,7 @@ export function WorkflowNode({
   const latest = definitions.find(
     (definition) => definition.id === data.definitionId,
   );
-  const fields = (data.workflowFields ?? []).map((field) => {
-    const current = latest?.fields.find(
-      (item) =>
-        item.slotId === field.slotId &&
-        item.classType === field.classType &&
-        item.kind === field.kind,
-    );
-    return current ? { ...field, label: current.label } : field;
-  });
+  const fields = data.workflowFields ?? [];
   const output = data.outputs?.find((item) => item.id === data.currentOutputId);
   const valueFor = (field: Field) =>
     data.inputs?.[field.slotId] ?? field.defaultValue;
@@ -115,9 +108,9 @@ export function WorkflowNode({
     (!enabled
       ? "供应商已停用"
       : !latest
-        ? data.definitionId && "未找到所选工作流"
+        ? data.definitionId && "未找到所选 RunningHub 定义"
         : latest.archived
-          ? "工作流已归档"
+          ? `${sourceLabel(latest.sourceType)}已归档`
           : active
             ? undefined
             : data.resultNotice);
@@ -156,7 +149,7 @@ export function WorkflowNode({
             ]
       }
       selection={{
-        label: "选择工作流",
+        label: "选择工作流或 AI 应用",
         value: data.definitionId,
         disabled: active || !enabled,
         items: definitions
@@ -166,9 +159,7 @@ export function WorkflowNode({
           )
           .map((definition) => ({
             value: definition.id,
-            label: definition.archived
-              ? `${definition.name}（已归档）`
-              : definition.name,
+            label: `${sourceLabel(definition.sourceType)} · ${definition.name}${definition.archived ? "（已归档）" : ""}`,
           })),
         change: (value) => {
           const definition = definitions.find((item) => item.id === value);

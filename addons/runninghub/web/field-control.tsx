@@ -49,6 +49,20 @@ export function FieldControl({
             </option>
           ))}
         </select>
+      ) : field.kind === "select" ? (
+        <select
+          id={id}
+          className={inputClass}
+          value={String(value ?? "")}
+          onChange={(event) => set(event.target.value || undefined)}
+        >
+          <option value="">请选择</option>
+          {field.options?.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       ) : field.kind === "boolean" ? (
         <input
           id={id}
@@ -56,12 +70,24 @@ export function FieldControl({
           checked={value === true}
           onChange={(event) => set(event.currentTarget.checked)}
         />
+      ) : field.multiline ? (
+        <textarea
+          id={id}
+          className={inputClass}
+          rows={3}
+          maxLength={field.maxLength}
+          value={String(value ?? "")}
+          onChange={(event) => set(event.target.value)}
+        />
       ) : (
         <input
           id={id}
           className={inputClass}
           type={field.kind === "number" ? "number" : "text"}
-          step={field.kind === "number" ? "any" : undefined}
+          min={field.min}
+          max={field.max}
+          maxLength={field.maxLength}
+          step={field.kind === "number" ? (field.step ?? "any") : undefined}
           value={String(value ?? "")}
           onChange={(event) =>
             set(

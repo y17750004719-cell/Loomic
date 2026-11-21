@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { expect, it } from "vitest";
+import { exampleApp } from "./acceptance/example-app.js";
 import { workflowNodeDescriptor } from "./addon.js";
+import { inspectApp } from "./server/app-parameters.js";
+
 import { inspectGraph, overrides } from "./server/client.js";
 import { mapWorkflowFields } from "./web/workflow-draft.js";
 import { workflowId } from "./workflow.js";
@@ -236,4 +239,62 @@ it("retains candidate fields when graph display limits are exceeded", () => {
     edges: [],
     graphUnavailable: "too-large",
   });
+});
+
+it("parses exact application IDs and rejects untrusted or mismatched links", () => {
+  const id = "1937084629516193794";
+  expect(workflowId(id, "app")).toBe(id);
+  expect(
+    workflowId(`https://www.runninghub.cn/ai-detail/${id}?from=copy`, "app"),
+  ).toBe(id);
+  expect(workflowId(`/run/ai-app/${id}`, "app")).toBe(id);
+  expect(workflowId(`https://www.runninghub.ai/run/ai-app/${id}/`, "app")).toBe(
+    id,
+  );
+  expect(() =>
+    workflowId(`https://example.test/ai-detail/${id}`, "app"),
+  ).toThrow();
+  expect(() =>
+    workflowId(`https://www.runninghub.cn/workflow/${id}`, "app"),
+  ).toThrow();
+});
+
+it("updates application fields and defaults by signature while ignoring display-only changes", () => {
+  const inspect = (input: unknown) => inspectApp("1937084629516193794", input);
+  const initial = inspect(exampleApp);
+  const updated = structuredClone(exampleApp);
+  updated.statisticsInfo.useCount = "999";
+  updated.nodeInfoList.reverse();
+  const model = updated.nodeInfoList.find((f) => f.fieldName === "model");
+  assert(model);
+  model.description = "New display label";
+  expect(inspect(updated).signature).toBe(initial.signature);
+  const steps = updated.nodeInfoList.find((f) => f.fieldName === "steps");
+  assert(steps);
+  steps.fieldData = '["INT",{"min":2,"max":8,"step":2}]';
+  expect(inspect(updated).signature).not.toBe(initial.signature);
+  model.fieldData = '[{"name":"Displayed Pro","index":"pro"}]';
+  const edited = initial.fields.map((f) =>
+    f.fieldName === "model"
+      ? { ...f, label: "My model", defaultValue: "max" }
+      : f,
+  );
+  const mapped = mapWorkflowFields(inspect(updated), edited, initial);
+  expect(mapped.fields.find((f) => f.fieldName === "model")).toMatchObject({
+    label: "My model",
+    defaultValue: "pro",
+    options: [{ label: "Displayed Pro", value: "pro" }],
+  });
+  expect(mapped.changes).toContain(
+    "New display label的默认值已失效，已恢复远端默认值。",
+  );
+  updated.nodeInfoList.push({
+    nodeId: "60",
+    fieldName: "audio",
+    fieldType: "AUDIO",
+    description: "Audio",
+  });
+  expect(inspect(updated).unsupportedFields).toEqual([
+    expect.stringContaining("audio"),
+  ]);
 });

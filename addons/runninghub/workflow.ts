@@ -10,17 +10,46 @@ export const fieldSchema = z.object({
   fieldName: z.string().min(1),
   classType: z.string().min(1),
   label: z.string().trim().min(1).max(160),
-  kind: z.enum(["text", "number", "boolean", "image", "image-url"]),
+  kind: z.enum(["text", "number", "boolean", "image", "image-url", "select"]),
   required: z.boolean(),
   defaultValue: scalar.optional(),
+  options: z
+    .array(z.object({ value: z.string().min(1), label: z.string().min(1) }))
+    .max(256)
+    .optional(),
+  min: z.number().finite().optional(),
+  max: z.number().finite().optional(),
+  step: z.number().positive().optional(),
+  maxLength: z.number().int().nonnegative().optional(),
+  multiline: z.boolean().optional(),
 });
 export type Field = z.infer<typeof fieldSchema>;
 export type Values = Record<string, string | number | boolean>;
-export type Definition = {
+export const sourceType = z.enum(["workflow", "app"]);
+export type SourceType = z.infer<typeof sourceType>;
+export const remoteSource = z.union([
+  z.object({ sourceType: z.literal("app"), webappId: z.string() }),
+  z.object({
+    sourceType: z.literal("workflow").optional(),
+    workflowId: z.string(),
+  }),
+]);
+export type RemoteSource = z.infer<typeof remoteSource>;
+export function remoteId(source: RemoteSource) {
+  return source.sourceType === "app" ? source.webappId : source.workflowId;
+}
+export function definitionKey(source: RemoteSource) {
+  return source.sourceType === "app"
+    ? `app:${source.webappId}`
+    : source.workflowId;
+}
+export function sourceLabel(type?: SourceType) {
+  return type === "app" ? "AI 应用" : "工作流";
+}
+export type Definition = RemoteSource & {
   id: string;
   connectionId: "runninghub";
   archivedAt?: string;
-  workflowId: string;
   revision: number;
   name: string;
   fields: Field[];
@@ -32,12 +61,14 @@ export type GraphSummary = {
   edges: { source: string; target: string }[];
   graphUnavailable?: "too-large";
 };
-export type Preview = GraphSummary & {
-  workflowId: string;
-  fields: Field[];
-  signature: string;
-};
-export function workflowId(input: string) {
+export type Preview = GraphSummary &
+  RemoteSource & {
+    title?: string;
+    unsupportedFields?: string[];
+    fields: Field[];
+    signature: string;
+  };
+export function workflowId(input: string, type: SourceType = "workflow") {
   const value = input.trim();
   if (/^\d{1,30}$/.test(value)) return value;
   const url = URL.canParse(value) ? new URL(value) : undefined;
@@ -49,10 +80,16 @@ export function workflowId(input: string) {
       url.origin,
     );
   const path = official ? url.pathname : value;
+  if (type === "app") {
+    const match = path.match(/^\/(?:run\/ai-app|ai-detail)\/(\d{1,30})\/?$/);
+    if (!match?.[1])
+      throw new Error(
+        "请输入 AI 应用 ID 或 RunningHub 的 /ai-detail/、/run/ai-app/ 链接。",
+      );
+    return match[1];
+  }
   if (/^\/(?:run\/ai-app|ai-detail)(?:\/|$)/.test(path))
-    throw new Error(
-      "这是 AI 应用链接，目前只支持原生工作流，请改用工作流链接。",
-    );
+    throw new Error("这是 AI 应用链接，请选择 AI 应用来源。");
   const match = official
     ? path.match(/^\/(?:run\/)?workflow\/(\d{1,30})\/?$/)
     : path.match(/^\/run\/workflow\/(\d{1,30})\/?$/);
@@ -60,30 +97,47 @@ export function workflowId(input: string) {
     throw new Error("请输入原生工作流 ID 或 RunningHub 的 /workflow/ 链接。");
   return match[1];
 }
+export function validateFieldValue(f: Field, value: Field["defaultValue"]) {
+  if (value === undefined || value === "") {
+    if (f.required) throw new Error(`请填写${f.label}。`);
+    if (value === undefined || !["number", "boolean"].includes(f.kind)) return;
+  }
+  const matchesType =
+    f.kind === "number"
+      ? typeof value === "number" && Number.isFinite(value)
+      : f.kind === "boolean"
+        ? typeof value === "boolean"
+        : typeof value === "string";
+  if (!matchesType) throw new Error(`${f.label}的类型不匹配。`);
+  if (
+    f.kind === "select" &&
+    !f.options?.some((option) => option.value === value)
+  )
+    throw new Error(`请为${f.label}选择有效选项。`);
+  if (typeof value === "number") {
+    const steps = f.step && (value - (f.min ?? 0)) / f.step;
+    if (
+      (f.min !== undefined && value < f.min) ||
+      (f.max !== undefined && value > f.max) ||
+      (steps !== undefined && Math.abs(steps - Math.round(steps)) > 1e-8)
+    )
+      throw new Error(`${f.label}不符合数值范围或步长。`);
+  }
+  if (
+    typeof value === "string" &&
+    f.maxLength !== undefined &&
+    value.length > f.maxLength
+  )
+    throw new Error(`${f.label}超过最大长度。`);
+  if (isMedia(f) && !z.string().uuid().safeParse(value).success)
+    throw new Error(`${f.label}需要 Loomic 图片素材。`);
+}
 export function validateValues(fields: Field[], values: Values) {
   for (const key of Object.keys(values))
     if (!fields.some((f) => f.slotId === key))
-      throw new Error("工作流包含未知输入。");
-  for (const f of fields) {
-    const value = values[f.slotId] ?? f.defaultValue;
-    if (value === undefined || value === "") {
-      if (f.required) throw new Error(`请填写${f.label}。`);
-      if (value === undefined) continue;
-    }
-    const matchesType =
-      f.kind === "number"
-        ? typeof value === "number"
-        : f.kind === "boolean"
-          ? typeof value === "boolean"
-          : typeof value === "string";
-    if (!matchesType) throw new Error(`${f.label}的类型不匹配。`);
-    if (
-      isMedia(f) &&
-      value !== "" &&
-      !z.string().uuid().safeParse(value).success
-    )
-      throw new Error(`${f.label}需要 Loomic 图片素材。`);
-  }
+      throw new Error("包含未知输入。");
+  for (const f of fields)
+    validateFieldValue(f, values[f.slotId] ?? f.defaultValue);
 }
 export function isMedia(f: Pick<Field, "kind">) {
   return f.kind === "image" || f.kind === "image-url";

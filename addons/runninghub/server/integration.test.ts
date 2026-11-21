@@ -27,6 +27,8 @@ import {
   readLocalAsset,
   writeLocalAsset,
 } from "../../../apps/server/src/storage/local-assets.js";
+import { exampleApp } from "../acceptance/example-app.js";
+import { settleRunningHubJob } from "../web/canvas.js";
 import { executeWorkflow } from "./executor.js";
 import { ensureRunningHubSchema } from "./schema.js";
 
@@ -34,9 +36,10 @@ const testWithInstalledAddon = it.skipIf(
   !providerAddons.some((addon) => addon.manifest.id === "runninghub"),
 );
 
-testWithInstalledAddon(
-  "imports native workflows, persists two slots, resumes partial outputs and fences an ambiguous submission",
-  async () => {
+testWithInstalledAddon.each(["workflow", "app"] as const)(
+  "%s: imports, resolves two slots, resumes partial outputs and fences ambiguous submissions",
+  async (sourceType) => {
+    const isApp = sourceType === "app";
     const root = await mkdtemp(join(tmpdir(), "loomic-rh-fixture-"));
     const store = createRuntimeProviderConfigStore(root);
     await store.initialize([]);
@@ -92,6 +95,8 @@ testWithInstalledAddon(
     })
       .png()
       .toBuffer();
+    const source = "1980237776367083521";
+    const demo = structuredClone(exampleApp);
     let lost = false;
     let breakDownload = true;
     let uploads = 0;
@@ -99,6 +104,7 @@ testWithInstalledAddon(
     let firstDownloads = 0;
     let phase = "QUEUED";
     let cancels = 0;
+    let rejectCancel = false;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -114,6 +120,12 @@ testWithInstalledAddon(
         expect(new Headers(init?.headers).get("authorization")).toBe(
           "Bearer fixture-key",
         );
+        if (path.endsWith("apiCallDemo")) {
+          expect(init?.method).toBe("GET");
+          expect(init?.body).toBeUndefined();
+          expect(new URL(url).searchParams.get("webappId")).toBe(source);
+          return Response.json({ code: 0, data: demo });
+        }
         if (path.endsWith("getJsonApiFormat"))
           return Response.json({
             code: 0,
@@ -129,26 +141,53 @@ testWithInstalledAddon(
             },
           });
         }
-        if (path.endsWith("/create")) {
+        if (path.endsWith("/create") || path.endsWith("/ai-app/run")) {
           submits++;
+          const body = JSON.parse(String(init?.body));
+          expect(path).toBe(
+            isApp ? "/task/openapi/ai-app/run" : "/task/openapi/create",
+          );
+          expect(body[isApp ? "webappId" : "workflowId"]).toBe(source);
           expect(
-            JSON.parse(String(init?.body)).nodeInfoList.map(
-              (f: { nodeId: string }) => f.nodeId,
+            body.nodeInfoList.map(
+              (f: { nodeId: string; fieldValue: unknown }) => [
+                f.nodeId,
+                f.fieldValue,
+              ],
             ),
-          ).toEqual(["10", "20", "30"]);
+          ).toEqual(
+            isApp
+              ? [
+                  ["39", "uploaded.png"],
+                  ["40", "uploaded.png"],
+                  ["52", "A blue sky"],
+                  ["37", "pro"],
+                  ["37", "1:1"],
+                  ["53", "4"],
+                  ["53", "false"],
+                ]
+              : [
+                  ["10", "uploaded.png"],
+                  ["20", "uploaded.png"],
+                  ["30", "sky"],
+                ],
+          );
           if (lost) throw new TypeError("connection lost");
-          return Response.json({
-            code: 0,
-            data: { taskId: "1980237776367083521" },
-          });
+          return Response.json({ code: 0, data: { taskId: source } });
         }
         if (path.endsWith("/cancel")) {
           cancels++;
-          return Response.json({ code: 0, data: null });
+          expect(JSON.parse(String(init?.body)).taskId).toBe(source);
+          return Response.json({
+            code: rejectCancel ? 817 : 0,
+            data: null,
+            msg: "fixture upstream raw error",
+          });
         }
         if (path.endsWith("/query"))
           return Response.json({
             status: phase,
+            ...(phase === "" ? { errorCode: "1004" } : {}),
             results: [
               "https://www.runninghub.cn/a.png",
               "https://rh-comfyui01.tos-cn-beijing.volces.com/b.png?signature=fixture",
@@ -167,8 +206,38 @@ testWithInstalledAddon(
           payload: { name: "Fixture" },
         })
       ).json().project;
-      const source = "1980237776367083521";
-      const preview = (await post("preview", { source })).json<Preview>();
+      const preview = (
+        await post("preview", isApp ? { source, sourceType } : { source })
+      ).json<Preview>();
+      if (isApp) {
+        expect(preview).toMatchObject({
+          webappId: source,
+          sourceType: "app",
+          unsupportedFields: [],
+        });
+        expect(JSON.stringify(preview)).not.toMatch(
+          /fixture-key|vendor-example.png|apiCallDemo|statisticsInfo/,
+        );
+        const badFields = preview.fields.map((field) =>
+          field.fieldName === "model"
+            ? {
+                ...field,
+                defaultValue: "invented",
+                options: [{ value: "invented", label: "invented" }],
+              }
+            : field,
+        );
+        expect(
+          (
+            await post("definitions", {
+              ...preview,
+              fields: badFields,
+              name: "无效",
+              revision: 0,
+            })
+          ).statusCode,
+        ).toBe(400);
+      }
       const def = (
         await post("definitions", {
           ...preview,
@@ -192,13 +261,19 @@ testWithInstalledAddon(
           .name,
       ).toBe("人物换背景");
       const second = (
-        await post("preview", { source: "1980237776367083522" })
+        await post("preview", {
+          source: isApp ? source : "1980237776367083522",
+        })
       ).json<Preview>();
-      await post("definitions", {
-        ...second,
-        name: "另一个工作流",
-        revision: 0,
-      });
+      const companion = (
+        await post("definitions", {
+          ...second,
+          name: "另一个工作流",
+          revision: 0,
+        })
+      ).json<Definition>();
+      expect(companion.id).not.toBe(def.id);
+      expect(companion.sourceType).toBeUndefined();
       expect(
         (await app.inject("/api/runninghub/definitions")).json().definitions,
       ).toHaveLength(2);
@@ -285,6 +360,73 @@ testWithInstalledAddon(
           })
         ).statusCode,
       ).toBe(409);
+      if (isApp) {
+        const listField = def.fields.find(
+          (field) => field.fieldName === "model",
+        );
+        assert(listField);
+        expect(
+          (
+            await post("run", {
+              ...body,
+              inputs: { ...values, [listField.slotId]: "not-an-option" },
+            })
+          ).statusCode,
+        ).toBe(400);
+        const otherUser = randomUUID();
+        const otherWorkspace = randomUUID();
+        const unavailable = randomUUID();
+        expect(
+          (await client.from("profiles").insert({ id: otherUser })).error,
+        ).toBeNull();
+        expect(
+          (
+            await client.from("workspaces").insert({
+              id: otherWorkspace,
+              name: "Other workspace",
+              owner_user_id: otherUser,
+            })
+          ).error,
+        ).toBeNull();
+        expect(
+          (
+            await client.from("asset_objects").insert({
+              id: unavailable,
+              workspace_id: otherWorkspace,
+              bucket: "project-assets",
+              object_path: "fixture/private.png",
+              mime_type: "image/png",
+            })
+          ).error,
+        ).toBeNull();
+        const badContent = (await app.inject(url)).json().canvas.content;
+        badContent.nodes[0].data.assetId = unavailable;
+        expect(
+          (
+            await app.inject({
+              method: "PUT",
+              url,
+              payload: { content: badContent },
+            })
+          ).statusCode,
+        ).toBe(200);
+        const forbidden = await post("run", {
+          ...body,
+          inputs: { [a.slotId]: unavailable, [b.slotId]: unavailable },
+        });
+        expect(forbidden.statusCode).toBe(400);
+        expect(forbidden.json().message).toBe("输入素材不可用。");
+        badContent.nodes[0].data.assetId = asset;
+        expect(
+          (
+            await app.inject({
+              method: "PUT",
+              url,
+              payload: { content: badContent },
+            })
+          ).statusCode,
+        ).toBe(200);
+      }
       const created = await post("run", body);
       expect(created.statusCode, created.body).toBe(200);
       const job = created.json().job;
@@ -315,6 +457,27 @@ testWithInstalledAddon(
       expect(firstDownloads).toBe(1);
       expect(JSON.stringify(result)).not.toContain("https:");
       await service.markSucceeded(job.id, result);
+      const updateNodeData = vi.fn();
+      await settleRunningHubJob(
+        {
+          nodesRef: {
+            current: [{ ...node, data: { ...node.data, jobId: job.id } }],
+          },
+          updateNodeData,
+        },
+        node.id,
+        await service.getJobAdmin(job.id),
+      );
+      expect(updateNodeData).toHaveBeenCalledWith(
+        node.id,
+        expect.objectContaining({
+          status: "succeeded",
+          currentOutputId: expect.any(String),
+          outputs: expect.arrayContaining([
+            expect.objectContaining({ mimeType: "image/png" }),
+          ]),
+        }),
+      );
       lost = true;
       const next = (
         await post("run", { ...body, idempotency_key: randomUUID() })
@@ -325,6 +488,16 @@ testWithInstalledAddon(
       });
       await expect(executeWorkflow(next.id, {}, ctx)).rejects.toMatchObject({
         code: "workflow_pending",
+      });
+      expect(submits).toBe(2);
+      client.database.sqlite
+        .prepare(
+          "UPDATE background_jobs SET data=json_set(data,'$.generation_started_at','2000-01-01T00:00:00Z') WHERE id=?",
+        )
+        .run(next.id);
+      await expect(executeWorkflow(next.id, {}, ctx)).rejects.toMatchObject({
+        code: "provider_recovery_unavailable",
+        message: expect.stringContaining("提交结果待核对"),
       });
       expect(submits).toBe(2);
       const reopened = (await app.inject(`${url}?recoverJobs=true`)).json()
@@ -354,20 +527,57 @@ testWithInstalledAddon(
       await expect(
         executeWorkflow(cancelRemote.id, {}, ctx),
       ).rejects.toMatchObject({ code: "workflow_pending" });
-      phase = "CANCELLED";
+      phase = isApp ? "" : "CANCELLED";
       await executeWorkflow(cancelRemote.id, {}, ctx);
       expect((await service.getJobAdmin(cancelRemote.id)).status).toBe(
         "canceled",
       );
       expect(cancels).toBe(1);
-      graph["30"].inputs.text = "remote edit";
+      if (isApp) {
+        phase = "RUNNING";
+        rejectCancel = true;
+        const retry = (
+          await post("run", { ...body, idempotency_key: randomUUID() })
+        ).json().job;
+        await service.markRunning(retry.id);
+        await expect(executeWorkflow(retry.id, {}, ctx)).rejects.toMatchObject({
+          code: "workflow_pending",
+        });
+        await cancel(retry.id);
+        await expect(executeWorkflow(retry.id, {}, ctx)).rejects.toMatchObject({
+          code: "workflow_pending",
+          message: expect.stringContaining("未接受取消"),
+        });
+        expect((await service.getJobAdmin(retry.id)).error_message).toContain(
+          "未接受取消",
+        );
+        phase = "";
+        await expect(executeWorkflow(retry.id, {}, ctx)).rejects.toThrow(
+          "无法识别的任务状态",
+        );
+        expect((await service.getJobAdmin(retry.id)).status).toBe("running");
+        phase = "FAILED";
+        await expect(executeWorkflow(retry.id, {}, ctx)).rejects.toMatchObject({
+          code: "provider_generation_failed",
+        });
+        expect(cancels).toBe(2);
+        const select = demo.nodeInfoList.find(
+          (field) => field.fieldName === "model",
+        );
+        assert(select);
+        select.fieldData = '[{"name":"Pro","index":"pro"}]';
+      } else {
+        graph["30"].inputs.text = "remote edit";
+      }
       const staleSave = await post("definitions", {
         ...preview,
         name: "不应保存",
         revision: 2,
       });
       expect(staleSave.statusCode).toBe(409);
-      expect(staleSave.json().message).toContain("远端工作流已更新");
+      expect(staleSave.json().message).toContain(
+        isApp ? "远端AI 应用已更新" : "远端工作流已更新",
+      );
       const outdated = (
         await post("run", { ...body, idempotency_key: randomUUID() })
       ).json().job;
@@ -377,7 +587,7 @@ testWithInstalledAddon(
           code: "invalid_input",
         },
       );
-      expect(submits).toBe(3);
+      expect(submits).toBe(isApp ? 4 : 3);
       expect(
         (await post("archive", { id: def.id, revision: 2 })).statusCode,
       ).toBe(200);
@@ -386,6 +596,11 @@ testWithInstalledAddon(
           .statusCode,
       ).toBe(409);
       expect((await post("run", body)).json().job.id).toBe(job.id);
+      expect(
+        (
+          await app.inject(`/api/runninghub/definitions/${companion.id}/1`)
+        ).json().archived,
+      ).toBe(false);
     } finally {
       vi.unstubAllGlobals();
       await app.close();

@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { overrides, runningHubClient } from "@loomic/addon-runninghub/client";
-import type { Definition, Values } from "@loomic/addon-runninghub/workflow";
+import {
+  inspectSource,
+  overrides,
+  runningHubClient,
+} from "@loomic/addon-runninghub/client";
+import {
+  type Definition,
+  type Values,
+  sourceLabel,
+} from "@loomic/addon-runninghub/workflow";
 import type { AddonConnection } from "@loomic/addon-sdk";
 import type Database from "better-sqlite3";
 import { fileTypeFromBuffer } from "file-type";
@@ -51,7 +59,9 @@ type Row = {
   vendor_output?: Item[];
   cancel_requested?: boolean;
   cancel_sent?: boolean;
+  cancel_rejected?: boolean;
 };
+const cancelRejected = "RunningHub 未接受取消请求，任务仍会继续查询。";
 const formats: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -164,9 +174,15 @@ export async function executeWorkflow(
         `提交结果待核对，请先在 RunningHub 查看任务记录。本地任务 ${jobId}`,
       );
     }
-    const graph = await api.inspect(definition.workflowId);
-    if (graph.signature !== definition.signature)
-      fail("invalid_input", "远端工作流已更新，请重新导入并核对字段。");
+    const graph = await inspectSource(api, definition);
+    if (
+      graph.signature !== definition.signature ||
+      graph.unsupportedFields?.length
+    )
+      fail(
+        "invalid_input",
+        `远端${sourceLabel(definition.sourceType)}已更新，请重新导入并核对字段。`,
+      );
     const fields = await overrides(definition.fields, inputs, async (id) => {
       const asset = db
         .prepare(
@@ -194,7 +210,10 @@ export async function executeWorkflow(
     if (!claimed.changes) pending("正在确认任务状态。");
     let initialStatus: string | undefined;
     try {
-      const created = await api.create(definition.workflowId, fields);
+      const created =
+        definition.sourceType === "app"
+          ? await api.createApp(definition.webappId, fields)
+          : await api.create(definition.workflowId, fields);
       taskId = created.taskId;
       initialStatus = created.taskStatus;
     } catch (e) {
@@ -213,12 +232,22 @@ export async function executeWorkflow(
   let items = row.vendor_output;
   if (!items) {
     const current = read();
-    if (current.cancel_requested && !current.cancel_sent) {
+    let rejected = current.cancel_rejected;
+    let cancelSent = current.cancel_sent;
+    if (current.cancel_requested && !cancelSent && !rejected) {
       try {
         await api.cancel(taskId);
         await patch({ cancel_sent: true });
-      } catch {
-        /* A finished task can reject cancellation. Query it below. */
+        cancelSent = true;
+      } catch (error) {
+        if (
+          definition.sourceType === "app" &&
+          error instanceof Error &&
+          "rejected" in error
+        ) {
+          rejected = true;
+          await patch({ cancel_rejected: true, error_message: cancelRejected });
+        }
       }
     }
     let remote: Awaited<ReturnType<typeof api.query>>;
@@ -238,7 +267,14 @@ export async function executeWorkflow(
       }
       throw e;
     }
-    if (["CANCELLED", "CANCELED"].includes(remote.status)) {
+    // Confirmed app cancellations can remove the task from RunningHub's query index.
+    if (
+      ["CANCELLED", "CANCELED"].includes(remote.status) ||
+      (definition.sourceType === "app" &&
+        cancelSent &&
+        remote.status === "" &&
+        String(remote.errorCode) === "1004")
+    ) {
       await patch({
         status: "canceled",
         error_message: "远端已确认取消。",
@@ -264,12 +300,14 @@ export async function executeWorkflow(
       throw new Error("RunningHub 返回了无法识别的任务状态。");
     if (remote.status !== "SUCCESS")
       pending(
-        current.cancel_requested
-          ? "已请求取消，等待远端确认。"
-          : "等待 RunningHub 生成。",
+        rejected
+          ? cancelRejected
+          : current.cancel_requested
+            ? "已请求取消，等待远端确认。"
+            : "等待 RunningHub 生成。",
       );
     if (!remote.results?.length)
-      fail("provider_result_missing", "工作流没有返回结果。");
+      fail("provider_result_missing", "RunningHub 没有返回结果。");
     const results = remote.results;
     items = await lock(() => {
       const existing = read().vendor_output;
@@ -346,7 +384,12 @@ export async function executeWorkflow(
     );
   }
   await patch({ download_completed_at: new Date().toISOString() });
-  return { outputs: items.map(publicItem) };
+  return {
+    outputs: items.map(publicItem),
+    ...(read().cancel_rejected
+      ? { notice: "RunningHub 未接受取消请求，任务已完成。" }
+      : {}),
+  };
 }
 function publicItem({ url: _, ...rest }: Item) {
   return rest;

@@ -5,11 +5,17 @@ import { z } from "zod";
 import { connection } from "../addon.js";
 import {
   type Definition,
+  definitionKey,
   fieldSchema,
   isMedia,
+  remoteId,
+  remoteSource,
+  sourceLabel,
+  sourceType,
+  validateFieldValue,
   workflowId,
 } from "../workflow.js";
-import type { runningHubClient } from "./client.js";
+import { inspectSource, type runningHubClient } from "./client.js";
 
 type Store = {
   getConnections(): { connectionId: string }[];
@@ -24,13 +30,14 @@ type RunningHubClient = ReturnType<typeof runningHubClient>;
 
 const conflict = (message: string) =>
   Object.assign(new Error(message), { statusCode: 409 });
-const save = z.object({
-  workflowId: z.string(),
-  name: z.string().trim().min(1).max(160),
-  signature: z.string().length(64),
-  revision: z.number().int().nonnegative(),
-  fields: z.array(fieldSchema).max(128),
-});
+const save = remoteSource.and(
+  z.object({
+    name: z.string().trim().min(1).max(160),
+    signature: z.string().length(64),
+    revision: z.number().int().nonnegative(),
+    fields: z.array(fieldSchema).max(128),
+  }),
+);
 
 export function registerDefinitionRoutes(
   api: FastifyInstance,
@@ -88,48 +95,75 @@ export function registerDefinitionRoutes(
     await client().test();
     return { ok: true };
   });
-  api.post("/preview", async (req) =>
-    client().inspect(
-      workflowId(z.object({ source: z.string() }).parse(req.body).source),
-    ),
-  );
+  api.post("/preview", async (req) => {
+    const { source, sourceType: type } = z
+      .object({ source: z.string(), sourceType: sourceType.optional() })
+      .parse(req.body);
+    const id = workflowId(source, type);
+    return inspectSource(
+      client(),
+      type === "app" ? { sourceType: type, webappId: id } : { workflowId: id },
+    );
+  });
   api.post("/definitions", async (req) => {
     const body = save.parse(req.body);
-    const graph = await client().inspect(workflowId(body.workflowId));
+    const id = workflowId(remoteId(body), body.sourceType);
+    const source =
+      body.sourceType === "app"
+        ? { sourceType: body.sourceType, webappId: id }
+        : { workflowId: id };
+    const graph = await inspectSource(client(), source);
     if (graph.signature !== body.signature)
-      throw conflict("远端工作流已更新，请重新预览。");
+      throw conflict(`远端${sourceLabel(body.sourceType)}已更新，请重新预览。`);
+    if (graph.unsupportedFields?.length)
+      throw new Error("AI 应用包含无法使用的参数，请检查预览。");
     if (
       new Set(body.fields.map((field) => field.slotId)).size !==
       body.fields.length
     )
       throw new Error("字段重复。");
-    for (const field of body.fields) {
+    if (body.sourceType === "app" && body.fields.length !== graph.fields.length)
+      throw new Error("请保留 AI 应用的所有参数。");
+    const fields = body.fields.map((field) => {
       const original = graph.fields.find(
         (item) => item.slotId === field.slotId,
       );
-      const validDefault =
-        field.kind === "number"
-          ? typeof field.defaultValue === "number"
-          : field.kind === "boolean"
-            ? typeof field.defaultValue === "boolean"
-            : typeof field.defaultValue === "string";
       if (
         !original ||
         original.classType !== field.classType ||
         original.nodeId !== field.nodeId ||
         original.fieldName !== field.fieldName ||
-        (!(isMedia(field) && ["image", "text"].includes(original.kind)) &&
-          field.kind !== original.kind)
+        (field.kind !== original.kind &&
+          (body.sourceType === "app" ||
+            !(isMedia(field) && ["image", "text"].includes(original.kind))))
       )
         throw new Error("远端字段或字段类型不匹配。");
-      if (field.defaultValue !== undefined && (isMedia(field) || !validDefault))
-        throw new Error("默认值类型不符。");
-    }
+      const saved = {
+        ...original,
+        kind: field.kind,
+        label: field.label,
+        required:
+          body.sourceType === "app" ? original.required : field.required,
+        defaultValue: field.defaultValue,
+      };
+      if (saved.defaultValue !== undefined) {
+        if (isMedia(field))
+          throw new Error("图片请在画布上选择 Loomic 素材或接线。");
+        validateFieldValue({ ...saved, required: false }, saved.defaultValue);
+      }
+      return saved;
+    });
+    const storageKey = definitionKey(source);
     return db()
       .transaction(() => {
-        const existing = list().find(
-          (item) => item.workflowId === graph.workflowId,
-        );
+        const row = db()
+          .prepare(
+            "SELECT r.data,d.archived FROM rh_definitions d JOIN rh_revisions r ON r.id=d.id AND r.revision=d.revision WHERE d.workspace=? AND d.workflow_id=?",
+          )
+          .get(options.workspaceId, storageKey) as
+          | Parameters<typeof readDefinition>[0]
+          | undefined;
+        const existing = row && readDefinition(row);
         if ((existing?.revision ?? 0) !== body.revision)
           throw conflict("定义已更新，请重新读取。");
         if (
@@ -137,12 +171,13 @@ export function registerDefinitionRoutes(
           !existing.archived &&
           existing.name === body.name &&
           existing.signature === body.signature &&
-          JSON.stringify(existing.fields) === JSON.stringify(body.fields)
+          JSON.stringify(existing.fields) === JSON.stringify(fields)
         )
           return existing;
         const definition: Definition = {
           ...body,
-          workflowId: graph.workflowId,
+          ...source,
+          fields,
           id: existing?.id ?? randomUUID(),
           connectionId: connection.connectionId,
           archived: false,
@@ -155,7 +190,7 @@ export function registerDefinitionRoutes(
           .run(
             definition.id,
             options.workspaceId,
-            definition.workflowId,
+            storageKey,
             definition.revision,
           );
         db()

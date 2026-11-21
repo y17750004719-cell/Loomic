@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Field, type Preview, type Values, isMedia } from "../workflow.js";
+import {
+  type Field,
+  type Preview,
+  type Values,
+  isMedia,
+  remoteId,
+  sourceLabel,
+} from "../workflow.js";
 import { FieldControl, inputClass } from "./field-control.js";
 import { WorkflowGraph } from "./workflow-graph.js";
 
@@ -54,6 +61,9 @@ export function WorkflowEditor({
   const [node, setNode] = useState<string>();
   const [examples, setExamples] = useState<Values>({});
   const { preview, fields } = draft;
+  const isApp = preview.sourceType === "app";
+  const typeLabel = sourceLabel(preview.sourceType);
+  const FieldHeading = isApp ? "div" : "label";
   useEffect(() => {
     dialog.current?.showModal();
     setOpen(true);
@@ -84,6 +94,7 @@ export function WorkflowEditor({
     (field) => isMedia(field) && !selected.has(field.slotId),
   );
   const valid =
+    !preview.unsupportedFields?.length &&
     draft.name.trim().length > 0 &&
     fields.every((field) => field.label.trim().length > 0);
   const selectNode = (id: string | undefined) => {
@@ -107,20 +118,22 @@ export function WorkflowEditor({
         key={candidate.slotId}
         className="rounded-lg border border-border bg-card p-2.5"
       >
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={!!field}
-            disabled={!field && fields.length >= 128}
-            onChange={(e) =>
-              update({
-                fields: e.target.checked
-                  ? [...fields, candidate]
-                  : fields.filter((item) => item.slotId !== candidate.slotId),
-              })
-            }
-          />
+        <FieldHeading className="flex items-start gap-2">
+          {!isApp && (
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={!!field}
+              disabled={!field && fields.length >= 128}
+              onChange={(e) =>
+                update({
+                  fields: e.target.checked
+                    ? [...fields, candidate]
+                    : fields.filter((item) => item.slotId !== candidate.slotId),
+                })
+              }
+            />
+          )}
           <span className="min-w-0 break-words">
             <span className="font-medium">{candidate.label}</span>
             <span className="block text-xs text-muted-foreground">
@@ -128,7 +141,7 @@ export function WorkflowEditor({
               {destinations?.length ? ` → ${destinations.join("、")}` : ""}
             </span>
           </span>
-        </label>
+        </FieldHeading>
         {field && (
           <div className="mt-2 grid gap-2 border-t border-border pt-2 sm:grid-cols-2">
             <label className="grid gap-1">
@@ -140,29 +153,30 @@ export function WorkflowEditor({
                 onChange={(e) => editField(field, { label: e.target.value })}
               />
             </label>
-            {(["text", "image"] as string[]).includes(candidate.kind) && (
-              <label className="grid gap-1">
-                输入方式
-                <select
-                  className={inputClass}
-                  value={field.kind}
-                  onChange={(e) => {
-                    setExamples(({ [field.slotId]: _, ...rest }) => rest);
-                    editField(field, {
-                      kind: e.target.value as Field["kind"],
-                      defaultValue: undefined,
-                      required: true,
-                    });
-                  }}
-                >
-                  {candidate.kind === "text" && (
-                    <option value="text">文本</option>
-                  )}
-                  <option value="image">图片文件名</option>
-                  <option value="image-url">图片 URL</option>
-                </select>
-              </label>
-            )}
+            {!isApp &&
+              (["text", "image"] as string[]).includes(candidate.kind) && (
+                <label className="grid gap-1">
+                  输入方式
+                  <select
+                    className={inputClass}
+                    value={field.kind}
+                    onChange={(e) => {
+                      setExamples(({ [field.slotId]: _, ...rest }) => rest);
+                      editField(field, {
+                        kind: e.target.value as Field["kind"],
+                        defaultValue: undefined,
+                        required: true,
+                      });
+                    }}
+                  >
+                    {candidate.kind === "text" && (
+                      <option value="text">文本</option>
+                    )}
+                    <option value="image">图片文件名</option>
+                    <option value="image-url">图片 URL</option>
+                  </select>
+                </label>
+              )}
             {!isMedia(field) && (
               <FieldControl
                 id={`rh-default-${field.slotId}`}
@@ -171,24 +185,26 @@ export function WorkflowEditor({
                 set={(defaultValue) => editField(field, { defaultValue })}
               />
             )}
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={field.required}
-                onChange={(e) =>
-                  editField(field, { required: e.target.checked })
-                }
-              />
-              必填
-            </label>
+            {!isApp && (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={field.required}
+                  onChange={(e) =>
+                    editField(field, { required: e.target.checked })
+                  }
+                />
+                必填
+              </label>
+            )}
           </div>
         )}
       </div>
     );
   }
 
-  const normal = visible.filter((field) => !advanced(field));
-  const extra = visible.filter(advanced);
+  const normal = isApp ? visible : visible.filter((field) => !advanced(field));
+  const extra = isApp ? [] : visible.filter(advanced);
   const advancedGroups = new Map<string, Field[]>();
   for (const field of extra) {
     const group = advancedGroups.get(field.nodeId) ?? [];
@@ -216,7 +232,7 @@ export function WorkflowEditor({
             id="rh-editor-title"
             className="text-base font-semibold sm:text-lg"
           >
-            RunningHub 工作流编辑器
+            RunningHub {typeLabel}编辑器
           </h3>
           <div className="flex flex-wrap gap-2">
             <button
@@ -236,7 +252,7 @@ export function WorkflowEditor({
               disabled={!!busy || !valid || conflict}
               onClick={save}
             >
-              {busy === "saving" ? "正在保存…" : "保存工作流"}
+              {busy === "saving" ? "正在保存…" : `保存${typeLabel}`}
             </button>
             <button
               type="button"
@@ -262,7 +278,7 @@ export function WorkflowEditor({
             open
           >
             <summary className="cursor-pointer font-medium">
-              工作流有变化，请核对字段
+              {typeLabel}有变化，请核对字段
             </summary>
             <ul className="list-disc pl-5 text-muted-foreground">
               {draft.changes.map((change) => (
@@ -277,7 +293,7 @@ export function WorkflowEditor({
             className="min-h-0 space-y-4 border-b border-border p-4 text-sm md:overflow-auto md:border-r md:border-b-0"
           >
             <label className="grid gap-1 font-medium">
-              工作流名称
+              {typeLabel}名称
               <input
                 className={inputClass}
                 maxLength={160}
@@ -316,7 +332,8 @@ export function WorkflowEditor({
               ))}
             </section>
             <p className="text-xs text-muted-foreground">
-              预览中输入的示例值只用于查看效果。未选中的字段沿用远端工作流的值。
+              预览中的示例值只用于查看效果。
+              {!isApp && "未选中的字段沿用远端工作流的值。"}
             </p>
             {missingMedia && (
               <p className="rounded-md border border-border bg-muted p-2 text-xs">
@@ -329,17 +346,25 @@ export function WorkflowEditor({
               </p>
             )}
           </fieldset>
-          <div className="grid min-h-0 min-w-0 grid-rows-[240px_auto] md:grid-rows-[minmax(180px,1fr)_minmax(0,1fr)]">
-            <div className="relative min-h-0 border-b border-border bg-muted/40">
-              {open && (
-                <WorkflowGraph
-                  key={preview.signature}
-                  preview={preview}
-                  selected={node}
-                  select={selectNode}
-                />
-              )}
-            </div>
+          <div
+            className={
+              isApp
+                ? "min-h-0 min-w-0 md:overflow-auto"
+                : "grid min-h-0 min-w-0 grid-rows-[240px_auto] md:grid-rows-[minmax(180px,1fr)_minmax(0,1fr)]"
+            }
+          >
+            {!isApp && (
+              <div className="relative min-h-0 border-b border-border bg-muted/40">
+                {open && (
+                  <WorkflowGraph
+                    key={preview.signature}
+                    preview={preview}
+                    selected={node}
+                    select={selectNode}
+                  />
+                )}
+              </div>
+            )}
             <fieldset
               disabled={!!busy}
               className="min-h-0 min-w-0 space-y-2 p-4 text-sm md:overflow-auto"
@@ -378,8 +403,15 @@ export function WorkflowEditor({
                 <p className="py-2 text-muted-foreground">
                   {preview.fields.length
                     ? "没有匹配的字段。"
-                    : "此工作流没有可映射的输入。"}
+                    : `此${typeLabel}没有可映射的输入。`}
                 </p>
+              )}
+              {!!preview.unsupportedFields?.length && (
+                <ul role="alert" className="list-disc pl-5 text-destructive">
+                  {preview.unsupportedFields.map((reason, index) => (
+                    <li key={`${index}-${reason}`}>{reason}</li>
+                  ))}
+                </ul>
               )}
               {normal.map(renderField)}
               {extra.length > 0 && (

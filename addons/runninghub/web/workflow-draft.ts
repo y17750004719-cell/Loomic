@@ -1,10 +1,37 @@
-import { type Field, type Preview, isMedia } from "../workflow.js";
+import {
+  type Field,
+  type Preview,
+  isMedia,
+  validateFieldValue,
+} from "../workflow.js";
 
 export function mapWorkflowFields(
   preview: Preview,
   previous: Field[],
   source?: Pick<Preview, "fields" | "signature">,
 ) {
+  if (preview.sourceType === "app") {
+    const changes: string[] = [];
+    if (source && source.signature !== preview.signature)
+      changes.push("远端 AI 应用参数已更新，请核对字段和默认值。");
+    const fields = preview.fields.map((field) => {
+      const old = previous.find(
+        (item) =>
+          item.slotId === field.slotId &&
+          item.classType === field.classType &&
+          item.kind === field.kind,
+      );
+      if (!old) return field;
+      try {
+        validateFieldValue({ ...field, required: false }, old.defaultValue);
+        return { ...field, label: old.label, defaultValue: old.defaultValue };
+      } catch {
+        changes.push(`${field.label}的默认值已失效，已恢复远端默认值。`);
+        return { ...field, label: old.label };
+      }
+    });
+    return { fields, changes };
+  }
   const fields: Field[] = [];
   const changes: string[] = [];
   const bySlot = new Map(preview.fields.map((field) => [field.slotId, field]));
