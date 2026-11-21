@@ -1,15 +1,14 @@
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
-import {
-  Handle,
-  type NodeProps,
-  NodeResizer,
-  Position,
-  useStore,
-} from "@xyflow/react";
+import type { NodeProps } from "@xyflow/react";
 import { ArrowUpFromLine, LoaderCircle } from "lucide-react";
-import { type CSSProperties, useRef } from "react";
+import { useRef } from "react";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
+import {
+  WorkflowNodeFrame,
+  WorkflowNodeResizer,
+  WorkflowPort,
+} from "./workflow-node-frame";
 
 export function ImageInputNode({
   id,
@@ -20,32 +19,16 @@ export function ImageInputNode({
 }: NodeProps<WorkflowNode>) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { uploadImage, updateNodeData } = useWorkflowCanvas();
-  const zoom = useStore((state) => state.transform[2]);
   const defaultSize = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
   return (
-    <div
-      className="workflow-generator"
+    <WorkflowNodeFrame
       data-node-kind="image-input"
-      style={
-        {
-          width: width ?? defaultSize.width,
-          height: height ?? defaultSize.height,
-          "--workflow-zoom": zoom,
-        } as CSSProperties
-      }
+      style={{
+        width: width ?? defaultSize.width,
+        height: height ?? defaultSize.height,
+      }}
     >
-      <NodeResizer
-        isVisible={selected}
-        keepAspectRatio
-        minWidth={80}
-        minHeight={80}
-        lineStyle={{ borderWidth: 8 / zoom, borderColor: "transparent" }}
-        handleStyle={{
-          backgroundColor: "transparent",
-          border: "1px solid transparent",
-          borderRadius: 2,
-        }}
-      />
+      <WorkflowNodeResizer selected={selected} />
       <div className="workflow-generator-preview" data-empty={!data.imageUrl}>
         {data.imageUrl ? (
           <img
@@ -105,13 +88,7 @@ export function ImageInputNode({
           </p>
         )}
       </div>
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="image"
-        title="输出图片"
-        className="workflow-handle"
-      />
-    </div>
+      <WorkflowPort type="source" id="image" title="输出图片" />
+    </WorkflowNodeFrame>
   );
 }

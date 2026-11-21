@@ -41,10 +41,51 @@ export interface NodePlugin<TComponent> {
   type: string;
   component: TComponent;
   menuLabel: string;
+  menuIconSrc?: string;
   initialData(): { label: string };
   descriptor?: NodeDescriptor;
+  /** Wrap this component in the host frame and supply a canvasUi prop. */
+  canvasFrame?: true | "generation";
   canvasExtension?: CanvasExtension;
   isEnabled?(context: unknown): boolean;
+}
+export interface CanvasNodeUi<Content, Element> {
+  /** Place rows in normal flow under the frame, without a positioned wrapper. */
+  InputRow(props: {
+    portId: string;
+    label: string;
+    children: Content;
+  }): Element;
+  ImageOutputPort(props: { connectable: boolean; label: string }): Element;
+  Generation(props: CanvasGenerationProps<Content>): Element;
+}
+export interface CanvasGenerationProps<Content> {
+  imageInputs: readonly {
+    portId: string;
+    label: string;
+    imageUrl?: string | undefined;
+    content: Content;
+  }[];
+  textInputs?: readonly {
+    id: string;
+    label: string;
+    value: string;
+    disabled?: boolean;
+    change(value: string): void;
+  }[];
+  options: Content;
+  selection?: {
+    label: string;
+    value?: string | undefined;
+    disabled?: boolean;
+    items: readonly { value: string; label: string }[];
+    change(value: string): void;
+  };
+  notice?: Content;
+  canRun: boolean;
+  run(): void;
+  cancel?: (() => void) | undefined;
+  imageOutput?: boolean;
 }
 export interface NodePortSpec {
   input: string;
@@ -88,7 +129,10 @@ export interface CanvasHost<Node = unknown, Job = unknown> {
   selectOutput(nodeId: string, outputId: string): void;
   persistNow(): Promise<void>;
   sanitizeErrorMessage(error: unknown, fallback: string): string;
-  resolveIncomingValues(nodeId: string): Record<string, string>;
+  resolveIncomingValues(
+    nodeId: string,
+    allowMissing?: boolean,
+  ): Record<string, string>;
 }
 export interface CanvasExtension<Node = unknown, Job = unknown> {
   useCanvasContext?(host: CanvasHost<Node, Job>): unknown;

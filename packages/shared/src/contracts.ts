@@ -244,6 +244,7 @@ export function connectedWorkflowImages(
     targetHandle?: string | null | undefined;
   }[],
   nodeId: string,
+  allowMissing = false,
 ): Record<string, string> {
   const bound: Record<string, string> = {};
   for (const edge of edges.filter((e) => e.target === nodeId)) {
@@ -257,8 +258,10 @@ export function connectedWorkflowImages(
         : output?.mimeType.startsWith("image/")
           ? output.assetId
           : undefined;
-    if (!edge.targetHandle || !asset)
+    if (!edge.targetHandle || !asset) {
+      if (allowMissing) continue;
       throw new Error("上游节点需要选择一张图片。");
+    }
     bound[edge.targetHandle] = asset;
   }
   return bound;

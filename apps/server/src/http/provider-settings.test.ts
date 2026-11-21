@@ -224,12 +224,18 @@ describe("provider settings routes", () => {
     );
     expect(changedProtocol.json().providers[0].webToolsEnabled).toBe(true);
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN")[0]
-        ?.protocol,
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        )[0]?.protocol,
     ).toBe("chat-completions");
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN")[0]
-        ?.webToolsEnabled,
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        )[0]?.webToolsEnabled,
     ).toBe(true);
 
     const remove = await app.inject({
@@ -238,7 +244,11 @@ describe("provider settings routes", () => {
     });
     expect(remove.statusCode).toBe(400);
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        ),
     ).toHaveLength(1);
   });
 
@@ -480,7 +490,11 @@ describe("provider model discovery and import", () => {
       );
       expect(response.body).not.toContain("temporary-secret");
       expect(
-        store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+        store
+          .getConnections()
+          .filter(
+            (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+          ),
       ).toEqual([]);
       expect(
         await Promise.all(
@@ -516,7 +530,11 @@ describe("provider model discovery and import", () => {
       }),
     );
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        ),
     ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
     expect(response.body).not.toContain("temporary-secret");
@@ -545,7 +563,11 @@ describe("provider model discovery and import", () => {
       }),
     );
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        ),
     ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -612,7 +634,11 @@ describe("provider model discovery and import", () => {
     expect(empty.statusCode).toBe(200);
     expect(empty.json()).toMatchObject({ total: 0, raw: [], failures: [] });
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        ),
     ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -1037,7 +1063,11 @@ describe("provider model discovery and import", () => {
     expect(response.body).not.toContain(connection.apiKey);
     expect(response.json().providers[0].models).toEqual(["gpt-4", "dall-e-3"]);
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        ),
     ).toEqual([{ ...connection, models: ["gpt-4", "dall-e-3"] }]);
     expect(onChange).toHaveBeenCalledWith(store.getConnections());
     const reloaded = createRuntimeProviderConfigStore(directory);
@@ -1066,7 +1096,11 @@ describe("provider model discovery and import", () => {
       });
       expect(response.statusCode).toBe(400);
       expect(
-        store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+        store
+          .getConnections()
+          .filter(
+            (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+          ),
       ).toEqual([connection]);
       expect(onChange).not.toHaveBeenCalled();
     },
@@ -1088,7 +1122,11 @@ describe("provider model discovery and import", () => {
     expect(failed.statusCode).toBe(500);
     expect(failed.json().message).toBe("Failed to save models.");
     expect(
-      store.getConnections().filter((item) => item.providerId !== "ZHENZHEN"),
+      store
+        .getConnections()
+        .filter(
+          (item) => !["ZHENZHEN", "runninghub"].includes(item.providerId),
+        ),
     ).toEqual([connection]);
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -1159,14 +1197,17 @@ describe("ZHENZHEN built-in settings", () => {
       },
     });
     expect(response.statusCode).toBe(200);
-    expect(response.json().providers).toHaveLength(3);
+    const zhenzhen = response
+      .json()
+      .providers.filter(
+        (p: { providerId: string }) => p.providerId === "ZHENZHEN",
+      );
+    expect(zhenzhen).toHaveLength(3);
     expect(
-      response
-        .json()
-        .providers.every(
-          (item: { isBuiltin: boolean; hasKey: boolean }) =>
-            item.isBuiltin && item.hasKey,
-        ),
+      zhenzhen.every(
+        (item: { isBuiltin: boolean; hasKey: boolean }) =>
+          item.isBuiltin && item.hasKey,
+      ),
     ).toBe(true);
     expect(
       store.getConnections().find((item) => item.connectionId === "z-image"),

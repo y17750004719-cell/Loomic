@@ -61,6 +61,7 @@ const flow = vi.hoisted(() => ({
   zoomTo: vi.fn(),
   fitView: vi.fn(),
   resizer: vi.fn(),
+  updateNodeInternals: vi.fn(),
   getIntersectingNodes: vi.fn(),
   screenToFlowPosition: vi.fn((point: { x: number; y: number }) => point),
   deleteElements: vi.fn(),
@@ -107,7 +108,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
         userSelectionActive: false,
       }),
     useNodeConnections: () => [],
-    useUpdateNodeInternals: () => () => {},
+    useUpdateNodeInternals: () => flow.updateNodeInternals,
     NodeResizer: (props: unknown) => {
       flow.resizer(props);
       return null;
@@ -153,7 +154,24 @@ vi.mock("@xyflow/react", async (importOriginal) => {
         </div>
       );
     },
-    Handle: () => null,
+    Handle: ({
+      className,
+      id,
+      position,
+      title,
+      isConnectableStart,
+    }: import("@xyflow/react").HandleProps & {
+      className?: string;
+      title?: string;
+    }) => (
+      <span
+        className={className}
+        data-handleid={id}
+        data-handlepos={position}
+        data-connectable-start={isConnectableStart}
+        title={title}
+      />
+    ),
     Background: () => null,
     Controls: () => null,
     MiniMap: () => null,
@@ -161,6 +179,11 @@ vi.mock("@xyflow/react", async (importOriginal) => {
 });
 
 import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
+import { discoveredNodes } from "@/providers/generated-addons";
+
+export const hasRunningHub = discoveredNodes.some(
+  (node) => node.manifest.id === "runninghub",
+);
 
 export function getApi() {
   return api;

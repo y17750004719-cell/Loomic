@@ -15,67 +15,61 @@ describe("runtime provider config store", () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
-  it("warns and disables stored connections with unknown protocols", async () => {
+  it("keeps settings for unavailable protocols without activating them", async () => {
     directory = await mkdtemp(join(tmpdir(), "loomic-unknown-protocol-"));
     const initial = createRuntimeProviderConfigStore(directory);
-    await initial.initialize([
-      {
-        providerId: "image-fixture",
-        connectionId: "image-fixture",
-        protocol: "openai-image",
-        baseUrl: "https://images.example.test",
-        capabilities: ["image"],
-        models: [],
-        enabled: true,
-      },
-    ]);
+    const connection = {
+      providerId: "example",
+      connectionId: "example",
+      protocol: "chat-completions" as const,
+      baseUrl: "https://example.test/v1",
+      capabilities: ["chat" as const],
+      models: ["example-model"],
+      enabled: true,
+      apiKey: "example-private-key",
+    };
+    await initial.initialize([connection]);
     const configPath = join(directory, "provider_connections.json");
-    const stored = JSON.parse(await readFile(configPath, "utf8")) as Array<
-      Record<string, unknown>
-    >;
-    const connection = stored[0];
-    if (!connection) throw new Error("Missing seeded provider connection.");
-    connection.protocol = "missing-workflow-protocol";
-    await writeFile(configPath, `${JSON.stringify(stored, null, 2)}\n`);
+    const original = await readFile(configPath, "utf8");
+    const unavailable = original.replace(
+      "chat-completions",
+      "missing-addon-protocol",
+    );
+    await writeFile(configPath, unavailable);
 
     const warn = vi
       .spyOn(structuredLogger, "warn")
       .mockImplementation(() => {});
     const restarted = createRuntimeProviderConfigStore(directory);
     await restarted.initialize([]);
-
-    expect(
-      restarted
-        .getConnections()
-        .find((item) => item.connectionId === "image-fixture"),
-    ).toMatchObject({
-      protocol: "missing-workflow-protocol",
-      enabled: false,
+    expect(await readFile(configPath, "utf8")).toBe(unavailable);
+    const dormant = restarted
+      .getConnections()
+      .find((item) => item.connectionId === "example");
+    expect(dormant).toMatchObject({
+      ...connection,
+      protocol: "missing-addon-protocol",
     });
-    const persisted = JSON.parse(await readFile(configPath, "utf8")) as Array<
-      Record<string, unknown>
-    >;
-    expect(
-      persisted.find((item) => item.connectionId === "image-fixture"),
-    ).toMatchObject({ protocol: "missing-workflow-protocol", enabled: false });
+    expect(restarted.isConnectionEnabled(dormant!)).toBe(false);
+    expect(restarted.getActiveConnections()).not.toContainEqual(dormant);
+    expect(restarted.getActiveConnections(true)).not.toContainEqual(dormant);
     expect(warn).toHaveBeenCalledWith(
       "provider_connection_unknown_protocol_disabled",
-      {
-        connectionId: "image-fixture",
-        providerId: "image-fixture",
-        protocol: "missing-workflow-protocol",
-      },
+      expect.objectContaining({ connectionId: "example" }),
     );
+    await restarted.upsert([{ ...connection, connectionId: "other" }]);
+    expect(restarted.getConnections()).toContainEqual(dormant);
     await expect(
-      restarted.upsert([
-        {
-          providerId: "image-fixture",
-          connectionId: "image-fixture",
-          protocol: "missing-workflow-protocol",
-          baseUrl: "https://images.example.test",
-        },
-      ]),
+      restarted.upsert([{ ...connection, protocol: "missing-addon-protocol" }]),
     ).rejects.toThrow("Invalid provider settings");
+
+    const restored = (await readFile(configPath, "utf8")).replace(
+      "missing-addon-protocol",
+      "chat-completions",
+    );
+    await writeFile(configPath, restored);
+    await restarted.reload();
+    expect(restarted.getActiveConnections()).toContainEqual(connection);
   });
 
   it("defaults plugins on and persists the master switch without rewriting connections or keys", async () => {
@@ -364,7 +358,10 @@ describe("runtime provider config store", () => {
     expect(
       store
         .getConnections()
-        .filter((connection) => connection.providerId !== "ZHENZHEN"),
+        .filter(
+          (connection) =>
+            !["ZHENZHEN", "runninghub"].includes(connection.providerId),
+        ),
     ).toMatchObject([{ providerId: "openai", connectionId: "image-backup" }]);
 
     await store.deleteConnection("image-backup");
@@ -374,7 +371,10 @@ describe("runtime provider config store", () => {
     expect(
       store
         .getConnections()
-        .filter((connection) => connection.providerId !== "ZHENZHEN"),
+        .filter(
+          (connection) =>
+            !["ZHENZHEN", "runninghub"].includes(connection.providerId),
+        ),
     ).toEqual([]);
   });
 });

@@ -1,6 +1,10 @@
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
-import { addonNodes, nodeDescriptors } from "@/providers/addon-nodes";
+import {
+  addonNodes,
+  getAddonNode,
+  nodeDescriptors,
+} from "@/providers/addon-nodes";
 import {
   type WorkflowCanvasDetail,
   isValidWorkflowConnection,
@@ -22,6 +26,8 @@ import type {
   WorkflowNodeType,
 } from "../types";
 import { constrainGenerationDimensions } from "../utils/generation-dimensions";
+
+export const groupedImageHandle = "__canvas_image_input__";
 
 export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
   const initialNodes = useMemo<WorkflowNode[]>(
@@ -135,25 +141,97 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     [nodes, imageForNode],
   );
 
-  const isValidConnection = useCallback((connection: Connection | Edge) => {
-    if (
-      !isValidWorkflowConnection(
+  const [pendingImageConnection, setPendingImageConnection] =
+    useState<Connection | null>(null);
+  const imageConnectionTargets = useCallback(
+    (connection: Connection | Edge) => {
+      const target = nodesRef.current.find(
+        (node) => node.id === connection.target,
+      );
+      const addon = target?.type ? getAddonNode(target.type) : undefined;
+      if (!target || addon?.canvasFrame !== "generation") return [];
+      const descriptor = addon.descriptor;
+      const ports =
+        descriptor?.getPorts?.({ type: addon.type, data: target.data }) ??
+        descriptor?.ports;
+      return (ports ?? [])
+        .filter(
+          (port) =>
+            port.kind === "image" &&
+            isValidWorkflowConnection(
+              nodesRef.current,
+              edgesRef.current,
+              { ...connection, targetHandle: port.input },
+              nodeDescriptors,
+            ),
+        )
+        .map((port) => port.input);
+    },
+    [],
+  );
+  const isValidConnection = useCallback(
+    (connection: Connection | Edge) => {
+      if (connection.targetHandle === groupedImageHandle) {
+        return imageConnectionTargets(connection).length > 0;
+      }
+      return isValidWorkflowConnection(
         nodesRef.current,
         edgesRef.current,
         connection,
         nodeDescriptors,
-      )
-    )
-      return false;
-    return true;
-  }, []);
-
+      );
+    },
+    [imageConnectionTargets],
+  );
+  const addConnection = useCallback(
+    (connection: Connection) => {
+      setEdges((current) =>
+        isValidWorkflowConnection(
+          nodesRef.current,
+          current,
+          connection,
+          nodeDescriptors,
+        )
+          ? addEdge(connection, current)
+          : current,
+      );
+    },
+    [setEdges],
+  );
   const onConnect = useCallback(
     (connection: Connection) => {
-      if (isValidConnection(connection))
-        setEdges((current) => addEdge(connection, current));
+      setPendingImageConnection(null);
+      if (connection.targetHandle !== groupedImageHandle) {
+        addConnection(connection);
+        return;
+      }
+      const [first, second] = imageConnectionTargets(connection);
+      if (second) {
+        setNodes((current) =>
+          current.map((node) => ({
+            ...node,
+            selected: node.id === connection.target,
+          })),
+        );
+        setPendingImageConnection(connection);
+      } else if (first) {
+        addConnection({ ...connection, targetHandle: first });
+      }
     },
-    [setEdges, isValidConnection],
+    [addConnection, imageConnectionTargets, setNodes],
+  );
+  const finishImageConnection = useCallback(
+    (portId?: string) => {
+      if (
+        pendingImageConnection &&
+        portId &&
+        imageConnectionTargets(pendingImageConnection).includes(portId)
+      ) {
+        addConnection({ ...pendingImageConnection, targetHandle: portId });
+      }
+      setPendingImageConnection(null);
+    },
+    [addConnection, imageConnectionTargets, pendingImageConnection],
   );
 
   const addNode = useCallback(
@@ -251,6 +329,13 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     resolveIncomingImages,
     availableImages,
     onConnect,
+    imageConnection: pendingImageConnection
+      ? {
+          nodeId: pendingImageConnection.target,
+          ports: imageConnectionTargets(pendingImageConnection),
+          finish: finishImageConnection,
+        }
+      : null,
     addNode,
     isValidConnection,
     editError,

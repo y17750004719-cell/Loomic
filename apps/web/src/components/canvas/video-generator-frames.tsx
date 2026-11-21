@@ -1,7 +1,47 @@
-import { Plus } from "lucide-react";
-import { useCallback, useRef } from "react";
+import { cn } from "@/lib/utils";
+import { ImageUp, Plus } from "lucide-react";
+import { imageReferenceSize } from "./generator-composer";
+import { type ComponentProps, useCallback, useRef } from "react";
 
 export type VideoFrame = { dataUrl: string; file: File };
+
+export function ImageInputThumbnail({
+  label,
+  imageUrl,
+  kind = "video",
+  className,
+  ...props
+}: ComponentProps<"button"> & {
+  label: string;
+  kind?: "image" | "video";
+  imageUrl?: string | undefined;
+}) {
+  const Icon = kind === "image" ? ImageUp : Plus;
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      className={cn(
+        "flex shrink-0 flex-col items-center justify-center gap-1 overflow-hidden bg-muted/60 text-muted-foreground transition-colors hover:bg-muted",
+        kind === "image"
+          ? `${imageReferenceSize} text-xs hover:text-foreground disabled:opacity-50`
+          : "h-[68px] w-[56px] rounded-2xl text-[10px]",
+        className,
+      )}
+      {...props}
+    >
+      {imageUrl ? (
+        <img src={imageUrl} alt={label} className="size-full object-cover" />
+      ) : (
+        <>
+          <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <span className="w-full truncate px-1 text-center">{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
 
 export function VideoGeneratorFrames(props: {
   firstFrame: VideoFrame | null;
@@ -27,30 +67,6 @@ export function VideoGeneratorFrames(props: {
       },
     [],
   );
-  const frameButton = (
-    label: string,
-    frame: VideoFrame | null,
-    input: React.RefObject<HTMLInputElement | null>,
-  ) => (
-    <button
-      type="button"
-      onClick={() => input.current?.click()}
-      className="flex h-[68px] w-[56px] flex-col items-center justify-center gap-1 rounded-2xl bg-muted/60 transition-colors hover:bg-muted"
-    >
-      {frame ? (
-        <img
-          src={frame.dataUrl}
-          alt={label}
-          className="h-full w-full rounded-2xl object-cover"
-        />
-      ) : (
-        <>
-          <Plus className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[10px] text-muted-foreground">{label}</span>
-        </>
-      )}
-    </button>
-  );
 
   return (
     <div className="flex gap-2 p-2 pb-0">
@@ -61,7 +77,11 @@ export function VideoGeneratorFrames(props: {
         className="hidden"
         onChange={upload(props.onFirstFrame)}
       />
-      {frameButton("首帧", props.firstFrame, firstInput)}
+      <ImageInputThumbnail
+        label="首帧"
+        imageUrl={props.firstFrame?.dataUrl}
+        onClick={() => firstInput.current?.click()}
+      />
       <input
         ref={lastInput}
         type="file"
@@ -69,7 +89,11 @@ export function VideoGeneratorFrames(props: {
         className="hidden"
         onChange={upload(props.onLastFrame)}
       />
-      {frameButton("尾帧", props.lastFrame, lastInput)}
+      <ImageInputThumbnail
+        label="尾帧"
+        imageUrl={props.lastFrame?.dataUrl}
+        onClick={() => lastInput.current?.click()}
+      />
     </div>
   );
 }

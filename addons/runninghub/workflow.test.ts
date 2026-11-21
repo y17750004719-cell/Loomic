@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { expect, it } from "vitest";
+import { workflowNodeDescriptor } from "./addon.js";
+import { inspectGraph, overrides } from "./server/client.js";
+import { mapWorkflowFields } from "./web/workflow-draft.js";
+import { workflowId } from "./workflow.js";
+
+it("retains compatible mappings and identifies fields that changed on refresh", () => {
+  const clip = { class_type: "CLIPTextEncode" };
+  const initial = inspectGraph(
+    "123",
+    JSON.stringify({
+      "1": { ...clip, inputs: { text: "old default" } },
+      "2": { ...clip, inputs: { text: "removed" } },
+      "3": { ...clip, inputs: { text: "changed type" } },
+    }),
+  );
+  const refreshed = inspectGraph(
+    "123",
+    JSON.stringify({
+      "1": { ...clip, inputs: { text: "new default" } },
+      "3": { ...clip, inputs: { text: 3 } },
+      "4": { ...clip, inputs: { text: "new field" } },
+    }),
+  );
+  const [one, two, three] = initial.fields;
+  assert(one && two && three);
+  const chosen = {
+    ...one,
+    label: "提示词",
+    required: true,
+    defaultValue: "mine",
+  };
+  const { fields, changes } = mapWorkflowFields(
+    refreshed,
+    [chosen, two, three],
+    initial,
+  );
+  expect(fields).toEqual([chosen]);
+  expect(changes).toEqual([
+    expect.stringContaining("#1 提示词。请核对远端默认值"),
+    expect.stringContaining("#2"),
+    expect.stringContaining("#3"),
+  ]);
+});
+
+it("resolves only imported media fields into workflow connection ports", () => {
+  const fields = [
+    {
+      slotId: "image-slot",
+      nodeId: "1",
+      fieldName: "image",
+      classType: "LoadImage",
+      label: "Image",
+      kind: "image" as const,
+      required: true,
+    },
+    {
+      slotId: "prompt-slot",
+      nodeId: "2",
+      fieldName: "text",
+      classType: "TextEncode",
+      label: "Prompt",
+      kind: "text" as const,
+      required: false,
+    },
+  ];
+  expect(
+    workflowNodeDescriptor.getPorts({
+      type: workflowNodeDescriptor.type,
+      data: { workflowFields: fields },
+    }),
+  ).toEqual([{ input: "image-slot", kind: "image", required: true }]);
+  expect(
+    workflowNodeDescriptor.getPorts({
+      type: workflowNodeDescriptor.type,
+      data: { workflowFields: "invalid" },
+    }),
+  ).toEqual([]);
+});
+
+it("keeps 19 digit IDs exact, excludes graph links and preserves slot identity across display changes", async () => {
+  const id = "1980237776367083521";
+  expect(
+    workflowId(`https://www.runninghub.cn/workflow/${id}?source=workspace`),
+  ).toBe(id);
+  expect(workflowId(id)).toBe(id);
+  expect(workflowId(`/run/workflow/${id}`)).toBe(id);
+  expect(
+    workflowId(`https://www.runninghub.ai/run/workflow/${id}/?from=copy`),
+  ).toBe(id);
+  expect(() => workflowId(`/run/ai-app/${id}`)).toThrow("AI 应用");
+  expect(() =>
+    workflowId(`https://www.runninghub.cn/run/ai-app/${id}`),
+  ).toThrow("AI 应用");
+  expect(() => workflowId(`https://example.test/run/workflow/${id}`)).toThrow();
+  expect(() =>
+    workflowId(`https://user@www.runninghub.cn/run/workflow/${id}`),
+  ).toThrow();
+  expect(() => workflowId(`https://example.test/workflow/${id}`)).toThrow();
+  expect(() =>
+    workflowId(`https://www.runninghub.cn/ai-detail/${id}`),
+  ).toThrow();
+  const graph = {
+    "10": { class_type: "LoadImage", inputs: { image: "portrait.png" } },
+    "20": { class_type: "LoadImage", inputs: { image: "background.png" } },
+    "30": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "hello", clip: ["7", 0] },
+    },
+  };
+  const a = inspectGraph(id, JSON.stringify(graph));
+  expect(a.fields).toHaveLength(3);
+  expect(
+    inspectGraph(
+      id,
+      JSON.stringify({
+        ...graph,
+        "10": { ...graph["10"], _meta: { title: "改名" } },
+      }),
+    ).signature,
+  ).toBe(a.signature);
+  const asset = crypto.randomUUID();
+  let uploads = 0;
+  const [portrait, background] = a.fields;
+  assert(background && portrait);
+  const values = { [background.slotId]: asset, [portrait.slotId]: asset };
+  const results = await overrides(a.fields, values, async () => {
+    uploads++;
+    return { fileName: "saved", download_url: "https://cdn.example/test" };
+  });
+  expect(uploads).toBe(1);
+  expect(results.map((v) => [v.nodeId, v.fieldValue])).toEqual([
+    ["10", "saved"],
+    ["20", "saved"],
+    ["30", "hello"],
+  ]);
+});
+
+it("uses slot upload modes and preserves numeric and boolean overrides", async () => {
+  const graph = inspectGraph(
+    "123",
+    JSON.stringify({
+      "1": { class_type: "LoadImage", inputs: { image: "a.png" } },
+      "2": { class_type: "URLLoader", inputs: { url: "" } },
+      "3": { class_type: "Sampler", inputs: { seed: 123, active: true } },
+    }),
+  );
+  const [portrait, bg, seed, active] = graph.fields;
+  assert(portrait && bg && seed && active);
+  const p = crypto.randomUUID();
+  const b = crypto.randomUUID();
+  const upload = async (id: string) => ({
+    fileName: `${id}.png`,
+    download_url: `https://cdn.example/${id}`,
+  });
+  const list = await overrides(
+    [portrait, { ...bg, kind: "image-url", defaultValue: undefined }],
+    { [bg.slotId]: b, [portrait.slotId]: p },
+    upload,
+  );
+  expect(list.map((f) => f.fieldValue)).toEqual([
+    `${p}.png`,
+    `https://cdn.example/${b}`,
+  ]);
+  const scalars = await overrides(
+    [seed, active],
+    { [seed.slotId]: 987, [active.slotId]: false },
+    upload,
+  );
+  expect(scalars.map((f) => [f.fieldName, f.fieldValue])).toEqual([
+    ["seed", 987],
+    ["active", false],
+  ]);
+  await expect(
+    overrides([seed], { [seed.slotId]: true }, upload),
+  ).rejects.toThrow("类型不匹配");
+});
+
+it("summarizes only valid unique links and keeps raw input values out of graph data", () => {
+  const { nodes, edges, fields } = inspectGraph(
+    "123",
+    JSON.stringify({
+      "1": { class_type: "CLIPTextEncode", inputs: { text: "first" } },
+      "2": { class_type: "CLIPTextEncode", inputs: { text: "second" } },
+      "3": {
+        class_type: "KSampler",
+        inputs: {
+          a: ["1", 0],
+          duplicate: ["1", 1],
+          badSlot: ["2", -1],
+          missing: ["9", 0],
+          wrongShape: ["2", 0, 1],
+          path: "private/model.bin",
+        },
+      },
+    }),
+  );
+  expect(nodes.map((node) => node.id)).toEqual(["1", "2", "3"]);
+  expect(edges).toEqual([{ source: "1", target: "3" }]);
+  expect(JSON.stringify({ nodes, edges })).not.toContain("private/model.bin");
+  expect(
+    fields
+      .filter((field) => field.fieldName === "text")
+      .map((field) => field.nodeId),
+  ).toEqual(["1", "2"]);
+});
+
+it("retains candidate fields when graph display limits are exceeded", () => {
+  const nodes = Object.fromEntries(
+    Array.from({ length: 401 }, (_, i) => [
+      String(i),
+      { class_type: "Prompt", inputs: { text: "example" } },
+    ]),
+  );
+  const preview = inspectGraph("123", JSON.stringify(nodes));
+  expect(preview).toMatchObject({
+    nodes: [],
+    edges: [],
+    graphUnavailable: "too-large",
+  });
+  expect(preview.fields).toHaveLength(401);
+  const dense = Object.fromEntries(
+    Array.from({ length: 42 }, (_, i) => [
+      String(i),
+      {
+        class_type: "Prompt",
+        inputs: Object.fromEntries(
+          Array.from({ length: i }, (_, j) => [String(j), [String(j), 0]]),
+        ),
+      },
+    ]),
+  );
+  expect(inspectGraph("123", JSON.stringify(dense))).toMatchObject({
+    nodes: [],
+    edges: [],
+    graphUnavailable: "too-large",
+  });
+});

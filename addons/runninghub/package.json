@@ -1,0 +1,37 @@
+{
+  "name": "@loomic/addon-runninghub",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "loomicAddon": true,
+  "exports": {
+    "./manifest": "./addon.ts",
+    "./workflow": "./workflow.ts",
+    "./server": "./server/index.ts",
+    "./client": "./server/client.ts",
+    "./api": "./web/api.ts",
+    "./canvas": "./web/canvas.ts",
+    "./web": "./web/index.ts",
+    "./node": "./web/node.tsx"
+  },
+  "dependencies": {
+    "@loomic/addon-sdk": "workspace:*",
+    "better-sqlite3": "^13.0.3",
+    "fastify": "^5.2.1",
+    "file-type": "^19.0.0",
+    "sharp": "^0.34.5",
+    "zod": "^4.3.6"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "@xyflow/react": "^12.12.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/react": "^19.0.8",
+    "vitest": "3.2.4"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}

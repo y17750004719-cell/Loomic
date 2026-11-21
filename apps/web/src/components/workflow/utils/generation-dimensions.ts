@@ -1,3 +1,4 @@
+import { getAddonNode } from "@/providers/addon-nodes";
 import { parseImageRatio } from "@loomic/shared";
 import type { WorkflowNode } from "../types";
 
@@ -7,7 +8,8 @@ export function constrainGenerationDimensions(
   if (
     node.type !== "image-input" &&
     node.type !== "image-generator" &&
-    node.type !== "video-generator"
+    node.type !== "video-generator" &&
+    getAddonNode(node.type ?? "")?.canvasFrame !== "generation"
   )
     return node;
 

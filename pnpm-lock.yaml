@@ -31,6 +31,43 @@ importers:
         specifier: ^3.0.7
         version: 3.2.4(@types/debug@4.1.13)(@types/node@22.19.15)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(msw@2.12.14(@types/node@22.19.15)(typescript@5.9.3))(tsx@4.21.0)(yaml@2.8.3)
 
+  addons/runninghub:
+    dependencies:
+      '@loomic/addon-sdk':
+        specifier: workspace:*
+        version: link:../../packages/addon-sdk
+      '@xyflow/react':
+        specifier: ^12.12.1
+        version: 12.12.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      better-sqlite3:
+        specifier: ^13.0.3
+        version: 13.0.3
+      fastify:
+        specifier: ^5.2.1
+        version: 5.8.2
+      file-type:
+        specifier: ^19.0.0
+        version: 19.6.0
+      react:
+        specifier: ^19.0.0
+        version: 19.2.4
+      sharp:
+        specifier: ^0.34.5
+        version: 0.34.5
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/better-sqlite3':
+        specifier: ^9.6.0
+        version: 9.6.0
+      '@types/react':
+        specifier: ^19.0.8
+        version: 19.2.14
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@22.19.15)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(msw@2.12.14(@types/node@22.19.15)(typescript@5.9.3))(tsx@4.21.0)(yaml@2.8.3)
+
   addons/zhenzhen:
     dependencies:
       '@langchain/openai':
@@ -85,6 +122,9 @@ importers:
       '@langchain/openai':
         specifier: ^1.3.0
         version: 1.3.0(@langchain/core@1.1.35(openai@6.32.0(ws@8.20.0)(zod@4.3.6))(ws@8.20.0))(ws@8.20.0)
+      '@loomic/addon-runninghub':
+        specifier: workspace:*
+        version: link:../../addons/runninghub
       '@loomic/addon-sdk':
         specifier: workspace:*
         version: link:../../packages/addon-sdk
@@ -176,6 +216,9 @@ importers:
       '@base-ui/react':
         specifier: ^1.3.0
         version: 1.3.0(@types/react@19.2.14)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
+      '@loomic/addon-runninghub':
+        specifier: workspace:*
+        version: link:../../addons/runninghub
       '@loomic/addon-sdk':
         specifier: workspace:*
         version: link:../../packages/addon-sdk

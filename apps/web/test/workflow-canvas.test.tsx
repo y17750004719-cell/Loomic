@@ -9,7 +9,13 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
+import {
+  canvas,
+  getApi,
+  getFlow,
+  hasRunningHub,
+  show,
+} from "./workflow-canvas.fixtures";
 const api = getApi();
 
 describe("workflow image loop", () => {
@@ -29,6 +35,222 @@ describe("workflow image loop", () => {
     expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
   });
 
+  it.skipIf(!hasRunningHub)(
+    "uses the RunningHub logo to add a workflow node while the plugin is enabled",
+    async () => {
+      let enabled = true;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) =>
+          String(input).endsWith("/api/runninghub/definitions")
+            ? { ok: true, json: async () => ({ definitions: [], enabled }) }
+            : { ok: true, blob: async () => new Blob() },
+        ),
+      );
+      show();
+      const tool = await screen.findByRole("button", {
+        name: "RunningHub 工作流",
+      });
+      expect(tool.textContent).toBe("");
+      expect(tool.querySelector("img")?.getAttribute("src")).toMatch(
+        /^data:image\/svg\+xml[;,]|runninghub\.svg$/,
+      );
+      fireEvent.click(tool);
+      expect(getFlow().props.nodes).toContainEqual(
+        expect.objectContaining({ type: "runninghub-workflow" }),
+      );
+
+      enabled = false;
+      fireEvent.focus(window);
+      await waitFor(() => expect(tool).not.toBeInTheDocument());
+    },
+  );
+
+  it.skipIf(!hasRunningHub)(
+    "saves each RunningHub text input by field ID and keeps options typed",
+    async () => {
+      const detail = canvas();
+      const node = detail.content.nodes[0];
+      assert(node);
+      node.type = "runninghub-workflow";
+      Object.assign(node.data, {
+        definitionId: "workflow-1",
+        revision: 1,
+        workflowFields: [
+          ...["提示词", "负面提示词"].map((label, index) => ({
+            slotId: `text-${index}`,
+            nodeId: String(index + 1),
+            fieldName: "text",
+            classType: "CLIPTextEncode",
+            label,
+            kind: "text",
+            required: false,
+          })),
+          {
+            slotId: "seed",
+            nodeId: "3",
+            fieldName: "seed",
+            classType: "KSampler",
+            label: "种子",
+            kind: "number",
+            required: false,
+            defaultValue: 123,
+          },
+          {
+            slotId: "active",
+            nodeId: "3",
+            fieldName: "active",
+            classType: "KSampler",
+            label: "启用",
+            kind: "boolean",
+            required: false,
+            defaultValue: true,
+          },
+        ],
+        inputs: { seed: 123, active: true },
+      });
+      detail.content.edges = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) =>
+          String(input).endsWith("/api/runninghub/definitions")
+            ? {
+                ok: true,
+                json: async () => ({
+                  definitions: [
+                    {
+                      id: "workflow-2",
+                      name: "参考图处理",
+                      revision: 1,
+                      fields: [
+                        {
+                          slotId: "source-image",
+                          nodeId: "4",
+                          fieldName: "image",
+                          classType: "LoadImage",
+                          label: "参考图",
+                          kind: "image",
+                          required: true,
+                        },
+                      ],
+                    },
+                  ],
+                  enabled: true,
+                  configured: true,
+                }),
+              }
+            : { ok: true, blob: async () => new Blob() },
+        ),
+      );
+      show(detail);
+      await waitFor(() =>
+        expect(screen.getByRole("textbox", { name: "提示词" })).toBeEnabled(),
+      );
+      fireEvent.change(screen.getByRole("textbox", { name: "提示词" }), {
+        target: { value: "人物\n背景" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "负面提示词" }), {
+        target: { value: "模糊" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "选项" }));
+      fireEvent.change(await screen.findByLabelText("种子"), {
+        target: { value: "456.5" },
+      });
+      fireEvent.click(screen.getByRole("checkbox", { name: "启用" }));
+      fireEvent.click(screen.getByRole("button", { name: "选项" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+      await waitFor(() =>
+        expect(screen.getByText("已保存")).toBeInTheDocument(),
+      );
+      const saved = api.saveWorkflowCanvas.mock.calls.at(-1)?.[2];
+      expect(saved.nodes[0]?.data.inputs).toEqual({
+        seed: 456.5,
+        active: false,
+        "text-0": "人物\n背景",
+        "text-1": "模糊",
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "选择工作流" }));
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "参考图处理" }),
+      );
+      expect(
+        screen.getByRole("button", { name: "选择工作流" }),
+      ).toHaveTextContent("参考图处理");
+      expect(screen.getByRole("button", { name: "启动" })).toBeDisabled();
+      expect(screen.queryByText("请填写参考图。")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "选项" }));
+      expect(await screen.findByText("请填写参考图。")).toBeVisible();
+    },
+  );
+
+  it.skipIf(!hasRunningHub)(
+    "fits the selected RunningHub image and restores it for the connected preview",
+    async () => {
+      const detail = canvas();
+      const node = detail.content.nodes[0];
+      const [portrait, landscape] = node?.data.outputs ?? [];
+      assert(node && portrait && landscape);
+      node.type = "runninghub-workflow";
+      node.data.currentOutputId = "one";
+      node.data.prompt = "草稿提示词";
+      node.width = 400;
+      node.height = 300;
+      Object.assign(portrait, { width: 896, height: 1152 });
+      Object.assign(landscape, { width: 1600, height: 900 });
+      const view = show(detail);
+      const region = () => screen.getByRole("region", { name: node.id });
+      const frame = region().querySelector<HTMLElement>(".workflow-node-frame");
+      assert(frame);
+      expect(frame).toHaveStyle({ height: "400px" });
+      expect(Number.parseFloat(frame.style.width)).toBeCloseTo(
+        (400 * 896) / 1152,
+      );
+      const prompt = screen.getByPlaceholderText("今天我们要创作什么");
+      expect(prompt).toBeDisabled();
+      fireEvent.click(
+        screen.getByRole("button", { name: "选择第 2 个生成结果" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "选择第 2 个生成结果" }),
+        ).toHaveAttribute("aria-pressed", "true"),
+      );
+      expect(frame).toHaveStyle({ width: "400px", height: "225px" });
+      fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+      await waitFor(() => expect(api.saveWorkflowCanvas).toHaveBeenCalled());
+      const saved = api.saveWorkflowCanvas.mock.calls.at(-1)?.[2];
+      expect(saved.nodes[0].data.currentOutputId).toBe("two");
+      expect(saved.nodes[0].data.prompt).toBe("草稿提示词");
+      expect(saved.nodes[0].data.inputs).toBeUndefined();
+      view.unmount();
+      show({ ...detail, content: saved, version: 2 });
+      expect(screen.getByRole("textbox", { name: "提示词" })).toHaveValue(
+        "草稿提示词",
+      );
+      expect(region().querySelector(".workflow-node-frame")).toHaveStyle({
+        width: "400px",
+        height: "225px",
+      });
+      expect(
+        screen.getByRole("button", { name: "选择第 2 个生成结果" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole("region", { name: "preview" })
+            .querySelector(".workflow-generator-preview img"),
+        ).toHaveAttribute(
+          "src",
+          screen
+            .getByRole("region", { name: node.id })
+            .querySelector(".workflow-generator-preview img")
+            ?.getAttribute("src"),
+        ),
+      );
+      expect(api.getAssetUrl).toHaveBeenCalledWith("token", "asset-two");
+    },
+  );
   it("corrects stretched results, locks resizing, and restores saved proportional dimensions", async () => {
     const detail = canvas();
     const generator = detail.content.nodes[0];

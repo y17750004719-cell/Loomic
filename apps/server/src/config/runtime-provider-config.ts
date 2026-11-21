@@ -140,28 +140,18 @@ export function createRuntimeProviderConfigStore(
   async function readConnections(): Promise<ProviderConnection[]> {
     const content = await fs.readFile(configFile, "utf8");
     const stored = storedConnectionsSchema.parse(JSON.parse(content));
-    const known = stored.map((connection) => {
-      if (isKnownProviderProtocol(connection.protocol)) return connection;
+    for (const connection of stored) {
+      if (isKnownProviderProtocol(connection.protocol)) continue;
       structuredLogger.warn("provider_connection_unknown_protocol_disabled", {
         connectionId: connection.connectionId,
         providerId: connection.providerId,
         protocol: connection.protocol,
       });
-      return connection.enabled
-        ? { ...connection, enabled: false }
-        : connection;
-    });
-    if (
-      known.some(
-        (connection, index) => connection.enabled !== stored[index]?.enabled,
-      )
-    ) {
-      await atomicWrite(configFile, `${JSON.stringify(known, null, 2)}\n`);
     }
     const envText = await readEnv();
     const envKeys = parseDotenv(envText);
     await fs.chmod(envFile, 0o600);
-    return known.map((connection) => {
+    return stored.map((connection) => {
       const apiKey =
         envKeys[apiKeyEnvName(connection)] ??
         providerAddons
@@ -178,7 +168,14 @@ export function createRuntimeProviderConfigStore(
     if (
       next.some(
         (connection) =>
-          connection.enabled && !isKnownProviderProtocol(connection.protocol),
+          connection.enabled &&
+          !isKnownProviderProtocol(connection.protocol) &&
+          !connections.some(
+            (stored) =>
+              stored.enabled &&
+              stored.protocol === connection.protocol &&
+              stored.connectionId === connection.connectionId,
+          ),
       )
     ) {
       throw new Error(
@@ -245,6 +242,7 @@ export function createRuntimeProviderConfigStore(
     },
 
     isConnectionEnabled(connection: ProviderConnection) {
+      if (!isKnownProviderProtocol(connection.protocol)) return false;
       const addon = getProviderAddon(connection);
       return !addon || this.isAddonEnabled(addon.manifest.id);
     },
@@ -278,7 +276,9 @@ export function createRuntimeProviderConfigStore(
     getActiveConnections(includeDisabledAddons = false) {
       return this.getConnections().filter(
         (connection) =>
-          (includeDisabledAddons || this.isConnectionEnabled(connection)) &&
+          (includeDisabledAddons
+            ? isKnownProviderProtocol(connection.protocol)
+            : this.isConnectionEnabled(connection)) &&
           connection.apiKey &&
           ((connection.enabled &&
             (connection.models.length > 0 ||

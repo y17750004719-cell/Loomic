@@ -1,7 +1,13 @@
-import { GeneratorComposer } from "@/components/canvas/generator-composer";
+import {
+  GeneratorComposer,
+  imageReferenceSize,
+} from "@/components/canvas/generator-composer";
 import { ImageGeneratorControls } from "@/components/canvas/image-generator-controls";
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
-import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
+import {
+  ImageInputThumbnail,
+  VideoGeneratorFrames,
+} from "@/components/canvas/video-generator-frames";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -237,7 +243,7 @@ export function GenerationComposer({
             </fieldset>
           )
         ) : (
-          <div className="mb-1 flex gap-2 overflow-x-auto px-1 py-1">
+          <>
             {incoming.map(
               (image) =>
                 image.imageUrl && (
@@ -245,7 +251,7 @@ export function GenerationComposer({
                     key={image.assetId}
                     src={image.imageUrl}
                     alt={image.label}
-                    className="h-16 w-16 shrink-0 rounded-xl object-cover"
+                    className={`${imageReferenceSize} shrink-0 object-cover`}
                   />
                 ),
             )}
@@ -275,12 +281,14 @@ export function GenerationComposer({
                   svgTextOnly ||
                   incoming.length >= maxInputImages
                 }
-                aria-label="上传参考图"
-                className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-muted/60 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-              >
-                <ImageUp size={16} />
-                上传图片
-              </DropdownMenuTrigger>
+                render={
+                  <ImageInputThumbnail
+                    kind="image"
+                    label="上传图片"
+                    aria-label="上传参考图"
+                  />
+                }
+              />
               <DropdownMenuContent
                 align="start"
                 positionerClassName="z-[110]"
@@ -309,7 +317,7 @@ export function GenerationComposer({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
+          </>
         )
       }
       notice={
