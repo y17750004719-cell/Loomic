@@ -61,7 +61,7 @@ NEXT_PUBLIC_SERVER_BASE_URL=http://127.0.0.1:43001 \
 node addons/runninghub/acceptance/isolated-web.mjs
 ```
 
-只打开 `http://localhost:43000/settings?tab=providers`。填写虚构的 `fixture-key` 并保存，在 RunningHub 中以两种来源分别导入 `1937084629516193794`，工作流选中 `LoadImage` 和 `CLIPTextEncode` 字段。创建项目，上传一张测试 PNG，添加 RunningHub 节点并选择 AI 应用，通过「上传图像 → 从画布选择」接到素材，在选项里修改比例并启动。生成中请求取消，Mock 会拒绝并在之后的轮询返回 PNG。切换到同号工作流，重新接线，运行并刷新，验证历史输出仍在。
+只打开 `http://localhost:43000/settings?tab=providers`。填写虚构的 `fixture-key` 并保存，在 RunningHub 中通过「导入 AI 工作流」和「导入 AI 应用」分别导入 `1937084629516193794`，工作流选中 `LoadImage` 和 `CLIPTextEncode` 字段。创建项目，上传一张测试 PNG，添加 RunningHub 节点并选择 AI 应用，通过「上传图像 → 从画布选择」接到素材，在选项里修改比例并启动。生成中请求取消，Mock 会拒绝并在之后的轮询返回 PNG。切换到同号工作流，重新接线，运行并刷新，验证历史输出仍在。
 
 ### 脱敏浏览器证据
 
@@ -85,3 +85,33 @@ node addons/runninghub/acceptance/isolated-web.mjs
 随后 V2 查询返回 HTTP 200、空状态和 `1004`（任务不存在），旧 `/task/openapi/status` 与 `/task/openapi/outputs` 都返回 `807`。首轮脚本因此遇到「无法识别的任务状态」。插件现在仅在 AI 应用已有远端成功取消回执、后续查询为空且为 `1004` 时确认取消。复用同一个隔离本地任务和已保存的回执，仅重新调用 V2 查询，最终本地状态为 `canceled`，提示「远端已确认取消。」。没有为复验重新提交，也没有再次发起取消。集成测试覆盖已收到取消回执后的 `1004`，以及取消被拒时相同查询结果不会把任务标成已取消。
 
 要重现一次真实取消，在上面的真实 smoke 命令前添加 `RUNNINGHUB_LIVE_CANCEL=1`。测试需要在实际运行窗口内观察到 `RUNNING` 或 `QUEUED` 才请求取消，单次执行最多提交一个任务。
+
+## 导入入口与列表分类验收
+
+本轮以 `fbcc94e` 为基线。沿用上文隔离 API、Web 代理和 Mock 上游，对全新临时库及上一轮 Mock 库的 SQLite 副本分别操作。复制时仅执行 `sqlite3 -readonly <上一轮 Mock 库>/loomic.db '.backup <新临时目录>/loomic.db'`，在隔离设置页填写虚构的 `fixture-key`。本轮未运行生成任务。
+
+### 浏览器复现和观察
+
+1. 打开 `http://localhost:43000/settings?tab=providers` 并选择 RunningHub。未配置连接时两个导入按钮都禁用，有连接配置提示。空库的「AI 工作流」与「AI 应用」两个区域分别显示「暂无AI 工作流。」和「暂无AI 应用。」。
+2. 分别打开各列表的导入入口。工作流输入框提示 `https://www.runninghub.cn/workflow/…`，应用输入框提示 `https://www.runninghub.cn/ai-detail/…`。两个表单均没有来源选择框。交叉粘贴这两种链接读取，浏览器分别显示 `这是 AI 应用链接，请使用「导入 AI 应用」。` 和 `这是 AI 工作流链接，请使用「导入 AI 工作流」。`。两次校验均没有发出预览请求，可以切换入口或更正输入后重试。暂停一次实际隔离请求时，显示「正在读取…」，两个导入入口、输入框、读取、取消均禁用。释放请求后打开预览。
+3. 从 AI 应用入口输入 `https://www.runninghub.cn/ai-detail/1937084629516193795`，在预览中查看图片、编辑指令、模型和比例等字段，保存 `Import App Fixture`，编辑指令默认值为 `Import fixture prompt`。AI 应用区出现「AI 应用 · v1 · 6 个输入」，工作流区仍显示自己的空状态。
+4. 从 AI 工作流入口输入 `https://www.runninghub.cn/workflow/1937084629516193795`，预览 ComfyUI 图，勾选 `LoadImage · image` 和 `CLIPTextEncode · text`，保存 `Import Workflow Fixture`。工作流区出现「工作流 · v1 · 2 个输入」。同号定义分别在各自列表中，刷新页面后两张卡片仍在。
+5. 两个入口分别输入纯数字 `1937084629516193795` 并读取。工作流预览打开已保存的 `Import Workflow Fixture`，应用预览打开 `Import App Fixture` 并显示已保存的 `Import fixture prompt`。
+6. 使用上一轮 Mock 库的副本重复导入并保存，检查「旧工作流验收」恰好出现在 AI 工作流区（其历史定义的 `sourceType` 缺失），原有「Flux Kontext 单图模式」恰好出现在 AI 应用区。两个旧定义及历史版本与原 Mock 库逐行比较，差异均为 0。归档两个新配置后，各自的卡片仍在所属区，显示「已归档」和「重新导入」。归档前的既有画布选择器同时列出两种旧配置及同号的两种新配置，按类型显示标签。
+
+浏览器观测请求只保留目标、类型、字符串 ID 和 HTTP 状态，目标为隔离 API `http://127.0.0.1:43001/api/runninghub`。
+
+| 输入与入口 | `POST /preview` 的 `sourceType` | `source` | HTTP |
+| --- | --- | --- | --- |
+| `/workflow/…`，AI 工作流 | `workflow` | `1937084629516193795` | 200 |
+| `/ai-detail/…`，AI 应用 | `app` | `1937084629516193795` | 200 |
+| 纯数字，AI 工作流 | `workflow` | `1937084629516193795` | 200 |
+| 纯数字，AI 应用 | `app` | `1937084629516193795` | 200 |
+
+两个 `POST /definitions` 均为 HTTP 200。工作流保存请求使用 `workflowId: "1937084629516193795"`，应用使用 `sourceType: "app"` 与 `webappId: "1937084629516193795"`。
+
+### 自动化与本地合入检查
+
+- `pnpm --filter @loomic/addon-runninghub test` 通过 11 项，跳过 1 项按需启用的真实联调。两种错误链接均有校验断言。
+- `pnpm typecheck` 通过 4/4。本轮用上一轮的 Corepack `pnpm` shim。`git diff --check` 通过。
+- 检查时本地 `main` 为 `9c97f436b5a901890d1e018cf2bc0a109f05fb0d`。分支相对 `main` 涉及 21 个插件文件，包含上轮交付。主工作区 9 个未跟踪路径与这些文件无重叠，也没有占用这次分支新增的路径。检查主工作区时使用 `GIT_OPTIONAL_LOCKS=0`，实际合入未执行。
