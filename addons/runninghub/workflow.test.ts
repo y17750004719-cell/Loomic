@@ -92,7 +92,9 @@ it("keeps 19 digit IDs exact, excludes graph links and preserves slot identity a
   expect(
     workflowId(`https://www.runninghub.ai/run/workflow/${id}/?from=copy`),
   ).toBe(id);
-  expect(() => workflowId(`/run/ai-app/${id}`)).toThrow("AI 应用");
+  expect(() => workflowId(`/run/ai-app/${id}`)).toThrow(
+    "请使用「导入 AI 应用」",
+  );
   expect(() =>
     workflowId(`https://www.runninghub.cn/run/ai-app/${id}`),
   ).toThrow("AI 应用");
@@ -256,7 +258,10 @@ it("parses exact application IDs and rejects untrusted or mismatched links", () 
   ).toThrow();
   expect(() =>
     workflowId(`https://www.runninghub.cn/workflow/${id}`, "app"),
-  ).toThrow();
+  ).toThrow("请使用「导入 AI 工作流」");
+  expect(() => workflowId(`/run/workflow/${id}`, "app")).toThrow(
+    "请使用「导入 AI 工作流」",
+  );
 });
 
 it("updates application fields and defaults by signature while ignoring display-only changes", () => {

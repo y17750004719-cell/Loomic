@@ -80,7 +80,12 @@ export function workflowId(input: string, type: SourceType = "workflow") {
       url.origin,
     );
   const path = official ? url.pathname : value;
+  const workflow = official
+    ? path.match(/^\/(?:run\/)?workflow\/(\d{1,30})\/?$/)
+    : path.match(/^\/run\/workflow\/(\d{1,30})\/?$/);
   if (type === "app") {
+    if (workflow?.[1])
+      throw new Error("这是 AI 工作流链接，请使用「导入 AI 工作流」。");
     const match = path.match(/^\/(?:run\/ai-app|ai-detail)\/(\d{1,30})\/?$/);
     if (!match?.[1])
       throw new Error(
@@ -89,13 +94,10 @@ export function workflowId(input: string, type: SourceType = "workflow") {
     return match[1];
   }
   if (/^\/(?:run\/ai-app|ai-detail)(?:\/|$)/.test(path))
-    throw new Error("这是 AI 应用链接，请选择 AI 应用来源。");
-  const match = official
-    ? path.match(/^\/(?:run\/)?workflow\/(\d{1,30})\/?$/)
-    : path.match(/^\/run\/workflow\/(\d{1,30})\/?$/);
-  if (!match?.[1])
+    throw new Error("这是 AI 应用链接，请使用「导入 AI 应用」。");
+  if (!workflow?.[1])
     throw new Error("请输入原生工作流 ID 或 RunningHub 的 /workflow/ 链接。");
-  return match[1];
+  return workflow[1];
 }
 export function validateFieldValue(f: Field, value: Field["defaultValue"]) {
   if (value === undefined || value === "") {
