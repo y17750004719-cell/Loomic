@@ -193,7 +193,7 @@ export function registerRunningHub(
           .get(options.workspaceId, body.definitionId, body.revision) as
           | { data: string }
           | undefined;
-        if (!row) throw conflict("工作流版本不可用或已归档。");
+        if (!row) throw conflict("RunningHub 定义版本不可用或已归档。");
         const definition = JSON.parse(row.data) as Definition;
         validateValues(definition.fields, body.inputs);
         const canvas = db()
@@ -212,7 +212,7 @@ export function registerRunningHub(
           node.data.definitionId !== definition.id ||
           node.data.revision !== definition.revision
         )
-          throw conflict("请保存当前画布和工作流版本后重试。");
+          throw conflict("请保存当前画布和 RunningHub 定义版本后重试。");
         const connected = connectedWorkflowImages(content, body.node_id);
         for (const [slot, asset] of Object.entries(connected)) {
           if (

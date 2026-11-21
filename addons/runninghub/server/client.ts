@@ -5,10 +5,13 @@ import {
   type Field,
   type GraphSummary,
   type Preview,
+  type RemoteSource,
   type Values,
   isMedia,
   validateValues,
 } from "../workflow.js";
+import { fieldSlotId, inspectApp } from "./app-parameters.js";
+
 const nodeSchema = z.object({
   class_type: z.string(),
   inputs: z.record(z.string(), z.unknown()),
@@ -83,7 +86,7 @@ export function inspectGraph(workflowId: string, prompt: string): Preview {
             : typeof v === "boolean"
               ? "boolean"
               : "text";
-      const slotId = `rh-${Buffer.from(JSON.stringify([nodeId, fieldName])).toString("base64url")}`;
+      const slotId = fieldSlotId(nodeId, fieldName);
       fields.push({
         slotId,
         nodeId,
@@ -124,28 +127,37 @@ const querySchema = z.object({
 export function runningHubClient(key: string, transport: typeof fetch = fetch) {
   async function request(
     path: string,
-    body: FormData | Record<string, unknown>,
+    body?: FormData | Record<string, unknown>,
   ) {
     const form = body instanceof FormData;
-    const response = await transport(connection.baseUrl + path, {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(60000),
-      headers: {
-        Authorization: `Bearer ${key}`,
-        ...(!form ? { "Content-Type": "application/json" } : {}),
-      },
-      body: form ? body : JSON.stringify(body),
-    });
+    let response: Response;
+    try {
+      response = await transport(connection.baseUrl + path, {
+        method: body ? "POST" : "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(60000),
+        headers: {
+          Authorization: `Bearer ${key}`,
+          ...(body && !form ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(body ? { body: form ? body : JSON.stringify(body) } : {}),
+      });
+    } catch {
+      throw new TypeError("无法连接 RunningHub，请稍后重试。");
+    }
     if (!response.ok)
       throw Object.assign(new Error(`RunningHub HTTP ${response.status}`), {
         status: response.status,
         retryAfter: response.headers.get("Retry-After"),
       });
-    return response.json() as Promise<unknown>;
+    return response.json().catch(() => {
+      throw new Error("RunningHub 返回的响应格式无效。");
+    }) as Promise<unknown>;
   }
-  async function api(path: string, body: FormData | Record<string, unknown>) {
-    const result = envelope.parse(await request(path, body));
+  async function api(path: string, body?: FormData | Record<string, unknown>) {
+    const parsed = envelope.safeParse(await request(path, body));
+    if (!parsed.success) throw new Error("RunningHub 返回的响应格式无效。");
+    const result = parsed.data;
     if (result.code !== 0)
       throw Object.assign(new Error(`RunningHub 拒绝请求 (${result.code})`), {
         rejected: true,
@@ -164,6 +176,16 @@ export function runningHubClient(key: string, transport: typeof fetch = fetch) {
         }),
       );
       return inspectGraph(id, data.prompt);
+    },
+    async inspectApp(id: string) {
+      const query = new URLSearchParams({ apiKey: key, webappId: id });
+      const preview = inspectApp(
+        id,
+        await api(`/api/webapp/apiCallDemo?${query}`),
+      );
+      if (key && JSON.stringify(preview).includes(key))
+        throw new Error("RunningHub 返回的 AI 应用参数格式无效。");
+      return preview;
     },
     async upload(blob: Blob, name: string) {
       const form = new FormData();
@@ -193,6 +215,30 @@ export function runningHubClient(key: string, transport: typeof fetch = fetch) {
           }),
         );
     },
+    async createApp(
+      webappId: string,
+      nodeInfoList: {
+        nodeId: string;
+        fieldName: string;
+        fieldValue: string | number | boolean;
+      }[],
+    ) {
+      return z
+        .object({
+          taskId: z.string().regex(/^\d{1,30}$/),
+          taskStatus: z.string().optional(),
+        })
+        .parse(
+          await api("/task/openapi/ai-app/run", {
+            apiKey: key,
+            webappId,
+            nodeInfoList: nodeInfoList.map((field) => ({
+              ...field,
+              fieldValue: String(field.fieldValue),
+            })),
+          }),
+        );
+    },
     async query(taskId: string) {
       return querySchema.parse(await request("/openapi/v2/query", { taskId }));
     },
@@ -201,6 +247,15 @@ export function runningHubClient(key: string, transport: typeof fetch = fetch) {
     },
   };
 }
+export function inspectSource(
+  client: ReturnType<typeof runningHubClient>,
+  source: RemoteSource,
+) {
+  return source.sourceType === "app"
+    ? client.inspectApp(source.webappId)
+    : client.inspect(source.workflowId);
+}
+
 export async function overrides(
   fields: Field[],
   values: Values,

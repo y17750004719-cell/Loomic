@@ -67,7 +67,7 @@ export function useRunningHubCanvas(host: RunningHubCanvasHost) {
           : !catalog.configured
             ? "请在设置 → 供应商 → RunningHub 配置连接。"
             : !catalog.definitions.some((definition) => !definition.archived)
-              ? "请先在供应商设置中导入工作流。"
+              ? "请先在供应商设置中导入工作流或 AI 应用。"
               : undefined),
       workflowSourceLabel: (id: string) =>
         host.nodesRef.current.find((node) => node.id === id)?.data.label ??
@@ -155,7 +155,7 @@ type RunningHubJob = {
   id: string;
   job_type: string;
   status: string;
-  result?: { outputs?: RunningHubOutputRecord[] } | null;
+  result?: { outputs?: RunningHubOutputRecord[]; notice?: string } | null;
   completed_at?: string | null;
   created_at: string;
   error_message?: string | null;
@@ -236,9 +236,15 @@ export async function settleRunningHubJob(
       : job.status === "succeeded"
         ? (preferredRunningHubOutput(fresh)?.id ?? current.data.currentOutputId)
         : current.data.currentOutputId,
-    resultNotice: unsupported.length
-      ? `不支持的结果格式：${unsupported.join("、")}`
-      : undefined,
+    resultNotice:
+      [
+        job.result?.notice,
+        unsupported.length
+          ? `不支持的结果格式：${unsupported.join("、")}`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined,
     runKey: undefined,
     jobId: terminal ? undefined : job.id,
     status: terminal

@@ -2,7 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { connection } from "../addon.js";
-import { type Definition, type Preview, workflowId } from "../workflow.js";
+import {
+  type Definition,
+  type Preview,
+  type SourceType,
+  definitionKey,
+  remoteId,
+  sourceLabel,
+  workflowId,
+} from "../workflow.js";
 import { inputClass } from "./field-control.js";
 import { WorkflowCards } from "./workflow-cards.js";
 import { mapWorkflowFields } from "./workflow-draft.js";
@@ -92,16 +100,20 @@ export function SettingsForm({ connections, onSave, request }: Props) {
     }
   }
 
-  function inspect(source: string, previous?: WorkflowDraft) {
+  function inspect(
+    source: string,
+    type?: SourceType,
+    previous?: WorkflowDraft,
+  ) {
     return action("reading", async () => {
-      const id = workflowId(source);
+      const id = workflowId(source, type);
       const [preview, catalog] = await Promise.all([
-        request<Preview>("preview", { source: id }),
+        request<Preview>("preview", { source: id, sourceType: type }),
         request<Catalog>("definitions"),
       ]);
       setDefinitions(catalog.definitions);
       const saved = catalog.definitions.find(
-        (item) => item.workflowId === preview.workflowId,
+        (item) => definitionKey(item) === definitionKey(preview),
       );
       const revision = saved?.revision ?? 0;
       const newerDefinition =
@@ -126,7 +138,8 @@ export function SettingsForm({ connections, onSave, request }: Props) {
         revision,
         fields,
         changes,
-        name: base?.name ?? `工作流 ${preview.workflowId.slice(-6)}`,
+        name:
+          base?.name ?? preview.title ?? `${sourceLabel(type)} ${id.slice(-6)}`,
         dirty: !!(
           !saved ||
           saved.archived ||
@@ -257,7 +270,7 @@ export function SettingsForm({ connections, onSave, request }: Props) {
                 ),
               );
             },
-            "工作流已归档。",
+            `${sourceLabel(definition.sourceType)}已归档。`,
           );
         }}
       />
@@ -278,14 +291,22 @@ export function SettingsForm({ connections, onSave, request }: Props) {
           error={error}
           conflict={conflict}
           update={(patch) => setDraft({ ...draft, ...patch, dirty: true })}
-          refresh={() => void inspect(draft.preview.workflowId, draft)}
+          refresh={() =>
+            void inspect(
+              remoteId(draft.preview),
+              draft.preview.sourceType,
+              draft,
+            )
+          }
           close={closeEditor}
           save={() =>
             void action(
               "saving",
               async () => {
                 const saved = await request<Definition>("definitions", {
-                  workflowId: draft.preview.workflowId,
+                  ...(draft.preview.sourceType === "app"
+                    ? { sourceType: "app", webappId: draft.preview.webappId }
+                    : { workflowId: draft.preview.workflowId }),
                   signature: draft.preview.signature,
                   revision: draft.revision,
                   name: draft.name.trim(),
@@ -301,7 +322,7 @@ export function SettingsForm({ connections, onSave, request }: Props) {
                 );
                 setDraft(undefined);
               },
-              "工作流已保存。",
+              `${sourceLabel(draft.preview.sourceType)}已保存。`,
             )
           }
         />

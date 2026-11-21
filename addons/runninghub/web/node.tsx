@@ -2,7 +2,12 @@
 import { type Node, type NodeProps, useNodeConnections } from "@xyflow/react";
 import { useEffect } from "react";
 import { manifest, workflowNodeDescriptor } from "../addon.js";
-import type { Definition, Values } from "../workflow.js";
+import {
+  type Definition,
+  type Values,
+  isMedia,
+  validateFieldValue,
+} from "../workflow.js";
 import {
   preferredRunningHubOutput,
   runRunningHubNode,
@@ -58,17 +63,27 @@ export function RunningHubCanvasNode({
             old.kind === field.kind,
         ),
     );
-    const slots = new Set(kept.map((field) => field.slotId));
+    const slots = new Set(kept.filter(isMedia).map((field) => field.slotId));
     const dropped = links.some((link) => !slots.has(link.targetHandle ?? ""));
+    const inputs = Object.fromEntries(
+      kept.flatMap((field) => {
+        const value = data.inputs?.[field.slotId];
+        if (value === undefined) return [];
+        try {
+          validateFieldValue(field, value);
+          return [[field.slotId, value]];
+        } catch {
+          return [];
+        }
+      }),
+    );
     ctx.setWorkflowSlots(id, slots);
     ctx.updateNodeData(id, {
       definitionId: definition.id,
       revision: definition.revision,
       label: definition.name,
       workflowFields: definition.fields,
-      inputs: Object.fromEntries(
-        Object.entries(data.inputs ?? {}).filter(([key]) => slots.has(key)),
-      ),
+      inputs,
       error: dropped ? "字段已更改，请重新连接受影响的输入。" : undefined,
     });
   }
