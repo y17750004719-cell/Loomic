@@ -11,6 +11,7 @@ import {
 
 import type { RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
+import { createImagePreviews } from "../features/uploads/image-previews.js";
 import {
   type UploadService,
   UploadServiceError,
@@ -158,39 +159,63 @@ export async function registerUploadRoutes(
     );
   }
 
-  // Serve files from the local storage backend without exposing filesystem paths.
-  app.get<{ Params: { assetId: string } }>(
-    "/api/uploads/:assetId/file",
-    async (request, reply) => {
+  const getPreview = createImagePreviews();
+  for (const kind of ["file", "preview"] as const) {
+    app.get<{
+      Params: { assetId: string };
+      Querystring: { size?: string; download?: string };
+    }>(`/api/uploads/:assetId/${kind}`, async (request, reply) => {
       try {
         const user = await options.auth.authenticate(request);
-        if (!user || !options.uploadService.getAssetFile) {
+        if (!user || !options.uploadService.getAssetFile)
           return sendUnauthorized(reply);
-        }
+        const size = Number(request.query.size);
+        if (kind === "preview" && size !== 256 && size !== 768)
+          return reply.code(400).send({
+            error: {
+              code: "invalid_preview_size",
+              message: "Use preview size 256 or 768.",
+            },
+          });
         const asset = await options.uploadService.getAssetFile(
           user,
           request.params.assetId,
         );
-        const etag = `"${createHash("sha256").update(asset.buffer).digest("hex")}"`;
+        if (kind === "preview" && !asset.mimeType.startsWith("image/"))
+          return reply.code(415).send();
+        const media =
+          kind === "preview" && (size === 256 || size === 768)
+            ? await getPreview(asset, size)
+            : {
+                ...asset,
+                etag: `"${createHash("sha256").update(asset.buffer).digest("hex")}"`,
+              };
         reply
-          .header("ETag", etag)
-          .header("Cache-Control", "private, max-age=0, must-revalidate");
-        if (asset.mimeType === "image/svg+xml") {
-          reply
-            .header("X-Content-Type-Options", "nosniff")
-            .header(
-              "Content-Security-Policy",
-              "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
-            );
+          .header("ETag", media.etag)
+          .header("Cache-Control", "private, max-age=0, must-revalidate")
+          .header("X-Content-Type-Options", "nosniff");
+        if (media.mimeType === "image/svg+xml")
+          reply.header(
+            "Content-Security-Policy",
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+          );
+        if (kind === "file" && request.query.download === "1") {
+          const extension = media.mimeType.split("/")[1]?.split("+")[0];
+          const safe =
+            extension && /^[a-z0-9]{1,8}$/i.test(extension) ? extension : "bin";
+          reply.header(
+            "Content-Disposition",
+            `attachment; filename="${media.mimeType.startsWith("video/") ? "video" : "image"}.${safe}"`,
+          );
         }
-        if (request.headers["if-none-match"] === etag)
+        if (request.headers["if-none-match"] === media.etag)
           return reply.code(304).send();
-        return reply.type(asset.mimeType).send(asset.buffer);
+        return reply.type(media.mimeType).send(media.buffer);
       } catch (error) {
         return sendUploadError(error, reply);
       }
-    },
-  );
+    });
+  }
 
   // Delete an asset
   app.delete<{ Params: { assetId: string } }>(

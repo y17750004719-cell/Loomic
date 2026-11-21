@@ -18,6 +18,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  useNodesInitialized,
   useReactFlow,
 } from "@xyflow/react";
 import { useReducedMotion } from "framer-motion";
@@ -45,7 +46,7 @@ import {
   getWorkflowImageItems,
   selectedWorkflowImageIds,
 } from "./utils/canvas-images";
-import { nodeTypes } from "./utils/node-registry";
+import { SelectedGenerationComposer, nodeTypes } from "./utils/node-registry";
 import { WorkflowCanvasContext } from "./workflow-context";
 import { WorkflowEdgeDeleteButton } from "./workflow-edge";
 import { WorkflowViewportControls } from "./workflow-viewport-controls";
@@ -64,6 +65,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const [activeTool, setActiveTool] =
     useState<Exclude<CanvasTool, "image">>("selection");
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const composerBoundaryRef = useRef<HTMLDivElement>(null);
   const canvasPasteTargetRef = useRef<HTMLElement>(null);
   const [imageImportError, setImageImportError] = useState<string | null>(null);
   const [referenceSelection, setReferenceSelection] = useState<{
@@ -94,6 +96,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     updateNodeData,
     resolveIncomingImages,
   } = graph;
+  const nodesInitialized = useNodesInitialized();
   const viewportMotion = useWorkflowViewportMotion(
     canvasPasteTargetRef,
     reducedMotion,
@@ -103,10 +106,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const history = useWorkflowHistory(graph);
   const { persistNow, syncRemote, flush, saveError, saveState } =
     useWorkflowPersistence(props, graph, history.acceptExternal);
-  const { loadOutputMedia, selectOutput } = useWorkflowMedia(
-    accessToken,
-    graph,
-  );
+  const { selectOutput } = useWorkflowMedia(graph);
   const { uploadImage } = useWorkflowUpload(props, graph);
   const runNodeRef = useRef<(nodeId: string) => void | Promise<void>>(() => {});
   const addonHost = useMemo(
@@ -153,7 +153,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const runNode = useNodeExecution(props, graph, persistNow, addonHost);
   runNodeRef.current = runNode;
   useWorkflowRecovery(props, graph);
-  useJobPolling(accessToken, graph, loadOutputMedia, addonHost);
+  useJobPolling(accessToken, graph, addonHost);
   const { fitView, screenToFlowPosition } = useReactFlow<WorkflowNode, Edge>();
   const images = useMemo(() => getWorkflowImageItems(nodes), [nodes]);
   const selectedImageIds = useMemo(
@@ -350,6 +350,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       addonHost,
       addonCanvasContexts,
       imageConnection: graph.imageConnection,
+      composerBoundaryRef,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
     }),
     [
@@ -382,9 +383,17 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           aria-label="工作流画布"
           tabIndex={-1}
           onPaste={handleCanvasPaste}
-          className="relative min-h-0 min-w-0 flex-1 outline-none"
+          className="relative min-h-0 min-w-0 flex-1 overflow-hidden outline-none"
         >
+          {/* Keep node controls in the canvas layer below the Agent sidebar. */}
+          <div
+            ref={composerBoundaryRef}
+            className="pointer-events-none absolute inset-y-0 left-0 z-[25]"
+            style={{ right: rightInset }}
+          />
           <ReactFlow<WorkflowNode, Edge>
+            // Measure every handle first so edges to offscreen nodes have valid endpoints.
+            onlyRenderVisibleElements={nodesInitialized}
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -422,6 +431,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
               backgroundColor: backgroundColor ?? "var(--background)",
             }}
           >
+            <SelectedGenerationComposer />
             {edgeCut &&
               edges.some((edge) => edge.id === edgeCut.id && edge.selected) && (
                 <WorkflowEdgeDeleteButton

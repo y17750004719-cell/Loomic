@@ -224,6 +224,111 @@ describe("workflow generation parameters", () => {
     });
   });
 
+  it("isolates settings by complete model ID after reopening and submits only Gemini options", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const node = detail.content.nodes[0];
+    if (!node) throw new Error("Expected an image generator node");
+    const gpt = {
+      id: "relay/first:gpt-image-1",
+      model: "gpt-image-1",
+      displayName: "GPT One",
+      provider: "first",
+      description: "",
+      optionsProvider: "openai",
+      supportsOutputFormat: true,
+    };
+    const gptTwo = {
+      ...gpt,
+      id: "relay/second:gpt-image-1",
+      displayName: "GPT Two",
+      provider: "second",
+    };
+    const gemini = {
+      id: "relay/third:gemini",
+      model: "gemini-3-pro-image-preview",
+      displayName: "Gemini",
+      provider: "third",
+      description: "",
+      optionsProvider: "gemini",
+    };
+    const imageModels = [gpt, gptTwo, gemini];
+    Object.assign(node.data, {
+      model: gpt.id,
+      outputFormat: "webp",
+      outputCompression: 55,
+      quality: "medium",
+      aspectRatio: "16:9",
+      resolution: "2k",
+    });
+    const view = show(detail, [], { imageModels });
+    const select = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: "选择图像模型" }));
+      await user.click(await screen.findByRole("menuitem", { name }));
+    };
+    const save = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+      await waitFor(() =>
+        expect(screen.getByText("已保存")).toBeInTheDocument(),
+      );
+      return workflowCanvasContentSchema.parse(
+        JSON.parse(
+          JSON.stringify(api.saveWorkflowCanvas.mock.calls.at(-1)?.[2]),
+        ),
+      );
+    };
+    await select("GPT Two");
+    await select("Gemini");
+    const stored = await save();
+    expect(stored.nodes[0]?.data).toMatchObject({
+      model: gemini.id,
+      prompt: node.data.prompt,
+      imageSettingsByModel: {
+        [gpt.id]: {
+          outputFormat: "webp",
+          outputCompression: 55,
+          quality: "medium",
+          aspectRatio: "16:9",
+        },
+      },
+    });
+    expect(
+      stored.nodes[0]?.data.imageSettingsByModel?.[gptTwo.id]?.outputFormat,
+    ).toBeUndefined();
+    view.unmount();
+    show({ ...detail, content: stored, version: 2 }, [], { imageModels });
+    api.createImageGenerationJob.mockRejectedValueOnce(
+      new Error("mock job failure"),
+    );
+    await user.click(screen.getByRole("button", { name: "生成图片" }));
+    await waitFor(() =>
+      expect(api.createImageGenerationJob).toHaveBeenCalled(),
+    );
+    const payload = JSON.parse(
+      JSON.stringify(api.createImageGenerationJob.mock.calls.at(-1)?.[1]),
+    );
+    expect(payload).toMatchObject({
+      model: gemini.id,
+      aspect_ratio: "1:1",
+      prompt: node.data.prompt,
+    });
+    for (const field of [
+      "output_format",
+      "output_compression",
+      "quality",
+      "provider_options",
+    ])
+      expect(payload).not.toHaveProperty(field);
+    await screen.findByRole("alert");
+    await select("GPT One");
+    expect((await save()).nodes[0]?.data).toMatchObject({
+      model: gpt.id,
+      outputFormat: "webp",
+      quality: "medium",
+      aspectRatio: "16:9",
+    });
+  });
+
   it("normalizes a changed video model and submits the selected video parameters", async () => {
     const detail = canvas();
     detail.content.nodes = [

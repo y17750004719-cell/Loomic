@@ -1,40 +1,18 @@
+import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
-import {
-  type NodeProps,
-  useReactFlow,
-  useStore,
-  useViewport,
-} from "@xyflow/react";
+import type { NodeProps } from "@xyflow/react";
 import { Download, LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { workflowVideoSrc } from "../hooks/use-workflow-media";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
-import { GenerationComposer } from "./generation-composer";
 import {
   WorkflowNodeFrame,
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
-
-function GenerationComposerOverlay({
-  x,
-  y,
-  composer,
-}: {
-  x: number;
-  y: number;
-  composer(position: { x: number; y: number }): ReactNode;
-}) {
-  useViewport();
-  const { flowToScreenPosition } = useReactFlow();
-  const position = flowToScreenPosition({ x, y });
-  return createPortal(
-    composer({ x: position.x, y: position.y + 8 }),
-    document.body,
-  );
-}
+import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function GenerationNode(props: NodeProps<WorkflowNode>) {
   const isVideo = props.type === "video-generator";
@@ -50,78 +28,63 @@ export function GenerationNode(props: NodeProps<WorkflowNode>) {
           )}
         </>
       }
-      composer={(position) => (
-        <GenerationComposer
-          id={props.id}
-          data={props.data}
-          isVideo={isVideo}
-          position={position}
-        />
-      )}
     />
   );
 }
 
+export function generationFrameSize(
+  { data, width, height }: Pick<WorkflowNode, "data" | "width" | "height">,
+  isVideo: boolean,
+) {
+  const defaultSize = isVideo
+    ? getVideoDisplayDimensions(data.aspectRatio ?? "16:9")
+    : getImageDisplayDimensions(data.aspectRatio ?? "1:1");
+  return {
+    width: width && width > 0 ? width : defaultSize.width,
+    height: height && height > 0 ? height : defaultSize.height,
+  };
+}
+
 export function GenerationFrame({
-  node: {
-    id,
-    data,
-    selected,
-    width,
-    height,
-    positionAbsoluteX,
-    positionAbsoluteY,
-  },
+  node,
   isVideo = false,
   ports,
-  composer,
 }: {
   node: NodeProps<WorkflowNode>;
   isVideo?: boolean;
   ports: ReactNode;
-  composer(position: { x: number; y: number }): ReactNode;
 }) {
-  const { selectOutput, overlayBlocked } = useWorkflowCanvas();
-  const showComposer = useStore(
-    (state) =>
-      selected &&
-      !state.userSelectionActive &&
-      !state.nodes.some((node) => node.selected && node.id !== id),
-  );
-  const defaultSize = isVideo
-    ? getVideoDisplayDimensions(data.aspectRatio ?? "16:9")
-    : getImageDisplayDimensions(data.aspectRatio ?? "1:1");
-  const previewWidth = width && width > 0 ? width : defaultSize.width;
-  const previewHeight = height && height > 0 ? height : defaultSize.height;
-
+  const { selectOutput } = useWorkflowCanvas();
+  const { id, data, selected } = node;
   const activeOutput = data.outputs?.find(
     (output) => output.id === data.currentOutputId,
   );
-  const hasPreview = Boolean(activeOutput?.imageUrl || activeOutput?.videoUrl);
+  const hasPreview = Boolean(activeOutput);
+  const isVideoOutput = activeOutput?.mimeType.startsWith("video/");
   const loading = data.status === "queued" || data.status === "running";
   return (
     <WorkflowNodeFrame
       data-generator-kind={isVideo ? "video" : "image"}
-      style={{
-        width: previewWidth,
-        height: previewHeight,
-      }}
+      style={generationFrameSize(node, isVideo)}
     >
       <WorkflowNodeResizer selected={selected} />
       {ports}
       <div className="workflow-generator-preview" data-empty={!hasPreview}>
-        {activeOutput?.videoUrl ? (
+        {activeOutput && isVideoOutput ? (
           // biome-ignore lint/a11y/useMediaCaption: Generated media has no caption track.
           <video
-            src={activeOutput.videoUrl}
+            src={workflowVideoSrc(activeOutput.assetId, activeOutput.videoUrl)}
+            preload={selected ? "metadata" : "none"}
             controls
             playsInline
             className="nowheel h-full w-full object-contain"
             aria-label="生成视频预览"
           />
-        ) : activeOutput?.imageUrl ? (
-          <img
-            src={activeOutput.imageUrl}
+        ) : activeOutput?.mimeType.startsWith("image/") ? (
+          <WorkflowPreviewImage
+            key={activeOutput.assetId}
+            assetId={activeOutput.assetId}
+            fallback={activeOutput.imageUrl}
             alt="生成结果"
             className="h-full w-full object-contain"
           />
@@ -155,9 +118,11 @@ export function GenerationFrame({
                   aria-pressed={output.id === data.currentOutputId}
                   className={`size-10 shrink-0 overflow-hidden rounded-lg border text-xs ${output.id === data.currentOutputId ? "border-foreground" : "border-border"}`}
                 >
-                  {output.imageUrl ? (
-                    <img
-                      src={output.imageUrl}
+                  {output.mimeType.startsWith("image/") ? (
+                    <WorkflowPreviewImage
+                      assetId={output.assetId}
+                      size={256}
+                      fallback={output.imageUrl}
                       alt=""
                       className="size-full object-cover"
                     />
@@ -171,21 +136,14 @@ export function GenerationFrame({
           {activeOutput && (
             <a
               className="ml-auto inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
-              href={activeOutput.videoUrl ?? activeOutput.imageUrl}
-              download={activeOutput.videoUrl ? "video.mp4" : "image.png"}
+              href={assetDownloadUrl(activeOutput.assetId)}
+              download={isVideoOutput ? "video.mp4" : "image.png"}
             >
               <Download size={12} />
-              下载{activeOutput.videoUrl ? "视频" : "图片"}
+              下载{isVideoOutput ? "视频" : "图片"}
             </a>
           )}
         </div>
-      )}
-      {showComposer && !overlayBlocked && (
-        <GenerationComposerOverlay
-          composer={composer}
-          x={positionAbsoluteX + previewWidth / 2}
-          y={positionAbsoluteY + previewHeight}
-        />
       )}
     </WorkflowNodeFrame>
   );

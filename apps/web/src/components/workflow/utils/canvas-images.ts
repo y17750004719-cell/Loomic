@@ -1,4 +1,5 @@
 import type { CanvasImageItem } from "@/lib/canvas-transform";
+import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
 import type { Edge } from "@xyflow/react";
 import type { WorkflowNode } from "../types";
 
@@ -8,12 +9,11 @@ export function getWorkflowImageItems(
   const items: CanvasImageItem[] = [];
   for (const node of nodes) {
     const outputs =
-      node.type === "image-input" && node.data.assetId && node.data.imageUrl
+      node.type === "image-input" && node.data.assetId
         ? [
             {
               id: node.id,
               assetId: node.data.assetId,
-              imageUrl: node.data.imageUrl,
               mimeType: "image/png",
             },
           ]
@@ -21,14 +21,14 @@ export function getWorkflowImageItems(
           ? (node.data.outputs ?? [])
           : [];
     for (const output of outputs) {
-      if (!output.imageUrl || !output.mimeType.startsWith("image/")) continue;
+      if (!output.mimeType.startsWith("image/")) continue;
       items.push({
         kind: "canvas-image",
         id: `${node.id}:${output.id}`,
         assetId: output.assetId,
         name: node.data.fileName ?? node.data.label,
-        thumbnailUrl: output.imageUrl,
-        url: output.imageUrl,
+        thumbnailUrl: assetPreviewUrl(output.assetId, 256),
+        url: localMediaUrl("", output.assetId),
         mimeType: output.mimeType,
       });
     }

@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { ImageUp, Plus } from "lucide-react";
-import { imageReferenceSize } from "./generator-composer";
 import { type ComponentProps, useCallback, useRef } from "react";
+import { imageReferenceSize } from "./generator-composer";
 
 export type VideoFrame = { dataUrl: string; file: File };
 
@@ -32,7 +32,13 @@ export function ImageInputThumbnail({
       {...props}
     >
       {imageUrl ? (
-        <img src={imageUrl} alt={label} className="size-full object-cover" />
+        <img
+          loading="lazy"
+          decoding="async"
+          src={imageUrl}
+          alt={label}
+          className="size-full object-cover"
+        />
       ) : (
         <>
           <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />

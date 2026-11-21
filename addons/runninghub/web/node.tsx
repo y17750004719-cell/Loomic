@@ -31,8 +31,8 @@ export function RunningHubCanvasNode({
   canvasUi: WorkflowNodeFormProps["canvasUi"];
 }) {
   const ctx = { ...host, ...canvasState };
-  const links = useNodeConnections({ handleType: "target" });
-  const outgoing = useNodeConnections({ handleType: "source" });
+  const links = useNodeConnections({ id, handleType: "target" });
+  const outgoing = useNodeConnections({ id, handleType: "source" });
   const output = data.outputs?.find((item) => item.id === data.currentOutputId);
   const fallbackOutputId =
     !output && !data.jobId && data.outputs

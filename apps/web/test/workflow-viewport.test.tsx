@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { SelectedGenerationComposer } from "@/components/workflow/utils/node-registry";
 import { GenerationNode } from "@/components/workflow/nodes/generation-node";
 import { ImageInputNode } from "@/components/workflow/nodes/image-input-node";
 import type {
@@ -194,39 +195,26 @@ it("keeps graph and workspace rendering out of live viewport changes while updat
   expect(probes.store?.getState().connectionRadius).toBe(20);
 });
 
-it("tracks the node below the canvas layer while panning and zooming", () => {
+it("tracks the selected node even when its preview is outside the viewport", () => {
   const context = createCanvasContext();
-  const nodeProps: NodeProps<WorkflowNode> = {
+  const node: WorkflowNode = {
     id: "generator",
     type: "image-generator",
     data: { label: "Image", outputs: [] },
     selected: true,
-    dragging: false,
-    draggable: true,
-    selectable: true,
-    deletable: true,
-    isConnectable: true,
-    zIndex: 0,
-    positionAbsoluteX: 100,
-    positionAbsoluteY: 200,
+    position: { x: 100, y: 200 },
     width: 400,
     height: 400,
   };
   render(
-    <ReactFlowProvider>
+    <ReactFlowProvider initialNodes={[node]}>
       <WorkflowCanvasContext.Provider value={context}>
         <WorkflowViewportControls
           backgroundColor="#fff"
           onBackgroundColorChange={vi.fn()}
           rightInset={0}
         />
-        <GenerationNode {...nodeProps} />
-        <ImageInputNode
-          {...nodeProps}
-          id="input"
-          type="image-input"
-          selected={false}
-        />
+        <SelectedGenerationComposer />
       </WorkflowCanvasContext.Provider>
     </ReactFlowProvider>,
   );
@@ -240,6 +228,11 @@ it("tracks the node below the canvas layer while panning and zooming", () => {
   act(() => probes.store?.setState({ transform: [30, 40, 0.5] }));
   expect(probes.composer).toHaveBeenLastCalledWith(
     expect.objectContaining({ id: "generator", position: { x: 180, y: 348 } }),
+  );
+  act(() => probes.store?.setState({ transform: [30, -310, 0.5] }));
+  expect(screen.getByTestId("composer-generator")).toBeInTheDocument();
+  expect(probes.composer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: "generator", position: { x: 180, y: -2 } }),
   );
   expect(probes.internals).not.toHaveBeenCalled();
 });
@@ -313,6 +306,7 @@ it.each([
               onBackgroundColorChange={vi.fn()}
               rightInset={0}
             />
+            <SelectedGenerationComposer />
             <GenerationNode {...nodeProps(nodes[0])} />
             {otherType === "image-input" ? (
               <ImageInputNode
@@ -350,13 +344,6 @@ it.each([
       probes.store?.setState({
         nodes: nodes.map((node) => ({ ...node, selected: false })),
       }),
-    );
-    view.rerender(
-      <ReactFlowProvider>
-        <WorkflowCanvasContext.Provider value={context}>
-          <GenerationNode {...nodeProps({ ...nodes[0], selected: false })} />
-        </WorkflowCanvasContext.Provider>
-      </ReactFlowProvider>,
     );
     expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
   },

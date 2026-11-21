@@ -1,3 +1,4 @@
+import { useComposerBoundary } from "@/components/canvas/composer-boundary";
 import { ImageInputThumbnail } from "@/components/canvas/video-generator-frames";
 import {
   DropdownMenu,
@@ -24,6 +25,7 @@ export function ReferenceImageMenu({
   imageUrl?: string | undefined;
   disabled: boolean;
 }) {
+  const collisionBoundary = useComposerBoundary();
   const { availableImages, startImageSelection, uploadImage } =
     useWorkflowCanvas();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -55,6 +57,7 @@ export function ReferenceImageMenu({
           }
         />
         <DropdownMenuContent
+          collisionBoundary={collisionBoundary}
           align="start"
           positionerClassName="z-[110]"
           className="w-44"

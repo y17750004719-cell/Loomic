@@ -1,4 +1,5 @@
 import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
+import type { WorkflowImageSettings } from "@/providers/image-options";
 import type { ImageOutputOptions, WorkflowCanvasDetail } from "@loomic/shared";
 import type { Node } from "@xyflow/react";
 import type { Edge } from "@xyflow/react";
@@ -45,6 +46,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   fileName?: string | undefined;
   prompt?: string | undefined;
   model?: string | undefined;
+  imageSettingsByModel?: Record<string, WorkflowImageSettings> | undefined;
   aspectRatio?: string | undefined;
   quality?: string | undefined;
   thinkingLevel?: "minimal" | "medium" | "high" | undefined;
@@ -73,6 +75,7 @@ export type WorkflowCanvasContextValue = {
   imageModels: ImageModelInfo[];
   videoModels: VideoModelInfo[];
   overlayBlocked?: boolean;
+  composerBoundaryRef?: RefObject<HTMLDivElement | null>;
   imageConnection?: {
     nodeId: string;
     ports: string[];

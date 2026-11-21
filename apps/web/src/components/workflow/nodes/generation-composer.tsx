@@ -6,7 +6,7 @@ import { ImageGeneratorControls } from "@/components/canvas/image-generator-cont
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
 import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
 import { sanitizeErrorMessage } from "@/lib/error-message";
-import { localMediaUrl } from "@/lib/local-media-url";
+import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
 import { getVideoAddon, mediaAddons } from "@/providers/addons";
 import {
@@ -14,7 +14,8 @@ import {
   calculateImageSizeForModel,
   getImageParameterChoices,
   normalizeImageOutputOptionsForModel,
-  resolveImageOptionsForModel,
+  normalizeWorkflowImageSettings,
+  readWorkflowImageSettings,
 } from "@/providers/image-options";
 import { useState } from "react";
 import type { WorkflowNodeData } from "../types";
@@ -140,24 +141,21 @@ export function GenerationComposer({
   }
   const changeImageModel = (nextModel: string) => {
     const info = imageModels.find((item) => item.id === nextModel);
-    const output = normalizeImageOutputOptionsForModel(
-      info,
-      outputOptions,
-      imageMode,
-    );
-    const options = resolveImageOptionsForModel(
-      { model: nextModel, ...output },
-      info,
+    if (nextModel === model) return;
+    const saved = data.imageSettingsByModel ?? {};
+    const next = Object.hasOwn(saved, nextModel) ? saved[nextModel] : undefined;
+    const history = Object.fromEntries(
+      [
+        ...Object.entries(saved).filter(([id]) => id !== model),
+        ...(model ? [[model, readWorkflowImageSettings(data)] as const] : []),
+      ].slice(-24),
     );
     patch({
+      ...readWorkflowImageSettings(
+        normalizeWorkflowImageSettings(nextModel, info, next ?? {}, imageMode),
+      ),
       model: nextModel,
-      aspectRatio: options.aspectRatio,
-      resolution: options.resolution,
-      quality: output.quality,
-      thinkingLevel:
-        info?.imageCapabilities?.defaultThinkingLevel ??
-        info?.imageCapabilities?.thinkingLevels?.[0],
-      ...output,
+      imageSettingsByModel: history,
     });
   };
   const changeVideoModel = (nextModel: string) => {
@@ -206,17 +204,21 @@ export function GenerationComposer({
             <fieldset disabled={loading || data.uploading}>
               <VideoGeneratorFrames
                 firstFrame={
-                  data.firstFrameUrl
+                  data.firstFrameAssetId || data.firstFrameUrl
                     ? {
-                        dataUrl: data.firstFrameUrl,
+                        dataUrl: data.firstFrameAssetId
+                          ? assetPreviewUrl(data.firstFrameAssetId, 256)
+                          : (data.firstFrameUrl ?? ""),
                         file: new File([], "first-frame.png"),
                       }
                     : null
                 }
                 lastFrame={
-                  data.lastFrameUrl
+                  data.lastFrameAssetId || data.lastFrameUrl
                     ? {
-                        dataUrl: data.lastFrameUrl,
+                        dataUrl: data.lastFrameAssetId
+                          ? assetPreviewUrl(data.lastFrameAssetId, 256)
+                          : (data.lastFrameUrl ?? ""),
                         file: new File([], "last-frame.png"),
                       }
                     : null
@@ -232,17 +234,20 @@ export function GenerationComposer({
           )
         ) : (
           <>
-            {incoming.map(
-              (image) =>
-                image.imageUrl && (
-                  <img
-                    key={image.assetId}
-                    src={image.imageUrl}
-                    alt={image.label}
-                    className={`${imageReferenceSize} shrink-0 object-cover`}
-                  />
-                ),
-            )}
+            {[
+              ...new Map(
+                incoming.map((image) => [image.assetId, image]),
+              ).values(),
+            ].map((image) => (
+              <img
+                key={image.assetId}
+                src={assetPreviewUrl(image.assetId, 256)}
+                alt={image.label}
+                loading="lazy"
+                decoding="async"
+                className={`${imageReferenceSize} shrink-0 object-cover`}
+              />
+            ))}
             <ReferenceImageMenu
               nodeId={id}
               label="上传图片"
