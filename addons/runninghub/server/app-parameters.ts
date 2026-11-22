@@ -38,6 +38,15 @@ const listItem = z.object({
   name: z.string().trim().min(1).max(160).optional(),
 });
 
+const comboList = z.tuple([
+  z.literal("COMBO"),
+  z.object({
+    options: z.array(z.string().min(1).max(1000)).min(1).max(256),
+    default: z.string().nullish(),
+    multiselect: z.literal(false).optional(),
+  }),
+]);
+
 function parseField(raw: unknown): Field {
   const f = remoteField.parse(raw);
   const kind = {
@@ -69,25 +78,30 @@ function parseField(raw: unknown): Field {
       : f.fieldData;
   let defaultValue = f.fieldValue;
   if (kind === "select") {
-    const options = z
-      .array(z.object({}).catchall(z.unknown()))
-      .max(257)
-      .parse(data)
-      .filter((item) => !("default" in item && !("index" in item)))
-      .map((item) => {
-        const option = listItem.parse(item);
-        const value = String(option.index);
-        return { value, label: option.name ?? value };
-      });
+    let options: { value: string; label: string }[];
+    if (Array.isArray(data) && data[0] === "COMBO") {
+      const [, settings] = comboList.parse(data);
+      options = settings.options.map((value) => ({ value, label: value }));
+      defaultValue ??= settings.default;
+    } else {
+      const items = z
+        .array(z.object({}).catchall(z.unknown()))
+        .max(257)
+        .parse(data);
+      options = items
+        .filter((item) => !("default" in item && !("index" in item)))
+        .map((item) => {
+          const option = listItem.parse(item);
+          const value = String(option.index);
+          return { value, label: option.name ?? value };
+        });
+      defaultValue ??= items.find((item) => "default" in item)?.default;
+    }
     if (
       !options.length ||
       new Set(options.map(({ value }) => value)).size !== options.length
     )
       throw new Error("下拉值无效。");
-    if (defaultValue == null && Array.isArray(data))
-      defaultValue = data.find(
-        (item) => item && typeof item === "object" && "default" in item,
-      )?.default;
     const parsed = fieldSchema.parse({
       ...field,
       options,

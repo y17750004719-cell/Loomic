@@ -27,7 +27,11 @@ import {
   readLocalAsset,
   writeLocalAsset,
 } from "../../../apps/server/src/storage/local-assets.js";
-import { exampleApp } from "../acceptance/example-app.js";
+import {
+  exampleApp,
+  h3imageRatioField,
+  h3imageRatios,
+} from "../acceptance/example-app.js";
 import { settleRunningHubJob } from "../web/canvas.js";
 import { executeWorkflow } from "./executor.js";
 import { ensureRunningHubSchema } from "./schema.js";
@@ -96,7 +100,12 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       .png()
       .toBuffer();
     const source = "1980237776367083521";
-    const demo = structuredClone(exampleApp);
+    const demo = {
+      ...exampleApp,
+      nodeInfoList: exampleApp.nodeInfoList.map((field) =>
+        field.fieldName === "aspect_ratio" ? h3imageRatioField : field,
+      ),
+    };
     let lost = false;
     let breakDownload = true;
     let uploads = 0;
@@ -162,7 +171,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
                   ["40", "uploaded.png"],
                   ["52", "A blue sky"],
                   ["37", "pro"],
-                  ["37", "1:1"],
+                  [h3imageRatioField.nodeId, h3imageRatios[6]],
                   ["53", "4"],
                   ["53", "false"],
                 ]
@@ -298,6 +307,15 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       const [a, b, text] = def.fields;
       assert(a && b && text);
       const values = { [a.slotId]: asset, [b.slotId]: asset };
+      if (isApp) {
+        const ratio = def.fields.find(
+          (field) => field.fieldName === "aspect_ratio",
+        );
+        assert(ratio);
+        expect(ratio.defaultValue).toBe(h3imageRatios[5]);
+        expect(ratio.options?.map(({ value }) => value)).toEqual(h3imageRatios);
+        values[ratio.slotId] = h3imageRatios[6];
+      }
       const runKey = randomUUID();
       const node = {
         id: "run",
