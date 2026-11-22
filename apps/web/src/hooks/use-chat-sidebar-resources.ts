@@ -83,6 +83,7 @@ export function useChatSidebarResources({
       const id = addCanvasRef({
         assetId: item.assetId,
         url: item.url,
+        preview: item.thumbnailUrl,
         mimeType: item.mimeType,
         name: item.name,
       });
@@ -151,6 +152,7 @@ export function useChatSidebarResources({
         const id = addCanvasRef({
           assetId: item.assetId,
           url: item.url,
+          preview: item.thumbnailUrl,
           mimeType: item.mimeType,
           name: item.name,
         });
@@ -159,6 +161,7 @@ export function useChatSidebarResources({
             id,
             assetId: item.assetId,
             url: item.url,
+            preview: item.thumbnailUrl,
             mimeType: item.mimeType,
             source: "canvas-ref",
             name: item.name,

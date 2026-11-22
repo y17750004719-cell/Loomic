@@ -14,7 +14,7 @@ export function localMediaUrl(url: string, assetId?: string): string {
   return url;
 }
 
-export function assetPreviewUrl(assetId: string, size: 256 | 768) {
+export function assetPreviewUrl(assetId: string, size: 256 | 768 | 2048) {
   return `${getServerBaseUrl()}/api/uploads/${encodeURIComponent(assetId)}/preview?size=${size}`;
 }
 

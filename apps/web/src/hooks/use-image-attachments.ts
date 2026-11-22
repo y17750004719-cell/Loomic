@@ -19,6 +19,7 @@ export type ImageAttachmentState = {
 export type CanvasImageRef = {
   assetId: string;
   url: string;
+  preview?: string;
   mimeType: string;
   name?: string;
 };
@@ -145,8 +146,10 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
         attachment.source === "canvas-ref" &&
         attachment.assetId === ref.assetId,
     );
+    const preview = ref.preview ?? ref.url;
     if (
       existing &&
+      existing.preview === preview &&
       existing.url === ref.url &&
       existing.mimeType === ref.mimeType &&
       existing.name === (ref.name || undefined)
@@ -156,7 +159,7 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
     const id = existing?.id ?? crypto.randomUUID();
     const attachment: ImageAttachmentState = {
       id,
-      preview: ref.url,
+      preview,
       uploading: false,
       assetId: ref.assetId,
       url: ref.url,

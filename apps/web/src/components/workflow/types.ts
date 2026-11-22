@@ -4,6 +4,7 @@ import type { ImageOutputOptions, WorkflowCanvasDetail } from "@loomic/shared";
 import type { Node } from "@xyflow/react";
 import type { Edge } from "@xyflow/react";
 import type { RefObject } from "react";
+import type { createPreviewQualityController } from "./utils/preview-quality";
 export type WorkflowNodeType = string;
 
 export type WorkflowOutput = {
@@ -75,6 +76,7 @@ export type WorkflowCanvasContextValue = {
   imageModels: ImageModelInfo[];
   videoModels: VideoModelInfo[];
   overlayBlocked?: boolean;
+  previewQuality?: ReturnType<typeof createPreviewQualityController>;
   composerBoundaryRef?: RefObject<HTMLDivElement | null>;
   imageConnection?: {
     nodeId: string;

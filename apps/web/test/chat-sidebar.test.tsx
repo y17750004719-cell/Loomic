@@ -94,7 +94,7 @@ const canvasImages: CanvasImageItem[] = [
     assetId: "canvas-logo",
     name: "Canvas logo",
     url: "https://example.test/logo.webp",
-    thumbnailUrl: "https://example.test/logo.webp",
+    thumbnailUrl: "https://example.test/logo-thumb.webp",
     mimeType: "image/webp",
   },
   {
@@ -622,6 +622,10 @@ describe("ChatSidebar", () => {
       "canvas-logo",
       "canvas-hero",
     ]);
+    expect(images[0]?.querySelector("img")?.getAttribute("src")).toBe(
+      "https://example.test/logo-thumb.webp",
+    );
+    expect(images[0]?.dataset.url).toBe("https://example.test/logo.webp");
     expect(images.map((node) => node.dataset.mimeType)).toEqual([
       "image/webp",
       "image/jpeg",

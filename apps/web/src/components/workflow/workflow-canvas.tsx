@@ -47,6 +47,7 @@ import {
   selectedWorkflowImageIds,
 } from "./utils/canvas-images";
 import { SelectedGenerationComposer, nodeTypes } from "./utils/node-registry";
+import { createPreviewQualityController } from "./utils/preview-quality";
 import { WorkflowCanvasContext } from "./workflow-context";
 import { WorkflowEdgeDeleteButton } from "./workflow-edge";
 import { WorkflowViewportControls } from "./workflow-viewport-controls";
@@ -97,10 +98,15 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     resolveIncomingImages,
   } = graph;
   const nodesInitialized = useNodesInitialized();
+  const [previewQuality] = useState(createPreviewQualityController);
   const viewportMotion = useWorkflowViewportMotion(
     canvasPasteTargetRef,
     reducedMotion,
-    setViewport,
+    (viewport) => {
+      setViewport(viewport);
+      previewQuality.settle();
+    },
+    previewQuality.start,
   );
   useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
@@ -352,6 +358,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       imageConnection: graph.imageConnection,
       composerBoundaryRef,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
+      previewQuality,
     }),
     [
       accessToken,
@@ -373,6 +380,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       selectOutput,
       chatOpen,
       breakpoint,
+      previewQuality,
     ],
   );
   return (

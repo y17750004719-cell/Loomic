@@ -4,6 +4,7 @@ export type RichTextImage = {
   id: string;
   assetId?: string;
   url: string;
+  preview?: string;
   mimeType: string;
   source: "upload" | "canvas-ref";
   name?: string;
@@ -73,7 +74,8 @@ export function createImageNode(image: RichTextImage): HTMLSpanElement {
 
   const thumb = document.createElement("img");
   thumb.dataset.inlineThumb = "true";
-  if (image.url) thumb.src = image.url;
+  const preview = image.preview ?? image.url;
+  if (preview) thumb.src = preview;
   thumb.alt = image.name ?? "Image";
   thumb.draggable = false;
   thumb.className = "h-[18px] w-[18px] shrink-0 rounded-sm object-cover";
@@ -112,7 +114,8 @@ export function updateImageNode(node: HTMLElement, image: RichTextImage) {
   if (thumb) {
     delete thumb.dataset.inlineImageError;
     thumb.classList.remove("bg-muted");
-    if (image.url) thumb.src = image.url;
+    const preview = image.preview ?? image.url;
+    if (preview) thumb.src = preview;
     else thumb.removeAttribute("src");
     thumb.alt = image.name ?? "Image";
   }
@@ -160,8 +163,9 @@ function setImageData(node: HTMLElement, image: RichTextImage) {
   node.dataset.mimeType = image.mimeType;
   node.dataset.source = image.source;
   node.dataset.name = image.name ?? "Image";
-  if (image.url) {
-    node.dataset.inlinePreviewSrc = image.url;
+  const preview = image.preview ?? image.url;
+  if (preview) {
+    node.dataset.inlinePreviewSrc = preview;
     node.dataset.inlinePreviewLabel = image.name ?? "Image";
   } else {
     delete node.dataset.inlinePreviewSrc;

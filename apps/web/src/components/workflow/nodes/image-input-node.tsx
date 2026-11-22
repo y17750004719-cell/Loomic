@@ -9,6 +9,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function ImageInputNode({
@@ -40,7 +41,7 @@ export function ImageInputNode({
           <WorkflowPreviewImage
             key={data.assetId}
             assetId={data.assetId}
-            fallback={data.imageUrl}
+            adaptive
             alt={data.fileName ?? "已上传图片"}
             className="h-full w-full object-contain"
             onLoad={(event) => {
@@ -62,7 +63,7 @@ export function ImageInputNode({
               });
             }}
           />
-        ) : data.imageUrl ? (
+        ) : !data.assetId && data.imageUrl ? (
           <img
             src={data.imageUrl}
             alt={data.fileName ?? "已上传图片"}
@@ -107,6 +108,14 @@ export function ImageInputNode({
           </p>
         )}
       </div>
+      {selected && data.assetId && failedAssetId !== data.assetId && (
+        <div className="nodrag nowheel absolute bottom-3 right-3">
+          <WorkflowOriginalImageButton
+            assetId={data.assetId}
+            alt={data.fileName ?? "已上传图片"}
+          />
+        </div>
+      )}
       <WorkflowPort type="source" id="image" title="输出图片" />
     </WorkflowNodeFrame>
   );

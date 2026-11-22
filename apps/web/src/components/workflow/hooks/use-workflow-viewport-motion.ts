@@ -11,20 +11,29 @@ export function useWorkflowViewportMotion(
   containerRef: RefObject<HTMLElement | null>,
   reducedMotion: boolean | null,
   onSettled: (viewport: Viewport) => void,
+  onStarted?: () => void,
 ) {
   const flow = useReactFlow();
   const store = useStoreApi();
-  const latest = useRef({ flow, onSettled });
-  latest.current = { flow, onSettled };
+  const latest = useRef({ flow, onSettled, onStarted });
+  latest.current = { flow, onSettled, onStarted };
+  const started = useRef(false);
+  const start = useCallback(() => {
+    if (!latest.current.onStarted || started.current) return;
+    started.current = true;
+    latest.current.onStarted();
+  }, []);
   const committed = useRef<Viewport | null>(null);
   const commit = useCallback((viewport: Viewport) => {
     const previous = committed.current;
     if (
+      !started.current &&
       previous?.x === viewport.x &&
       previous.y === viewport.y &&
       previous.zoom === viewport.zoom
     )
       return;
+    started.current = false;
     committed.current = viewport;
     latest.current.onSettled(viewport);
   }, []);
@@ -85,6 +94,7 @@ export function useWorkflowViewportMotion(
       const baseZoom =
         (targetZoom - current.zoom) * delta < 0 ? current.zoom : targetZoom;
       const zoom = Math.min(2, Math.max(0.2, baseZoom * 2 ** delta));
+      start();
       motion.moveTo({
         x: x - ((x - current.x) / current.zoom) * zoom,
         y: y - ((y - current.y) / current.zoom) * zoom,
@@ -106,12 +116,13 @@ export function useWorkflowViewportMotion(
       window.removeEventListener("blur", stop);
       motion.stop(false);
     };
-  }, [containerRef, motion, reducedMotion, store]);
+  }, [containerRef, motion, reducedMotion, start, store]);
 
   const onMoveStart: OnMove = useCallback(
     (event, viewport) => {
       if (motion.applying) return;
       motion.stop(false);
+      start();
       pan.current =
         !reducedMotion &&
         (event?.type === "mousedown" ||
@@ -121,7 +132,7 @@ export function useWorkflowViewportMotion(
           ? [{ viewport, time: performance.now() }]
           : null;
     },
-    [motion, reducedMotion],
+    [motion, reducedMotion, start],
   );
   const onMove: OnMove = useCallback(
     (event, viewport) => {
