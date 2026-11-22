@@ -428,6 +428,9 @@ export type WorkflowActionSource = z.infer<typeof workflowActionSourceSchema>;
 const workflowActionsSchema = z.object({
   cutout: workflowActionSourceSchema.optional(),
   erase: workflowActionSourceSchema.optional(),
+  repaint: imageEraseBindingSchema
+    .extend({ type: z.literal("model") })
+    .optional(),
 });
 export type WorkflowActions = z.infer<typeof workflowActionsSchema>;
 

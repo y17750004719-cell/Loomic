@@ -1,4 +1,7 @@
-import { type ImageEraseRequest, imageEraseBindingFor } from "@loomic/shared";
+import {
+  type ImageRegionEditRequest,
+  imageEraseBindingFor,
+} from "@loomic/shared";
 import sharp from "sharp";
 import type { ServerEnv } from "../../config/env.js";
 import type { LocalClient } from "../../database/user.js";
@@ -11,7 +14,7 @@ import { JobServiceError } from "./job-service.js";
 
 export function eraseProvider(
   env: ServerEnv,
-  binding: ImageEraseRequest["binding"],
+  binding: ImageRegionEditRequest["binding"],
 ) {
   const model = `${binding.connectionId}:${binding.modelId}`;
   const entry = getAvailableImageModels().find(
@@ -34,7 +37,7 @@ export function eraseProvider(
   ) {
     throw new JobServiceError(
       "job_create_failed",
-      "擦除模型连接未启用或不支持该型号。",
+      "局部编辑模型连接未启用或不支持该型号。",
       400,
     );
   }
@@ -45,7 +48,7 @@ export function eraseProvider(
   ) {
     throw new JobServiceError(
       "job_create_failed",
-      "擦除模型不支持区域编辑。",
+      "该模型不支持区域编辑。",
       400,
     );
   }
@@ -55,7 +58,7 @@ export function eraseProvider(
 export async function readEraseAssets(
   client: LocalClient,
   env: ServerEnv,
-  request: ImageEraseRequest,
+  request: Pick<ImageRegionEditRequest, "imageAssetId" | "selectionAssetId">,
   scope: { workspaceId: string; userId: string },
 ) {
   async function read(id: string, selection: boolean) {
@@ -85,7 +88,7 @@ export async function readEraseAssets(
     )
       throw new JobServiceError(
         "job_create_failed",
-        "没有权限读取擦除素材，或素材格式不受支持。",
+        "没有权限读取局部编辑素材，或素材格式不受支持。",
         403,
       );
     return readLocalAsset(env.localStorageRoot, data.bucket, data.object_path);
@@ -96,40 +99,58 @@ export async function readEraseAssets(
   ]);
 }
 
-export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
-  const {
-    data: clean,
-    info: { width, height },
-  } = await sharp(original, { limitInputPixels: 24_000_000 })
-    .rotate()
-    .ensureAlpha()
-    .png()
-    .toBuffer({ resolveWithObject: true });
+export async function validateRegionEditAssets(
+  original: Buffer,
+  selection: Buffer,
+) {
   const mask = sharp(selection, { limitInputPixels: 24_000_000 });
-  const meta = await mask.metadata();
-  if (
-    meta.format !== "png" ||
-    !meta.hasAlpha ||
-    meta.width !== width ||
-    meta.height !== height
-  ) {
+  let width: number;
+  let height: number;
+  let alpha: Buffer;
+  try {
+    const image = await sharp(original, {
+      limitInputPixels: 24_000_000,
+    }).metadata();
+    const meta = await mask.metadata();
+    ({ width, height } = image.autoOrient);
+    if (
+      meta.format !== "png" ||
+      !meta.hasAlpha ||
+      meta.width !== width ||
+      meta.height !== height
+    )
+      throw new Error("Selection does not match the original image");
+    alpha = await mask.extractChannel("alpha").raw().toBuffer();
+  } catch {
     throw new JobServiceError(
       "job_create_failed",
       "选区必须是与原图像素尺寸一致的透明 PNG。",
       400,
     );
   }
-  const alpha = await mask.extractChannel("alpha").raw().toBuffer();
   if (
     !alpha.some((value) => value > 0) ||
     !alpha.some((value) => value === 0)
   ) {
     throw new JobServiceError(
       "job_create_failed",
-      "请标记要擦除的部分区域。",
+      "请标记要编辑的部分区域。",
       400,
     );
   }
+  return { width, height, alpha };
+}
+
+export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
+  const { width, height, alpha } = await validateRegionEditAssets(
+    original,
+    selection,
+  );
+  const clean = await sharp(original, { limitInputPixels: 24_000_000 })
+    .rotate()
+    .ensureAlpha()
+    .png()
+    .toBuffer();
   const rgba = Buffer.alloc(alpha.length * 4, 255);
   for (let i = 0; i < alpha.length; i++) {
     rgba[i * 4 + 1] = 0;

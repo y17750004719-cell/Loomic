@@ -43,7 +43,8 @@ export function ImageActionSettings({
       model.connectionId === modelBinding?.connectionId &&
       model.modelId === modelBinding?.modelId,
   );
-  const adapter = imageActionAdapters.find(
+  const adapters = action === "repaint" ? [] : imageActionAdapters;
+  const adapter = adapters.find(
     ({ sourceType }) => sourceType === choice?.type,
   );
   const Form = adapter?.Settings;
@@ -96,7 +97,7 @@ export function ImageActionSettings({
           }}
         >
           <option value="">请选择</option>
-          {imageActionAdapters.flatMap(({ sourceType, variants }) =>
+          {adapters.flatMap(({ sourceType, variants }) =>
             variants.map(({ value, label }) => (
               <option
                 key={`${sourceType}:${value}`}
@@ -106,7 +107,7 @@ export function ImageActionSettings({
               </option>
             )),
           )}
-          {action === "erase" && <option value="model">已接入的模型</option>}
+          {action !== "cutout" && <option value="model">已接入的模型</option>}
           {choice?.type && choice.type !== "model" && !adapter && (
             <option value={choice.type} disabled>
               来源不可用，请重新配置
@@ -114,7 +115,7 @@ export function ImageActionSettings({
           )}
         </select>
       </label>
-      {choice?.type === "model" && action === "erase" && (
+      {choice?.type === "model" && action !== "cutout" && (
         <>
           <label className="grid gap-1">
             模型连接
@@ -150,7 +151,7 @@ export function ImageActionSettings({
           })}
         </>
       )}
-      {adapter && Form && (
+      {action !== "repaint" && adapter && Form && (
         <Form
           key={`${adapter.sourceType}:${formVersion}`}
           action={action}

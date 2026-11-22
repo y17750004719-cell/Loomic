@@ -1,7 +1,7 @@
 import { AIMessage } from "@langchain/core/messages";
 import { expect, it, vi } from "vitest";
 import { loadServerEnv } from "../config/env.js";
-import { eraseInstruction } from "./erase-instruction.js";
+import { regionEditInstruction } from "./erase-instruction.js";
 
 it("sends both images and the current note, and rejects empty or refused instructions", async () => {
   const invoke = vi
@@ -15,19 +15,55 @@ it("sends both images and the current note, and rejects empty or refused instruc
       }),
     );
   const instruct = () =>
-    eraseInstruction(
+    regionEditInstruction(
       loadServerEnv({}, {}),
       "clean",
       "marked",
+      "erase",
       "Keep the floor",
       { invoke },
     );
   await expect(instruct()).resolves.toBe("Remove the red circle.");
   expect(invoke.mock.calls[0]?.[0][1].content).toEqual([
-    { type: "text", text: "Optional user note: Keep the floor" },
+    {
+      type: "text",
+      text: "Operation: erase\nOptional user note: Keep the floor",
+    },
     { type: "image_url", image_url: { url: "clean" } },
     { type: "image_url", image_url: { url: "marked" } },
   ]);
   await expect(instruct()).rejects.toThrow("未返回可用");
   await expect(instruct()).rejects.toThrow("未返回可用");
 });
+
+it.each(["", "把手修自然", "替换成白色帆布鞋"])(
+  "passes repaint intent and description %j to the default Agent",
+  async (note) => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValue(new AIMessage("Agent instruction"));
+    await expect(
+      regionEditInstruction(
+        loadServerEnv({}, {}),
+        "clean",
+        "marked",
+        "repaint",
+        note,
+        { invoke },
+      ),
+    ).resolves.toBe("Agent instruction");
+    const [system, user] = invoke.mock.calls[0]?.[0] ?? [];
+    expect(system?.content).toContain(
+      "preserve the subject's identity, main shape, pose",
+    );
+    expect(system?.content).toContain("For a replacement");
+    expect(user?.content).toEqual([
+      {
+        type: "text",
+        text: `Operation: repaint\nOptional user note: ${note || "(empty)"}`,
+      },
+      { type: "image_url", image_url: { url: "clean" } },
+      { type: "image_url", image_url: { url: "marked" } },
+    ]);
+  },
+);

@@ -38,4 +38,16 @@ export const imageEraseRequestSchema = z
   })
   .strict();
 
-export type ImageEraseRequest = z.infer<typeof imageEraseRequestSchema>;
+const regionEditOperationSchema = z.enum(["erase", "repaint"]);
+export type RegionEditOperation = z.infer<typeof regionEditOperationSchema>;
+
+export const imageRegionEditRequestSchema = imageEraseRequestSchema.extend({
+  operation: regionEditOperationSchema,
+});
+export const storedImageRegionEditRequestSchema =
+  imageRegionEditRequestSchema.extend({
+    operation: regionEditOperationSchema.default("erase"),
+  });
+export type ImageRegionEditRequest = z.infer<
+  typeof imageRegionEditRequestSchema
+>;

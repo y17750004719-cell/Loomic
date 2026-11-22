@@ -1,11 +1,11 @@
 import {
-  imageEraseRequestSchema,
+  storedImageRegionEditRequestSchema,
   normalizeLegacyImageJobOptions,
 } from "@loomic/shared";
 import type { ImageOutputFormat } from "@loomic/shared";
 import sharp from "sharp";
 import { normalizeAddonImageOptions } from "../../../addons/registry.js";
-import { eraseInstruction } from "../../../agent/erase-instruction.js";
+import { regionEditInstruction } from "../../../agent/erase-instruction.js";
 import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
@@ -169,8 +169,9 @@ registerExecutor(
       typeof jobRow.payload === "object" &&
       !Array.isArray(jobRow.payload) &&
       jobRow.payload.region_edit
-        ? imageEraseRequestSchema.parse(jobRow.payload.region_edit)
+        ? storedImageRegionEditRequestSchema.parse(jobRow.payload.region_edit)
         : undefined;
+    const editLabel = edit?.operation === "repaint" ? "重绘" : "擦除";
     if (!payload.prompt && !edit)
       throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
 
@@ -190,7 +191,10 @@ registerExecutor(
       (model !== editProvider.model ||
         editProvider.provider.name !== providerName)
     ) {
-      throw new ImageJobError("invalid_input", "擦除任务的模型连接不匹配。");
+      throw new ImageJobError(
+        "invalid_input",
+        `${editLabel}任务的模型连接不匹配。`,
+      );
     }
     const provider = editProvider?.provider ?? getImageProvider(providerName);
     const params: ImageGenerateParams = {
@@ -243,7 +247,7 @@ registerExecutor(
           throw new ImageJobError(
             "provider_recovery_unavailable",
             edit
-              ? "擦除任务已中断，供应商状态未知。重新提交可能再次计费。"
+              ? `${editLabel}任务已中断，供应商状态未知。重新提交可能再次计费。`
               : "图片生成已中断，但供应商没有返回可恢复的任务编号。为避免重复提交，本任务已停止，请手动重新生成。",
           );
         }
@@ -266,7 +270,7 @@ registerExecutor(
             "job_state_persist_failed",
             error
               ? `Failed to record image generation start: ${error.message}`
-              : "擦除任务已在执行。",
+              : `${editLabel}任务已在执行。`,
           );
         }
 
@@ -276,7 +280,7 @@ registerExecutor(
         ) {
           throw new ImageJobError(
             "invalid_input",
-            "擦除任务缺少项目或素材归属。",
+            `${editLabel}任务缺少项目或素材归属。`,
           );
         }
         const region = edit
@@ -287,18 +291,19 @@ registerExecutor(
               })),
             )
           : undefined;
-        if (region) {
+        if (region && edit) {
           try {
-            params.prompt = await eraseInstruction(
+            params.prompt = await regionEditInstruction(
               ctx.env,
               region.original,
               region.marked,
-              edit?.note ?? "",
+              edit.operation,
+              edit.note,
             );
           } catch {
             throw new ImageJobError(
               "erase_instruction_failed",
-              "默认 Agent 未能生成擦除指令。请核对模型连接后重试。",
+              `默认 Agent 未能生成${editLabel}指令。请核对模型连接后重试。`,
             );
           }
         }
@@ -309,7 +314,7 @@ registerExecutor(
           } catch (error) {
             throw new ImageJobError(
               "erase_provider_failed",
-              `擦除供应商请求失败，重新提交可能再次计费：${error instanceof Error ? error.message : String(error)}`,
+              `${editLabel}供应商请求失败，重新提交可能再次计费：${error instanceof Error ? error.message : String(error)}`,
               { cause: error },
             );
           }
@@ -326,7 +331,7 @@ registerExecutor(
           } catch (error) {
             throw new ImageJobError(
               "provider_submit_failed",
-              `${region ? "擦除供应商任务提交失败，重新提交可能再次计费" : "供应商任务提交失败"}：${error instanceof Error ? error.message : String(error)}`,
+              `${region ? `${editLabel}供应商任务提交失败，重新提交可能再次计费` : "供应商任务提交失败"}：${error instanceof Error ? error.message : String(error)}`,
               { cause: error },
             );
           }
@@ -632,7 +637,7 @@ registerExecutor(
               edit
                 ? {
                     model,
-                    title: "擦除结果",
+                    title: `${editLabel}结果`,
                     eraseSourceNodeId: edit.sourceNodeId,
                   }
                 : payload,

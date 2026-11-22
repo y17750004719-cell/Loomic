@@ -1,4 +1,7 @@
-import type { ImageEraseRequest, ImageModelCapabilities } from "@loomic/shared";
+import type {
+  ImageRegionEditRequest,
+  ImageModelCapabilities,
+} from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
@@ -559,17 +562,20 @@ export async function fetchVideoModels(): Promise<{
 
 // --- Jobs API ---
 
-export async function createImageEraseJob(
+export async function createImageRegionEditJob(
   accessToken: string,
-  request: ImageEraseRequest,
+  request: ImageRegionEditRequest,
   signal: AbortSignal,
 ): Promise<JobResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/jobs/image-erase`, {
-    method: "POST",
-    headers: authJsonHeaders(accessToken),
-    body: JSON.stringify(request),
-    signal,
-  });
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/jobs/image-region-edit`,
+    {
+      method: "POST",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify(request),
+      signal,
+    },
+  );
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as JobResponse;
 }

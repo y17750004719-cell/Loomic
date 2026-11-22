@@ -13,6 +13,9 @@ import {
   errorCodeValues,
   healthResponseSchema,
   imageBlockSchema,
+  imageEraseRequestSchema,
+  imageRegionEditRequestSchema,
+  storedImageRegionEditRequestSchema,
   isValidWorkflowConnection,
   normalizeLoomicError,
   normalizeStreamEvent,
@@ -1055,3 +1058,58 @@ it.each([
     ).toBe(expected);
   },
 );
+
+const regionEditFixtureId = "2ff0d26e-5c82-4d81-8224-22dbdaa10f80";
+const input = {
+  canvasId: regionEditFixtureId,
+  sourceNodeId: "source",
+  imageAssetId: regionEditFixtureId,
+  selectionAssetId: regionEditFixtureId,
+  binding: { connectionId: "provider/protocol", modelId: "model" },
+  requestId: regionEditFixtureId,
+};
+
+describe("image region editing", () => {
+  it("requires an operation for new requests and reads old receipts as erase", () => {
+    const legacy = imageEraseRequestSchema.parse(input);
+    expect(imageRegionEditRequestSchema.safeParse(input).success).toBe(false);
+    expect(
+      imageEraseRequestSchema.safeParse({ ...input, operation: "repaint" })
+        .success,
+    ).toBe(false);
+    expect(storedImageRegionEditRequestSchema.parse(legacy)).toEqual(
+      imageRegionEditRequestSchema.parse({ ...input, operation: "erase" }),
+    );
+  });
+
+  it.each(["erase", "repaint"])(
+    "normalizes an optional %s description",
+    (operation) => {
+      for (const [note, normalized] of [
+        [undefined, ""],
+        ["", ""],
+        ["  \n\t ", ""],
+        ["  two\nlines  ", "two\nlines"],
+      ]) {
+        expect(
+          imageRegionEditRequestSchema.parse({ ...input, operation, note })
+            .note,
+        ).toBe(normalized);
+      }
+      expect(
+        imageRegionEditRequestSchema.safeParse({
+          ...input,
+          operation,
+          note: ` ${"a".repeat(2000)} `,
+        }).success,
+      ).toBe(true);
+      expect(
+        imageRegionEditRequestSchema.safeParse({
+          ...input,
+          operation,
+          note: "a".repeat(2001),
+        }).success,
+      ).toBe(false);
+    },
+  );
+});

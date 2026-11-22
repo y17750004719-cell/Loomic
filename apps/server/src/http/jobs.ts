@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   getVideoAddon,
   normalizeAddonImageOptions,
@@ -11,6 +11,8 @@ import {
   createImageJobRequestSchema,
   createVideoJobRequestSchema,
   imageEraseRequestSchema,
+  imageRegionEditRequestSchema,
+  storedImageRegionEditRequestSchema,
   jobListResponseSchema,
   jobResponseSchema,
   unauthenticatedErrorResponseSchema,
@@ -22,6 +24,7 @@ import { CanvasServiceError } from "../features/canvas/canvas-service-error.js";
 import {
   eraseProvider,
   readEraseAssets,
+  validateRegionEditAssets,
 } from "../features/jobs/image-erase.js";
 import type { LocalClient, RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
@@ -54,19 +57,29 @@ export async function registerJobRoutes(
   },
 ) {
   const erase = options.erase;
-  if (erase)
-    app.post("/api/jobs/image-erase", async (request, reply) => {
+  if (erase) {
+    const submitRegionEdit = async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) => {
       try {
         const user = await options.auth.authenticate(request);
         if (!user) return sendUnauthenticated(reply);
-        const payload = imageEraseRequestSchema.parse(request.body);
+        const payload =
+          request.routeOptions.url === "/api/jobs/image-erase"
+            ? {
+                ...imageEraseRequestSchema.parse(request.body),
+                operation: "erase" as const,
+              }
+            : imageRegionEditRequestSchema.parse(request.body);
+        const label = payload.operation === "erase" ? "擦除" : "重绘";
         const canvas = await erase.canvasService.getCanvas(
           user,
           payload.canvasId,
         );
         const { workspace } = await options.viewerService.ensureViewer(user);
         const client = erase.createUserClient(user.accessToken);
-        const idempotencyKey = `erase:${payload.requestId}`;
+        const idempotencyKey = `${payload.operation}:${payload.requestId}`;
         const { data: previous, error: lookupError } = await client
           .from("background_jobs")
           .select("id, payload")
@@ -76,9 +89,10 @@ export async function registerJobRoutes(
           .eq("job_type", "image_generation")
           .eq("idempotency_key", idempotencyKey)
           .maybeSingle();
-        if (lookupError) throw new Error("Unable to check erase job receipt.");
+        if (lookupError)
+          throw new Error("Unable to check image region edit receipt.");
         if (previous) {
-          const saved = imageEraseRequestSchema.safeParse(
+          const saved = storedImageRegionEditRequestSchema.safeParse(
             (previous.payload as { region_edit?: unknown } | null)?.region_edit,
           );
           if (!saved.success || !isDeepStrictEqual(saved.data, payload)) {
@@ -102,7 +116,7 @@ export async function registerJobRoutes(
                   canvas.content.nodes.find((node) => node.id === edge.source),
                 )
             : [source];
-        const bound = canvas.content.actions?.erase;
+        const bound = canvas.content.actions?.[payload.operation];
         if (
           bound?.type !== "model" ||
           bound.connectionId !== payload.binding.connectionId ||
@@ -121,7 +135,7 @@ export async function registerJobRoutes(
         ) {
           throw new JobServiceError(
             "job_create_failed",
-            "原图或擦除绑定已经改变，请重新打开擦除。",
+            `原图或${label}绑定已经改变，请重新打开${label}。`,
             409,
           );
         }
@@ -133,10 +147,12 @@ export async function registerJobRoutes(
           );
         }
         const { model } = eraseProvider(erase.env, payload.binding);
-        await readEraseAssets(client, erase.env, payload, {
-          workspaceId: workspace.id,
-          userId: user.id,
-        });
+        await validateRegionEditAssets(
+          ...(await readEraseAssets(client, erase.env, payload, {
+            workspaceId: workspace.id,
+            userId: user.id,
+          })),
+        );
         const job = await options.jobService.createJob(user, {
           workspaceId: workspace.id,
           projectId: canvas.projectId,
@@ -149,12 +165,17 @@ export async function registerJobRoutes(
         return reply.code(201).send(jobResponseSchema.parse({ job }));
       } catch (error) {
         if (isZodError(error))
-          return reply.code(400).send({ message: "Invalid erase request" });
+          return reply
+            .code(400)
+            .send({ message: "Invalid image region edit request" });
         if (error instanceof CanvasServiceError)
           return reply.code(error.statusCode).send({ message: error.message });
         return sendJobError(error, reply, "job_create_failed");
       }
-    });
+    };
+    app.post("/api/jobs/image-erase", submitRegionEdit);
+    app.post("/api/jobs/image-region-edit", submitRegionEdit);
+  }
 
   // POST /api/jobs/image-generation — create image generation job
   app.post(
