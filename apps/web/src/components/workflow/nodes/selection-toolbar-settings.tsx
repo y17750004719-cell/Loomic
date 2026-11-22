@@ -27,7 +27,7 @@ const tabList = "flex gap-1 rounded-lg bg-muted p-1";
 const tab =
   "rounded-md px-3 py-1.5 font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:shadow-sm focus-visible:outline-2 focus-visible:outline-ring";
 const transferType = "application/x-loomic-selection-tool";
-const actions = ["cutout", "erase"] as const;
+const actions = ["cutout", "erase", "repaint"] as const;
 
 export function SelectionToolbarSettings({
   open,
@@ -59,13 +59,11 @@ export function SelectionToolbarSettings({
         <DialogHeader>
           <DialogTitle>自定义工具栏</DialogTitle>
           <DialogDescription>
-            排列常用工具，或为抠图和擦除绑定来源。
+            排列常用工具，或为抠图、擦除和重绘绑定来源。
           </DialogDescription>
         </DialogHeader>
         <Tabs.Root
-          defaultValue={
-            entry === "cutout" || entry === "erase" ? "sources" : "layout"
-          }
+          defaultValue={entry === "layout" ? "layout" : "sources"}
           className="grid gap-4"
         >
           <Tabs.List aria-label="工具栏设置" className={tabList}>
@@ -84,7 +82,7 @@ export function SelectionToolbarSettings({
           </Tabs.Panel>
           <Tabs.Panel value="sources" className="grid gap-4">
             <ToolSources
-              initialAction={entry === "erase" ? "erase" : "cutout"}
+              initialAction={entry === "layout" ? "cutout" : entry}
               token={token}
               saved={saved}
               onSave={onSave}

@@ -1,3 +1,4 @@
+import type { RegionEditOperation } from "@loomic/shared";
 import { ImageEraseEditor } from "../nodes/image-erase-editor";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { ComposerBoundaryContext } from "@/components/canvas/composer-boundary";
@@ -311,7 +312,8 @@ function GenerationComposerOverlay({
     setSettings({ entry, trigger, open: true });
   };
   const [editor, setEditor] = useState<{ assetId: string }>();
-  const [erase, setErase] = useState<{
+  const [regionEdit, setRegionEdit] = useState<{
+    operation: RegionEditOperation;
     assetId: string;
     source?: {
       label: string;
@@ -354,7 +356,7 @@ function GenerationComposerOverlay({
   const bottom = top + size.height * viewport.zoom;
   const toolbarVisible =
     !editor &&
-    !erase &&
+    !regionEdit &&
     !hideToolbar &&
     !dragging &&
     !node.resizing &&
@@ -387,13 +389,14 @@ function GenerationComposerOverlay({
           onAction={(action, trigger) => {
             const source = actions?.[action];
             if (
-              action === "erase" &&
               assetId &&
-              (!source || source.type === "model")
+              (action === "repaint" ||
+                (action === "erase" && (!source || source.type === "model")))
             ) {
-              setErase({ assetId });
+              setRegionEdit({ assetId, operation: action });
               return;
             }
+            if (action === "repaint") return;
             const adapter = imageActionAdapters.find(
               (item) => item.sourceType === source?.type,
             );
@@ -424,8 +427,9 @@ function GenerationComposerOverlay({
                 );
                 if (prepared.createMask && uploadAsset) {
                   const createMask = prepared.createMask;
-                  setErase({
+                  setRegionEdit({
                     assetId,
+                    operation: "erase",
                     source: {
                       label: prepared.label,
                       submit: async (selection) => {
@@ -497,20 +501,21 @@ function GenerationComposerOverlay({
           }}
         />
       )}
-      {erase && (
+      {regionEdit && (
         <ImageEraseEditor
-          assetId={erase.assetId}
-          source={erase.source}
+          assetId={regionEdit.assetId}
+          operation={regionEdit.operation}
+          source={regionEdit.source}
           nodeId={node.id}
           left={viewport.x + x * viewport.zoom}
           top={top}
           width={size.width * viewport.zoom}
           height={size.height * viewport.zoom}
-          onSettings={(trigger) => openSettings("erase", trigger)}
-          onClose={() => setErase(undefined)}
+          onSettings={(trigger) => openSettings(regionEdit.operation, trigger)}
+          onClose={() => setRegionEdit(undefined)}
         />
       )}
-      {generation && !erase && (
+      {generation && !regionEdit && (
         <div hidden={dragging}>
           {AddonNode ? (
             <ComposerPositionContext.Provider value={position}>

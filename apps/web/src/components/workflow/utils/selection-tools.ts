@@ -1,10 +1,11 @@
-import { Crop, Download, Eraser, Scissors } from "lucide-react";
+import { Crop, Download, Eraser, Scissors, WandSparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 
 export const selectionTools = {
   crop: { label: "裁剪", icon: Crop },
-  cutout: { label: "抠图", icon: Scissors },
+  cutout: { label: "抠图", icon: Scissors, WandSparkles },
   erase: { label: "擦除", icon: Eraser },
+  repaint: { label: "重绘", icon: WandSparkles },
   download: { label: "下载图片", icon: Download },
 };
 export type SelectionTool = keyof typeof selectionTools;
