@@ -2,8 +2,8 @@ import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
-import { Download, LoaderCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { Download, LoaderCircle, Play } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 import { workflowVideoSrc } from "../hooks/use-workflow-media";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
@@ -12,6 +12,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function GenerationNode(props: NodeProps<WorkflowNode>) {
@@ -71,20 +72,19 @@ export function GenerationFrame({
       {ports}
       <div className="workflow-generator-preview" data-empty={!hasPreview}>
         {activeOutput && isVideoOutput ? (
-          // biome-ignore lint/a11y/useMediaCaption: Generated media has no caption track.
-          <video
+          <VideoPreview
+            key={activeOutput.id}
             src={workflowVideoSrc(activeOutput.assetId, activeOutput.videoUrl)}
-            preload={selected ? "metadata" : "none"}
-            controls
-            playsInline
-            className="nowheel h-full w-full object-contain"
-            aria-label="生成视频预览"
+            selected={selected}
+            loading={loading}
           />
         ) : activeOutput?.mimeType.startsWith("image/") ? (
           <WorkflowPreviewImage
             key={activeOutput.assetId}
             assetId={activeOutput.assetId}
-            fallback={activeOutput.imageUrl}
+            adaptive
+            imageWidth={activeOutput.width}
+            imageHeight={activeOutput.height}
             alt="生成结果"
             className="h-full w-full object-contain"
           />
@@ -106,7 +106,9 @@ export function GenerationFrame({
         )}
       </div>
       {selected && (
-        <div className="nodrag nowheel absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
+        <div
+          className={`nodrag nowheel absolute left-3 right-3 flex items-end justify-between gap-2 ${isVideoOutput ? "bottom-full mb-2" : "bottom-3"}`}
+        >
           {data.outputs && data.outputs.length > 1 && (
             <div className="flex gap-1 overflow-x-auto rounded-xl bg-card/95 p-1 shadow-card">
               {data.outputs.map((output, index) => (
@@ -122,7 +124,6 @@ export function GenerationFrame({
                     <WorkflowPreviewImage
                       assetId={output.assetId}
                       size={256}
-                      fallback={output.imageUrl}
                       alt=""
                       className="size-full object-cover"
                     />
@@ -134,17 +135,69 @@ export function GenerationFrame({
             </div>
           )}
           {activeOutput && (
-            <a
-              className="ml-auto inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
-              href={assetDownloadUrl(activeOutput.assetId)}
-              download={isVideoOutput ? "video.mp4" : "image.png"}
-            >
-              <Download size={12} />
-              下载{isVideoOutput ? "视频" : "图片"}
-            </a>
+            <div className="ml-auto flex items-center gap-1">
+              {!isVideo && activeOutput.mimeType.startsWith("image/") && (
+                <WorkflowOriginalImageButton
+                  assetId={activeOutput.assetId}
+                  alt="生成结果"
+                />
+              )}
+              <a
+                className="inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
+                href={assetDownloadUrl(activeOutput.assetId)}
+                download={isVideoOutput ? "video.mp4" : "image.png"}
+              >
+                <Download size={12} />
+                下载{isVideoOutput ? "视频" : "图片"}
+              </a>
+            </div>
           )}
         </div>
       )}
     </WorkflowNodeFrame>
+  );
+}
+
+function VideoPreview({
+  src,
+  selected,
+  loading,
+}: {
+  src: string;
+  selected: boolean;
+  loading: boolean;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  return (
+    <>
+      {/* biome-ignore lint/a11y/useMediaCaption: Generated media has no caption track. */}
+      <video
+        ref={video}
+        src={src}
+        preload={selected ? "metadata" : "none"}
+        controls
+        playsInline
+        className="nowheel h-full w-full object-contain"
+        aria-label="生成视频预览"
+        onPlaying={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onEmptied={() => setPlaying(false)}
+        onError={() => setPlaying(false)}
+      />
+      {!playing && !loading && (
+        <button
+          type="button"
+          aria-label="播放视频"
+          className="nodrag nopan absolute top-1/2 left-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          onClick={() => {
+            void video.current?.play().catch(() => {});
+          }}
+        >
+          <Play size={22} fill="currentColor" aria-hidden="true" />
+        </button>
+      )}
+    </>
   );
 }

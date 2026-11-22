@@ -348,3 +348,79 @@ it.each([
     expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
   },
 );
+
+it("plays the active video and restores its center button on pause, end or output change", async () => {
+  const context = createCanvasContext();
+  const output = {
+    id: "first",
+    assetId: "video-first",
+    mimeType: "video/mp4",
+    width: 640,
+    height: 360,
+    createdAt: "2026-11-22T00:00:00Z",
+    jobId: "video-job",
+  };
+  const content = (currentOutputId: string) => (
+    <ReactFlowProvider>
+      <WorkflowCanvasContext.Provider value={context}>
+        <GenerationNode
+          id="video"
+          type="video-generator"
+          selected
+          draggable
+          selectable
+          deletable
+          dragging={false}
+          isConnectable
+          zIndex={0}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+          data={{
+            label: "Video",
+            status: "succeeded",
+            currentOutputId,
+            outputs: [
+              output,
+              { ...output, id: "second", assetId: "video-second" },
+            ],
+          }}
+        />
+      </WorkflowCanvasContext.Provider>
+    </ReactFlowProvider>
+  );
+  const view = render(content("first"));
+  const video = screen.getByLabelText<HTMLVideoElement>("生成视频预览");
+  const play = vi
+    .spyOn(video, "play")
+    .mockRejectedValueOnce(new Error("Playback blocked"))
+    .mockResolvedValue(undefined);
+  const playButton = () => screen.getByRole("button", { name: "播放视频" });
+  const expectHidden = () =>
+    expect(
+      screen.queryByRole("button", { name: "播放视频" }),
+    ).not.toBeInTheDocument();
+  expect(video.controls).toBe(true);
+  expect(playButton()).toHaveClass("nodrag");
+  await act(async () => fireEvent.click(playButton()));
+  expect(playButton()).toBeInTheDocument();
+  fireEvent.click(playButton());
+  expect(play).toHaveBeenCalledTimes(2);
+  fireEvent.playing(video);
+  expectHidden();
+  fireEvent.pause(video);
+  expect(playButton()).toBeInTheDocument();
+  fireEvent.playing(video);
+  fireEvent.ended(video);
+  fireEvent.click(playButton());
+  expect(play).toHaveBeenCalledTimes(3);
+  fireEvent.playing(video);
+  expectHidden();
+  fireEvent.click(screen.getByRole("button", { name: "选择第 2 个生成结果" }));
+  expect(context.selectOutput).toHaveBeenCalledWith("video", "second");
+  view.rerender(content("second"));
+  expect(screen.getByLabelText("生成视频预览")).toHaveAttribute(
+    "src",
+    "http://localhost:3001/api/uploads/video-second/file",
+  );
+  expect(playButton()).toBeInTheDocument();
+});

@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 
-type ImagePreview = { buffer: Buffer; mimeType: string; etag: string };
+type ImagePreview = {
+  buffer: Buffer;
+  mimeType: string;
+  etag: string;
+  originalLongEdge?: number;
+};
 
 export function createImagePreviews() {
   const limit = 32 * 1024 * 1024;
@@ -12,7 +17,7 @@ export function createImagePreviews() {
 
   return async (
     asset: { buffer: Buffer; mimeType: string },
-    size: 256 | 768,
+    size: 256 | 768 | 2048,
   ) => {
     const hash = createHash("sha256").update(asset.buffer).digest("hex");
     const original = { ...asset, etag: `"${hash}"` };
@@ -38,7 +43,7 @@ export function createImagePreviews() {
       const processing = (async () => {
         try {
           const source = sharp(asset.buffer, { limitInputPixels: 64_000_000 });
-          const { pages } = await source.metadata();
+          const { pages, width, height } = await source.metadata();
           if (pages && pages > 1) return original;
           const buffer = await source
             .rotate()
@@ -49,6 +54,7 @@ export function createImagePreviews() {
             buffer,
             mimeType: "image/webp",
             etag: `"${hash}-${size}"`,
+            originalLongEdge: Math.max(width, height),
           };
           if (buffer.length <= limit) {
             for (const [oldKey, old] of stored) {

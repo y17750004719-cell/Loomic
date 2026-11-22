@@ -260,6 +260,9 @@ export const RichTextInput = forwardRef<
         id: attachment.id,
         ...(attachment.assetId ? { assetId: attachment.assetId } : {}),
         url: attachment.url ?? attachment.preview,
+        ...(attachment.source === "canvas-ref"
+          ? { preview: attachment.preview }
+          : {}),
         mimeType: attachment.mimeType,
         source: attachment.source,
         ...(attachment.name ? { name: attachment.name } : {}),

@@ -10,6 +10,11 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
   })
     .png()
     .toBuffer();
+  const large = await sharp({
+    create: { width: 2400, height: 1200, channels: 3, background: "white" },
+  })
+    .jpeg()
+    .toBuffer();
   const app = Fastify();
   const getAssetFile = vi.fn(async (user: { id: string }, id: string) => {
     if (user.id !== "owner" || id === "missing")
@@ -19,7 +24,9 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
           buffer: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"),
           mimeType: "image/svg+xml",
         }
-      : { buffer, mimeType: "image/png" };
+      : id === "large"
+        ? { buffer: large, mimeType: "image/jpeg" }
+        : { buffer, mimeType: "image/png" };
   });
   await registerUploadRoutes(app, {
     auth: {
@@ -81,11 +88,37 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
     expect(
       (
         await app.inject({
-          url: "/api/uploads/asset/preview?size=123",
+          url: "/api/uploads/asset/preview?size=1024",
           headers,
         })
       ).statusCode,
     ).toBe(400);
+    for (const [assetId, size, width] of [
+      ["asset", 768, 768],
+      ["asset", 2048, 800],
+      ["large", 2048, 2048],
+    ] as const) {
+      const result = await app.inject({
+        url: `/api/uploads/${assetId}/preview?size=${size}`,
+        headers,
+      });
+      expect(result.statusCode).toBe(200);
+      expect(result.headers["content-type"]).toBe("image/webp");
+      expect(await sharp(result.rawPayload).metadata()).toMatchObject({
+        width,
+        height: width / 2,
+      });
+    }
+    const head = await app.inject({
+      method: "HEAD",
+      url: "/api/uploads/large/preview?size=2048",
+      headers,
+    });
+    expect(head.headers["x-image-original-long-edge"]).toBe("2400");
+    expect(head.headers["access-control-expose-headers"]).toBe(
+      "X-Image-Original-Long-Edge",
+    );
+    expect(head.rawPayload.length).toBe(0);
     const original = await app.inject({
       url: "/api/uploads/asset/file?download=1",
       headers,

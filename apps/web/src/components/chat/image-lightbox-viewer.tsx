@@ -34,11 +34,27 @@ function ToolButton({
   );
 }
 
+export function pixelInspectionScale(
+  naturalWidth: number,
+  renderedWidth: number,
+  dpr: number,
+) {
+  return naturalWidth > 0 && renderedWidth > 0
+    ? naturalWidth / (renderedWidth * dpr)
+    : 1;
+}
+
 export function ImageLightbox({
   src,
   alt,
   onClose,
-}: { src: string; alt: string; onClose: () => void }) {
+  pixelInspection = false,
+}: {
+  src: string;
+  alt: string;
+  onClose: () => void;
+  pixelInspection?: boolean;
+}) {
   const [scale, setScale] = useState(1);
   const [rotate, setRotate] = useState(0);
   const [flipX, setFlipX] = useState(1);
@@ -52,9 +68,33 @@ export function ImageLightbox({
     origY: 0,
   });
   const overlayRef = useRef<HTMLDialogElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const pixelScale = useCallback(() => {
+    const image = imageRef.current;
+    return image
+      ? pixelInspectionScale(
+          image.naturalWidth,
+          Number.parseFloat(getComputedStyle(image).width),
+          window.devicePixelRatio,
+        )
+      : 1;
+  }, []);
+  const zoomLimit = useCallback(
+    () => (pixelInspection ? Math.max(8, pixelScale()) : 8),
+    [pixelInspection, pixelScale],
+  );
+  const inspectPixels = () => {
+    if (!imageRef.current?.naturalWidth) return;
+    setScale(pixelScale());
+    setTranslate({ x: 0, y: 0 });
+  };
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (pixelInspection && overlay && !overlay.open) overlay.showModal();
+  }, [pixelInspection]);
   const zoomIn = useCallback(
-    () => setScale((value) => Math.min(value * 1.25, 8)),
-    [],
+    () => setScale((value) => Math.min(value * 1.25, zoomLimit())),
+    [zoomLimit],
   );
   const zoomOut = useCallback(
     () => setScale((value) => Math.max(value / 1.25, 0.25)),
@@ -86,12 +126,13 @@ export function ImageLightbox({
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      if (event.deltaY < 0) setScale((value) => Math.min(value * 1.1, 8));
+      if (event.deltaY < 0)
+        setScale((value) => Math.min(value * 1.1, zoomLimit()));
       else setScale((value) => Math.max(value / 1.1, 0.25));
     };
     overlay.addEventListener("wheel", onWheel, { passive: false });
     return () => overlay.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [zoomLimit]);
 
   const download = useCallback(async () => {
     try {
@@ -132,7 +173,11 @@ export function ImageLightbox({
 
   return createPortal(
     <motion.dialog
-      open
+      open={!pixelInspection}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
       ref={overlayRef}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -149,6 +194,7 @@ export function ImageLightbox({
       />
       <div className="pointer-events-none relative z-10 flex h-full w-full items-center justify-center overflow-hidden">
         <img
+          ref={imageRef}
           src={src}
           alt={alt}
           draggable
@@ -194,6 +240,17 @@ export function ImageLightbox({
         <ToolButton title="\u653e\u5927 (+)" onClick={zoomIn}>
           <path d="M12 5v14M5 12h14" />
         </ToolButton>
+        {pixelInspection && (
+          <button
+            type="button"
+            aria-label="按原始像素大小查看 (1:1)"
+            title="按原始像素大小查看"
+            onClick={inspectPixels}
+            className="h-8 shrink-0 rounded-full px-2 text-xs text-white/80 transition-colors hover:bg-white/15 hover:text-white"
+          >
+            1:1
+          </button>
+        )}
         <div className="mx-1 h-4 w-px bg-white/20" />
         <ToolButton
           title="\u5de6\u53f3\u7ffb\u8f6c"

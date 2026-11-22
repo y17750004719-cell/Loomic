@@ -170,11 +170,13 @@ export async function registerUploadRoutes(
         if (!user || !options.uploadService.getAssetFile)
           return sendUnauthorized(reply);
         const size = Number(request.query.size);
-        if (kind === "preview" && size !== 256 && size !== 768)
+        const previewSize =
+          size === 256 || size === 768 || size === 2048 ? size : undefined;
+        if (kind === "preview" && !previewSize)
           return reply.code(400).send({
             error: {
               code: "invalid_preview_size",
-              message: "Use preview size 256 or 768.",
+              message: "Use preview size 256, 768 or 2048.",
             },
           });
         const asset = await options.uploadService.getAssetFile(
@@ -184,8 +186,8 @@ export async function registerUploadRoutes(
         if (kind === "preview" && !asset.mimeType.startsWith("image/"))
           return reply.code(415).send();
         const media =
-          kind === "preview" && (size === 256 || size === 768)
-            ? await getPreview(asset, size)
+          kind === "preview" && previewSize
+            ? await getPreview(asset, previewSize)
             : {
                 ...asset,
                 etag: `"${createHash("sha256").update(asset.buffer).digest("hex")}"`,
@@ -194,6 +196,13 @@ export async function registerUploadRoutes(
           .header("ETag", media.etag)
           .header("Cache-Control", "private, max-age=0, must-revalidate")
           .header("X-Content-Type-Options", "nosniff");
+        if ("originalLongEdge" in media && media.originalLongEdge)
+          reply
+            .header("X-Image-Original-Long-Edge", media.originalLongEdge)
+            .header(
+              "Access-Control-Expose-Headers",
+              "X-Image-Original-Long-Edge",
+            );
         if (media.mimeType === "image/svg+xml")
           reply.header(
             "Content-Security-Policy",

@@ -9,6 +9,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function ImagePreviewNode({
@@ -37,7 +38,7 @@ export function ImagePreviewNode({
           <WorkflowPreviewImage
             key={image.assetId}
             assetId={image.assetId}
-            fallback={image.imageUrl}
+            adaptive
             alt={image.label}
             className="h-full w-full object-contain"
           />
@@ -46,14 +47,20 @@ export function ImagePreviewNode({
         )}
       </div>
       {selected && image && (
-        <a
-          href={assetDownloadUrl(image.assetId)}
-          download
-          className="nodrag absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
-        >
-          <Download size={12} aria-hidden="true" />
-          下载图片
-        </a>
+        <div className="nodrag nowheel absolute bottom-3 right-3 flex items-center gap-1">
+          <WorkflowOriginalImageButton
+            assetId={image.assetId}
+            alt={image.label}
+          />
+          <a
+            href={assetDownloadUrl(image.assetId)}
+            download
+            className="inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
+          >
+            <Download size={12} aria-hidden="true" />
+            下载图片
+          </a>
+        </div>
       )}
     </WorkflowNodeFrame>
   );
