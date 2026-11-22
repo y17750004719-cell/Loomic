@@ -1,10 +1,12 @@
-import type { Definition, Field } from "@loomic/addon-runninghub/workflow";
-import type { WorkflowActionSource } from "@loomic/shared";
-import { expect, it } from "vitest";
 import {
-  actionBindingError,
+  type Definition,
+  type Field,
+  type RunningHubSource,
   mappedActionInputs,
-} from "@/components/workflow/utils/image-action";
+} from "@loomic/addon-runninghub/workflow";
+import { bindingError } from "@loomic/addon-runninghub/image-action-binding";
+import { workflowCanvasContentSchema } from "@loomic/shared";
+import { expect, it } from "vitest";
 
 const field = (slotId: string, kind: Field["kind"]): Field => ({
   slotId,
@@ -29,7 +31,7 @@ const definition: Definition = {
     field("prompt", "text"),
   ],
 };
-const binding: WorkflowActionSource = {
+const binding: RunningHubSource = {
   type: "runninghub",
   definitionId: definition.id,
   revision: 1,
@@ -77,15 +79,15 @@ it("maps only the configured media slots and validates required parameters", () 
 });
 
 it("rejects archived, superseded and incompatible field bindings", () => {
-  expect(actionBindingError("erase", binding, [definition])).toBe("");
+  expect(bindingError("erase", binding, [definition])).toBe("");
   expect(
-    actionBindingError("erase", binding, [{ ...definition, archived: true }]),
+    bindingError("erase", binding, [{ ...definition, archived: true }]),
   ).toContain("失效");
   expect(
-    actionBindingError("erase", binding, [{ ...definition, revision: 2 }]),
+    bindingError("erase", binding, [{ ...definition, revision: 2 }]),
   ).toContain("失效");
   expect(
-    actionBindingError("erase", binding, [
+    bindingError("erase", binding, [
       {
         ...definition,
         fields: [field("original", "text"), ...definition.fields.slice(1)],
@@ -93,3 +95,53 @@ it("rejects archived, superseded and incompatible field bindings", () => {
     ]),
   ).toContain("原图字段");
 });
+
+for (const sourceType of ["workflow", "app"] as const) {
+  it(`preserves old ${sourceType} source and pending run on canvas read and write`, () => {
+    const source = {
+      ...binding,
+      map: { ...binding.map, params: { prompt: sourceType } },
+    };
+    const imageAction = {
+      kind: "erase",
+      sourceNodeId: "original",
+      imageAssetId: "688a9210-ccbd-44c8-a17d-7ab69bbafa51",
+      maskAssetId: "688a9210-ccbd-44c8-a17d-7ab69bbafa52",
+      runKey: "688a9210-ccbd-44c8-a17d-7ab69bbafa53",
+    };
+    const content = {
+      format: "loomic-workflow",
+      version: 1,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [
+        {
+          id: "result",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: { label: "结果", imageAction, status: "queued" },
+        },
+      ],
+      edges: [],
+      actions: {
+        erase: source,
+        cutout: { type: "disabled-addon", private: { key: 1 } },
+      },
+    };
+    const saved = workflowCanvasContentSchema.parse(content);
+    expect(saved.actions).toEqual(content.actions);
+    expect(saved.nodes[0]?.data.imageAction).toEqual(imageAction);
+    expect(
+      workflowCanvasContentSchema.parse(JSON.parse(JSON.stringify(saved))),
+    ).toEqual(saved);
+    expect(
+      bindingError("erase", saved.actions?.erase, [
+        sourceType === "app"
+          ? { ...definition, sourceType, webappId: "12" }
+          : definition,
+      ]),
+    ).toBe("");
+    expect(
+      bindingError("erase", saved.actions?.cutout, [definition]),
+    ).toContain("失效");
+  });
+}

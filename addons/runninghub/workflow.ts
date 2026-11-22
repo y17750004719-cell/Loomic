@@ -147,28 +147,29 @@ export function isMedia(f: Pick<Field, "kind">) {
 
 export type ImageAction = "cutout" | "erase";
 
+export const imageActionSourceSchema = z.object({
+  type: z.literal("runninghub"),
+  definitionId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  map: z.object({
+    image: z.string().min(1).max(256),
+    mask: z.string().min(1).max(256).optional(),
+    maskFormat: z.enum(["transparent-brush", "white-brush"]).optional(),
+    params: z.record(z.string().min(1).max(256), scalar).optional(),
+  }),
+});
+export type RunningHubSource = z.infer<typeof imageActionSourceSchema>;
+
 export function mappedActionInputs(
   action: ImageAction,
-  source:
-    | { type: "model" }
-    | {
-        type: "runninghub";
-        definitionId: string;
-        revision: number;
-        map: {
-          image: string;
-          mask?: string | undefined;
-          maskFormat?: "transparent-brush" | "white-brush" | undefined;
-          params?: Values | undefined;
-        };
-      }
-    | undefined,
+  rawSource: unknown,
   definition: Definition | undefined,
   image: string,
   mask?: string,
 ): Values {
+  const source = imageActionSourceSchema.safeParse(rawSource).data;
   if (
-    source?.type !== "runninghub" ||
+    !source ||
     !definition ||
     definition.archived ||
     definition.id !== source.definitionId ||

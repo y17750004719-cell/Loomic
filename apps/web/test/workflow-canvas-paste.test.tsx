@@ -73,7 +73,9 @@ describe("workflow canvas image paste", () => {
     pasteImages(
       screen.getByRole("region", { name: "工作流画布" }),
       [
-        new File(["image"], "first.png", { type: "image/png" }),
+        new File([new Uint8Array(10 * 1024 * 1024)], "first.png", {
+          type: "image/png",
+        }),
         new File(["image"], "second.jpg", { type: "image/jpeg" }),
       ],
       true,

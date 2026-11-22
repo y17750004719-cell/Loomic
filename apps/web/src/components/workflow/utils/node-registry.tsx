@@ -30,12 +30,9 @@ import { GenerationComposer } from "../nodes/generation-composer";
 import { GenerationNode, generationFrameSize } from "../nodes/generation-node";
 import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { useSelectionTools } from "./selection-tools";
-import {
-  type ImageAction,
-  actionBindingError,
-  readDefinitions,
-} from "./image-action";
-import { ImageRegionEditor } from "../nodes/image-region-editor";
+import type { ImageAction } from "./image-action";
+import { imageActionAdapters } from "@/providers/addons";
+import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
 import { SelectionToolbar } from "../nodes/selection-toolbar";
@@ -313,11 +310,14 @@ function GenerationComposerOverlay({
   ) => {
     setSettings({ entry, trigger, open: true });
   };
-  const [editor, setEditor] = useState<{
+  const [editor, setEditor] = useState<{ assetId: string }>();
+  const [erase, setErase] = useState<{
     assetId: string;
-    maskFormat?: "transparent-brush" | "white-brush";
+    source?: {
+      label: string;
+      submit(selection: HTMLCanvasElement): Promise<void>;
+    };
   }>();
-  const [eraseAsset, setEraseAsset] = useState<string>();
   const [actionError, setActionError] = useState("");
   const busy = useRef(false);
   const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
@@ -354,7 +354,7 @@ function GenerationComposerOverlay({
   const bottom = top + size.height * viewport.zoom;
   const toolbarVisible =
     !editor &&
-    !eraseAsset &&
+    !erase &&
     !hideToolbar &&
     !dragging &&
     !node.resizing &&
@@ -386,11 +386,18 @@ function GenerationComposerOverlay({
           onSettings={(trigger) => openSettings("layout", trigger)}
           onAction={(action, trigger) => {
             const source = actions?.[action];
-            if (action === "erase" && assetId && source?.type !== "runninghub") {
-              setEraseAsset(assetId);
+            if (
+              action === "erase" &&
+              assetId &&
+              (!source || source.type === "model")
+            ) {
+              setErase({ assetId });
               return;
             }
-            if (!source || source.type !== "runninghub") {
+            const adapter = imageActionAdapters.find(
+              (item) => item.sourceType === source?.type,
+            );
+            if (!source || !adapter) {
               openSettings(action, trigger);
               return;
             }
@@ -410,25 +417,42 @@ function GenerationComposerOverlay({
             setActionError("");
             void (async () => {
               try {
-                if (
-                  actionBindingError(
-                    action,
-                    source,
-                    await readDefinitions(accessToken),
-                  )
-                ) {
-                  openSettings(action, trigger);
-                  return;
-                }
-                if (action === "erase" && source.map.maskFormat)
-                  setEditor({ assetId, maskFormat: source.map.maskFormat });
-                else
+                const prepared = await adapter.prepare(
+                  accessToken,
+                  action,
+                  source,
+                );
+                if (prepared.createMask && uploadAsset) {
+                  const createMask = prepared.createMask;
+                  setErase({
+                    assetId,
+                    source: {
+                      label: prepared.label,
+                      submit: async (selection) => {
+                        const file = await pngFile(
+                          createMask(selection),
+                          "蒙版.png",
+                        );
+                        const maskAssetId = await uploadAsset(file);
+                        await runImageAction({
+                          kind: action,
+                          sourceNodeId: node.id,
+                          imageAssetId: assetId,
+                          maskAssetId,
+                          source,
+                        });
+                      },
+                    },
+                  });
+                } else
                   await runImageAction({
-                    kind: "cutout",
+                    kind: action,
                     sourceNodeId: node.id,
                     imageAssetId: assetId,
+                    source,
                   });
               } catch (error) {
+                openSettings(action, trigger);
                 setActionError(
                   sanitizeErrorMessage(error, "图片工具无法提交。"),
                 );
@@ -461,41 +485,32 @@ function GenerationComposerOverlay({
       {editor && uploadAsset && appendImage && (
         <ImageRegionEditor
           assetId={editor.assetId}
-          {...(editor.maskFormat ? { maskFormat: editor.maskFormat } : {})}
           onClose={() => setEditor(undefined)}
           onSave={async (file, width, height) => {
             const result = await uploadAsset(file);
-            if (editor.maskFormat && runImageAction) {
-              await runImageAction({
-                kind: "erase",
-                sourceNodeId: node.id,
-                imageAssetId: editor.assetId,
-                maskAssetId: result,
-              });
-            } else {
-              appendImage(node.id, {
-                assetId: result,
-                label: "裁剪结果",
-                fileName: file.name,
-                aspectRatio: `${width}:${height}`,
-              });
-            }
+            appendImage(node.id, {
+              assetId: result,
+              label: "裁剪结果",
+              fileName: file.name,
+              aspectRatio: `${width}:${height}`,
+            });
           }}
         />
       )}
-      {eraseAsset && (
+      {erase && (
         <ImageEraseEditor
-          assetId={eraseAsset}
+          assetId={erase.assetId}
+          source={erase.source}
           nodeId={node.id}
           left={viewport.x + x * viewport.zoom}
           top={top}
           width={size.width * viewport.zoom}
           height={size.height * viewport.zoom}
           onSettings={(trigger) => openSettings("erase", trigger)}
-          onClose={() => setEraseAsset(undefined)}
+          onClose={() => setErase(undefined)}
         />
       )}
-      {generation && !eraseAsset && (
+      {generation && !erase && (
         <div hidden={dragging}>
           {AddonNode ? (
             <ComposerPositionContext.Provider value={position}>

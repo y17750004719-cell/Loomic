@@ -1,3 +1,4 @@
+import { imageGenerationFailureMode } from "@loomic/shared";
 import type { JobPolicy } from "@loomic/addon-sdk";
 import type { BackgroundJobType } from "@loomic/shared";
 
@@ -54,7 +55,7 @@ const defaultPolicies: Partial<Record<BackgroundJobType, JobPolicy>> = {
     incrementAttempt: true,
     visibilityTimeoutSeconds: 120,
     cancel: "immediate",
-    failureMode: "fail",
+    failureMode: imageGenerationFailureMode,
   },
   video_generation: {
     queue: "video_generation_jobs",

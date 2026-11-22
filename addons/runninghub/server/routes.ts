@@ -230,6 +230,7 @@ export function registerRunningHub(
               sourceNodeId: z.string(),
               maskAssetId: z.string().uuid().optional(),
               runKey: z.literal(body.idempotency_key),
+              source: z.object({ type: z.literal("runninghub") }).optional(),
             })
             .safeParse(node.data.imageAction);
           const source =

@@ -1,16 +1,12 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
-import { requestWorkflow } from "@loomic/addon-runninghub/api";
+import { imageActionAdapters } from "@/providers/addons";
 import { useCallback, useRef } from "react";
 import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
   WorkflowNodeData,
 } from "../types";
-import {
-  actionLabels,
-  mappedActionInputs,
-  readDefinitions,
-} from "../utils/image-action";
+import { actionLabels } from "../utils/image-action";
 import type { WorkflowGraph } from "./use-workflow-graph";
 
 type ActionRun = NonNullable<WorkflowNodeData["imageAction"]>;
@@ -36,25 +32,31 @@ export function useImageAction(
       if (submitting.current.has(lock) || existing) return;
       submitting.current.add(lock);
       let nodeId = retryId;
-      let runKey = action.runKey ?? crypto.randomUUID();
+      const source = action.source ?? actions?.[action.kind];
+      const adapter = imageActionAdapters.find(
+        (item) => item.sourceType === source?.type,
+      );
+      let pending = action;
       try {
-        const source = actions?.[action.kind];
-        const definition = (await readDefinitions(accessToken)).find(
-          (item) =>
-            source?.type === "runninghub" && item.id === source.definitionId,
-        );
-        const inputs = mappedActionInputs(
+        if (!source || !adapter)
+          throw new Error("图片工具来源不可用，请重新配置。");
+        const prepared = await adapter.prepare(
+          accessToken,
           action.kind,
           source,
-          definition,
-          action.imageAssetId,
-          action.maskAssetId,
         );
-        if (!definition) throw new Error("请先绑定图片工具来源。");
+        const key = action[adapter.idempotencyField];
+        const idempotencyKey =
+          typeof key === "string" ? key : crypto.randomUUID();
+        pending = {
+          ...action,
+          source,
+          [adapter.idempotencyField]: idempotencyKey,
+        };
         const patch: Partial<WorkflowNodeData> = {
           status: "queued",
           error: undefined,
-          imageAction: { ...action, runKey },
+          imageAction: pending,
         };
         if (nodeId) updateNodeData(nodeId, patch);
         else
@@ -63,24 +65,15 @@ export function useImageAction(
             label: `${actionLabels[action.kind]}结果`,
           });
         await persistNow();
-        const { job } = await requestWorkflow<{ job: { id: string } }>(
-          accessToken,
-          "run",
-          {
-            project_id: canvas.projectId,
-            canvas_id: canvas.id,
-            node_id: nodeId,
-            definitionId: definition.id,
-            revision: definition.revision,
-            image_action: action.kind,
-            inputs,
-            idempotency_key: runKey,
-          },
-        );
-        updateNodeData(nodeId, {
-          jobId: job.id,
-          imageAction: { ...action, runKey },
+        const jobId = await prepared.submit({
+          projectId: canvas.projectId,
+          canvasId: canvas.id,
+          nodeId,
+          imageAssetId: action.imageAssetId,
+          maskAssetId: action.maskAssetId,
+          idempotencyKey,
         });
+        updateNodeData(nodeId, { jobId, imageAction: pending });
         await persistNow().catch(() => undefined);
       } catch (error) {
         if (!nodeId) throw error;
@@ -88,14 +81,18 @@ export function useImageAction(
           error &&
           typeof error === "object" &&
           "status" in error &&
-          Number(error.status) < 500
-        )
-          runKey = crypto.randomUUID();
+          Number(error.status) < 500 &&
+          adapter
+        ) {
+          pending = { ...pending };
+          delete pending[adapter.idempotencyField];
+          delete pending.source;
+        }
         updateNodeData(nodeId, {
           status: "failed",
           jobId: undefined,
           error: sanitizeErrorMessage(error, "图片工具提交失败，请重试。"),
-          imageAction: { ...action, runKey },
+          imageAction: pending,
         });
       } finally {
         submitting.current.delete(lock);

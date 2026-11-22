@@ -1,0 +1,95 @@
+import type { ImageActionAdapter } from "@loomic/addon-sdk";
+import { imageActionDescriptor } from "../addon.js";
+import { imageActionSourceSchema, mappedActionInputs } from "../workflow.js";
+import { paintMask } from "./brush-mask.js";
+import { requestWorkflow } from "./api.js";
+import { ImageActionSettings } from "./image-action-settings.js";
+
+import {
+  bindingError,
+  readImageActionCatalog,
+} from "./image-action-binding.js";
+
+export const imageActions: ImageActionAdapter<
+  typeof ImageActionSettings,
+  HTMLCanvasElement
+> = {
+  ...imageActionDescriptor,
+  variants: [
+    { value: "workflow", label: "RunningHub 工作流" },
+    { value: "app", label: "RunningHub AI 应用" },
+  ],
+  Settings: ImageActionSettings,
+  async prepare(token, kind, source) {
+    const binding = imageActionSourceSchema.safeParse(source).data;
+    const { definitions, configured, enabled } =
+      await readImageActionCatalog(token);
+    if (!enabled || !configured)
+      throw new Error("请启用 RunningHub 并保存 API Key。");
+    const error = bindingError(kind, binding, definitions);
+    if (error || !binding) throw new Error(error || "请先绑定图片工具来源。");
+    const definition = definitions.find(
+      ({ id }) => id === binding.definitionId,
+    );
+    return {
+      label: definition?.name ?? "RunningHub",
+      ...(kind === "erase" && binding.map.maskFormat
+        ? {
+            createMask(selection: HTMLCanvasElement) {
+              const canvas = document.createElement("canvas");
+              canvas.width = selection.width;
+              canvas.height = selection.height;
+              const context = canvas.getContext("2d");
+              const format = binding.map.maskFormat;
+              if (!context || !format) throw new Error("无法创建蒙版。");
+              paintMask(context, selection, format);
+              return canvas;
+            },
+          }
+        : {}),
+      async submit(input) {
+        const inputs = mappedActionInputs(
+          kind,
+          binding,
+          definition,
+          input.imageAssetId,
+          input.maskAssetId,
+        );
+        const { job } = await requestWorkflow<{ job: { id: string } }>(
+          token,
+          "run",
+          {
+            project_id: input.projectId,
+            canvas_id: input.canvasId,
+            node_id: input.nodeId,
+            definitionId: binding.definitionId,
+            revision: binding.revision,
+            image_action: kind,
+            inputs,
+            idempotency_key: input.idempotencyKey,
+          },
+        );
+        return job.id;
+      },
+    };
+  },
+  result(job) {
+    const outputs = job.result?.outputs;
+    if (job.status !== "succeeded" || !Array.isArray(outputs)) return;
+    const image = outputs.find(
+      (item) =>
+        typeof item?.mime_type === "string" &&
+        item.mime_type.startsWith("image/"),
+    );
+    if (
+      typeof image?.asset_id === "string" &&
+      typeof image.width === "number" &&
+      typeof image.height === "number"
+    )
+      return {
+        assetId: image.asset_id,
+        width: image.width,
+        height: image.height,
+      };
+  },
+};

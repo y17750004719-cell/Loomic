@@ -1,3 +1,5 @@
+import { isJobTerminal } from "./job-contracts.js";
+
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
@@ -1035,3 +1037,21 @@ function getExportedSchema(name: string): ZodType {
 
   return candidate as ZodType;
 }
+
+it.each([
+  ["image_generation", "failed", 1, true],
+  ["video_generation", "failed", 1, false],
+  ["workflow_run", "failed", 1, false],
+  ["video_generation", "failed", 3, true],
+  ["workflow_run", "succeeded", 1, true],
+  ["workflow_run", "canceled", 1, true],
+  ["workflow_run", "dead_letter", 1, true],
+  ["image_generation", "running", 1, false],
+] as const)(
+  "checks terminal state for %s %s (attempt %s)",
+  (job_type, status, attempt_count, expected) => {
+    expect(
+      isJobTerminal({ job_type, status, attempt_count, max_attempts: 3 }),
+    ).toBe(expected);
+  },
+);

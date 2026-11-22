@@ -9,6 +9,8 @@
     "./workflow": "./workflow.ts",
     "./server": "./server/index.ts",
     "./client": "./server/client.ts",
+    "./brush-mask": "./web/brush-mask.ts",
+    "./image-action-binding": "./web/image-action-binding.ts",
     "./api": "./web/api.ts",
     "./field-control": "./web/field-control.tsx",
     "./canvas": "./web/canvas.ts",

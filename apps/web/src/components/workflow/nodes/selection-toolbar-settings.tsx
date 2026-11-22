@@ -9,14 +9,9 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs } from "@base-ui/react/tabs";
 import type { WorkflowActions } from "@loomic/shared";
-import type { Definition } from "@loomic/addon-runninghub/workflow";
 import { GripVertical, Pin, PinOff, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  type ImageAction,
-  actionLabels,
-  readDefinitions,
-} from "../utils/image-action";
+import { type ImageAction, actionLabels } from "../utils/image-action";
 import {
   type SelectionTool,
   type SelectionToolPreference,
@@ -276,22 +271,6 @@ function ToolSources({
   saved: WorkflowActions | undefined;
   onSave: (actions: WorkflowActions) => void;
 }) {
-  const [definitions, setDefinitions] = useState<Definition[]>();
-  const [loadError, setLoadError] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void readDefinitions(token).then(
-      (items) => {
-        if (active) setDefinitions(items);
-      },
-      () => {
-        if (active) setLoadError(true);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [token]);
   return (
     <Tabs.Root defaultValue={initialAction} className="grid gap-4">
       <Tabs.List aria-label="选择要配置的工具" className={tabList}>
@@ -305,8 +284,7 @@ function ToolSources({
         <Tabs.Panel key={action} value={action} keepMounted>
           <ImageActionSettings
             action={action}
-            definitions={definitions}
-            loadError={loadError}
+            token={token}
             saved={saved?.[action]}
             onSave={(source) => onSave({ ...saved, [action]: source })}
           />

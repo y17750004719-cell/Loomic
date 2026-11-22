@@ -1,8 +1,10 @@
 import {
   type ContentBlock,
   imageArtifactSchema,
+  isJobTerminal,
   videoArtifactSchema,
 } from "@loomic/shared";
+import { getJobPolicy } from "./job-executor.js";
 
 export function reconcileImageJobBlocks(
   blocks: ContentBlock[] | null,
@@ -83,10 +85,12 @@ export function reconcileImageJobBlocks(
       };
     }
 
+    const jobType = isVideo ? "video_generation" : "image_generation";
     if (
-      ["dead_letter", "canceled"].includes(String(job.status)) ||
-      (job.status === "failed" &&
-        (!isVideo || Number(job.attempt_count) >= Number(job.max_attempts)))
+      isJobTerminal(
+        { ...job, status: job.status, job_type: jobType },
+        getJobPolicy(jobType)?.failureMode,
+      )
     ) {
       const error =
         typeof job.error_message === "string"

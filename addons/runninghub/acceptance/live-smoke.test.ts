@@ -260,6 +260,7 @@ async function smoke() {
           },
           node.id,
           succeeded,
+          true,
         );
         assert(
           backfill.currentOutputId,

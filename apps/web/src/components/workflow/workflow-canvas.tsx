@@ -36,7 +36,10 @@ import { useWorkflowHistory } from "./hooks/use-workflow-history";
 import { useWorkflowMedia } from "./hooks/use-workflow-media";
 import { useWorkflowPersistence } from "./hooks/use-workflow-persistence";
 import { useWorkflowRecovery } from "./hooks/use-workflow-recovery";
-import { useWorkflowUpload } from "./hooks/use-workflow-upload";
+import {
+  MAX_WORKFLOW_IMAGE_FILE_SIZE,
+  useWorkflowUpload,
+} from "./hooks/use-workflow-upload";
 import { useWorkflowViewportMotion } from "./hooks/use-workflow-viewport-motion";
 import type {
   WorkflowCanvasContextValue,
@@ -53,8 +56,6 @@ import { WorkflowCanvasContext } from "./workflow-context";
 import { WorkflowEdgeDeleteButton } from "./workflow-edge";
 import { WorkflowViewportControls } from "./workflow-viewport-controls";
 import { WorkflowWorkspaceChrome } from "./workflow-workspace-chrome";
-
-const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
 
 function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const { canvas, accessToken, imageModels, videoModels = [] } = props;
@@ -302,7 +303,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
         setImageImportError("图片文件无效。");
         return;
       }
-      if (file.size > MAX_IMAGE_FILE_SIZE) {
+      if (file.size > MAX_WORKFLOW_IMAGE_FILE_SIZE) {
         setImageImportError("图片不能超过 10 MB。");
         return;
       }

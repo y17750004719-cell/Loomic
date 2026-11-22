@@ -41,7 +41,13 @@ export const workflowNodeDescriptor = {
   pendingField: "runKey",
   idempotencyField: "runKey",
 } as const;
+export const imageActionDescriptor = {
+  sourceType: manifest.id,
+  jobType: workflowNodeDescriptor.jobType,
+  idempotencyField: workflowNodeDescriptor.idempotencyField,
+} as const;
 export const plugin = {
+  imageAction: imageActionDescriptor,
   manifest,
   settingsRequires: "addon-request" as const,
   nodes: [workflowNodeDescriptor],

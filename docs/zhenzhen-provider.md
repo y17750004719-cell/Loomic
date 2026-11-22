@@ -23,7 +23,7 @@ ZHENZHEN 图片模型能力、参数校验和生成设置由专属模块维护�
 - `packages/shared/src/providers/zhenzhen-image.ts`：模型能力、默认值、比例、尺寸与兼容迁移。
 - `apps/server/src/providers/zhenzhen/zhenzhen-image-options.ts`：独立请求校验与 GIF 拼帧规则。
 - `apps/server/src/providers/zhenzhen/zhenzhen-adapter.ts`：供应商请求构造与异步查询。
-- `apps/web/src/providers/zhenzhen/`：设置项、选项清理与展示。
+- `addons/zhenzhen/web/`：设置项、选项清理与展示。
 
 旧画布和已入队 ZHENZHEN 任务中的 `providerOptions.openai` 会在读取时转换为 `zhenzhen`，自定义供应商不进行此转换。任务队列、配置存储、资产保存和画布写入仍共用原有流程。当前仍为单个结果，尚未扩展 SVG、多图输出和蒙版 / 标注编辑。
 

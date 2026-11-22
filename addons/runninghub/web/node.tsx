@@ -134,8 +134,8 @@ export const nodePlugin = {
     runNode(host: unknown, node: unknown) {
       return runRunningHubNode(host, node);
     },
-    settleJob(host: unknown, nodeId: string, job: unknown) {
-      return settleRunningHubJob(host, nodeId, job);
+    settleJob(host: unknown, nodeId: string, job: unknown, terminal: boolean) {
+      return settleRunningHubJob(host, nodeId, job, terminal);
     },
     hasPendingRun(node: unknown) {
       return Boolean((node as RunningHubNodeRecord).data.runKey);

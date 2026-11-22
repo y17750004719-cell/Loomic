@@ -148,6 +148,31 @@ export const backgroundJobSchema = z.object({
 });
 export type BackgroundJob = z.infer<typeof backgroundJobSchema>;
 
+export const imageGenerationFailureMode = "fail" as const;
+
+export function isJobTerminal(
+  job: {
+    status: unknown;
+    job_type?: unknown;
+    attempt_count?: unknown;
+    max_attempts?: unknown;
+  },
+  failureMode: "fail" | "retry" = job.job_type === "image_generation"
+    ? imageGenerationFailureMode
+    : "retry",
+): boolean {
+  return (
+    job.status === "succeeded" ||
+    job.status === "canceled" ||
+    job.status === "dead_letter" ||
+    (job.status === "failed" &&
+      (failureMode === "fail" ||
+        (typeof job.attempt_count === "number" &&
+          typeof job.max_attempts === "number" &&
+          job.attempt_count >= job.max_attempts)))
+  );
+}
+
 // --- API Request schemas ---
 
 export const createImageJobRequestSchema = z.preprocess(

@@ -202,8 +202,12 @@ export const workflowCanvasNodeSchema = z.object({
           sourceNodeId: identifierSchema,
           imageAssetId: z.string().uuid(),
           maskAssetId: z.string().uuid().optional(),
-          runKey: z.string().uuid().optional(),
+          source: z
+            .object({ type: z.string().min(1).max(128) })
+            .passthrough()
+            .optional(),
         })
+        .passthrough()
         .optional(),
       error: z.string().optional(),
       currentOutputId: identifierSchema.optional(),
@@ -405,26 +409,20 @@ type WorkflowConnectionDescriptor = {
   maxInputs?: number;
 };
 
-export const workflowActionSourceSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("runninghub"),
-    definitionId: z.string().uuid(),
-    revision: z.number().int().positive(),
-    map: z.object({
-      image: z.string().min(1).max(256),
-      mask: z.string().min(1).max(256).optional(),
-      maskFormat: z.enum(["transparent-brush", "white-brush"]).optional(),
-      params: z
-        .record(
-          z.string().min(1).max(256),
-          z.union([z.string().max(100000), z.number().finite(), z.boolean()]),
-        )
-        .optional(),
-    }),
-  }),
-  imageEraseBindingSchema.partial({ connectionId: true }).extend({
-    type: z.literal("model"),
-  }),
+export const workflowModelActionSourceSchema = imageEraseBindingSchema
+  .partial({ connectionId: true })
+  .extend({ type: z.literal("model") });
+export const workflowActionSourceSchema = z.union([
+  workflowModelActionSourceSchema,
+  z
+    .object({
+      type: z
+        .string()
+        .min(1)
+        .max(128)
+        .refine((type) => type !== "model"),
+    })
+    .passthrough(),
 ]);
 export type WorkflowActionSource = z.infer<typeof workflowActionSourceSchema>;
 const workflowActionsSchema = z.object({
