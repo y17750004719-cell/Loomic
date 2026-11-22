@@ -60,3 +60,31 @@ export const exampleApp = {
     },
   ],
 };
+
+// H3image public field, without the other application data.
+export const h3imageRatios = [
+  "1:1 (Square)",
+  "2:3 (Portrait Photo)",
+  "3:2 (Photo)",
+  "3:4 (Portrait Standard)",
+  "4:3 (Standard)",
+  "9:16 (Portrait Widescreen)",
+  "16:9 (Widescreen)",
+  "21:9 (Ultrawide)",
+] as const;
+export const h3imageRatioField = {
+  nodeId: "213",
+  fieldName: "aspect_ratio",
+  fieldType: "LIST",
+  description: "分辨率选择",
+  fieldValue: h3imageRatios[5],
+  fieldData: JSON.stringify([
+    "COMBO",
+    {
+      default: h3imageRatios[0],
+      options: h3imageRatios,
+      tooltip: "The aspect ratio for the output dimensions.",
+      multiselect: false,
+    },
+  ]),
+};

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { expect, it } from "vitest";
-import { exampleApp } from "./acceptance/example-app.js";
+import {
+  exampleApp,
+  h3imageRatioField,
+  h3imageRatios,
+} from "./acceptance/example-app.js";
 import { workflowNodeDescriptor } from "./addon.js";
 import { inspectApp } from "./server/app-parameters.js";
 
@@ -301,5 +305,61 @@ it("updates application fields and defaults by signature while ignoring display-
   });
   expect(inspect(updated).unsupportedFields).toEqual([
     expect.stringContaining("audio"),
+  ]);
+});
+
+it("imports H3image COMBO ratios and preserves legacy LIST defaults", () => {
+  const inspect = (field: unknown) =>
+    inspectApp("2123475099692134402", {
+      webappName: "H3image",
+      nodeInfoList: [field],
+    });
+  const preview = inspect(h3imageRatioField);
+  expect(preview.unsupportedFields).toEqual([]);
+  expect(preview.fields).toMatchObject([
+    {
+      fieldName: "aspect_ratio",
+      kind: "select",
+      defaultValue: h3imageRatios[5],
+      options: h3imageRatios.map((value) => ({ value, label: value })),
+    },
+  ]);
+  expect(
+    inspect({ ...h3imageRatioField, fieldValue: null }).fields[0],
+  ).toMatchObject({ defaultValue: h3imageRatios[0] });
+  expect(
+    inspect({
+      ...h3imageRatioField,
+      fieldValue: undefined,
+      fieldData: [{ name: "Wide", index: 2 }, { default: 2 }],
+    }).fields[0],
+  ).toMatchObject({
+    defaultValue: "2",
+    options: [{ value: "2", label: "Wide" }],
+  });
+});
+
+it.each([
+  { options: [] },
+  { options: [""] },
+  { options: [2] },
+  { options: ["a", "a"] },
+  { options: Array.from({ length: 257 }, (_, i) => String(i)) },
+  { options: ["a"], default: "b" },
+  { options: ["a"], multiselect: true },
+])("rejects invalid COMBO settings %#", (settings) => {
+  const preview = inspectApp("2123475099692134402", {
+    webappName: "H3image",
+    nodeInfoList: [
+      {
+        ...h3imageRatioField,
+        fieldValue: undefined,
+        fieldData: ["COMBO", settings],
+      },
+    ],
+  });
+  expect(preview.fields).toEqual([]);
+  expect(preview.unsupportedFields).toEqual([
+    expect.stringContaining("aspect_ratio"),
   ]);
 });
