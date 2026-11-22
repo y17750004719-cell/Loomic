@@ -1,3 +1,4 @@
+import { imageEraseBindingSchema } from "./image-erase.js";
 import { z } from "zod";
 import {
   compactionDetailsSchema,
@@ -194,6 +195,16 @@ export const workflowCanvasNodeSchema = z.object({
         .enum(["idle", "queued", "running", "succeeded", "failed"])
         .optional(),
       jobId: identifierSchema.optional(),
+      originJobId: identifierSchema.optional(),
+      imageAction: z
+        .object({
+          kind: z.enum(["cutout", "erase"]),
+          sourceNodeId: identifierSchema,
+          imageAssetId: z.string().uuid(),
+          maskAssetId: z.string().uuid().optional(),
+          runKey: z.string().uuid().optional(),
+        })
+        .optional(),
       error: z.string().optional(),
       currentOutputId: identifierSchema.optional(),
       outputs: z
@@ -394,6 +405,34 @@ type WorkflowConnectionDescriptor = {
   maxInputs?: number;
 };
 
+export const workflowActionSourceSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("runninghub"),
+    definitionId: z.string().uuid(),
+    revision: z.number().int().positive(),
+    map: z.object({
+      image: z.string().min(1).max(256),
+      mask: z.string().min(1).max(256).optional(),
+      maskFormat: z.enum(["transparent-brush", "white-brush"]).optional(),
+      params: z
+        .record(
+          z.string().min(1).max(256),
+          z.union([z.string().max(100000), z.number().finite(), z.boolean()]),
+        )
+        .optional(),
+    }),
+  }),
+  imageEraseBindingSchema.partial({ connectionId: true }).extend({
+    type: z.literal("model"),
+  }),
+]);
+export type WorkflowActionSource = z.infer<typeof workflowActionSourceSchema>;
+const workflowActionsSchema = z.object({
+  cutout: workflowActionSourceSchema.optional(),
+  erase: workflowActionSourceSchema.optional(),
+});
+export type WorkflowActions = z.infer<typeof workflowActionsSchema>;
+
 export function createWorkflowCanvasContentSchema(
   descriptors: readonly WorkflowConnectionDescriptor[] = [],
 ) {
@@ -408,6 +447,7 @@ export function createWorkflowCanvasContentSchema(
         y: z.number().finite(),
         zoom: z.number().finite().positive(),
       }),
+      actions: workflowActionsSchema.optional(),
       backgroundColor: z
         .union([
           z.literal("transparent"),

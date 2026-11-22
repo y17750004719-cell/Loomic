@@ -32,6 +32,7 @@ export function mergeWorkflowRemote(
     !equal(remote.edges, base.edges) ||
     !equal(remote.viewport, base.viewport) ||
     remote.backgroundColor !== base.backgroundColor ||
+    !equal(remote.actions, base.actions) ||
     additions.some(
       (node) =>
         node.data.origin !== "agent" ||

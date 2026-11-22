@@ -4,6 +4,7 @@ import {
 } from "@/hooks/use-workflow-thumbnail";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
+import type { WorkflowActions } from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowCanvasProps } from "../types";
@@ -39,12 +40,18 @@ export function useWorkflowPersistence(
     setViewport,
     setBackgroundColor,
   } = graph;
+  const [actions, setActionsState] = useState(canvas.content.actions);
+  const actionsRef = useRef(actions);
+  const setActions = useCallback((value: WorkflowActions | undefined) => {
+    actionsRef.current = value;
+    setActionsState(value);
+  }, []);
   const snapshotKey = useMemo(
     () =>
       workflowContentKey(
-        serializeGraph(nodes, edges, viewport, backgroundColor),
+        serializeGraph(nodes, edges, viewport, backgroundColor, actions),
       ),
-    [nodes, edges, viewport, backgroundColor],
+    [nodes, edges, viewport, backgroundColor, actions],
   );
   const [savedSnapshot, setSavedSnapshot] = useState(snapshotKey);
   const [pendingSaves, setPendingSaves] = useState(0);
@@ -74,6 +81,7 @@ export function useWorkflowPersistence(
         edgesRef.current,
         viewportRef.current,
         backgroundColorRef.current,
+        actionsRef.current,
       ),
     [nodesRef, edgesRef, viewportRef, backgroundColorRef],
   );
@@ -104,6 +112,7 @@ export function useWorkflowPersistence(
     setEdges(nextEdges);
     setViewport(content.viewport);
     setBackgroundColor(content.backgroundColor);
+    setActions(content.actions);
     baseRef.current = remote.content;
     versionRef.current = remote.version;
     setSavedSnapshot(workflowContentKey(remote.content));
@@ -120,6 +129,7 @@ export function useWorkflowPersistence(
     setEdges,
     setViewport,
     setBackgroundColor,
+    setActions,
   ]);
   const enqueue = useCallback((operation: () => Promise<void>) => {
     setPendingSaves((count) => count + 1);
@@ -213,5 +223,13 @@ export function useWorkflowPersistence(
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, [dirty, nodes]);
-  return { persistNow, syncRemote, flush, saveError, saveState };
+  return {
+    persistNow,
+    syncRemote,
+    flush,
+    saveError,
+    saveState,
+    actions,
+    setActions,
+  };
 }

@@ -153,5 +153,50 @@ export function useWorkflowUpload(
     ],
   );
 
-  return { uploadImage };
+  const uploadAsset = useCallback(
+    async (file: File) =>
+      (await uploadFile(accessToken, file, canvas.projectId, canvas.id)).asset
+        .id,
+    [accessToken, canvas.projectId, canvas.id],
+  );
+  const appendImage = useCallback(
+    (sourceId: string, data: WorkflowNode["data"]) => {
+      const source = nodesRef.current.find((node) => node.id === sourceId);
+      if (!source) throw new Error("原图节点已不存在。");
+      if (nodesRef.current.length >= 500)
+        throw new Error("画布最多容纳 500 个节点。");
+      const position = {
+        x:
+          source.position.x +
+          (source.measured?.width ?? source.width ?? 320) +
+          32,
+        y: source.position.y,
+      };
+      for (const node of [...nodesRef.current].sort(
+        (a, b) => a.position.y - b.position.y,
+      )) {
+        const width = node.measured?.width ?? node.width ?? 400;
+        const height = node.measured?.height ?? node.height ?? 400;
+        if (
+          node.position.x < position.x + 400 &&
+          node.position.x + width > position.x &&
+          node.position.y < position.y + 400 &&
+          node.position.y + height > position.y
+        ) {
+          position.y = node.position.y + height + 32;
+        }
+      }
+      const id = crypto.randomUUID();
+      const next = [
+        ...nodesRef.current,
+        { id, type: "image-input", position, data },
+      ];
+      nodesRef.current = next;
+      setNodes(next);
+      return id;
+    },
+    [nodesRef, setNodes],
+  );
+
+  return { uploadImage, uploadAsset, appendImage };
 }

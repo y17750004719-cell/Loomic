@@ -25,6 +25,7 @@ import { useReducedMotion } from "framer-motion";
 import { ImageUp, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEdgeBoxSelection } from "./hooks/use-edge-box-selection";
+import { useImageAction } from "./hooks/use-image-action";
 import { useJobPolling } from "./hooks/use-job-polling";
 import { useNodeExecution } from "./hooks/use-node-execution";
 import {
@@ -99,6 +100,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   } = graph;
   const nodesInitialized = useNodesInitialized();
   const [previewQuality] = useState(createPreviewQualityController);
+  const [nodeDragging, setNodeDragging] = useState(false);
   const viewportMotion = useWorkflowViewportMotion(
     canvasPasteTargetRef,
     reducedMotion,
@@ -106,14 +108,31 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       setViewport(viewport);
       previewQuality.settle();
     },
-    previewQuality.start,
+    () => previewQuality.start(),
   );
   useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
-  const { persistNow, syncRemote, flush, saveError, saveState } =
-    useWorkflowPersistence(props, graph, history.acceptExternal);
+  const {
+    persistNow,
+    syncRemote,
+    flush,
+    saveError,
+    saveState,
+    actions,
+    setActions,
+  } = useWorkflowPersistence(props, graph, history.acceptExternal);
   const { selectOutput } = useWorkflowMedia(graph);
-  const { uploadImage } = useWorkflowUpload(props, graph);
+  const { uploadImage, uploadAsset, appendImage } = useWorkflowUpload(
+    props,
+    graph,
+  );
+  const runImageAction = useImageAction(
+    props,
+    graph,
+    actions,
+    appendImage,
+    persistNow,
+  );
   const runNodeRef = useRef<(nodeId: string) => void | Promise<void>>(() => {});
   const addonHost = useMemo(
     () => ({
@@ -349,6 +368,13 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       availableImages,
       startImageSelection,
       uploadImage,
+      uploadAsset,
+      persistNow,
+      syncRemote,
+      actions,
+      setActions,
+      runImageAction,
+      appendImage,
       updateNodeData,
       resolveIncomingImages,
       runNode,
@@ -374,6 +400,13 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       availableImages,
       startImageSelection,
       uploadImage,
+      uploadAsset,
+      persistNow,
+      syncRemote,
+      actions,
+      setActions,
+      runImageAction,
+      appendImage,
       updateNodeData,
       resolveIncomingImages,
       runNode,
@@ -406,6 +439,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             edges={edges}
             nodeTypes={nodeTypes}
             onNodesChange={onNodesChange}
+            onNodeDragStart={() => setNodeDragging(true)}
+            onNodeDragStop={() => setNodeDragging(false)}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onNodeClick={handleCanvasNodeClick}
@@ -439,7 +474,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
               backgroundColor: backgroundColor ?? "var(--background)",
             }}
           >
-            <SelectedGenerationComposer />
+            <SelectedGenerationComposer
+              hideToolbar={Boolean(referenceSelection)}
+              nodeDragging={nodeDragging}
+            />
             {edgeCut &&
               edges.some((edge) => edge.id === edgeCut.id && edge.selected) && (
                 <WorkflowEdgeDeleteButton

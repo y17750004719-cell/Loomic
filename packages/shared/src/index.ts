@@ -22,3 +22,4 @@ export * from "./skill-contracts.js";
 export * from "./tool-permissions.js";
 export * from "./ws-protocol.js";
 export * from "./types/message-queue.js";
+export * from "./image-erase.js";

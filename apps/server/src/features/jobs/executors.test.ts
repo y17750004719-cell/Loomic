@@ -819,8 +819,9 @@ it("persists a queued image job in a workflow canvas across client restarts", as
       nodes: [
         expect.objectContaining({
           id: output.canvas_node_id,
-          type: "image-generator",
+          type: "image-input",
           data: expect.objectContaining({
+            assetId: output.asset_id,
             outputs: [
               expect.objectContaining({
                 assetId: output.asset_id,

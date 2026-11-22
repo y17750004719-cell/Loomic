@@ -9,14 +9,17 @@ export function workflowImages(
   if (!parsed.success) throw new Error("Workflow canvas content is invalid.");
   const images: CatalogImage[] = [];
   for (const node of parsed.data.nodes) {
+    const source = node.data.outputs?.find(
+      (output) => output.assetId === node.data.assetId,
+    );
     const candidates =
       node.type === "image-input" && node.data.assetId
         ? [
             {
               assetId: node.data.assetId,
-              createdAt: updatedAt,
-              width: node.width,
-              height: node.height,
+              createdAt: source?.createdAt ?? updatedAt,
+              width: source?.width ?? node.width,
+              height: source?.height ?? node.height,
             },
           ]
         : node.type === "image-generator"

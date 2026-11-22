@@ -1,0 +1,151 @@
+import { type ImageEraseRequest, imageEraseBindingFor } from "@loomic/shared";
+import sharp from "sharp";
+import type { ServerEnv } from "../../config/env.js";
+import type { LocalClient } from "../../database/user.js";
+import {
+  getAvailableImageModels,
+  getImageProvider,
+} from "../../generation/providers/registry.js";
+import { readLocalAsset } from "../../storage/local-assets.js";
+import { JobServiceError } from "./job-service.js";
+
+export function eraseProvider(
+  env: ServerEnv,
+  binding: ImageEraseRequest["binding"],
+) {
+  const model = `${binding.connectionId}:${binding.modelId}`;
+  const entry = getAvailableImageModels().find(
+    (item) =>
+      item.id === model &&
+      item.provider === binding.connectionId &&
+      imageEraseBindingFor(item),
+  );
+  if (
+    !entry ||
+    !env.providerConnections.some(
+      (connection) =>
+        connection.enabled &&
+        connection.apiKey &&
+        connection.providerId === entry.providerId &&
+        connection.connectionId === entry.connectionId &&
+        connection.protocol === entry.protocol &&
+        connection.models.includes(binding.modelId),
+    )
+  ) {
+    throw new JobServiceError(
+      "job_create_failed",
+      "擦除模型连接未启用或不支持该型号。",
+      400,
+    );
+  }
+  const provider = getImageProvider(entry.provider);
+  if (
+    !provider.generateRegion &&
+    !(provider.createRegionPrediction && provider.getPrediction)
+  ) {
+    throw new JobServiceError(
+      "job_create_failed",
+      "擦除模型不支持区域编辑。",
+      400,
+    );
+  }
+  return { model, provider };
+}
+
+export async function readEraseAssets(
+  client: LocalClient,
+  env: ServerEnv,
+  request: ImageEraseRequest,
+  scope: { workspaceId: string; userId: string },
+) {
+  async function read(id: string, selection: boolean) {
+    const { data } = await client
+      .from("asset_objects")
+      .select(
+        "bucket, object_path, mime_type, byte_size, workspace_id, created_by",
+      )
+      .eq("id", id)
+      .single();
+    // Uploads are content-addressed across projects in the same workspace.
+    if (
+      !data ||
+      data.bucket !== "project-assets" ||
+      data.workspace_id !== scope.workspaceId ||
+      data.created_by !== scope.userId ||
+      ![
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "image/avif",
+      ].includes(data.mime_type ?? "") ||
+      data.byte_size === null ||
+      data.byte_size > 25 * 1024 * 1024 ||
+      (selection && data.mime_type !== "image/png")
+    )
+      throw new JobServiceError(
+        "job_create_failed",
+        "没有权限读取擦除素材，或素材格式不受支持。",
+        403,
+      );
+    return readLocalAsset(env.localStorageRoot, data.bucket, data.object_path);
+  }
+  return Promise.all([
+    read(request.imageAssetId, false),
+    read(request.selectionAssetId, true),
+  ]);
+}
+
+export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
+  const {
+    data: clean,
+    info: { width, height },
+  } = await sharp(original, { limitInputPixels: 24_000_000 })
+    .rotate()
+    .ensureAlpha()
+    .png()
+    .toBuffer({ resolveWithObject: true });
+  const mask = sharp(selection, { limitInputPixels: 24_000_000 });
+  const meta = await mask.metadata();
+  if (
+    meta.format !== "png" ||
+    !meta.hasAlpha ||
+    meta.width !== width ||
+    meta.height !== height
+  ) {
+    throw new JobServiceError(
+      "job_create_failed",
+      "选区必须是与原图像素尺寸一致的透明 PNG。",
+      400,
+    );
+  }
+  const alpha = await mask.extractChannel("alpha").raw().toBuffer();
+  if (
+    !alpha.some((value) => value > 0) ||
+    !alpha.some((value) => value === 0)
+  ) {
+    throw new JobServiceError(
+      "job_create_failed",
+      "请标记要擦除的部分区域。",
+      400,
+    );
+  }
+  const rgba = Buffer.alloc(alpha.length * 4, 255);
+  for (let i = 0; i < alpha.length; i++) {
+    rgba[i * 4 + 1] = 0;
+    rgba[i * 4 + 3] = Math.round(alpha[i]! * 0.62);
+  }
+  const marked = await sharp(clean)
+    .composite([{ input: rgba, raw: { width, height, channels: 4 } }])
+    .png()
+    .toBuffer();
+  const png = (data: Buffer) =>
+    `data:image/png;base64,${data.toString("base64")}`;
+  return {
+    original: png(clean),
+    marked: png(marked),
+    selection: alpha,
+    width,
+    height,
+  };
+}

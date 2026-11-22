@@ -21,7 +21,7 @@ export function ImageInputNode({
 }: NodeProps<WorkflowNode>) {
   const [failedAssetId, setFailedAssetId] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
-  const { uploadImage, updateNodeData } = useWorkflowCanvas();
+  const { uploadImage, updateNodeData, runImageAction } = useWorkflowCanvas();
   const defaultSize = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
   return (
     <WorkflowNodeFrame
@@ -69,6 +69,25 @@ export function ImageInputNode({
             alt={data.fileName ?? "已上传图片"}
             className="h-full w-full object-contain"
           />
+        ) : data.imageAction ? (
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            {data.status === "failed" || data.status === "idle" ? (
+              <button
+                type="button"
+                className="nodrag rounded-md border border-border px-3 py-1.5 hover:bg-muted"
+                onClick={() => {
+                  if (data.imageAction)
+                    void runImageAction?.(data.imageAction, id);
+                }}
+              >
+                重试
+              </button>
+            ) : (
+              <output>
+                {data.status === "running" ? "正在处理图片…" : "等待处理图片…"}
+              </output>
+            )}
+          </div>
         ) : (
           <button
             type="button"

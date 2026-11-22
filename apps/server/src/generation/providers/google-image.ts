@@ -3,6 +3,8 @@ import {
   calculateGeminiImageSize,
   getGeminiImageCapabilities,
   isGeminiNanoBanana21,
+  IMAGE_RATIOS,
+  nearestImageAspectRatio,
   resolveGeminiImageOptions,
 } from "@loomic/shared";
 
@@ -10,6 +12,7 @@ import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
+  ImageRegion,
   ModelInfo,
 } from "../types.js";
 import { GenerationError, fetchAsBase64 } from "../utils.js";
@@ -109,6 +112,11 @@ export class GoogleImageProvider implements ImageProvider {
       const nativeModel =
         model.capabilityModel ?? modelMap[model.id] ?? model.model ?? model.id;
       const capabilities = getGeminiImageCapabilities(nativeModel);
+      const regionEdit =
+        model.providerId === "change2pro" &&
+        model.connectionId === "image-gemini" &&
+        model.protocol === "gemini" &&
+        (modelMap[model.id] ?? model.model) === "nano-banana-2.1";
       return {
         ...model,
         optionsProvider: "gemini",
@@ -119,7 +127,9 @@ export class GoogleImageProvider implements ImageProvider {
           ...(capabilities.defaultResolution
             ? { defaultResolution: capabilities.defaultResolution }
             : {}),
+          ...(regionEdit ? { regionEdit: "reference-images" as const } : {}),
           requestFields: [
+            ...(regionEdit ? ["contents"] : []),
             "aspectRatio",
             ...(capabilities.supportsImageSize ? ["imageSize"] : []),
             ...(capabilities.thinkingLevels ? ["thinkingLevel"] : []),
@@ -147,6 +157,18 @@ export class GoogleImageProvider implements ImageProvider {
         retryOptions: { attempts: 1 },
         ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
       },
+    });
+  }
+
+  generateRegion(params: ImageGenerateParams, region: ImageRegion) {
+    return this.generate({
+      ...params,
+      ratio: "custom",
+      customRatio: nearestImageAspectRatio(
+        `${region.width}:${region.height}`,
+        Object.values(IMAGE_RATIOS),
+      ),
+      inputImages: [region.original, region.marked],
     });
   }
 

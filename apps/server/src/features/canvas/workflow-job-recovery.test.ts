@@ -79,6 +79,21 @@ it("uses an index to recover the latest task per unresolved node without loading
             idempotency_key: key,
           }),
         );
+      for (const [id, key] of [
+        ["cutout-current", "00000000-0000-4000-8000-000000000010"],
+        ["cutout-other-run", "00000000-0000-4000-8000-000000000011"],
+      ])
+        insert.run(
+          id,
+          JSON.stringify({
+            id,
+            canvas_id: "canvas",
+            job_type: "workflow_run",
+            created_at: "2026-11-22",
+            payload: { node_id: "cutout" },
+            idempotency_key: key,
+          }),
+        );
     })();
     const content: WorkflowCanvasContent = {
       format: "loomic-workflow",
@@ -146,6 +161,21 @@ it("uses an index to recover the latest task per unresolved node without loading
             runKey: "current-run",
           },
         },
+        {
+          id: "cutout",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "cutout",
+            status: "queued",
+            imageAction: {
+              kind: "cutout",
+              sourceNodeId: "image",
+              imageAssetId: "00000000-0000-4000-8000-000000000001",
+              runKey: "00000000-0000-4000-8000-000000000010",
+            },
+          },
+        },
       ],
     };
     const hasRunningHub = getNodeDescriptors().some(
@@ -165,6 +195,7 @@ it("uses an index to recover the latest task per unresolved node without loading
       [undefined, "idle"],
       [undefined, "idle"],
       [hasRunningHub ? "rh-current" : undefined, "queued"],
+      ["cutout-current", "queued"],
     ]);
     const plan = db
       .prepare(`EXPLAIN QUERY PLAN SELECT id FROM background_jobs

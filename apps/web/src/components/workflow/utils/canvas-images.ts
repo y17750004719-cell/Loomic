@@ -14,7 +14,10 @@ export function getWorkflowImageItems(
             {
               id: node.id,
               assetId: node.data.assetId,
-              mimeType: "image/png",
+              mimeType:
+                node.data.outputs?.find(
+                  (output) => output.assetId === node.data.assetId,
+                )?.mimeType ?? "image/png",
             },
           ]
         : node.data.outputs

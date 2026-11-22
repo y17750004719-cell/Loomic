@@ -265,13 +265,38 @@ it.each([
   "only opens the %s composer for a single selection alongside %s",
   (type, otherType) => {
     const context = createCanvasContext();
+    const boundary = document.createElement("div");
+    Object.defineProperties(boundary, {
+      clientWidth: { value: 1000 },
+      clientHeight: { value: 800 },
+    });
+    context.composerBoundaryRef = { current: boundary };
+    document.body.append(boundary);
+    const toolbar = () =>
+      screen.queryByRole("toolbar", {
+        name: type === "video-generator" ? "视频工具" : "图片工具",
+      });
     const nodes: [WorkflowNode, WorkflowNode] = [
       {
         id: "first",
         type,
         position: { x: 0, y: 0 },
         selected: true,
-        data: { label: "First" },
+        data: {
+          label: "First",
+          currentOutputId: "output",
+          outputs: [
+            {
+              id: "output",
+              assetId: "asset",
+              mimeType: type === "video-generator" ? "video/mp4" : "image/png",
+              width: 320,
+              height: 320,
+              jobId: "job",
+              createdAt: "2026-11-22",
+            },
+          ],
+        },
       },
       {
         id: "second",
@@ -297,7 +322,7 @@ it.each([
         height: 400,
       };
     }
-    function content(secondSelected = false) {
+    function content(secondSelected = false, nodeDragging = false) {
       return (
         <ReactFlowProvider initialNodes={nodes}>
           <WorkflowCanvasContext.Provider value={context}>
@@ -306,7 +331,7 @@ it.each([
               onBackgroundColorChange={vi.fn()}
               rightInset={0}
             />
-            <SelectedGenerationComposer />
+            <SelectedGenerationComposer nodeDragging={nodeDragging} />
             <GenerationNode {...nodeProps(nodes[0])} />
             {otherType === "image-input" ? (
               <ImageInputNode
@@ -323,10 +348,55 @@ it.each([
     }
     const view = render(content());
     expect(screen.getByTestId("composer-first")).toBeInTheDocument();
+    expect(toolbar()).toBeInTheDocument();
     expect(screen.queryByTestId("composer-second")).not.toBeInTheDocument();
+
+    const selectedToolbar = toolbar();
+    for (const [x, y, zoom] of [
+      [36, 140, 1],
+      [24, 24, 1.5],
+      [-18, -12, 0.75],
+    ] as const) {
+      act(() => probes.store?.setState({ transform: [x, y, zoom] }));
+      expect(toolbar()).toBe(selectedToolbar);
+      expect(toolbar()).toHaveStyle({ top: `${y - 50}px`, height: "42px" });
+      expect(
+        screen.getByRole("button", { name: "Zoom level" }),
+      ).toHaveTextContent(`${zoom * 100}%`);
+    }
+    act(() => probes.store?.setState({ transform: [36, 140, 1] }));
+    expect(toolbar()).toBe(selectedToolbar);
+    expect(toolbar()).toHaveStyle({ top: "90px" });
+
+    const composer = screen.getByTestId("composer-first");
+    expect(composer).toBeVisible();
+    view.rerender(content(false, true));
+    expect(toolbar()).not.toBeInTheDocument();
+    expect(screen.getByTestId("composer-first")).toBe(composer);
+    expect(composer).not.toBeVisible();
+    view.rerender(content());
+    expect(toolbar()).toBeInTheDocument();
+    expect(composer).toBeVisible();
+
+    const state = probes.store!.getState();
+    const selectedNode = state.nodeLookup.get("first")!;
+    act(() =>
+      probes.store?.setState({
+        nodeLookup: new Map(state.nodeLookup).set("first", {
+          ...selectedNode,
+          dragging: true,
+        }),
+      }),
+    );
+    expect(toolbar()).not.toBeInTheDocument();
+    expect(composer).not.toBeVisible();
+    act(() => probes.store?.setState({ nodeLookup: state.nodeLookup }));
+    expect(toolbar()).toBeInTheDocument();
+    expect(composer).toBeVisible();
 
     act(() => probes.store?.setState({ userSelectionActive: true }));
     expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
+    expect(toolbar()).not.toBeInTheDocument();
     act(() =>
       probes.store?.setState({
         nodes: nodes.map((node) => ({ ...node, selected: true })),
@@ -335,17 +405,21 @@ it.each([
     );
     view.rerender(content(true));
     expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
+    expect(toolbar()).not.toBeInTheDocument();
     expect(screen.queryByTestId("composer-second")).not.toBeInTheDocument();
 
     act(() => probes.store?.setState({ nodes }));
     view.rerender(content());
     expect(screen.getByTestId("composer-first")).toBeInTheDocument();
+    expect(toolbar()).toBeInTheDocument();
     act(() =>
       probes.store?.setState({
         nodes: nodes.map((node) => ({ ...node, selected: false })),
       }),
     );
     expect(screen.queryByTestId("composer-first")).not.toBeInTheDocument();
+    expect(toolbar()).not.toBeInTheDocument();
+    boundary.remove();
   },
 );
 
@@ -360,9 +434,28 @@ it("plays the active video and restores its center button on pause, end or outpu
     createdAt: "2026-11-22T00:00:00Z",
     jobId: "video-job",
   };
-  const content = (currentOutputId: string) => (
-    <ReactFlowProvider>
+  const boundary = document.createElement("div");
+  Object.defineProperties(boundary, {
+    clientWidth: { value: 1000 },
+    clientHeight: { value: 800 },
+  });
+  context.composerBoundaryRef = { current: boundary };
+  const node: WorkflowNode = {
+    id: "video",
+    type: "video-generator",
+    position: { x: 100, y: 100 },
+    selected: true,
+    data: {
+      label: "Video",
+      status: "succeeded",
+      currentOutputId: "first",
+      outputs: [output, { ...output, id: "second", assetId: "video-second" }],
+    },
+  };
+  const content = (currentOutputId: string, hideToolbar = false) => (
+    <ReactFlowProvider initialNodes={[node]}>
       <WorkflowCanvasContext.Provider value={context}>
+        <SelectedGenerationComposer hideToolbar={hideToolbar} />
         <GenerationNode
           id="video"
           type="video-generator"
@@ -373,21 +466,14 @@ it("plays the active video and restores its center button on pause, end or outpu
           dragging={false}
           isConnectable
           zIndex={0}
-          positionAbsoluteX={0}
-          positionAbsoluteY={0}
-          data={{
-            label: "Video",
-            status: "succeeded",
-            currentOutputId,
-            outputs: [
-              output,
-              { ...output, id: "second", assetId: "video-second" },
-            ],
-          }}
+          positionAbsoluteX={100}
+          positionAbsoluteY={100}
+          data={{ ...node.data, currentOutputId }}
         />
       </WorkflowCanvasContext.Provider>
     </ReactFlowProvider>
   );
+  document.body.append(boundary);
   const view = render(content("first"));
   const video = screen.getByLabelText<HTMLVideoElement>("生成视频预览");
   const play = vi
@@ -400,6 +486,15 @@ it("plays the active video and restores its center button on pause, end or outpu
       screen.queryByRole("button", { name: "播放视频" }),
     ).not.toBeInTheDocument();
   expect(video.controls).toBe(true);
+  expect(screen.getByRole("toolbar", { name: "视频工具" })).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "裁剪" }),
+  ).not.toBeInTheDocument();
+  view.rerender(content("first", true));
+  expect(
+    screen.queryByRole("toolbar", { name: "视频工具" }),
+  ).not.toBeInTheDocument();
+  view.rerender(content("first"));
   expect(playButton()).toHaveClass("nodrag");
   await act(async () => fireEvent.click(playButton()));
   expect(playButton()).toBeInTheDocument();
@@ -423,4 +518,5 @@ it("plays the active video and restores its center button on pause, end or outpu
     "http://localhost:3001/api/uploads/video-second/file",
   );
   expect(playButton()).toBeInTheDocument();
+  boundary.remove();
 });

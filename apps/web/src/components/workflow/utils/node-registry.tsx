@@ -1,3 +1,5 @@
+import { ImageEraseEditor } from "../nodes/image-erase-editor";
+import { sanitizeErrorMessage } from "@/lib/error-message";
 import { ComposerBoundaryContext } from "@/components/canvas/composer-boundary";
 import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
 import {
@@ -26,8 +28,17 @@ import {
 } from "../nodes/addon-generation-frame";
 import { GenerationComposer } from "../nodes/generation-composer";
 import { GenerationNode, generationFrameSize } from "../nodes/generation-node";
+import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
+import { useSelectionTools } from "./selection-tools";
+import {
+  type ImageAction,
+  actionBindingError,
+  readDefinitions,
+} from "./image-action";
+import { ImageRegionEditor } from "../nodes/image-region-editor";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
+import { SelectionToolbar } from "../nodes/selection-toolbar";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
 
 import { addonNodes } from "@/providers/addon-nodes";
@@ -242,7 +253,10 @@ const generationAddonTypes = new Set(
     .map((addon) => addon.type),
 );
 
-export function SelectedGenerationComposer() {
+export function SelectedGenerationComposer({
+  hideToolbar = false,
+  nodeDragging = false,
+}: { hideToolbar?: boolean; nodeDragging?: boolean }) {
   const { overlayBlocked } = useWorkflowCanvas();
   const node = useStore((state) => {
     if (state.userSelectionActive) return;
@@ -252,23 +266,60 @@ export function SelectedGenerationComposer() {
       if (selected) return;
       selected = candidate;
     }
-    if (
-      selected &&
-      (selected.type === "image-generator" ||
-        selected.type === "video-generator" ||
-        generationAddonTypes.has(selected.type))
-    ) {
+    if (selected)
       return state.nodeLookup.get(selected.id) as InternalNode<WorkflowNode>;
-    }
   });
   if (!node || overlayBlocked) return null;
-  return <GenerationComposerOverlay key={node.id} node={node} />;
+  return (
+    <GenerationComposerOverlay
+      key={node.id}
+      node={node}
+      hideToolbar={hideToolbar}
+      dragging={nodeDragging || node.dragging === true}
+    />
+  );
 }
 
 function GenerationComposerOverlay({
   node,
-}: { node: InternalNode<WorkflowNode> }) {
-  const { composerBoundaryRef } = useWorkflowCanvas();
+  hideToolbar,
+  dragging,
+}: {
+  node: InternalNode<WorkflowNode>;
+  hideToolbar: boolean;
+  dragging: boolean;
+}) {
+  const {
+    accessToken,
+    actions,
+    setActions,
+    runImageAction,
+    nodesRef,
+    composerBoundaryRef,
+    resolveIncomingImages,
+    selectOutput,
+    uploadAsset,
+    appendImage,
+  } = useWorkflowCanvas();
+  const [settings, setSettings] = useState<{
+    entry: "layout" | ImageAction;
+    trigger: HTMLElement;
+    open: boolean;
+  }>();
+  const { preference, setPreference } = useSelectionTools();
+  const openSettings = (
+    entry: "layout" | ImageAction,
+    trigger: HTMLElement,
+  ) => {
+    setSettings({ entry, trigger, open: true });
+  };
+  const [editor, setEditor] = useState<{
+    assetId: string;
+    maskFormat?: "transparent-brush" | "white-brush";
+  }>();
+  const [eraseAsset, setEraseAsset] = useState<string>();
+  const [actionError, setActionError] = useState("");
+  const busy = useRef(false);
   const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     setPortalTarget(composerBoundaryRef?.current ?? null);
@@ -277,40 +328,200 @@ function GenerationComposerOverlay({
   if (composerBoundaryRef && !portalTarget) return null;
 
   const isVideo = node.type === "video-generator";
+  const generation =
+    isVideo ||
+    node.type === "image-generator" ||
+    generationAddonTypes.has(node.type);
+  const output = node.data.outputs?.find(
+    (item) => item.id === node.data.currentOutputId,
+  );
+  const image =
+    node.type === "image-input"
+      ? {
+          assetId: node.data.assetId,
+          label: node.data.fileName ?? node.data.label,
+        }
+      : node.type === "image-preview"
+        ? resolveIncomingImages(node.id)[0]
+        : generation && output?.mimeType.startsWith("image/")
+          ? { assetId: output.assetId, label: "生成结果" }
+          : undefined;
+  const video = isVideo && output?.mimeType.startsWith("video/") === true;
+  const assetId = video ? output?.assetId : image?.assetId;
   const { x, y } = node.internals.positionAbsolute;
   const size = generationFrameSize({ ...node, ...node.measured }, isVideo);
+  const top = viewport.y + y * viewport.zoom;
+  const bottom = top + size.height * viewport.zoom;
+  const toolbarVisible =
+    !editor &&
+    !eraseAsset &&
+    !hideToolbar &&
+    !dragging &&
+    !node.resizing &&
+    top < (portalTarget?.clientHeight ?? 0) &&
+    bottom > 0 &&
+    viewport.x + x * viewport.zoom < (portalTarget?.clientWidth ?? 0) &&
+    viewport.x + (x + size.width) * viewport.zoom > 0;
   const position = {
     x: viewport.x + (x + size.width / 2) * viewport.zoom,
-    y: viewport.y + (y + size.height) * viewport.zoom + 8,
+    y: bottom + 8,
   };
   const AddonNode = addonNodeTypes[node.type];
   return createPortal(
     <ComposerBoundaryContext.Provider
       value={composerBoundaryRef ? { boundaryRef: composerBoundaryRef } : null}
     >
-      {AddonNode ? (
-        <ComposerPositionContext.Provider value={position}>
-          <AddonNode
-            {...node}
-            {...size}
-            selected
-            dragging={node.dragging ?? false}
-            draggable={node.draggable ?? true}
-            selectable={node.selectable ?? true}
-            deletable={node.deletable ?? true}
-            isConnectable={node.connectable ?? true}
-            zIndex={node.internals.z}
-            positionAbsoluteX={x}
-            positionAbsoluteY={y}
-          />
-        </ComposerPositionContext.Provider>
-      ) : (
-        <GenerationComposer
-          id={node.id}
-          data={node.data}
-          isVideo={isVideo}
-          position={position}
+      {portalTarget && assetId && toolbarVisible && (
+        <SelectionToolbar
+          boundary={portalTarget}
+          x={position.x}
+          top={top}
+          assetId={assetId}
+          video={video}
+          preference={preference}
+          outputs={node.data.outputs}
+          currentOutputId={node.data.currentOutputId}
+          onSelectOutput={(id) => selectOutput(node.id, id)}
+          onCrop={() => setEditor({ assetId })}
+          onSettings={(trigger) => openSettings("layout", trigger)}
+          onAction={(action, trigger) => {
+            const source = actions?.[action];
+            if (action === "erase" && assetId && source?.type !== "runninghub") {
+              setEraseAsset(assetId);
+              return;
+            }
+            if (!source || source.type !== "runninghub") {
+              openSettings(action, trigger);
+              return;
+            }
+            if (
+              !runImageAction ||
+              !assetId ||
+              busy.current ||
+              nodesRef.current.some(
+                ({ data }) =>
+                  data.imageAction?.sourceNodeId === node.id &&
+                  data.imageAction.kind === action &&
+                  (data.status === "queued" || data.status === "running"),
+              )
+            )
+              return;
+            busy.current = true;
+            setActionError("");
+            void (async () => {
+              try {
+                if (
+                  actionBindingError(
+                    action,
+                    source,
+                    await readDefinitions(accessToken),
+                  )
+                ) {
+                  openSettings(action, trigger);
+                  return;
+                }
+                if (action === "erase" && source.map.maskFormat)
+                  setEditor({ assetId, maskFormat: source.map.maskFormat });
+                else
+                  await runImageAction({
+                    kind: "cutout",
+                    sourceNodeId: node.id,
+                    imageAssetId: assetId,
+                  });
+              } catch (error) {
+                setActionError(
+                  sanitizeErrorMessage(error, "图片工具无法提交。"),
+                );
+              } finally {
+                busy.current = false;
+              }
+            })();
+          }}
         />
+      )}
+      {setActions && settings && (
+        <SelectionToolbarSettings
+          {...settings}
+          token={accessToken}
+          saved={actions}
+          onSave={setActions}
+          preference={preference}
+          setPreference={setPreference}
+          onClose={() => setSettings({ ...settings, open: false })}
+        />
+      )}
+      {actionError && (
+        <p
+          role="alert"
+          className="absolute top-3 left-1/2 -translate-x-1/2 rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow-card"
+        >
+          {actionError}
+        </p>
+      )}
+      {editor && uploadAsset && appendImage && (
+        <ImageRegionEditor
+          assetId={editor.assetId}
+          {...(editor.maskFormat ? { maskFormat: editor.maskFormat } : {})}
+          onClose={() => setEditor(undefined)}
+          onSave={async (file, width, height) => {
+            const result = await uploadAsset(file);
+            if (editor.maskFormat && runImageAction) {
+              await runImageAction({
+                kind: "erase",
+                sourceNodeId: node.id,
+                imageAssetId: editor.assetId,
+                maskAssetId: result,
+              });
+            } else {
+              appendImage(node.id, {
+                assetId: result,
+                label: "裁剪结果",
+                fileName: file.name,
+                aspectRatio: `${width}:${height}`,
+              });
+            }
+          }}
+        />
+      )}
+      {eraseAsset && (
+        <ImageEraseEditor
+          assetId={eraseAsset}
+          nodeId={node.id}
+          left={viewport.x + x * viewport.zoom}
+          top={top}
+          width={size.width * viewport.zoom}
+          height={size.height * viewport.zoom}
+          onSettings={(trigger) => openSettings("erase", trigger)}
+          onClose={() => setEraseAsset(undefined)}
+        />
+      )}
+      {generation && !eraseAsset && (
+        <div hidden={dragging}>
+          {AddonNode ? (
+            <ComposerPositionContext.Provider value={position}>
+              <AddonNode
+                {...node}
+                {...size}
+                selected
+                dragging={node.dragging ?? false}
+                draggable={node.draggable ?? true}
+                selectable={node.selectable ?? true}
+                deletable={node.deletable ?? true}
+                isConnectable={node.connectable ?? true}
+                zIndex={node.internals.z}
+                positionAbsoluteX={x}
+                positionAbsoluteY={y}
+              />
+            </ComposerPositionContext.Provider>
+          ) : (
+            <GenerationComposer
+              id={node.id}
+              data={node.data}
+              isVideo={isVideo}
+              position={position}
+            />
+          )}
+        </div>
       )}
     </ComposerBoundaryContext.Provider>,
     portalTarget ?? document.body,

@@ -12,6 +12,50 @@ describe("GoogleImageProvider", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it("sends the clean image before the marked image to the bound Gemini model", async () => {
+    const id = "change2pro/image-gemini:nano-banana-2.1";
+    fetchMock.mockResolvedValue(
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { inlineData: { data: "aW1hZ2U=", mimeType: "image/png" } },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    await new GoogleImageProvider("fixture", {
+      name: "change2pro/image-gemini",
+      baseUrl: "https://relay.test",
+      models: [
+        { id, model: "nano-banana-2.1", displayName: "Nano", description: "" },
+      ],
+      modelMap: { [id]: "nano-banana-2.1" },
+    }).generateRegion(
+      { model: id, prompt: "Remove the circle" },
+      {
+        width: 2,
+        height: 2,
+        original: "data:image/png;base64,Y2xlYW4=",
+        marked: "data:image/png;base64,bWFya2Vk",
+        selection: Buffer.alloc(4),
+      },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toContain(
+      "/v1beta/models/nano-banana-2.1:generateContent",
+    );
+    expect(JSON.parse(String(init?.body)).contents[0].parts).toEqual([
+      { text: "Remove the circle" },
+      { inlineData: { data: "Y2xlYW4=", mimeType: "image/png" } },
+      { inlineData: { data: "bWFya2Vk", mimeType: "image/png" } },
+    ]);
+  });
+
   it("publishes native Gemini image capabilities for configured models", () => {
     const provider = new GoogleImageProvider("key", {
       name: "relay",

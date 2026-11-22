@@ -144,3 +144,64 @@ export function validateValues(fields: Field[], values: Values) {
 export function isMedia(f: Pick<Field, "kind">) {
   return f.kind === "image" || f.kind === "image-url";
 }
+
+export type ImageAction = "cutout" | "erase";
+
+export function mappedActionInputs(
+  action: ImageAction,
+  source:
+    | { type: "model" }
+    | {
+        type: "runninghub";
+        definitionId: string;
+        revision: number;
+        map: {
+          image: string;
+          mask?: string | undefined;
+          maskFormat?: "transparent-brush" | "white-brush" | undefined;
+          params?: Values | undefined;
+        };
+      }
+    | undefined,
+  definition: Definition | undefined,
+  image: string,
+  mask?: string,
+): Values {
+  if (
+    source?.type !== "runninghub" ||
+    !definition ||
+    definition.archived ||
+    definition.id !== source.definitionId ||
+    definition.revision !== source.revision
+  )
+    throw new Error("来源已失效，请重新选择并绑定。");
+  const { map } = source;
+  const imageField = (slot?: string) =>
+    definition.fields.some(
+      (field) => field.slotId === slot && field.kind === "image",
+    );
+  if (!imageField(map.image)) throw new Error("请选择原图字段。");
+  if (
+    action === "erase" &&
+    (!map.mask ||
+      !imageField(map.mask) ||
+      map.mask === map.image ||
+      !map.maskFormat ||
+      !mask)
+  )
+    throw new Error("请选择独立的蒙版图像字段和蒙版格式。");
+  const params = map.params ?? {};
+  if (
+    Object.keys(params).some(
+      (slot) =>
+        !definition.fields.some(
+          (field) => field.slotId === slot && !isMedia(field),
+        ),
+    )
+  )
+    throw new Error("参数字段已变更，请重新绑定。");
+  const values = { ...params, [map.image]: image };
+  if (action === "erase" && map.mask && mask) values[map.mask] = mask;
+  validateValues(definition.fields, values);
+  return values;
+}

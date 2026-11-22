@@ -1,8 +1,10 @@
+import { imageEraseBindingFor } from "@loomic/shared";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import { loadServerEnv } from "../../config/env.js";
+import { registerImageModelRoutes } from "../../http/image-models.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
 import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
@@ -55,6 +57,113 @@ describe("registerAllProviders OpenAI connections", () => {
       },
     ]);
     expect(getAvailableVideoModels()).toHaveLength(1);
+  });
+
+  it("publishes erase capability only for the supported connection, protocol and model", async () => {
+    const openai = [
+      "gpt-image-2.5-flare",
+      "gpt-image-2.5-sunburst",
+      "gpt-image-2.6-flare",
+      "gpt-image-2.6-sunburst",
+    ];
+    const zhenzhen = [
+      "zhenzhen-image-g-v2.6-flare",
+      "zhenzhen-image-g-v2.6-sunburst",
+    ];
+    const connection = {
+      enabled: true,
+      apiKey: "fixture",
+      baseUrl: "https://relay.test/v1",
+      capabilities: ["image"] as const,
+    };
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              ...connection,
+              providerId: "change2pro",
+              connectionId: "image-openai",
+              protocol: "openai-image",
+              models: [...openai, "gpt-image-1"],
+            },
+            {
+              ...connection,
+              providerId: "change2pro",
+              connectionId: "wrong-protocol",
+              protocol: "responses",
+              models: openai,
+            },
+            {
+              ...connection,
+              providerId: "change2pro",
+              connectionId: "other-image",
+              protocol: "openai-image",
+              models: openai,
+            },
+            {
+              ...connection,
+              providerId: "change2pro",
+              connectionId: "image-gemini",
+              protocol: "gemini",
+              models: ["nano-banana-2.1"],
+            },
+            {
+              ...connection,
+              providerId: "ZHENZHEN",
+              connectionId: "z-image",
+              protocol: "openai-image",
+              models: [...zhenzhen, "zhenzhen-image-g-v2.6-lowprice"],
+            },
+          ].map((item) => ({ ...item, capabilities: [...item.capabilities] })),
+        },
+        {},
+      ),
+    );
+
+    const app = Fastify();
+    try {
+      await registerImageModelRoutes(app);
+      const response = await app.inject("/api/image-models");
+      expect(response.statusCode).toBe(200);
+      const models = response.json().models as ReturnType<
+        typeof getAvailableImageModels
+      >;
+      expect(
+        models.flatMap((model) => imageEraseBindingFor(model) ?? []),
+      ).toEqual([
+        ...openai.map((modelId) => ({
+          connectionId: "change2pro/image-openai",
+          modelId,
+        })),
+        { connectionId: "change2pro/image-gemini", modelId: "nano-banana-2.1" },
+        ...zhenzhen.map((modelId) => ({
+          connectionId: "ZHENZHEN/z-image",
+          modelId,
+        })),
+      ]);
+      for (const model of models.filter(imageEraseBindingFor)) {
+        const fields = model.imageCapabilities?.requestFields;
+        if (model.providerId === "ZHENZHEN") {
+          expect(model.imageCapabilities?.regionEdit).toBe("mask");
+          expect(fields).toEqual(
+            expect.arrayContaining(["images", "mask_url", "markup_url"]),
+          );
+        } else if (model.protocol === "gemini") {
+          expect(model.imageCapabilities?.regionEdit).toBe("reference-images");
+          expect(fields).toContain("contents");
+        } else {
+          expect(model.imageCapabilities?.regionEdit).toBe("mask");
+          expect(fields).toEqual(expect.arrayContaining(["image[]", "mask"]));
+        }
+      }
+      expect(
+        models.find((model) => model.model?.endsWith("lowprice"))
+          ?.imageCapabilities?.requestFields,
+      ).not.toContain("mask_url");
+    } finally {
+      await app.close();
+    }
   });
 
   it("exposes saved MiniMax H3 OW models through the video directory with ZHENZHEN routing", async () => {

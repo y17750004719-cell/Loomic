@@ -53,7 +53,15 @@ type Row = {
   project_id: string;
   created_by: string;
   status: string;
-  payload: { definition: Definition; inputs: Values };
+  payload: {
+    definition: Definition;
+    inputs: Values;
+    image_action?: {
+      kind: "cutout" | "erase";
+      imageAssetId: string;
+      maskAssetId?: string;
+    };
+  };
   generation_started_at?: string;
   vendor_prediction_id?: string;
   vendor_output?: Item[];
@@ -154,7 +162,7 @@ export async function executeWorkflow(
   };
   const row = read();
   if (row.status === "canceled") return {};
-  const { definition, inputs } = row.payload;
+  const { definition, inputs, image_action: action } = row.payload;
   if (!ctx.assetStorage || !ctx.readMp4Metadata)
     fail("executor_context_unavailable", "宿主未提供素材存储服务。");
   const key = ctx.env.providerConnections.find(
@@ -174,6 +182,42 @@ export async function executeWorkflow(
         `提交结果待核对，请先在 RunningHub 查看任务记录。本地任务 ${jobId}`,
       );
     }
+    const storage = ctx.assetStorage;
+    const readImage = async (id: string) => {
+      const asset = db
+        .prepare(
+          "SELECT data FROM asset_objects WHERE id=? AND workspace_id=? AND deleted_at IS NULL",
+        )
+        .get(id, row.workspace_id) as { data: string } | undefined;
+      if (!asset) fail("invalid_input", "输入素材已不可用。");
+      const a = JSON.parse(asset.data);
+      if (!String(a.mime_type).startsWith("image/"))
+        fail("invalid_input", "需要图片素材。");
+      const buffer = await storage.read(a.bucket, a.object_path);
+      if (!buffer) fail("invalid_input", "输入素材已不可用。");
+      return { buffer, mime: String(a.mime_type) };
+    };
+    const verified = new Map<string, Awaited<ReturnType<typeof readImage>>>();
+    if (action?.kind === "erase") {
+      if (!action.maskAssetId) fail("invalid_input", "缺少蒙版素材。");
+      const original = await readImage(action.imageAssetId);
+      const mask = await readImage(action.maskAssetId);
+      const [imageMeta, maskMeta] = await Promise.all([
+        sharp(original.buffer).metadata(),
+        sharp(mask.buffer).metadata(),
+      ]).catch(() => fail("invalid_input", "原图或蒙版无法解码。"));
+      const oriented = imageMeta.autoOrient ?? imageMeta;
+      if (
+        maskMeta.format !== "png" ||
+        !oriented.width ||
+        !oriented.height ||
+        oriented.width !== maskMeta.width ||
+        oriented.height !== maskMeta.height
+      )
+        fail("invalid_input", "蒙版必须是与原图尺寸一致的 PNG。");
+      verified.set(action.imageAssetId, original);
+      verified.set(action.maskAssetId, mask);
+    }
     const graph = await inspectSource(api, definition);
     if (
       graph.signature !== definition.signature ||
@@ -184,20 +228,10 @@ export async function executeWorkflow(
         `远端${sourceLabel(definition.sourceType)}已更新，请重新导入并核对字段。`,
       );
     const fields = await overrides(definition.fields, inputs, async (id) => {
-      const asset = db
-        .prepare(
-          "SELECT data FROM asset_objects WHERE id=? AND workspace_id=? AND deleted_at IS NULL",
-        )
-        .get(id, row.workspace_id) as { data: string } | undefined;
-      if (!asset) fail("invalid_input", "输入素材已不可用。");
-      const a = JSON.parse(asset.data);
-      if (!String(a.mime_type).startsWith("image/"))
-        fail("invalid_input", "需要图片素材。");
-      const buffer = await ctx.assetStorage?.read(a.bucket, a.object_path);
-      if (!buffer) fail("invalid_input", "输入素材已不可用。");
+      const { buffer, mime } = verified.get(id) ?? (await readImage(id));
       return api.upload(
-        new Blob([new Uint8Array(buffer)], { type: a.mime_type }),
-        `image.${String(a.mime_type).split("/")[1]}`,
+        new Blob([new Uint8Array(buffer)], { type: mime }),
+        `image.${mime.split("/")[1]}`,
       );
     });
     const claimed = await lock(() =>
@@ -308,7 +342,14 @@ export async function executeWorkflow(
       );
     if (!remote.results?.length)
       fail("provider_result_missing", "RunningHub 没有返回结果。");
-    const results = remote.results;
+    const firstImage =
+      action &&
+      remote.results.find((item) =>
+        formats[item.outputType.toLowerCase()]?.startsWith("image/"),
+      );
+    if (action && !firstImage)
+      fail("provider_result_missing", "图片工具没有返回图片。");
+    const results = firstImage ? [firstImage] : remote.results;
     items = await lock(() => {
       const existing = read().vendor_output;
       if (existing) return existing;
@@ -345,11 +386,24 @@ export async function executeWorkflow(
       await lock(() => checkpoint(item));
       bytes = await download(item.url);
     }
-    if ((await fileTypeFromBuffer(bytes))?.mime !== mime)
+    if ((await fileTypeFromBuffer(bytes))?.mime !== mime) {
+      if (action)
+        fail("provider_result_missing", "结果文件内容与远端返回的格式不一致。");
       throw new Error("结果文件内容与远端返回的格式不一致。");
+    }
     const video = mime === "video/mp4" ? ctx.readMp4Metadata(bytes) : undefined;
-    const { width, height } = video ?? (await sharp(bytes).metadata());
-    if (!width || !height) throw new Error("结果文件缺少有效的媒体尺寸。");
+    const metadata = video ? undefined : await sharp(bytes).metadata();
+    if (
+      action?.kind === "cutout" &&
+      (mime !== "image/png" || !metadata?.hasAlpha)
+    )
+      fail("provider_result_missing", "抠图结果必须是带 Alpha 通道的 PNG。");
+    const { width, height } = video ?? metadata ?? {};
+    if (!width || !height) {
+      if (action)
+        fail("provider_result_missing", "结果文件缺少有效的媒体尺寸。");
+      throw new Error("结果文件缺少有效的媒体尺寸。");
+    }
     const path = `${row.workspace_id}/generated/${jobId}/${item.id}.${item.outputType.toLowerCase()}`;
     await ctx.assetStorage.write("project-assets", path, bytes, true);
     await lock(() =>

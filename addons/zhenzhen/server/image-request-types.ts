@@ -3,6 +3,7 @@ export interface ZhenzhenImageRequest {
   prompt: string;
   n: number;
   images?: string[];
+  mask_url?: string;
   size?: string;
   resolution?: string;
   quality?: string;
