@@ -20,6 +20,56 @@ export function useJobPolling(
   addonHostRef.current = addonHost;
   const settleJob = useCallback(
     async (nodeId: string, job: BackgroundJob) => {
+      const action = nodesRef.current.find(
+        (node) => node.id === nodeId && node.data.jobId === job.id,
+      )?.data.imageAction;
+      if (action && job.job_type === "workflow_run") {
+        const terminal =
+          job.status === "succeeded" ||
+          job.status === "dead_letter" ||
+          job.status === "canceled" ||
+          (job.status === "failed" && job.attempt_count >= job.max_attempts);
+        if (!terminal) {
+          updateNodeData(nodeId, {
+            status: job.status === "running" ? "running" : "queued",
+            error: undefined,
+          });
+          return;
+        }
+        const outputs = job.result?.outputs;
+        const output =
+          job.status === "succeeded" && Array.isArray(outputs)
+            ? outputs.find(
+                (item) =>
+                  typeof item?.mime_type === "string" &&
+                  item.mime_type.startsWith("image/"),
+              )
+            : undefined;
+        const success =
+          output &&
+          typeof output.asset_id === "string" &&
+          typeof output.width === "number" &&
+          typeof output.height === "number";
+        updateNodeData(nodeId, {
+          jobId: undefined,
+          imageAction: { ...action, runKey: undefined },
+          status: success ? "succeeded" : "failed",
+          ...(success
+            ? {
+                originJobId: job.id,
+                assetId: output.asset_id,
+                aspectRatio: `${output.width}:${output.height}`,
+                error: undefined,
+              }
+            : {
+                error: sanitizeErrorMessage(
+                  job.error_message,
+                  "图片工具没有返回可用图片，请重试。",
+                ),
+              }),
+        });
+        return;
+      }
       const addon = getAddonNodeByJobType(job.job_type);
       if (
         addon?.canvasExtension?.settleJob &&
@@ -132,7 +182,9 @@ export function useJobPolling(
   const pendingJobKey = nodes
     .filter(
       (node) =>
-        node.type && getNodeDescriptor(node.type)?.jobType && node.data.jobId,
+        (node.data.imageAction ||
+          (node.type && getNodeDescriptor(node.type)?.jobType)) &&
+        node.data.jobId,
     )
     .map((node) => node.data.jobId)
     .join("|");
@@ -142,7 +194,8 @@ export function useJobPolling(
     const poll = async () => {
       for (const node of nodesRef.current) {
         const jobId =
-          node.type && getNodeDescriptor(node.type)?.jobType
+          node.data.imageAction ||
+          (node.type && getNodeDescriptor(node.type)?.jobType)
             ? node.data.jobId
             : undefined;
         if (!jobId || pollingJobsRef.current.has(jobId)) continue;

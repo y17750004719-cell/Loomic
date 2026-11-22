@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   getVideoAddon,
@@ -9,12 +10,20 @@ import {
   applicationErrorResponseSchema,
   createImageJobRequestSchema,
   createVideoJobRequestSchema,
+  imageEraseRequestSchema,
   jobListResponseSchema,
   jobResponseSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
-import type { RequestAuthenticator } from "../database/user.js";
+import type { ServerEnv } from "../config/env.js";
+import type { WorkflowCanvasService } from "../features/canvas/workflow-canvas-service.js";
+import { CanvasServiceError } from "../features/canvas/canvas-service-error.js";
+import {
+  eraseProvider,
+  readEraseAssets,
+} from "../features/jobs/image-erase.js";
+import type { LocalClient, RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import {
   type JobService,
@@ -37,8 +46,116 @@ export async function registerJobRoutes(
     auth: RequestAuthenticator;
     jobService: JobService;
     viewerService: ViewerService;
+    erase?: {
+      env: ServerEnv;
+      createUserClient: (accessToken: string) => LocalClient;
+      canvasService: WorkflowCanvasService;
+    };
   },
 ) {
+  const erase = options.erase;
+  if (erase)
+    app.post("/api/jobs/image-erase", async (request, reply) => {
+      try {
+        const user = await options.auth.authenticate(request);
+        if (!user) return sendUnauthenticated(reply);
+        const payload = imageEraseRequestSchema.parse(request.body);
+        const canvas = await erase.canvasService.getCanvas(
+          user,
+          payload.canvasId,
+        );
+        const { workspace } = await options.viewerService.ensureViewer(user);
+        const client = erase.createUserClient(user.accessToken);
+        const idempotencyKey = `erase:${payload.requestId}`;
+        const { data: previous, error: lookupError } = await client
+          .from("background_jobs")
+          .select("id, payload")
+          .eq("workspace_id", workspace.id)
+          .eq("canvas_id", canvas.id)
+          .eq("created_by", user.id)
+          .eq("job_type", "image_generation")
+          .eq("idempotency_key", idempotencyKey)
+          .maybeSingle();
+        if (lookupError) throw new Error("Unable to check erase job receipt.");
+        if (previous) {
+          const saved = imageEraseRequestSchema.safeParse(
+            (previous.payload as { region_edit?: unknown } | null)?.region_edit,
+          );
+          if (!saved.success || !isDeepStrictEqual(saved.data, payload)) {
+            throw new JobServiceError(
+              "job_create_failed",
+              "运行请求与已有请求冲突。",
+              409,
+            );
+          }
+          const job = await options.jobService.getJob(user, previous.id);
+          return reply.code(201).send(jobResponseSchema.parse({ job }));
+        }
+        const source = canvas.content.nodes.find(
+          (node) => node.id === payload.sourceNodeId,
+        );
+        const sourceNodes =
+          source?.type === "image-preview"
+            ? canvas.content.edges
+                .filter((edge) => edge.target === source.id)
+                .map((edge) =>
+                  canvas.content.nodes.find((node) => node.id === edge.source),
+                )
+            : [source];
+        const bound = canvas.content.actions?.erase;
+        if (
+          bound?.type !== "model" ||
+          bound.connectionId !== payload.binding.connectionId ||
+          bound.modelId !== payload.binding.modelId ||
+          !sourceNodes.some((node) =>
+            node?.type === "image-input"
+              ? node.data.assetId === payload.imageAssetId
+              : node?.type !== "video-generator" &&
+                node?.data.outputs?.some(
+                  (output) =>
+                    output.id === node.data.currentOutputId &&
+                    output.assetId === payload.imageAssetId &&
+                    output.mimeType.startsWith("image/"),
+                ),
+          )
+        ) {
+          throw new JobServiceError(
+            "job_create_failed",
+            "原图或擦除绑定已经改变，请重新打开擦除。",
+            409,
+          );
+        }
+        if (canvas.content.nodes.length >= 500) {
+          throw new JobServiceError(
+            "job_create_failed",
+            "画布最多容纳 500 个节点。",
+            409,
+          );
+        }
+        const { model } = eraseProvider(erase.env, payload.binding);
+        await readEraseAssets(client, erase.env, payload, {
+          workspaceId: workspace.id,
+          userId: user.id,
+        });
+        const job = await options.jobService.createJob(user, {
+          workspaceId: workspace.id,
+          projectId: canvas.projectId,
+          canvasId: canvas.id,
+          jobType: "image_generation",
+          idempotencyKey,
+          strictIdempotency: true,
+          payload: { model, region_edit: payload },
+        });
+        return reply.code(201).send(jobResponseSchema.parse({ job }));
+      } catch (error) {
+        if (isZodError(error))
+          return reply.code(400).send({ message: "Invalid erase request" });
+        if (error instanceof CanvasServiceError)
+          return reply.code(error.statusCode).send({ message: error.message });
+        return sendJobError(error, reply, "job_create_failed");
+      }
+    });
+
   // POST /api/jobs/image-generation — create image generation job
   app.post(
     "/api/jobs/image-generation",

@@ -1,3 +1,5 @@
+import type { ImageRegion } from "@loomic/addon-sdk";
+import sharp from "sharp";
 import { ZHENZHEN_CONFIG } from "../config.js";
 import {
   getZhenzhenImageCapabilities,
@@ -297,8 +299,54 @@ export class ZhenzhenImageProvider {
     return body;
   }
 
-  async createPrediction(
+  async createRegionPrediction(
+    params: ImageGenerateParams,
+    region: ImageRegion,
+  ) {
+    if (
+      getZhenzhenImageCapabilities(this.nativeModel(params.model))
+        .imageCapabilities.regionEdit !== "mask"
+    ) {
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "This ZHENZHEN model does not support mask editing.",
+      );
+    }
+    if (params.outputFormat === "gif" || params.outputFormat === "svg") {
+      throw new GenerationError(
+        this.name,
+        "unsupported_format",
+        "ZHENZHEN mask editing requires static images.",
+      );
+    }
+    // Transparent pixels mark the edit, opaque white preserves the source.
+    const rgba = Buffer.alloc(region.selection.length * 4, 255);
+    for (let index = 0; index < region.selection.length; index++) {
+      if (region.selection[index]! > 0) rgba[index * 4 + 3] = 0;
+    }
+    const mask = await sharp(rgba, {
+      raw: { width: region.width, height: region.height, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    return this.submitPrediction(
+      {
+        ...params,
+        outputFormat: params.outputFormat ?? "png",
+        inputImages: [region.original],
+      },
+      `data:image/png;base64,${mask.toString("base64")}`,
+    );
+  }
+
+  createPrediction(params: ImageGenerateParams) {
+    return this.submitPrediction(params);
+  }
+
+  private async submitPrediction(
     initialParams: ImageGenerateParams,
+    mask?: string,
   ): Promise<AsyncImagePrediction> {
     this.validateParams(initialParams);
     const normalized = normalizeLegacyImageOutputOptions(
@@ -311,6 +359,7 @@ export class ZhenzhenImageProvider {
         body.images.map((source) => this.uploadReference(source)),
       );
     }
+    if (mask) body.mask_url = await this.uploadReference(mask);
     // A timed-out paid submission must never be automatically submitted again.
     const response = await this.fetchImpl(`${this.baseUrl}/image/generations`, {
       method: "POST",

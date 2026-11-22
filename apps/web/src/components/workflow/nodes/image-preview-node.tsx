@@ -1,7 +1,5 @@
-import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
-import { Download } from "lucide-react";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import {
@@ -47,19 +45,11 @@ export function ImagePreviewNode({
         )}
       </div>
       {selected && image && (
-        <div className="nodrag nowheel absolute bottom-3 right-3 flex items-center gap-1">
+        <div className="nodrag nowheel absolute bottom-3 right-3">
           <WorkflowOriginalImageButton
             assetId={image.assetId}
             alt={image.label}
           />
-          <a
-            href={assetDownloadUrl(image.assetId)}
-            download
-            className="inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
-          >
-            <Download size={12} aria-hidden="true" />
-            下载图片
-          </a>
         </div>
       )}
     </WorkflowNodeFrame>

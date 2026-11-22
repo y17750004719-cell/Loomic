@@ -1,3 +1,5 @@
+import type { ImageRegion } from "@loomic/addon-sdk";
+export type { ImageRegion } from "@loomic/addon-sdk";
 import type {
   ImageGenerationOptions,
   ImageModelCapabilities,
@@ -47,6 +49,7 @@ export interface ImageGenerateParams
   model: string;
   inputImages?: string[];
   metadata?: Record<string, unknown>;
+  editMask?: Buffer;
 }
 
 export interface GeneratedImage {
@@ -68,6 +71,14 @@ export interface ImageProvider {
   readonly models: readonly ModelInfo[];
   validateParams?(params: ImageGenerateParams): void;
   generate(params: ImageGenerateParams): Promise<GeneratedImage>;
+  generateRegion?(
+    params: ImageGenerateParams,
+    region: ImageRegion,
+  ): Promise<GeneratedImage>;
+  createRegionPrediction?(
+    params: ImageGenerateParams,
+    region: ImageRegion,
+  ): Promise<AsyncImagePrediction>;
   createPrediction?(params: ImageGenerateParams): Promise<AsyncImagePrediction>;
   getPrediction?(predictionId: string): Promise<AsyncImagePrediction>;
   getBalance?(): Promise<number>;

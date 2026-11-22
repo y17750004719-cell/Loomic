@@ -201,6 +201,25 @@ export function getZhenzhenImageCapabilities(model: string) {
         : ["text-to-image"],
     maxInputImages,
     maxOutputs: 1,
+    ...(is26
+      ? {
+          requestFields: [
+            "model",
+            "prompt",
+            "images",
+            "size",
+            "n",
+            "resolution",
+            "quality",
+            "output_format",
+            "svg",
+            "frame_count",
+            "frame_duration_ms",
+            ...(supportsComplexity ? ["complexity", "mask_url", "markup_url"] : []),
+          ],
+          ...(supportsComplexity ? { regionEdit: "mask" as const } : {}),
+        }
+      : {}),
     ...(supportsComplexity
       ? { complexityLevels: ["low", "medium", "high"] as const }
       : {}),

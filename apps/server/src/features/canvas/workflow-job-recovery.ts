@@ -13,10 +13,10 @@ export async function recoverWorkflowJobs(
     const descriptor = descriptors.find((item) => item.type === node.type);
     const data = node.data as Record<string, unknown>;
     return (
-      descriptor?.jobType &&
+      (data.imageAction || descriptor?.jobType) &&
       !data.jobId &&
       (["queued", "running"].includes(String(data.status)) ||
-        Boolean(descriptor.pendingField && data[descriptor.pendingField]))
+        Boolean(descriptor?.pendingField && data[descriptor.pendingField]))
     );
   });
   if (!unresolved.length) return;
@@ -31,15 +31,17 @@ export async function recoverWorkflowJobs(
   `);
   for (const node of unresolved) {
     const descriptor = descriptors.find((item) => item.type === node.type);
-    if (!descriptor?.jobType) continue;
+    const action = node.data.imageAction;
+    const jobType = action ? "workflow_run" : descriptor?.jobType;
+    if (!jobType) continue;
     const data = node.data as Record<string, unknown>;
-    const idempotencyKey = descriptor.idempotencyField
-      ? data[descriptor.idempotencyField]
-      : null;
+    const idempotencyKey =
+      action?.runKey ??
+      (descriptor?.idempotencyField ? data[descriptor.idempotencyField] : null);
     const latest = latestJob.get(
       canvasId,
       node.id,
-      descriptor.jobType as BackgroundJobType,
+      jobType as BackgroundJobType,
       idempotencyKey ?? null,
       idempotencyKey ?? null,
     ) as { id: string } | undefined;

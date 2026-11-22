@@ -8,6 +8,7 @@ import {
 } from "@loomic/shared";
 import { fileTypeFromBuffer } from "file-type";
 import OpenAI, { toFile } from "openai";
+import sharp from "sharp";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { imageOutputOptionsSchema } from "../image-options.js";
@@ -15,6 +16,7 @@ import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
+  ImageRegion,
   ModelInfo,
 } from "../types.js";
 import { GenerationError, downloadImageBuffer } from "../utils.js";
@@ -49,6 +51,12 @@ export class OpenAIImageProvider implements ImageProvider {
           model.model ??
           model.id,
       );
+      const nativeModel = options?.modelMap?.[model.id] ?? model.model;
+      const regionEdit =
+        model.providerId === "change2pro" &&
+        model.connectionId === "image-openai" &&
+        model.protocol === "openai-image" &&
+        /^gpt-image-2\.[56]-(flare|sunburst)$/.test(nativeModel ?? "");
       return {
         ...model,
         ...(capabilities.supportsOutputFormat
@@ -62,7 +70,17 @@ export class OpenAIImageProvider implements ImageProvider {
           ? { supportsGifAnimation: true }
           : {}),
         ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
-        imageCapabilities: capabilities.imageCapabilities,
+        imageCapabilities: regionEdit
+          ? {
+              ...capabilities.imageCapabilities,
+              requestFields: [
+                ...(capabilities.imageCapabilities.requestFields ?? []),
+                "image[]",
+                "mask",
+              ],
+              regionEdit: "mask" as const,
+            }
+          : capabilities.imageCapabilities,
       };
     });
     this.modelMap = options?.modelMap ?? {};
@@ -73,6 +91,23 @@ export class OpenAIImageProvider implements ImageProvider {
       timeout: 30 * 60 * 1000,
       ...(baseURL ? { baseURL: normalizeOpenAIImageBaseURL(baseURL) } : {}),
       ...(options?.fetch ? { fetch: options.fetch } : {}),
+    });
+  }
+
+  async generateRegion(params: ImageGenerateParams, region: ImageRegion) {
+    const rgba = Buffer.alloc(region.selection.length * 4, 255);
+    for (let index = 0; index < region.selection.length; index++) {
+      if (region.selection[index]! > 0) rgba[index * 4 + 3] = 0;
+    }
+    const editMask = await sharp(rgba, {
+      raw: { width: region.width, height: region.height, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    return this.generate({
+      ...params,
+      inputImages: [region.original],
+      editMask,
     });
   }
 
@@ -310,6 +345,13 @@ export class OpenAIImageProvider implements ImageProvider {
 
         const editParams = {
           image: images,
+          ...(params.editMask
+            ? {
+                mask: await toFile(params.editMask, "mask.png", {
+                  type: "image/png",
+                }),
+              }
+            : {}),
           prompt: params.prompt,
           model,
           ...(capabilities.supportsAspectRatio

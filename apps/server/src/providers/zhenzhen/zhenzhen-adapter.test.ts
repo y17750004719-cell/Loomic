@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ZhenzhenImageProvider } from "./zhenzhen-adapter.js";
 
@@ -40,6 +41,54 @@ function body(fetchImpl: ReturnType<typeof fixture>["fetchImpl"]) {
 
 describe("ZHENZHEN asynchronous images", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it.each(["flare", "sunburst"])(
+    "uploads an aligned PNG mask and submits it separately for %s",
+    async (variant) => {
+      const model = `zhenzhen-image-g-v2.6-${variant}`;
+      const { fetchImpl, provider, params } = fixture(model);
+      const source = await sharp({
+        create: { width: 2, height: 1, channels: 3, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      const uploaded: Buffer[] = [];
+      fetchImpl.mockImplementation(async (url, options) => {
+        if (!String(url).endsWith("/files/upload"))
+          return Response.json({ task_id: "task-1", status: "queued" });
+        const file = (options?.body as FormData).get("file") as File;
+        expect(file.type).toBe("image/png");
+        uploaded.push(Buffer.from(await file.arrayBuffer()));
+        return Response.json({
+          url: `https://cdn.test/${uploaded.length}.png`,
+        });
+      });
+      const original = `data:image/png;base64,${source.toString("base64")}`;
+      await expect(
+        provider.createRegionPrediction(params, {
+          original,
+          marked: original,
+          selection: new Uint8Array([255, 0]),
+          width: 2,
+          height: 1,
+        }),
+      ).resolves.toEqual({ id: "task-1", status: "starting" });
+      expect(uploaded).toHaveLength(2);
+      expect(uploaded[0]).toEqual(source);
+      const { data, info } = await sharp(uploaded[1])
+        .extractChannel("alpha")
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect(info).toMatchObject({ width: 2, height: 1 });
+      expect([...data]).toEqual([0, 255]);
+      expect(body(fetchImpl)).toMatchObject({
+        model,
+        images: ["https://cdn.test/1.png"],
+        mask_url: "https://cdn.test/2.png",
+      });
+      expect(body(fetchImpl)).not.toHaveProperty("markup_url");
+    },
+  );
 
   it("preserves routed model IDs and submits once to the singular image endpoint", async () => {
     const { fetchImpl, provider, params } = fixture();

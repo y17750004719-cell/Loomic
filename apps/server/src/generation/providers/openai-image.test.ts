@@ -12,6 +12,54 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockReset();
   });
 
+  it.each([
+    "gpt-image-2.5-flare",
+    "gpt-image-2.5-sunburst",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
+  ])("sends the native PNG edit mask for %s", async (model) => {
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 4, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    const original = `data:image/png;base64,${png.toString("base64")}`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).startsWith("data:")) return fetch(url, init);
+      const request = new Request(url, init);
+      expect(new URL(request.url).pathname).toBe("/v1/images/edits");
+      const form = await request.formData();
+      expect(form.get("model")).toBe(model);
+      const mask = form.get("mask") as File;
+      const [image] = form.getAll("image[]") as File[];
+      expect(form.getAll("image[]")).toHaveLength(1);
+      expect(mask.type).toBe("image/png");
+      expect(Buffer.from(await image!.arrayBuffer())).toEqual(png);
+      const alpha = await sharp(Buffer.from(await mask.arrayBuffer()))
+        .extractChannel("alpha")
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect(alpha.info).toMatchObject({ width: 2, height: 2, channels: 1 });
+      expect([...alpha.data]).toEqual([255, 0, 0, 255]);
+      return Response.json({ data: [{ b64_json: png.toString("base64") }] });
+    });
+    await new OpenAIImageProvider("fixture", "https://relay.test/v1", {
+      fetch: fetchMock,
+    }).generateRegion(
+      { model, prompt: "Remove the circle" },
+      {
+        width: 2,
+        height: 2,
+        original,
+        marked: original,
+        selection: Buffer.from([0, 255, 1, 0]),
+      },
+    );
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).startsWith("https:")),
+    ).toHaveLength(1);
+  });
+
   it("uploads every reference with its real MIME type and preserves edit-only fields", async () => {
     const png = await sharp({
       create: { width: 2, height: 2, channels: 3, background: "red" },

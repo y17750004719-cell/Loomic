@@ -313,9 +313,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     auth,
     projectService,
   });
+  const workflowCanvasService = createWorkflowCanvasService({ createUserClient });
   void registerWorkflowCanvasRoutes(app, {
     auth,
-    workflowCanvasService: createWorkflowCanvasService({ createUserClient }),
+    workflowCanvasService,
   });
   void registerSettingsRoutes(app, {
     auth,
@@ -346,6 +347,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       auth,
       jobService,
       viewerService,
+      erase: { env, createUserClient, canvasService: workflowCanvasService },
     });
   }
   const skillService = createSkillService({ createUserClient, viewerService });

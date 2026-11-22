@@ -81,20 +81,46 @@ export function createGeneratedWorkflowNode(
         : right,
     undefined,
   );
+  const source =
+    typeof payload.eraseSourceNodeId === "string"
+      ? content.nodes.find((node) => node.id === payload.eraseSourceNodeId)
+      : undefined;
+  const position = source
+    ? {
+        x: source.position.x + (source.width ?? 400) + 32,
+        y: source.position.y,
+      }
+    : undefined;
+  if (position)
+    for (const node of [...content.nodes].sort(
+      (a, b) => a.position.y - b.position.y,
+    )) {
+      if (
+        node.position.x < position.x + result.width * scale &&
+        node.position.x + (node.width ?? 400) > position.x &&
+        node.position.y < position.y + result.height * scale &&
+        node.position.y + (node.height ?? 400) > position.y
+      ) {
+        position.y = node.position.y + (node.height ?? 400) + 32;
+      }
+    }
   const node: WorkflowCanvasNode = {
     id: nodeId,
-    type: video ? "video-generator" : "image-generator",
+    type: video ? "video-generator" : "image-input",
     width: Math.round(result.width * scale),
     height: Math.round(result.height * scale),
-    position: rightmost
-      ? {
-          x: rightmost.position.x + (rightmost.width ?? 400) + 64,
-          y: rightmost.position.y,
-        }
-      : { x: 160, y: 160 },
+    position:
+      position ??
+      (rightmost
+        ? {
+            x: rightmost.position.x + (rightmost.width ?? 400) + 64,
+            y: rightmost.position.y,
+          }
+        : { x: 160, y: 160 }),
     data: {
       label: String(payload.title ?? (video ? "视频生成" : "图片生成")),
       origin: "agent",
+      ...(!video ? { assetId: result.asset_id } : {}),
       prompt: String(payload.prompt ?? ""),
       model: typeof payload.model === "string" ? payload.model : undefined,
       aspectRatio: ratio,

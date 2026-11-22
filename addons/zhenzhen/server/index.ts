@@ -1,6 +1,7 @@
 import type { AddonConnection } from "@loomic/addon-sdk";
 import { zhenzhenPlugin } from "../addon.js";
 import { isZhenzhenImageModel } from "../image-options.js";
+import { ZHENZHEN_CONFIG } from "../config.js";
 import type { ImageGenerateParams } from "../image-types.js";
 import {
   normalizeLegacyImageJobOptions,
@@ -34,7 +35,11 @@ export const zhenzhenServerPlugin = {
     description: "ZHENZHEN chat, asynchronous image and video generation",
   },
   createImageProvider(connection: AddonConnection) {
-    if (connection.connectionId !== "z-image") return;
+    if (
+      connection.connectionId !== ZHENZHEN_CONFIG.connectionId ||
+      connection.protocol !== ZHENZHEN_CONFIG.protocol
+    )
+      return;
     const name = `${connection.providerId}/${connection.connectionId}`;
     return new ZhenzhenImageProvider(connection.apiKey ?? "", {
       name,

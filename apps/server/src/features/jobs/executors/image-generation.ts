@@ -1,7 +1,11 @@
-import { normalizeLegacyImageJobOptions } from "@loomic/shared";
+import {
+  imageEraseRequestSchema,
+  normalizeLegacyImageJobOptions,
+} from "@loomic/shared";
 import type { ImageOutputFormat } from "@loomic/shared";
 import sharp from "sharp";
 import { normalizeAddonImageOptions } from "../../../addons/registry.js";
+import { eraseInstruction } from "../../../agent/erase-instruction.js";
 import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
@@ -30,6 +34,11 @@ import {
   readLocalAsset,
   writeLocalAsset,
 } from "../../uploads/upload-service.js";
+import {
+  eraseProvider,
+  prepareEraseAssets,
+  readEraseAssets,
+} from "../image-erase.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 
 const MAX_PROVIDER_WAIT_MS = 30 * 60 * 1000;
@@ -94,7 +103,7 @@ registerExecutor(
     const { data: jobRow, error: readError } = await admin
       .from("background_jobs")
       .select(
-        "created_by, workspace_id, canvas_id, session_id, payload, attempt_count, vendor_prediction_id, vendor_name, vendor_prediction_created_at, generation_started_at, generation_completed_at, vendor_output",
+        "created_by, workspace_id, project_id, canvas_id, session_id, payload, attempt_count, vendor_prediction_id, vendor_name, vendor_prediction_created_at, generation_started_at, generation_completed_at, vendor_output",
       )
       .eq("id", jobId)
       .single();
@@ -155,7 +164,14 @@ registerExecutor(
         },
       );
     }
-    if (!payload.prompt)
+    const edit =
+      jobRow.payload &&
+      typeof jobRow.payload === "object" &&
+      !Array.isArray(jobRow.payload) &&
+      jobRow.payload.region_edit
+        ? imageEraseRequestSchema.parse(jobRow.payload.region_edit)
+        : undefined;
+    if (!payload.prompt && !edit)
       throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
 
     const createdBy: string | null = jobRow.created_by ?? null;
@@ -166,9 +182,19 @@ registerExecutor(
       "black-forest-labs/flux-kontext-pro";
     const providerName =
       (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
-    const provider = getImageProvider(providerName);
+    const editProvider = edit
+      ? eraseProvider(ctx.env, edit.binding)
+      : undefined;
+    if (
+      editProvider &&
+      (model !== editProvider.model ||
+        editProvider.provider.name !== providerName)
+    ) {
+      throw new ImageJobError("invalid_input", "擦除任务的模型连接不匹配。");
+    }
+    const provider = editProvider?.provider ?? getImageProvider(providerName);
     const params: ImageGenerateParams = {
-      prompt: payload.prompt,
+      prompt: payload.prompt ?? "",
       model,
       ...parseImageRequestOptions({
         model,
@@ -194,7 +220,7 @@ registerExecutor(
         ? { inputImages: payload.input_images }
         : {}),
     };
-    assertImageOutputFormatSupported(provider, params);
+    if (!edit) assertImageOutputFormatSupported(provider, params);
 
     const heartbeatTimer = setInterval(() => {
       void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
@@ -216,32 +242,91 @@ registerExecutor(
         if (jobRow.generation_started_at || jobRow.attempt_count > 1) {
           throw new ImageJobError(
             "provider_recovery_unavailable",
-            "图片生成已中断，但供应商没有返回可恢复的任务编号。为避免重复提交，本任务已停止，请手动重新生成。",
+            edit
+              ? "擦除任务已中断，供应商状态未知。重新提交可能再次计费。"
+              : "图片生成已中断，但供应商没有返回可恢复的任务编号。为避免重复提交，本任务已停止，请手动重新生成。",
           );
         }
 
-        const { error } = await admin
+        const start = admin
           .from("background_jobs")
           .update({
             generation_started_at: new Date().toISOString(),
             vendor_name: providerName,
           })
           .eq("id", jobId);
-        if (error) {
+        const { error, data: claimed } = edit
+          ? await start
+              .is("generation_started_at", null)
+              .select("id")
+              .maybeSingle()
+          : await start;
+        if (error || (edit && !claimed)) {
           throw new ImageJobError(
             "job_state_persist_failed",
-            `Failed to record image generation start: ${error.message}`,
+            error
+              ? `Failed to record image generation start: ${error.message}`
+              : "擦除任务已在执行。",
           );
         }
 
-        if (provider.createPrediction && provider.getPrediction) {
+        if (
+          edit &&
+          (!jobRow.project_id || !createdBy || !jobRow.workspace_id)
+        ) {
+          throw new ImageJobError(
+            "invalid_input",
+            "擦除任务缺少项目或素材归属。",
+          );
+        }
+        const region = edit
+          ? await prepareEraseAssets(
+              ...(await readEraseAssets(admin, ctx.env, edit, {
+                workspaceId,
+                userId: createdBy!,
+              })),
+            )
+          : undefined;
+        if (region) {
+          try {
+            params.prompt = await eraseInstruction(
+              ctx.env,
+              region.original,
+              region.marked,
+              edit?.note ?? "",
+            );
+          } catch {
+            throw new ImageJobError(
+              "erase_instruction_failed",
+              "默认 Agent 未能生成擦除指令。请核对模型连接后重试。",
+            );
+          }
+        }
+
+        if (region && provider.generateRegion) {
+          try {
+            generated = await provider.generateRegion(params, region);
+          } catch (error) {
+            throw new ImageJobError(
+              "erase_provider_failed",
+              `擦除供应商请求失败，重新提交可能再次计费：${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            );
+          }
+          await persistProviderOutput(admin, jobId, generated);
+        } else if (
+          provider.getPrediction &&
+          (region ? provider.createRegionPrediction : provider.createPrediction)
+        ) {
           let prediction: AsyncImagePrediction;
           try {
-            prediction = await provider.createPrediction(params);
+            prediction = region
+              ? await provider.createRegionPrediction!(params, region)
+              : await provider.createPrediction!(params);
           } catch (error) {
             throw new ImageJobError(
               "provider_submit_failed",
-              `供应商任务提交失败：${error instanceof Error ? error.message : String(error)}`,
+              `${region ? "擦除供应商任务提交失败，重新提交可能再次计费" : "供应商任务提交失败"}：${error instanceof Error ? error.message : String(error)}`,
               { cause: error },
             );
           }
@@ -500,6 +585,7 @@ registerExecutor(
           .from("asset_objects")
           .insert({
             workspace_id: workspaceId,
+            ...(edit ? { project_id: jobRow.project_id } : {}),
             bucket: "project-assets",
             object_path: objectPath,
             mime_type: generated.mimeType,
@@ -543,7 +629,13 @@ registerExecutor(
               jobRow.canvas_id,
               jobId,
               mediaResult,
-              payload,
+              edit
+                ? {
+                    model,
+                    title: "擦除结果",
+                    eraseSourceNodeId: edit.sourceNodeId,
+                  }
+                : payload,
             )
           : {};
       lap("total");

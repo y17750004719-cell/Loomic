@@ -39,6 +39,7 @@ export interface ImageModelCapabilities {
   defaultResolution?: string | undefined;
   /** Native request-body fields supported by this model on its selected protocol. */
   requestFields?: readonly string[] | undefined;
+  regionEdit?: "mask" | "reference-images" | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
   inputModes: readonly ImageGenerationMode[];

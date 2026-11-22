@@ -105,7 +105,7 @@ export function GenerationFrame({
           </output>
         )}
       </div>
-      {selected && (
+      {selected && (!isVideoOutput || !isVideo) && (
         <div
           className={`nodrag nowheel absolute left-3 right-3 flex items-end justify-between gap-2 ${isVideoOutput ? "bottom-full mb-2" : "bottom-3"}`}
         >
@@ -134,23 +134,23 @@ export function GenerationFrame({
               ))}
             </div>
           )}
-          {activeOutput && (
-            <div className="ml-auto flex items-center gap-1">
-              {!isVideo && activeOutput.mimeType.startsWith("image/") && (
-                <WorkflowOriginalImageButton
-                  assetId={activeOutput.assetId}
-                  alt="生成结果"
-                />
-              )}
-              <a
-                className="inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
-                href={assetDownloadUrl(activeOutput.assetId)}
-                download={isVideoOutput ? "video.mp4" : "image.png"}
-              >
-                <Download size={12} />
-                下载{isVideoOutput ? "视频" : "图片"}
-              </a>
+          {!isVideo && activeOutput?.mimeType.startsWith("image/") && (
+            <div className="ml-auto">
+              <WorkflowOriginalImageButton
+                assetId={activeOutput.assetId}
+                alt="生成结果"
+              />
             </div>
+          )}
+          {isVideoOutput && activeOutput && (
+            <a
+              className="ml-auto inline-flex items-center gap-1 rounded-lg bg-card/95 px-2 py-1.5 text-xs text-muted-foreground shadow-card hover:text-foreground"
+              href={assetDownloadUrl(activeOutput.assetId)}
+              download="video.mp4"
+            >
+              <Download size={12} />
+              下载视频
+            </a>
           )}
         </div>
       )}

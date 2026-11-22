@@ -1,6 +1,11 @@
 import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
 import type { WorkflowImageSettings } from "@/providers/image-options";
-import type { ImageOutputOptions, WorkflowCanvasDetail } from "@loomic/shared";
+import type {
+  ImageOutputOptions,
+  WorkflowActions,
+  WorkflowCanvasDetail,
+  WorkflowCanvasNode,
+} from "@loomic/shared";
 import type { Node } from "@xyflow/react";
 import type { Edge } from "@xyflow/react";
 import type { RefObject } from "react";
@@ -55,6 +60,8 @@ export type WorkflowNodeData = Record<string, unknown> & {
   outputs?: WorkflowOutput[] | undefined;
   currentOutputId?: string | undefined;
   status?: "idle" | "queued" | "running" | "succeeded" | "failed" | undefined;
+  originJobId?: string | undefined;
+  imageAction?: WorkflowCanvasNode["data"]["imageAction"];
   jobId?: string | undefined;
   error?: string | undefined;
 };
@@ -90,6 +97,16 @@ export type WorkflowCanvasContextValue = {
     file: File,
     slot?: "first" | "last" | { portId: string },
   ) => void;
+  runImageAction?: (
+    action: NonNullable<WorkflowNodeData["imageAction"]>,
+    retryId?: string,
+  ) => Promise<void>;
+  actions?: WorkflowActions | undefined;
+  setActions?: (value: WorkflowActions | undefined) => void;
+  uploadAsset?: (file: File) => Promise<string>;
+  persistNow?: () => Promise<void>;
+  syncRemote?: () => Promise<void>;
+  appendImage?: (sourceId: string, data: WorkflowNodeData) => string;
   updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
   resolveIncomingImages: (nodeId: string) => ImageReference[];
   runNode: (nodeId: string) => void;

@@ -1,4 +1,5 @@
 import type {
+  ImageEraseRequest,
   ImageModelCapabilities,
   ImageOutputOptions,
 } from "@loomic/shared";
@@ -51,7 +52,7 @@ export class ApiAuthError extends Error {
 
 export class ApiApplicationError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, readonly status?: number) {
     super(message);
     this.name = "ApiApplicationError";
     this.code = code;
@@ -105,7 +106,7 @@ async function handleErrorResponse(response: Response): Promise<never> {
   const code = body?.error?.code ?? "application_error";
   const message =
     body?.error?.message ?? `Request failed (HTTP ${response.status})`;
-  throw new ApiApplicationError(code, message);
+  throw new ApiApplicationError(code, message, response.status);
 }
 
 export async function fetchViewer(
@@ -782,6 +783,21 @@ export async function generateVideoDirect(
 }
 
 // --- Jobs API ---
+
+export async function createImageEraseJob(
+  accessToken: string,
+  request: ImageEraseRequest,
+  signal: AbortSignal,
+): Promise<JobResponse> {
+  const response = await fetch(`${getServerBaseUrl()}/api/jobs/image-erase`, {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as JobResponse;
+}
 
 export async function fetchJob(
   accessToken: string,

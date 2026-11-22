@@ -8,6 +8,7 @@ import { connection, workflowNodeDescriptor } from "../addon.js";
 import {
   type Definition,
   isMedia,
+  mappedActionInputs,
   scalar,
   validateValues,
 } from "../workflow.js";
@@ -76,6 +77,7 @@ const run = z.object({
   canvas_id: z.string().uuid(),
   inputs: z.record(z.string(), scalar),
   idempotency_key: z.string().uuid(),
+  image_action: z.enum(["cutout", "erase"]).optional(),
 });
 export type RunningHubRouteOptions = Omit<DefinitionRouteOptions, "store"> & {
   auth: RunningHubRequestAuthenticator;
@@ -90,6 +92,7 @@ type WorkflowContent = {
     type: string;
     data: Record<string, unknown>;
   }[];
+  actions?: Record<string, Parameters<typeof mappedActionInputs>[1]>;
   edges: {
     source: string;
     target: string;
@@ -97,23 +100,24 @@ type WorkflowContent = {
   }[];
 };
 
+function workflowImageAsset(node: WorkflowContent["nodes"][number]) {
+  const outputs = Array.isArray(node.data.outputs)
+    ? (node.data.outputs as Record<string, unknown>[])
+    : [];
+  const output = outputs.find((item) => item.id === node.data.currentOutputId);
+  return node.type === "image-input"
+    ? node.data.assetId
+    : typeof output?.mimeType === "string" &&
+        output.mimeType.startsWith("image/")
+      ? output.assetId
+      : undefined;
+}
+
 function connectedWorkflowImages(content: WorkflowContent, nodeId: string) {
   const bound: Record<string, string> = {};
   for (const edge of content.edges.filter((item) => item.target === nodeId)) {
     const source = content.nodes.find((item) => item.id === edge.source);
-    const outputs = Array.isArray(source?.data.outputs)
-      ? (source.data.outputs as Record<string, unknown>[])
-      : [];
-    const output = outputs.find(
-      (item) => item.id === source?.data.currentOutputId,
-    );
-    const asset =
-      source?.type === "image-input"
-        ? source.data.assetId
-        : typeof output?.mimeType === "string" &&
-            output.mimeType.startsWith("image/")
-          ? output.assetId
-          : undefined;
+    const asset = source && workflowImageAsset(source);
     if (!edge.targetHandle || typeof asset !== "string" || !asset)
       throw new Error("上游节点需要选择一张图片。");
     bound[edge.targetHandle] = asset;
@@ -180,6 +184,8 @@ export function registerRunningHub(
             job.payload.node_id !== body.node_id ||
             saved.id !== body.definitionId ||
             saved.revision !== body.revision ||
+            (job.payload.image_action as { kind?: string } | undefined)
+              ?.kind !== body.image_action ||
             !isDeepStrictEqual(job.payload.inputs, body.inputs)
           )
             throw conflict("本次提交与已保存的任务参数不同。");
@@ -188,11 +194,14 @@ export function registerRunningHub(
         client();
         const row = db()
           .prepare(
-            "SELECT r.data FROM rh_definitions d JOIN rh_revisions r ON d.id=r.id WHERE d.workspace=? AND d.id=? AND r.revision=? AND d.archived=0",
+            "SELECT r.data FROM rh_definitions d JOIN rh_revisions r ON d.id=r.id WHERE d.workspace=? AND d.id=? AND r.revision=? AND d.archived=0 AND (? = 0 OR r.revision=d.revision)",
           )
-          .get(options.workspaceId, body.definitionId, body.revision) as
-          | { data: string }
-          | undefined;
+          .get(
+            options.workspaceId,
+            body.definitionId,
+            body.revision,
+            Number(Boolean(body.image_action)),
+          ) as { data: string } | undefined;
         if (!row) throw conflict("RunningHub 定义版本不可用或已归档。");
         const definition = JSON.parse(row.data) as Definition;
         validateValues(definition.fields, body.inputs);
@@ -205,23 +214,77 @@ export function registerRunningHub(
           ? (JSON.parse(canvas.data).content as WorkflowContent | undefined)
           : undefined;
         const node = content?.nodes.find((item) => item.id === body.node_id);
-        if (
-          !content ||
-          !node ||
-          node.type !== workflowNodeDescriptor.type ||
-          node.data.definitionId !== definition.id ||
-          node.data.revision !== definition.revision
-        )
-          throw conflict("请保存当前画布和 RunningHub 定义版本后重试。");
-        const connected = connectedWorkflowImages(content, body.node_id);
-        for (const [slot, asset] of Object.entries(connected)) {
+        if (!content || !node) throw conflict("请先保存当前画布。");
+        let imageAction:
+          | {
+              kind: "cutout" | "erase";
+              imageAssetId: string;
+              maskAssetId?: string | undefined;
+            }
+          | undefined;
+        if (body.image_action) {
+          const action = z
+            .object({
+              kind: z.literal(body.image_action),
+              imageAssetId: z.string().uuid(),
+              sourceNodeId: z.string(),
+              maskAssetId: z.string().uuid().optional(),
+              runKey: z.literal(body.idempotency_key),
+            })
+            .safeParse(node.data.imageAction);
+          const source =
+            action.success &&
+            content.nodes.find((item) => item.id === action.data.sourceNodeId);
           if (
-            !definition.fields.some(
-              (field) => field.slotId === slot && isMedia(field),
-            ) ||
-            body.inputs[slot] !== asset
+            node.type !== "image-input" ||
+            !action.success ||
+            !source ||
+            source.id === node.id ||
+            node.data.assetId
           )
-            throw conflict("上游图片或端口已改变，请重新运行。");
+            throw conflict("图片工具结果节点已更改，请重新提交。");
+          const current =
+            source.type === "image-preview"
+              ? Object.values(connectedWorkflowImages(content, source.id))[0]
+              : workflowImageAsset(source);
+          if (current !== action.data.imageAssetId)
+            throw conflict("原图已更改，请重新提交。");
+          if (
+            body.image_action === "erase" &&
+            action.data.maskAssetId === action.data.imageAssetId
+          )
+            throw conflict("蒙版必须是单独的图片素材。");
+          const expected = mappedActionInputs(
+            body.image_action,
+            content.actions?.[body.image_action],
+            definition,
+            action.data.imageAssetId,
+            action.data.maskAssetId,
+          );
+          if (!isDeepStrictEqual(expected, body.inputs))
+            throw conflict("图片工具绑定或参数已更改，请重新提交。");
+          imageAction = {
+            kind: body.image_action,
+            imageAssetId: action.data.imageAssetId,
+            maskAssetId: action.data.maskAssetId,
+          };
+        } else {
+          if (
+            node.type !== workflowNodeDescriptor.type ||
+            node.data.definitionId !== definition.id ||
+            node.data.revision !== definition.revision
+          )
+            throw conflict("请保存当前画布和 RunningHub 定义版本后重试。");
+          const connected = connectedWorkflowImages(content, body.node_id);
+          for (const [slot, asset] of Object.entries(connected)) {
+            if (
+              !definition.fields.some(
+                (field) => field.slotId === slot && isMedia(field),
+              ) ||
+              body.inputs[slot] !== asset
+            )
+              throw conflict("上游图片或端口已改变，请重新运行。");
+          }
         }
         for (const field of definition.fields.filter(
           (item) => item.kind === "image" || item.kind === "image-url",
@@ -249,6 +312,7 @@ export function registerRunningHub(
               node_id: body.node_id,
               definition,
               inputs: body.inputs,
+              ...(imageAction ? { image_action: imageAction } : {}),
             },
           }),
         };

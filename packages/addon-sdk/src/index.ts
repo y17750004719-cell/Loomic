@@ -11,6 +11,13 @@ export interface ProtocolDescriptor {
   requiresModels: boolean;
   capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
 }
+export interface ImageRegion {
+  original: string;
+  marked: string;
+  selection: Uint8Array;
+  width: number;
+  height: number;
+}
 export interface AddonConnection {
   providerId: string;
   connectionId: string;

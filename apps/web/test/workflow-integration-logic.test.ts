@@ -44,7 +44,13 @@ const content = (nodes: WorkflowNode[]): WorkflowCanvasContent => ({
 });
 const agent = (): WorkflowNode => ({
   ...node("agent-job"),
-  data: { label: "result", origin: "agent", outputs: [output("job")] },
+  type: "image-input",
+  data: {
+    label: "result",
+    assetId: "asset-job",
+    origin: "agent",
+    outputs: [{ ...output("job"), mimeType: "image/webp" }],
+  },
 });
 
 describe("workflow editing while generation completes", () => {
@@ -193,6 +199,13 @@ describe("workflow background result synchronization", () => {
     );
     expect(merged.nodes.map((item) => item.id)).toEqual(["keep", "agent-job"]);
     expect(merged.nodes[0]).toMatchObject(local.nodes[0] as object);
+    expect(merged.nodes[1]).toMatchObject({
+      type: "image-input",
+      data: { assetId: "asset-job" },
+    });
+    expect(getWorkflowImageItems(merged.nodes as WorkflowNode[])).toContainEqual(
+      expect.objectContaining({ assetId: "asset-job", mimeType: "image/webp" }),
+    );
     expect(merged.viewport).toEqual(local.viewport);
     expect(merged.backgroundColor).toBe(local.backgroundColor);
   });

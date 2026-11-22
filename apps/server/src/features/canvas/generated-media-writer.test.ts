@@ -130,12 +130,25 @@ it("atomically appends concurrent image/video results once and exposes real imag
       nodes: [
         {
           id: a.canvas_node_id,
-          type: "image-generator",
+          type: "image-input",
+          width: 400,
+          height: 400,
           data: {
+            assetId: image.asset_id,
+            aspectRatio: "1:1",
             origin: "agent",
             status: "succeeded",
             prompt: "penguin",
-            outputs: [{ assetId: image.asset_id, jobId: imageJob.id }],
+            outputs: [
+              {
+                assetId: image.asset_id,
+                jobId: imageJob.id,
+                width: image.width,
+                height: image.height,
+                mimeType: "image/png",
+                sourceModel: "test-model",
+              },
+            ],
           },
         },
         {
@@ -182,6 +195,8 @@ it("atomically appends concurrent image/video results once and exposes real imag
       assetId: image.asset_id,
       source: "canvas",
       description: "penguin",
+      width: image.width,
+      height: image.height,
     });
     expect(f.client.database.rows("asset_references")).toEqual(
       expect.arrayContaining([

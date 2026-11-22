@@ -10,6 +10,7 @@
     "./server": "./server/index.ts",
     "./client": "./server/client.ts",
     "./api": "./web/api.ts",
+    "./field-control": "./web/field-control.tsx",
     "./canvas": "./web/canvas.ts",
     "./web": "./web/index.ts",
     "./node": "./web/node.tsx"
