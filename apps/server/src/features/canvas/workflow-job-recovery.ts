@@ -1,6 +1,9 @@
 import type { WorkflowCanvasContent } from "@loomic/shared";
 import type { BackgroundJobType } from "@loomic/shared";
-import { getNodeDescriptors } from "../../addons/registry.js";
+import {
+  getNodeDescriptors,
+  imageActionDescriptors,
+} from "../../addons/registry.js";
 import type { LocalClient } from "../../database/user.js";
 
 export async function recoverWorkflowJobs(
@@ -32,12 +35,23 @@ export async function recoverWorkflowJobs(
   for (const node of unresolved) {
     const descriptor = descriptors.find((item) => item.type === node.type);
     const action = node.data.imageAction;
-    const jobType = action ? "workflow_run" : descriptor?.jobType;
+    const actionDescriptor =
+      action &&
+      imageActionDescriptors.find((item) =>
+        action.source
+          ? item.sourceType === action.source.type
+          : typeof action[item.idempotencyField] === "string",
+      );
+    const jobType = action ? actionDescriptor?.jobType : descriptor?.jobType;
     if (!jobType) continue;
     const data = node.data as Record<string, unknown>;
     const idempotencyKey =
-      action?.runKey ??
-      (descriptor?.idempotencyField ? data[descriptor.idempotencyField] : null);
+      action && actionDescriptor
+        ? action[actionDescriptor.idempotencyField]
+        : descriptor?.idempotencyField
+          ? data[descriptor.idempotencyField]
+          : null;
+    if (action && typeof idempotencyKey !== "string") continue;
     const latest = latestJob.get(
       canvasId,
       node.id,

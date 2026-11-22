@@ -1,10 +1,11 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchJob } from "@/lib/server-api";
+import { imageActionAdapters } from "@/providers/addons";
 import {
   getAddonNodeByJobType,
   getNodeDescriptor,
 } from "@/providers/addon-nodes";
-import type { BackgroundJob } from "@loomic/shared";
+import { type BackgroundJob, isJobTerminal } from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
 import type { WorkflowOutput } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
@@ -20,44 +21,44 @@ export function useJobPolling(
   addonHostRef.current = addonHost;
   const settleJob = useCallback(
     async (nodeId: string, job: BackgroundJob) => {
-      const action = nodesRef.current.find(
+      const node = nodesRef.current.find(
         (node) => node.id === nodeId && node.data.jobId === job.id,
-      )?.data.imageAction;
-      if (action && job.job_type === "workflow_run") {
-        const terminal =
-          job.status === "succeeded" ||
-          job.status === "dead_letter" ||
-          job.status === "canceled" ||
-          (job.status === "failed" && job.attempt_count >= job.max_attempts);
-        if (!terminal) {
+      );
+      if (!node) return;
+      const action = node.data.imageAction;
+      const actionAdapter =
+        action &&
+        imageActionAdapters.find(
+          (adapter) =>
+            adapter.jobType === job.job_type &&
+            (!action.source || action.source.type === adapter.sourceType),
+        );
+      if (action && !actionAdapter) {
+        updateNodeData(nodeId, {
+          error: "图片工具来源不可用，请重新启用后恢复任务。",
+        });
+        return;
+      }
+      if (action && actionAdapter) {
+        if (!isJobTerminal(job)) {
           updateNodeData(nodeId, {
             status: job.status === "running" ? "running" : "queued",
             error: undefined,
           });
           return;
         }
-        const outputs = job.result?.outputs;
-        const output =
-          job.status === "succeeded" && Array.isArray(outputs)
-            ? outputs.find(
-                (item) =>
-                  typeof item?.mime_type === "string" &&
-                  item.mime_type.startsWith("image/"),
-              )
-            : undefined;
-        const success =
-          output &&
-          typeof output.asset_id === "string" &&
-          typeof output.width === "number" &&
-          typeof output.height === "number";
+        const output = actionAdapter.result(job);
+        const settled = { ...action };
+        delete settled[actionAdapter.idempotencyField];
+        delete settled.source;
         updateNodeData(nodeId, {
           jobId: undefined,
-          imageAction: { ...action, runKey: undefined },
-          status: success ? "succeeded" : "failed",
-          ...(success
+          imageAction: settled,
+          status: output ? "succeeded" : "failed",
+          ...(output
             ? {
                 originJobId: job.id,
-                assetId: output.asset_id,
+                assetId: output.assetId,
                 aspectRatio: `${output.width}:${output.height}`,
                 error: undefined,
               }
@@ -77,6 +78,7 @@ export function useJobPolling(
           addonHostRef.current as never,
           nodeId,
           job,
+          isJobTerminal(job),
         ))
       )
         return;
@@ -154,13 +156,7 @@ export function useJobPolling(
         }
         return;
       }
-      if (
-        (job.status === "failed" &&
-          (job.job_type === "image_generation" ||
-            job.attempt_count >= job.max_attempts)) ||
-        job.status === "dead_letter" ||
-        job.status === "canceled"
-      ) {
+      if (isJobTerminal(job)) {
         updateNodeData(nodeId, {
           status: "failed",
           jobId: undefined,

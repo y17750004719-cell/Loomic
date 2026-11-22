@@ -7,7 +7,11 @@ import {
   createImageEraseJob,
   fetchJob,
 } from "@/lib/server-api";
-import { type ImageEraseRequest, imageEraseBindingFor } from "@loomic/shared";
+import {
+  type ImageEraseRequest,
+  imageEraseBindingFor,
+  isJobTerminal,
+} from "@loomic/shared";
 import {
   Eraser,
   Minus,
@@ -42,6 +46,7 @@ export function ImageEraseEditor({
   height,
   onSettings,
   onClose,
+  source,
 }: {
   assetId: string;
   nodeId: string;
@@ -51,6 +56,9 @@ export function ImageEraseEditor({
   height: number;
   onSettings: (trigger: HTMLElement) => void;
   onClose: () => void;
+  source?:
+    | { label: string; submit(selection: HTMLCanvasElement): Promise<void> }
+    | undefined;
 }) {
   const {
     actions,
@@ -175,18 +183,22 @@ export function ImageEraseEditor({
 
   async function submit() {
     if (
-      !binding ||
-      !uploadAsset ||
-      !persistNow ||
-      !syncRemote ||
       !mask.current ||
-      lock.current
+      lock.current ||
+      (!source && (!binding || !uploadAsset || !persistNow || !syncRemote))
     )
       return;
     lock.current = true;
     const signal = (controller.current = new AbortController()).signal;
     setError("");
     try {
+      if (source) {
+        setPhase("正在提交擦除…");
+        await source.submit(mask.current);
+        onClose();
+        return;
+      }
+      if (!binding || !uploadAsset || !persistNow || !syncRemote) return;
       if (!request.current) {
         setPhase("正在保存选区…");
         const file = await pngFile(mask.current, "erase-selection.png");
@@ -207,7 +219,7 @@ export function ImageEraseEditor({
         ? await fetchJob(accessToken, submittedJobId.current, signal)
         : await createImageEraseJob(accessToken, request.current, signal);
       submittedJobId.current = job.id;
-      while (job.status === "queued" || job.status === "running") {
+      while (!isJobTerminal(job)) {
         setPhase(job.status === "queued" ? "擦除任务排队中…" : "正在执行擦除…");
         await new Promise((resolve) => setTimeout(resolve, 1200));
         signal.throwIfAborted();
@@ -445,8 +457,8 @@ export function ImageEraseEditor({
         aria-label="擦除执行栏"
         style={{ left: center, top: top + height + 8 }}
       >
-        {binding ? (
-          <span className="text-sm">{binding.modelId}</span>
+        {source || binding ? (
+          <span className="text-sm">{source?.label ?? binding?.modelId}</span>
         ) : (
           <Button
             size="sm"
@@ -456,18 +468,20 @@ export function ImageEraseEditor({
             未绑定来源
           </Button>
         )}
-        <input
-          className="min-w-0 rounded-md border bg-background px-2 py-1 text-sm"
-          placeholder="补充说明（可选）"
-          aria-label="补充说明"
-          maxLength={2000}
-          disabled={disabled}
-          value={note}
-          onChange={(event) => setNote(event.currentTarget.value)}
-        />
+        {!source && (
+          <input
+            className="min-w-0 rounded-md border bg-background px-2 py-1 text-sm"
+            placeholder="补充说明（可选）"
+            aria-label="补充说明"
+            maxLength={2000}
+            disabled={disabled}
+            value={note}
+            onChange={(event) => setNote(event.currentTarget.value)}
+          />
+        )}
         <Button
           size="sm"
-          disabled={!binding || !count || Boolean(phase)}
+          disabled={(!source && !binding) || !count || Boolean(phase)}
           onClick={() => void submit()}
         >
           {pending && !phase ? "查询擦除任务" : "移除"}

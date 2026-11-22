@@ -1,9 +1,4 @@
-import type {
-  ImageEraseRequest,
-  ImageModelCapabilities,
-  ImageOutputOptions,
-} from "@loomic/shared";
-import type { ImageGenerationOptions } from "@loomic/shared";
+import type { ImageEraseRequest, ImageModelCapabilities } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
@@ -52,7 +47,11 @@ export class ApiAuthError extends Error {
 
 export class ApiApplicationError extends Error {
   code: string;
-  constructor(code: string, message: string, readonly status?: number) {
+  constructor(
+    code: string,
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
     this.name = "ApiApplicationError";
     this.code = code;
@@ -477,15 +476,6 @@ export async function deleteAsset(
 
 // --- Canvas-Native Generation API ---
 
-export type GenerateImageResponse = {
-  url: string;
-  assetId: string;
-  prompt: string;
-  mimeType: string;
-  width: number;
-  height: number;
-};
-
 export type ImageModelInfo = {
   capabilityModel?: string;
   id: string;
@@ -565,221 +555,6 @@ export async function fetchVideoModels(): Promise<{
     throw new Error(`Failed to fetch video models: ${response.status}`);
   }
   return (await response.json()) as { models: VideoModelInfo[] };
-}
-
-export async function generateImageDirect(
-  accessToken: string,
-  prompt: string,
-  options?: ImageGenerationOptions &
-    ImageOutputOptions & {
-      model?: string;
-      connectionId?: string;
-      inputImages?: string[];
-      signal?: AbortSignal;
-    },
-): Promise<GenerateImageResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/agent/generate-image`,
-    {
-      method: "POST",
-      ...(options?.signal ? { signal: options.signal } : {}),
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({
-        prompt,
-        ...(options?.model ? { model: options.model } : {}),
-        ...(options?.connectionId
-          ? { connectionId: options.connectionId }
-          : {}),
-        ...(options?.quality ? { quality: options.quality } : {}),
-        ...(options?.thinkingLevel
-          ? { thinkingLevel: options.thinkingLevel }
-          : {}),
-        ...(options?.ratio ? { ratio: options.ratio } : {}),
-        ...(options?.resolution ? { resolution: options.resolution } : {}),
-        ...(options?.customRatio ? { customRatio: options.customRatio } : {}),
-        ...(options?.apiVersion ? { apiVersion: options.apiVersion } : {}),
-        ...(options?.outputFormat
-          ? { outputFormat: options.outputFormat }
-          : {}),
-        ...(options?.background ? { background: options.background } : {}),
-        ...(options?.outputCompression !== undefined
-          ? { outputCompression: options.outputCompression }
-          : {}),
-        ...(options?.complexity ? { complexity: options.complexity } : {}),
-        ...(options?.moderation ? { moderation: options.moderation } : {}),
-        ...(options?.frameCount !== undefined
-          ? { frameCount: options.frameCount }
-          : {}),
-        ...(options?.frameDurationMs !== undefined
-          ? { frameDurationMs: options.frameDurationMs }
-          : {}),
-        ...(options?.svg ? { svg: options.svg } : {}),
-        ...(options?.providerOptions
-          ? { providerOptions: options.providerOptions }
-          : {}),
-        ...(options?.inputImages?.length
-          ? { inputImages: options.inputImages }
-          : {}),
-      }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  if (response.status === 202) {
-    const { jobId } = (await response.json()) as { jobId: string };
-    const deadline = Date.now() + 30 * 60 * 1000;
-    while (Date.now() < deadline) {
-      options?.signal?.throwIfAborted();
-      const { job } = await fetchJob(accessToken, jobId, options?.signal);
-      if (job.status === "succeeded") {
-        const result = job.result;
-        if (
-          !result ||
-          typeof result.signed_url !== "string" ||
-          typeof result.asset_id !== "string" ||
-          typeof result.mime_type !== "string" ||
-          typeof result.width !== "number" ||
-          typeof result.height !== "number"
-        ) {
-          throw new ApiApplicationError(
-            "provider_result_missing",
-            "图片任务已完成，但结果不完整。",
-          );
-        }
-        return {
-          url: result.signed_url,
-          assetId: result.asset_id,
-          prompt,
-          mimeType: result.mime_type,
-          width: result.width,
-          height: result.height,
-        };
-      }
-      if (
-        job.status === "dead_letter" ||
-        job.status === "canceled" ||
-        (job.status === "failed" && job.attempt_count >= job.max_attempts)
-      ) {
-        throw new ApiApplicationError(
-          job.error_code ?? "provider_generation_failed",
-          job.error_message ??
-            `图片任务${job.status === "canceled" ? "已取消" : "失败"}`,
-        );
-      }
-      await waitForJobPoll(options?.signal);
-    }
-    throw new ApiApplicationError(
-      "provider_timeout",
-      "图片任务在 30 分钟内未完成，请在任务记录中查看状态。",
-    );
-  }
-  return (await response.json()) as GenerateImageResponse;
-}
-
-function waitForJobPoll(signal?: AbortSignal): Promise<void> {
-  signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", abort);
-      resolve();
-    }, 5_000);
-    const abort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    signal?.addEventListener("abort", abort, { once: true });
-  });
-}
-
-export type GenerateVideoResponse = {
-  url: string;
-  assetId: string;
-  prompt: string;
-  mimeType: string;
-  width: number;
-  height: number;
-  durationSeconds: number;
-};
-
-export async function generateVideoDirect(
-  accessToken: string,
-  prompt: string,
-  options?: {
-    model?: string;
-    duration?: number;
-    resolution?: string;
-    aspectRatio?: string;
-    inputImages?: string[];
-    inputVideo?: string;
-    signal?: AbortSignal;
-  },
-): Promise<GenerateVideoResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/agent/generate-video`,
-    {
-      method: "POST",
-      ...(options?.signal ? { signal: options.signal } : {}),
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({
-        prompt,
-        ...(options?.model ? { model: options.model } : {}),
-        ...(options?.duration != null ? { duration: options.duration } : {}),
-        ...(options?.resolution ? { resolution: options.resolution } : {}),
-        ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
-        ...(options?.inputVideo ? { inputVideo: options.inputVideo } : {}),
-        ...(options?.inputImages?.length
-          ? { inputImages: options.inputImages }
-          : {}),
-      }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  if (response.status === 202) {
-    const { jobId } = (await response.json()) as { jobId: string };
-    const deadline = Date.now() + 30 * 60_000;
-    while (Date.now() < deadline) {
-      options?.signal?.throwIfAborted();
-      const { job } = await fetchJob(accessToken, jobId, options?.signal);
-      if (job.status === "succeeded") {
-        const result = job.result;
-        if (
-          !result ||
-          typeof result.signed_url !== "string" ||
-          typeof result.asset_id !== "string" ||
-          typeof result.mime_type !== "string" ||
-          typeof result.width !== "number" ||
-          typeof result.height !== "number"
-        )
-          throw new ApiApplicationError(
-            "provider_result_missing",
-            "视频任务已完成，但结果不完整。",
-          );
-        return {
-          url: result.signed_url,
-          assetId: result.asset_id,
-          mimeType: result.mime_type,
-          width: result.width,
-          height: result.height,
-          durationSeconds: Number(result.duration_seconds ?? 0),
-          prompt,
-        };
-      }
-      if (
-        job.status === "dead_letter" ||
-        job.status === "canceled" ||
-        (job.status === "failed" && job.attempt_count >= job.max_attempts)
-      )
-        throw new ApiApplicationError(
-          job.error_code ?? "provider_generation_failed",
-          job.error_message ?? "视频生成失败。",
-        );
-      await waitForJobPoll(options?.signal);
-    }
-    throw new ApiApplicationError(
-      "provider_timeout",
-      "视频仍在后台生成，请在任务记录中查看状态。",
-    );
-  }
-  return (await response.json()) as GenerateVideoResponse;
 }
 
 // --- Jobs API ---

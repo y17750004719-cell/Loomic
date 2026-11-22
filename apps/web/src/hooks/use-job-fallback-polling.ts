@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import type { BackgroundJob, StreamEvent, ToolArtifact } from "@loomic/shared";
+import {
+  isJobTerminal,
+  type BackgroundJob,
+  type StreamEvent,
+  type ToolArtifact,
+} from "@loomic/shared";
 
 import { clientLogger } from "../lib/client-logger";
 import { fetchJob, getAssetUrl } from "../lib/server-api";
@@ -270,13 +275,7 @@ export function useJobFallbackPolling({
             return;
           }
 
-          if (
-            job.status === "dead_letter" ||
-            job.status === "canceled" ||
-            (job.status === "failed" &&
-              (job.job_type === "image_generation" ||
-                job.attempt_count >= job.max_attempts))
-          ) {
+          if (job.status !== "succeeded" && isJobTerminal(job)) {
             await callbacksRef.current.onJobFailed(job, sessionId);
             settledJobsRef.current.add(jobId);
             forgetJob(canvasId, jobId);

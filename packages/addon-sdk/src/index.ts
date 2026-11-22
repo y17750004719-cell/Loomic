@@ -11,6 +11,53 @@ export interface ProtocolDescriptor {
   requiresModels: boolean;
   capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
 }
+export type ImageActionKind = "cutout" | "erase";
+export type ImageActionSource = { type: string } & Record<string, unknown>;
+export interface ImageActionDescriptor {
+  sourceType: string;
+  jobType: string;
+  idempotencyField: string;
+}
+export interface ImageActionSettingsProps<Element> {
+  action: ImageActionKind;
+  token: string;
+  variant: string | undefined;
+  setVariant(variant: string): void;
+  saved: ImageActionSource | undefined;
+  onSave(source: ImageActionSource): void;
+  Save(props: { disabled: boolean; onClick(): void }): Element;
+}
+export interface ImageActionAdapter<Form, Selection>
+  extends ImageActionDescriptor {
+  variants: readonly { value: string; label: string }[];
+  Settings: Form;
+  prepare(
+    token: string,
+    kind: ImageActionKind,
+    source: ImageActionSource,
+  ): Promise<{
+    label: string;
+    createMask?(selection: Selection): Selection;
+    submit(input: {
+      projectId: string;
+      canvasId: string;
+      nodeId: string;
+      imageAssetId: string;
+      maskAssetId?: string | undefined;
+      idempotencyKey: string;
+    }): Promise<string>;
+  }>;
+  result(job: {
+    status: string;
+    result?: Record<string, unknown> | null | undefined;
+  }):
+    | {
+        assetId: string;
+        width: number;
+        height: number;
+      }
+    | undefined;
+}
 export interface ImageRegion {
   original: string;
   marked: string;
@@ -33,6 +80,7 @@ export interface ProviderPlugin {
   settingsRequires?: "addon-request";
   protocols?: readonly ProtocolDescriptor[];
   nodes?: readonly NodeDescriptor[];
+  imageAction?: ImageActionDescriptor;
   connections: readonly Omit<
     AddonConnection,
     "models" | "enabled" | "apiKey"
@@ -150,6 +198,7 @@ export interface CanvasExtension<Node = unknown, Job = unknown> {
     host: CanvasHost<Node, Job>,
     nodeId: string,
     job: Job,
+    terminal: boolean,
   ): Promise<boolean>;
   hasPendingRun?(node: Node): boolean;
 }

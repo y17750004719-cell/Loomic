@@ -2,6 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createImageGenerationJob,
+  createVideoGenerationJob,
   createProject,
   createRun,
   createSession,
@@ -23,8 +25,6 @@ import {
   fetchWorkflowCanvas,
   fetchWorkspaceSettings,
   fetchWorkspaceSkills,
-  generateImageDirect,
-  generateVideoDirect,
   getAssetUrl,
   getMarketplaceDetail,
   importSkillFromUrl,
@@ -109,25 +109,25 @@ describe("server API request contracts", () => {
     );
     await deleteAsset("token", "asset-1");
     await fetchImageModels();
-    await generateImageDirect("token", "A poster", {
+    await createImageGenerationJob("token", {
+      prompt: "A poster",
       model: "image:model",
-      connectionId: "connection-1",
-      ratio: "wide",
+      aspect_ratio: "wide",
       resolution: "1k",
       quality: "high",
-      inputImages: ["data:image/png;base64,AQID"],
+      input_images: ["data:image/png;base64,AQID"],
     });
-    await generateVideoDirect("token", "A clip", {
+    await createVideoGenerationJob("token", {
+      prompt: "A clip",
       model: "video:model",
       duration: 5,
       resolution: "1080p",
-      aspectRatio: "16:9",
-      inputImages: ["asset-1"],
+      aspect_ratio: "16:9",
     });
     await fetchJob("token", "job-1");
 
     const imageRequest = mockFetch.mock.calls.find(([url]) =>
-      String(url).endsWith("/api/agent/generate-image"),
+      String(url).endsWith("/api/jobs/image-generation"),
     );
     const canvasBodies = mockFetch.mock.calls
       .filter(
@@ -137,7 +137,7 @@ describe("server API request contracts", () => {
       )
       .map(([, init]) => JSON.parse(String(init?.body)) as object);
     expect(JSON.parse(imageRequest?.[1].body)).toMatchObject({
-      inputImages: ["data:image/png;base64,AQID"],
+      input_images: ["data:image/png;base64,AQID"],
     });
     expect(canvasBodies).toHaveLength(1);
     const [defaultSaveBody] = canvasBodies;
@@ -147,13 +147,13 @@ describe("server API request contracts", () => {
       expect.arrayContaining([
         "http://localhost:3001/api/projects/p1",
         "http://localhost:3001/api/workflow-canvases/c1",
-        "http://localhost:3001/api/agent/generate-image",
-        "http://localhost:3001/api/agent/generate-video",
+        "http://localhost:3001/api/jobs/image-generation",
+        "http://localhost:3001/api/jobs/video-generation",
         "http://localhost:3001/api/jobs/job-1",
       ]),
     );
     expect(mockFetch).toHaveBeenCalledWith(
-      "http://localhost:3001/api/agent/generate-video",
+      "http://localhost:3001/api/jobs/video-generation",
       expect.objectContaining({
         method: "POST",
         headers: expect.objectContaining({ Authorization: "Bearer token" }),

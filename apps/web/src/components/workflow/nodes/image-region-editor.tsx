@@ -9,8 +9,6 @@ import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
 import { type PointerEvent, useRef, useState } from "react";
 
-import { paintMask } from "../utils/brush-mask";
-
 type Point = { x: number; y: number };
 type Crop = Point & { width: number; height: number };
 
@@ -25,19 +23,14 @@ export function pngFile(canvas: HTMLCanvasElement, name: string) {
 
 export function ImageRegionEditor({
   assetId,
-  maskFormat,
   onClose,
   onSave,
 }: {
   assetId: string;
-  maskFormat?: "transparent-brush" | "white-brush";
   onClose: () => void;
   onSave: (file: File, width: number, height: number) => Promise<void>;
 }) {
   const image = useRef<HTMLImageElement>(null);
-  const brush = useRef<HTMLCanvasElement>(null);
-  const [painted, setPainted] = useState(false);
-  const [brushSize, setBrushSize] = useState(20);
   const start = useRef<Point>(null);
   const [crop, setCrop] = useState<Crop>();
   const [busy, setBusy] = useState(false);
@@ -62,28 +55,6 @@ export function ImageRegionEditor({
     const origin = start.current;
     if (!origin) return;
     const end = point(event);
-    if (maskFormat) {
-      const ctx = brush.current?.getContext("2d");
-      if (!ctx) return;
-      const scale =
-        image.current!.naturalWidth / event.currentTarget.clientWidth;
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "white";
-      ctx.fillStyle = "white";
-      ctx.lineWidth = brushSize * scale;
-      ctx.beginPath();
-      ctx.arc(end.x, end.y, ctx.lineWidth / 2, 0, Math.PI * 2);
-      ctx.fill();
-      if (origin.x !== end.x || origin.y !== end.y) {
-        ctx.beginPath();
-        ctx.moveTo(origin.x, origin.y);
-        ctx.lineTo(end.x, end.y);
-        ctx.stroke();
-      }
-      start.current = end;
-      setPainted(true);
-      return;
-    }
     setCrop({
       x: Math.min(origin.x, end.x),
       y: Math.min(origin.y, end.y),
@@ -113,12 +84,8 @@ export function ImageRegionEditor({
         className="sm:max-w-3xl motion-reduce:animate-none"
         showCloseButton={false}
       >
-        <DialogTitle>{maskFormat ? "擦除区域" : "裁剪图片"}</DialogTitle>
-        <DialogDescription>
-          {maskFormat
-            ? "涂抹要擦除的区域。"
-            : "拖出裁剪框，或输入原图像素坐标。"}
-        </DialogDescription>
+        <DialogTitle>裁剪图片</DialogTitle>
+        <DialogDescription>拖出裁剪框，或输入原图像素坐标。</DialogDescription>
         <div className="flex justify-center overflow-hidden rounded-md bg-muted">
           <div
             className="relative w-fit touch-none select-none cursor-crosshair"
@@ -141,7 +108,7 @@ export function ImageRegionEditor({
               ref={image}
               src={localMediaUrl("", assetId)}
               crossOrigin="anonymous"
-              alt={maskFormat ? "擦除预览" : "裁剪预览"}
+              alt="裁剪预览"
               draggable={false}
               className="pointer-events-none block max-h-[55vh] max-w-full"
               onError={() => setError("原图加载失败。")}
@@ -155,20 +122,7 @@ export function ImageRegionEditor({
                 });
               }}
             />
-            {maskFormat && crop && (
-              <canvas
-                ref={brush}
-                width={crop.width}
-                height={crop.height}
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 size-full opacity-60"
-                style={{
-                  filter:
-                    "brightness(0) saturate(100%) invert(38%) sepia(68%) saturate(549%) hue-rotate(156deg)",
-                }}
-              />
-            )}
-            {!maskFormat && crop && img && ready && (
+            {crop && img && ready && (
               <div
                 className="pointer-events-none absolute outline-2 outline-white shadow-[0_0_0_9999px_#0007]"
                 style={{
@@ -181,37 +135,7 @@ export function ImageRegionEditor({
             )}
           </div>
         </div>
-        {maskFormat && (
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2">
-              笔刷大小
-              <input
-                type="range"
-                min={4}
-                max={80}
-                value={brushSize}
-                disabled={busy}
-                onChange={(event) =>
-                  setBrushSize(event.currentTarget.valueAsNumber)
-                }
-              />
-            </label>
-            <Button
-              variant="ghost"
-              disabled={busy || !painted}
-              onClick={() => {
-                const canvas = brush.current;
-                canvas
-                  ?.getContext("2d")
-                  ?.clearRect(0, 0, canvas.width, canvas.height);
-                setPainted(false);
-              }}
-            >
-              清除笔刷
-            </Button>
-          </div>
-        )}
-        {!maskFormat && crop && (
+        {crop && (
           <div className="grid grid-cols-4 gap-2">
             {(
               [
@@ -250,7 +174,7 @@ export function ImageRegionEditor({
             取消
           </Button>
           <Button
-            disabled={busy || !valid || Boolean(maskFormat && !painted)}
+            disabled={busy || !valid}
             onClick={async () => {
               if (!img || !crop || !valid) return;
               setBusy(true);
@@ -261,30 +185,19 @@ export function ImageRegionEditor({
                 canvas.height = crop.height;
                 const ctx = canvas.getContext("2d");
                 if (!ctx) throw new Error("无法创建裁剪画布。");
-                if (maskFormat) {
-                  if (
-                    !brush.current ||
-                    !painted ||
-                    canvas.width !== img.naturalWidth ||
-                    canvas.height !== img.naturalHeight
-                  )
-                    throw new Error("蒙版尺寸必须与原图一致。");
-                  paintMask(ctx, brush.current, maskFormat);
-                } else {
-                  ctx.drawImage(
-                    img,
-                    crop.x,
-                    crop.y,
-                    crop.width,
-                    crop.height,
-                    0,
-                    0,
-                    crop.width,
-                    crop.height,
-                  );
-                }
+                ctx.drawImage(
+                  img,
+                  crop.x,
+                  crop.y,
+                  crop.width,
+                  crop.height,
+                  0,
+                  0,
+                  crop.width,
+                  crop.height,
+                );
                 await onSave(
-                  await pngFile(canvas, maskFormat ? "蒙版.png" : "裁剪.png"),
+                  await pngFile(canvas, "裁剪.png"),
                   crop.width,
                   crop.height,
                 );
@@ -295,7 +208,7 @@ export function ImageRegionEditor({
               }
             }}
           >
-            {busy ? "正在提交…" : maskFormat ? "开始擦除" : "保存裁剪"}
+            {busy ? "正在提交…" : "保存裁剪"}
           </Button>
         </div>
       </DialogContent>

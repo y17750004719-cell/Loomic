@@ -11,6 +11,8 @@ import {
   connectWorkflowImageReference,
 } from "./use-workflow-graph";
 
+export const MAX_WORKFLOW_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
+
 export function useWorkflowUpload(
   {
     accessToken,
@@ -34,7 +36,7 @@ export function useWorkflowUpload(
         updateNodeData(nodeId, { error: "请选择图片文件。" });
         return;
       }
-      if (file.size > 10 * 1024 * 1024) {
+      if (file.size > MAX_WORKFLOW_IMAGE_FILE_SIZE) {
         updateNodeData(nodeId, { error: "图片不能超过 10 MB。" });
         return;
       }

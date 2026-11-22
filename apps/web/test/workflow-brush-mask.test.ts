@@ -1,12 +1,9 @@
-import { paintMask } from "@/components/workflow/utils/brush-mask";
+import { paintMask } from "@loomic/addon-runninghub/brush-mask";
 import { expect, it } from "vitest";
 
-it.each([
-  ["transparent-brush", "white", "destination-out"],
-  ["white-brush", "black", "source-over"],
-] as const)(
+it.each(["transparent-brush", "white-brush"] as const)(
   "paints the %s preset at the original size",
-  (format, color, mode) => {
+  (format) => {
     const brush = { width: 20, height: 30 } as HTMLCanvasElement;
     const commands: unknown[][] = [];
     const ctx = {
@@ -14,17 +11,25 @@ it.each([
       fillStyle: "",
       globalCompositeOperation: "source-over",
       fillRect(...args: number[]) {
-        commands.push([this.fillStyle, ...args]);
+        commands.push([this.globalCompositeOperation, this.fillStyle, ...args]);
       },
       drawImage(...args: unknown[]) {
         commands.push([this.globalCompositeOperation, ...args]);
       },
     };
     paintMask(ctx as unknown as CanvasRenderingContext2D, brush, format);
-    expect(commands).toEqual([
-      [color, 0, 0, 20, 30],
-      [mode, brush, 0, 0],
-    ]);
+    expect(commands).toEqual(
+      format === "transparent-brush"
+        ? [
+            ["source-over", "white", 0, 0, 20, 30],
+            ["destination-out", brush, 0, 0],
+          ]
+        : [
+            ["source-over", brush, 0, 0],
+            ["source-in", "white", 0, 0, 20, 30],
+            ["destination-over", "black", 0, 0, 20, 30],
+          ],
+    );
     expect(() =>
       paintMask(
         ctx as unknown as CanvasRenderingContext2D,

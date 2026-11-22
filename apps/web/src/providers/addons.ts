@@ -96,3 +96,7 @@ export function getVideoAddon(model: unknown) {
 export function getOptionsAddon(provider: string | undefined) {
   return mediaAddons.find((a) => a.manifest.id === provider);
 }
+
+export const imageActionAdapters = providerAddons.flatMap((addon) =>
+  "imageActions" in addon ? [addon.imageActions] : [],
+);

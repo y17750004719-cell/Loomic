@@ -188,6 +188,7 @@ export async function settleRunningHubJob(
   rawHost: unknown,
   nodeId: string,
   rawJob: unknown,
+  terminal: boolean,
 ): Promise<boolean> {
   const host = rawHost as RunningHubPollContext;
   const job = rawJob as RunningHubJob;
@@ -219,9 +220,6 @@ export async function settleRunningHubJob(
       jobId: job.id,
     });
   }
-  const terminal = ["succeeded", "canceled", "dead_letter"].includes(
-    job.status,
-  );
   const fresh = outputs.filter((output) => output.jobId === job.id);
   const unsupported = records
     .filter((record) => record.unsupported)
@@ -251,7 +249,7 @@ export async function settleRunningHubJob(
       ? job.status === "succeeded"
         ? "succeeded"
         : "failed"
-      : job.status === "queued"
+      : job.status === "queued" || job.status === "failed"
         ? "queued"
         : "running",
     error:

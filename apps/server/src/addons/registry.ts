@@ -1,6 +1,7 @@
 import { defineProviderPlugins } from "@loomic/addon-sdk";
 import type {
   AddonConnection,
+  ImageActionDescriptor,
   NodeDescriptor,
   ProtocolDescriptor,
 } from "@loomic/addon-sdk";
@@ -11,6 +12,10 @@ import { GenerationError } from "../generation/utils.js";
 import { discoveredProviderAddons } from "./generated.js";
 // This is the only build-time provider registration list. Both server and worker use it.
 export const providerAddons = defineProviderPlugins(discoveredProviderAddons);
+export const imageActionDescriptors: readonly ImageActionDescriptor[] =
+  providerAddons.flatMap((addon) =>
+    "imageAction" in addon ? [addon.imageAction] : [],
+  );
 const builtinProtocols = new Set([
   "responses",
   "chat-completions",

@@ -485,6 +485,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
         },
         node.id,
         await service.getJobAdmin(job.id),
+        true,
       );
       expect(updateNodeData).toHaveBeenCalledWith(
         node.id,
@@ -579,6 +580,116 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           code: "provider_generation_failed",
         });
         expect(cancels).toBe(2);
+      }
+      const beforeImageActionSubmits = submits;
+      const maskAsset = randomUUID();
+      const maskPath = "fixture/mask.png";
+      expect(
+        (
+          await client.from("asset_objects").insert({
+            id: maskAsset,
+            workspace_id: project.workspace.id,
+            bucket: "project-assets",
+            object_path: maskPath,
+            mime_type: "image/png",
+          })
+        ).error,
+      ).toBeNull();
+      await writeLocalAsset(
+        env.localStorageRoot,
+        "project-assets",
+        maskPath,
+        png,
+      );
+      const binding = {
+        type: "runninghub",
+        definitionId: def.id,
+        revision: 2,
+        map: {
+          image: a.slotId,
+          mask: b.slotId,
+          maskFormat: isApp ? "white-brush" : "transparent-brush",
+          params: Object.fromEntries(
+            Object.entries(values).filter(
+              ([id]) => id !== a.slotId && id !== b.slotId,
+            ),
+          ),
+        },
+      };
+      const pendingAction = {
+        kind: "erase",
+        sourceNodeId: "input",
+        imageAssetId: asset,
+        maskAssetId: maskAsset,
+        runKey: randomUUID(),
+      };
+      const content = (await app.inject(url)).json().canvas.content;
+      const resultNode = {
+        id: "erase-result",
+        type: "image-input",
+        position: { x: 300, y: 0 },
+        data: {
+          label: "擦除结果",
+          status: "queued",
+          imageAction: pendingAction,
+        },
+      };
+      content.nodes.push(resultNode);
+      content.actions = {
+        erase: binding,
+        cutout: { type: "uninstalled", opaque: { value: 12 } },
+      };
+      const saveCanvas = (value: unknown) =>
+        app.inject({ method: "PUT", url, payload: { content: value } });
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const savedAction = (await app.inject(url)).json().canvas.content;
+      expect(savedAction.actions).toEqual(content.actions);
+      expect(savedAction.nodes.at(-1).data.imageAction).toEqual(pendingAction);
+      const actionBody = {
+        ...body,
+        revision: binding.revision,
+        node_id: resultNode.id,
+        image_action: "erase",
+        inputs: { ...values, [b.slotId]: maskAsset },
+        idempotency_key: pendingAction.runKey,
+      };
+      expect(
+        (await post("run", { ...actionBody, inputs: values })).statusCode,
+      ).toBe(409);
+      const createdAction = await post("run", actionBody);
+      expect(createdAction.statusCode, createdAction.body).toBe(200);
+      const actionJobId = createdAction.json().job.id;
+      // Rebind while the old request is pending, then recover by its saved run key.
+      content.actions.erase = { ...binding, definitionId: companion.id };
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const recovered = (await app.inject(`${url}?recoverJobs=true`)).json()
+        .canvas.content;
+      expect(recovered.nodes.at(-1).data).toMatchObject({
+        jobId: actionJobId,
+        imageAction: pendingAction,
+      });
+      const pendingWithSource = { ...pendingAction, source: binding };
+      content.nodes.at(-1).data.imageAction = pendingWithSource;
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const recoveredWithSource = (
+        await app.inject(`${url}?recoverJobs=true`)
+      ).json().canvas.content;
+      expect(recoveredWithSource.nodes.at(-1).data).toMatchObject({
+        jobId: actionJobId,
+        imageAction: pendingWithSource,
+      });
+      expect((await post("run", actionBody)).json().job.id).toBe(actionJobId);
+      await service.markRunning(actionJobId);
+      phase = "RUNNING";
+      await expect(executeWorkflow(actionJobId, {}, ctx)).rejects.toMatchObject(
+        { code: "workflow_pending" },
+      );
+      phase = "SUCCESS";
+      const actionResult = await executeWorkflow(actionJobId, {}, ctx);
+      await service.markSucceeded(actionJobId, actionResult);
+      expect(actionResult.outputs).toHaveLength(1);
+      expect(submits).toBe(beforeImageActionSubmits + 1);
+      if (isApp) {
         const select = demo.nodeInfoList.find(
           (field) => field.fieldName === "model",
         );
@@ -605,7 +716,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           code: "invalid_input",
         },
       );
-      expect(submits).toBe(isApp ? 4 : 3);
+      expect(submits).toBe(isApp ? 5 : 4);
       expect(
         (await post("archive", { id: def.id, revision: 2 })).statusCode,
       ).toBe(200);
