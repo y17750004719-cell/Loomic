@@ -1,6 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+
+import type { ModelListResponse } from "@loomic/shared";
+import { useAuth } from "../lib/auth-context";
+import { fetchModels } from "../lib/server-api";
 
 const STORAGE_KEY = "loomic:agent-model";
 
@@ -34,7 +38,9 @@ export function normalizeAgentModelValue(raw: string): string | null {
 
 // Listeners for cross-component reactivity
 const listeners = new Set<() => void>();
+let selectionVersion = 0;
 function emitChange() {
+  selectionVersion++;
   for (const listener of listeners) listener();
 }
 
@@ -67,7 +73,11 @@ function isRetiredSelection(
   selection: Partial<AgentModelSelection>,
   model: string,
 ): boolean {
-  return selection.providerId === "openai" || isRetiredModel(model);
+  return (
+    (!selection.connectionId &&
+      selection.providerId?.toLowerCase() === "openai") ||
+    isRetiredModel(model)
+  );
 }
 
 function getServerSnapshot(): AgentModel {
@@ -80,6 +90,7 @@ function subscribe(callback: () => void): () => void {
 }
 
 export function useAgentModel() {
+  const { session } = useAuth();
   const model = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   // Persist the one-time migration after hydration, while keeping the render
@@ -113,7 +124,63 @@ export function useAgentModel() {
     emitChange();
   }, []);
 
-  return { model, setModel };
+  const [models, setModels] = useState<ModelListResponse["models"]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [defaultModel, setDefaultModel] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  useEffect(() => {
+    void reloadToken;
+    let active = true;
+    fetchModels(session?.access_token)
+      .then((data) => {
+        const { models } = data;
+        if (!active || !Array.isArray(models)) return;
+        setModels(models);
+        setDefaultModel(data.defaultModel ?? null);
+        setCatalogStatus("ready");
+        // Keep an unavailable preference intact so the user can retry or choose another route.
+      })
+      .catch(() => {
+        if (active) setCatalogStatus("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [reloadToken, session?.access_token]);
+
+  const validateModel = useCallback(
+    (value: AgentModel) => modelInCatalog(value, models),
+    [models],
+  );
+  const activeModel = validateModel(model);
+
+  return {
+    model,
+    activeModel,
+    models,
+    setModel,
+    validateModel,
+    catalogStatus,
+    defaultModel,
+    defaultModelUnavailable: catalogStatus === "ready" && !defaultModel,
+    retryCatalog: useCallback(() => {
+      setCatalogStatus("loading");
+      setReloadToken((value) => value + 1);
+    }, []),
+  };
+}
+
+function modelInCatalog(
+  value: AgentModel,
+  models: ModelListResponse["models"],
+) {
+  if (!value) return null;
+  if (models.some(({ id }) => id === value)) return value;
+  if (value.includes(":")) return null;
+  const matches = models.filter((entry) => entry.model === value);
+  return matches.length === 1 ? (matches[0]?.id ?? null) : null;
 }
 
 function migrateModelId(model: string): string {

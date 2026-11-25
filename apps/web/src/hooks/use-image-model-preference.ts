@@ -1,23 +1,24 @@
 "use client";
 
 import type { ImageGenerationPreference } from "@loomic/shared";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+
+import { type ImageModelInfo, fetchImageModels } from "../lib/server-api";
 
 const STORAGE_KEY = "loomic:image-model-preference";
-const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5-flare";
-const LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
-const PREVIOUS_LEGACY_DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2.5";
 
 export type ImageModelPreference = ImageGenerationPreference;
 
 const defaultPreference: ImageModelPreference = {
-  mode: "manual",
-  models: [DEFAULT_MODEL],
+  mode: "auto",
+  models: [],
 };
 
 // Listeners for cross-component reactivity
 const listeners = new Set<() => void>();
+let selectionVersion = 0;
 function emitChange() {
+  selectionVersion++;
   for (const listener of listeners) listener();
 }
 
@@ -67,22 +68,13 @@ function normalizePreference(
       ? [preference.model]
       : defaultPreference.models;
 
-  const migratedModels = models.map((model) =>
-    model === LEGACY_DEFAULT_MODEL || model === PREVIOUS_LEGACY_DEFAULT_MODEL
-      ? DEFAULT_MODEL
-      : model,
-  );
-
-  // 🔄 迁移：如果有多个模型，只保留第一个（单选模式）
-  const finalModels = migratedModels.slice(0, 1);
-
   return {
-    mode: preference.mode === "manual" ? "manual" : "auto",
-    models: finalModels.length > 0 ? finalModels : defaultPreference.models,
+    mode: preference.mode === "manual" && models.length > 0 ? "manual" : "auto",
+    models,
   };
 }
 
-export function useImageModelPreference() {
+export function useImageModelPreference(open = false) {
   const preference = useSyncExternalStore(
     subscribe,
     getSnapshot,
@@ -139,16 +131,63 @@ export function useImageModelPreference() {
     [preference.models, setPreference],
   );
 
-  const activeImageGenerationPreference =
-    preference.mode === "manual" && preference.models.length > 0
-      ? preference
-      : undefined;
+  const [models, setModels] = useState<ImageModelInfo[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">(
+    open || preference.mode === "manual" ? "loading" : "ready",
+  );
+  const [reloadToken, setReloadToken] = useState(0);
+  const needsCatalog = open || preference.mode === "manual";
+  useEffect(() => {
+    void reloadToken;
+    if (!needsCatalog) {
+      setCatalogStatus("ready");
+      return;
+    }
+    let active = true;
+    fetchImageModels()
+      .then(({ models }) => {
+        if (!active || !Array.isArray(models)) return;
+        setModels(models);
+        setCatalogStatus("ready");
+      })
+      .catch(() => { if (active) setCatalogStatus("error"); });
+    return () => {
+      active = false;
+    };
+  }, [needsCatalog, reloadToken]);
+
+  const validatePreference = useCallback(
+    (value?: ImageModelPreference) => preferenceInCatalog(value, models),
+    [models],
+  );
+  const activeImageGenerationPreference = validatePreference(preference);
 
   return {
     preference,
+    models,
+    validatePreference,
     setPreference,
     setMode,
     toggleModel,
     activeImageGenerationPreference,
+    catalogStatus,
+    retryCatalog: useCallback(() => {
+      setCatalogStatus("loading");
+      setReloadToken((value) => value + 1);
+    }, []),
   };
+}
+
+function preferenceInCatalog(
+  value: ImageModelPreference | undefined,
+  models: ImageModelInfo[],
+) {
+  if (value?.mode !== "manual" || !Array.isArray(value.models)) return;
+  const valid = value.models.filter((id) =>
+    models.some((model) => model.id === id),
+  );
+  if (valid.length)
+    return valid.length === value.models.length
+      ? value
+      : { ...value, models: valid };
 }

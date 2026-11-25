@@ -76,6 +76,9 @@ type ChatSidebarPanelProps = {
   onSlashQuery: (query: string | null) => void;
   onMentionSelect: (item: MessageMentionPickerItem) => void;
   onSkillSelect: (item: SkillCommandItem) => void;
+  initialSendIssue?: string | null;
+  onRetryInitialSend?: () => void;
+  onSendInitialWithDefault?: () => void;
 };
 
 export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
@@ -111,6 +114,9 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     onSlashQuery,
     onMentionSelect,
     onSkillSelect,
+    initialSendIssue,
+    onRetryInitialSend,
+    onSendInitialWithDefault,
   } = props;
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const [showQueuePanel, setShowQueuePanel] = React.useState(false);
@@ -236,6 +242,32 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
           recovery={queueRecovery}
           busy={streaming || !connected}
         />
+        {initialSendIssue && (
+          <div
+            role="alert"
+            className="mb-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"
+          >
+            <p>{initialSendIssue}</p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                className="underline"
+                disabled={streaming}
+                onClick={onRetryInitialSend}
+              >
+                重试
+              </button>
+              <button
+                type="button"
+                className="underline"
+                disabled={streaming || !connected || !activeSessionId}
+                onClick={onSendInitialWithDefault}
+              >
+                按默认模型发送
+              </button>
+            </div>
+          </div>
+        )}
         <AnimatePresence>
           {showQueuePanel && !messageQueue.isEmpty && (
             <MessageQueuePanel

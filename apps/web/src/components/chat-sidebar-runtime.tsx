@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   ImageArtifact,
@@ -59,6 +59,7 @@ type ChatSidebarProps = {
   ws: WebSocketHandle;
   selectedCanvasElements?: CanvasSelectedElement[];
   onWidthChange?: (width: number) => void;
+  initialCatalogTimeoutMs?: number;
 };
 
 export function ChatSidebar({
@@ -79,6 +80,7 @@ export function ChatSidebar({
   ws,
   selectedCanvasElements,
   onWidthChange,
+  initialCatalogTimeoutMs = 10_000,
 }: ChatSidebarProps) {
   const breakpoint = useBreakpoint();
 
@@ -119,6 +121,37 @@ export function ChatSidebar({
   const chatInputRef = useRef<import("./chat-input").ChatInputHandle>(null);
 
   const initialPromptSent = useRef(false);
+  const [initialSendIssue, setInitialSendIssue] = useState<string | null>(null);
+  const [initialCatalogTimedOut, setInitialCatalogTimedOut] = useState(false);
+  const initialPayloadRef = useRef<{
+    attachments: ReadyAttachment[];
+    imagePreference?: ImageGenerationPreference;
+    agentModel?: string;
+  } | null>(null);
+  if (initialPayloadRef.current === null) {
+    try {
+      const attachments = sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY);
+      const imagePreference = sessionStorage.getItem(
+        INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+      );
+      const agentModel = sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY);
+      initialPayloadRef.current = {
+        attachments: attachments
+          ? (JSON.parse(attachments) as ReadyAttachment[])
+          : [],
+        ...(imagePreference
+          ? {
+              imagePreference: JSON.parse(
+                imagePreference,
+              ) as ImageGenerationPreference,
+            }
+          : {}),
+        ...(agentModel ? { agentModel } : {}),
+      };
+    } catch {
+      initialPayloadRef.current = { attachments: [] };
+    }
+  }
 
   const resources = useChatSidebarResources({
     accessToken,
@@ -145,7 +178,15 @@ export function ChatSidebar({
     canvasImageItems,
   } = resources;
 
-  const { activeImageGenerationPreference } = useImageModelPreference();
+  const {
+    activeImageGenerationPreference,
+    preference: imagePreference,
+    validatePreference,
+    catalogStatus: imageCatalogStatus,
+    retryCatalog: retryImageCatalog,
+  } = useImageModelPreference(Boolean(initialPrompt));
+  const validatePreferenceRef = useRef(validatePreference);
+  validatePreferenceRef.current = validatePreference;
   const activeImageGenerationPreferenceRef = useRef(
     activeImageGenerationPreference,
   );
@@ -157,9 +198,17 @@ export function ChatSidebar({
   );
   activeVideoGenerationPreferenceRef.current = activeVideoGenerationPreference;
 
-  const { model: agentModel } = useAgentModel();
-  const agentModelRef = useRef(agentModel);
-  agentModelRef.current = agentModel;
+  const {
+    model: selectedAgentModel,
+    activeModel,
+    validateModel,
+    catalogStatus: agentCatalogStatus,
+    retryCatalog: retryAgentCatalog,
+  } = useAgentModel();
+  const agentModelRef = useRef(activeModel);
+  agentModelRef.current = activeModel;
+  const validateModelRef = useRef(validateModel);
+  validateModelRef.current = validateModel;
 
   const { toast: showToast } = useToast();
   const failureBurstRef = useRef({ count: 0, startedAt: 0 });
@@ -377,49 +426,54 @@ export function ChatSidebar({
     )
       return;
 
-    let storedAttachments: ReadyAttachment[] | undefined;
-    let storedImageGenerationPreference: ImageGenerationPreference | undefined;
-    let storedAgentModel: string | undefined;
-    try {
-      const raw = sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY);
-      if (raw) {
-        storedAttachments = JSON.parse(raw) as ReadyAttachment[];
-        sessionStorage.removeItem(INITIAL_ATTACHMENTS_KEY);
-      }
-
-      const preferenceRaw = sessionStorage.getItem(
-        INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
-      );
-      if (preferenceRaw) {
-        storedImageGenerationPreference = JSON.parse(
-          preferenceRaw,
-        ) as ImageGenerationPreference;
-        sessionStorage.removeItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY);
-      }
-
-      const modelRaw = sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY);
-      if (modelRaw) {
-        storedAgentModel = modelRaw;
-        sessionStorage.removeItem(INITIAL_AGENT_MODEL_KEY);
-      }
-    } catch {
-      // Malformed JSON or unavailable storage
+    const payload = initialPayloadRef.current ?? { attachments: [] };
+    const explicitModel = payload.agentModel
+      ? normalizeAgentModelValue(payload.agentModel)
+      : selectedAgentModel;
+    const explicitImage = payload.imagePreference ?? imagePreference;
+    const needsAgentCatalog = explicitModel !== null;
+    const needsImageCatalog =
+      explicitImage?.mode === "manual" && explicitImage.models.length > 0;
+    const status = [
+      ...(needsAgentCatalog ? [agentCatalogStatus] : []),
+      ...(needsImageCatalog ? [imageCatalogStatus] : []),
+    ];
+    if (status.includes("error")) {
+      setInitialSendIssue("模型目录加载失败，提示词、模型选择与附件已保留。");
+      return;
     }
-
-    if (storedAgentModel) {
-      agentModelRef.current = normalizeAgentModelValue(storedAgentModel);
+    if (initialCatalogTimedOut) return;
+    if (status.includes("loading")) {
+      const timeout = setTimeout(() => {
+        setInitialCatalogTimedOut(true);
+        setInitialSendIssue("模型目录加载超时，提示词、模型选择与附件已保留。");
+      }, initialCatalogTimeoutMs);
+      return () => clearTimeout(timeout);
     }
-
+    const verifiedModel = explicitModel
+      ? validateModelRef.current(explicitModel)
+      : null;
+    const verifiedImage = validatePreferenceRef.current(explicitImage);
+    if (
+      (needsAgentCatalog && !verifiedModel) ||
+      (needsImageCatalog && !verifiedImage)
+    ) {
+      setInitialSendIssue("所选模型当前不可用，提示词、模型选择与附件已保留。");
+      return;
+    }
+    setInitialSendIssue(null);
     const timer = setTimeout(() => {
-      if (!activeSessionIdRef.current) return;
+      if (!activeSessionIdRef.current || initialPromptSent.current) return;
       initialPromptSent.current = true;
-      void handleSend(
-        initialPrompt,
-        storedAttachments ?? [],
-        storedImageGenerationPreference,
-      );
+      agentModelRef.current = verifiedModel;
+      for (const key of [
+        INITIAL_ATTACHMENTS_KEY,
+        INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+        INITIAL_AGENT_MODEL_KEY,
+      ])
+        sessionStorage.removeItem(key);
+      void handleSend(initialPrompt, payload.attachments, verifiedImage);
     }, 0);
-
     return () => clearTimeout(timer);
   }, [
     initialPrompt,
@@ -427,7 +481,42 @@ export function ChatSidebar({
     ws.connected,
     handleSend,
     activeSessionIdRef,
+    agentCatalogStatus,
+    imageCatalogStatus,
+    initialCatalogTimeoutMs,
+    selectedAgentModel,
+    imagePreference,
+    initialCatalogTimedOut,
   ]);
+
+  const retryInitialSend = useCallback(() => {
+    setInitialSendIssue(null);
+    setInitialCatalogTimedOut(false);
+    retryAgentCatalog();
+    retryImageCatalog();
+  }, [retryAgentCatalog, retryImageCatalog]);
+  const sendInitialWithDefault = useCallback(() => {
+    if (
+      !initialPrompt ||
+      initialPromptSent.current ||
+      !activeSessionIdRef.current ||
+      !ws.connected ||
+      streaming
+    )
+      return;
+    const payload = initialPayloadRef.current;
+    initialPromptSent.current = true;
+    agentModelRef.current = null;
+    activeImageGenerationPreferenceRef.current = undefined;
+    for (const key of [
+      INITIAL_ATTACHMENTS_KEY,
+      INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+      INITIAL_AGENT_MODEL_KEY,
+    ])
+      sessionStorage.removeItem(key);
+    setInitialSendIssue(null);
+    void handleSend(initialPrompt, payload?.attachments ?? [], undefined);
+  }, [activeSessionIdRef, handleSend, initialPrompt, streaming, ws.connected]);
 
   useChatSidebarReconnect({
     hasActiveSend,
@@ -481,6 +570,9 @@ export function ChatSidebar({
       onSlashQuery={setSlashQuery}
       onMentionSelect={handleMentionSelect}
       onSkillSelect={handleSkillSelect}
+      initialSendIssue={initialSendIssue}
+      onRetryInitialSend={retryInitialSend}
+      onSendInitialWithDefault={sendInitialWithDefault}
     />
   );
 

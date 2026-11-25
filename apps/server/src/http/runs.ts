@@ -75,6 +75,7 @@ export async function registerRunRoutes(
         }
       }
 
+      const resolvedModel = payload.model ?? model;
       const response = runCreateResponseSchema.parse(
         agentRuns.createRun(payload, {
           ...(authenticatedUser
@@ -83,14 +84,14 @@ export async function registerRunRoutes(
                 userId: authenticatedUser.id,
               }
             : {}),
-          ...(model ? { model } : {}),
+          ...(resolvedModel ? { model: resolvedModel } : {}),
           ...(sessionThread ? { threadId: sessionThread.threadId } : {}),
         }),
       );
 
       if (sessionThread && options.agentRunMetadataService) {
         await options.agentRunMetadataService.createAcceptedRun({
-          ...(model ? { model } : {}),
+          ...(resolvedModel ? { model: resolvedModel } : {}),
           runId: response.runId,
           sessionId: payload.sessionId,
           threadId: sessionThread.threadId,

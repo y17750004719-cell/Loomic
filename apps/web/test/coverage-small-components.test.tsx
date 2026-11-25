@@ -75,12 +75,15 @@ describe("small settings and canvas surfaces", () => {
     await waitFor(() =>
       expect(screen.getByRole("combobox")).toBeInTheDocument(),
     );
+    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+    expect(screen.getByText(/默认模型不可用/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "model-b" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith("model-b"));
     expect(screen.getByText("Agent settings updated.")).toBeInTheDocument();
+    expect(screen.queryByText(/默认模型不可用/)).not.toBeInTheDocument();
 
     const failingSave = vi.fn().mockRejectedValue(new Error("nope"));
     render(

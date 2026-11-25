@@ -86,9 +86,9 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
     const agentBtnRef = useRef<HTMLButtonElement>(null);
-    const { preference } = useImageModelPreference();
+    const { activeImageGenerationPreference, preference } = useImageModelPreference();
     const { preference: videoPreference } = useVideoModelPreference();
-    const { model: agentModel } = useAgentModel();
+    const { model } = useAgentModel();
 
     useImperativeHandle(ref, () => ({
       fill(text: string) {
@@ -145,13 +145,11 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
       onSubmit(
         trimmed,
         mergedAttachments,
-        preference.mode === "manual" && preference.models.length > 0
-          ? preference
-          : undefined,
+        activeImageGenerationPreference,
         videoPreference.mode === "manual" && videoPreference.models.length > 0
           ? videoPreference
           : undefined,
-        agentModel ?? undefined,
+        model ?? undefined,
       );
       setValue("");
       if (textareaRef.current) {
@@ -164,9 +162,9 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
       onSubmit,
       attachments,
       readyAttachments,
-      preference,
+      activeImageGenerationPreference,
       videoPreference,
-      agentModel,
+      model,
       selectedSeed,
     ]);
 

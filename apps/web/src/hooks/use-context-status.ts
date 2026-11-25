@@ -3,6 +3,7 @@
 import type { ContextStatus } from "@loomic/shared";
 import { useEffect, useMemo, useState } from "react";
 import { fetchModels } from "../lib/server-api";
+import { useAuth } from "../lib/auth-context";
 import type { Message } from "./use-chat-sessions";
 
 export function latestContextStatus(
@@ -23,11 +24,12 @@ export function latestContextStatus(
 }
 
 export function useContextStatus(messages: Message[], route: string | null) {
+  const { session } = useAuth();
   const [defaultModel, setDefaultModel] = useState<string>();
   useEffect(() => {
     if (route) return;
     let active = true;
-    void fetchModels()
+    void fetchModels(session?.access_token)
       .then((data) => {
         if (active) setDefaultModel(data.defaultModel);
       })
@@ -35,7 +37,7 @@ export function useContextStatus(messages: Message[], route: string | null) {
     return () => {
       active = false;
     };
-  }, [route]);
+  }, [route, session?.access_token]);
   const effectiveRoute = route ?? defaultModel;
   return useMemo(
     () =>
