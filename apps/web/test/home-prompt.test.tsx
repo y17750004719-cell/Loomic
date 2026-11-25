@@ -6,15 +6,18 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   HomePrompt,
   type HomePromptHandle,
 } from "../src/components/home-prompt";
+import { useImageModelPreference } from "../src/hooks/use-image-model-preference";
 import type { HomeExampleSelection } from "../src/lib/home-example-seeds";
 
 vi.mock("../src/components/agent-model-selector", () => ({
@@ -23,14 +26,17 @@ vi.mock("../src/components/agent-model-selector", () => ({
 vi.mock("../src/components/image-model-preference", () => ({
   ImageModelPreferencePopover: () => null,
 }));
-vi.mock("../src/hooks/use-agent-model", () => ({
-  useAgentModel: () => ({ model: "agent-model" }),
+const catalogs = vi.hoisted(() => ({
+  fetchModels: vi.fn(),
+  fetchImageModels: vi.fn(),
 }));
-vi.mock("../src/hooks/use-image-model-preference", () => ({
-  useImageModelPreference: () => ({
-    preference: { mode: "manual", models: ["image-model"] },
-  }),
-}));
+vi.mock("../src/lib/server-api", () => catalogs);
+
+const agentModel = "relay/conn-agent:gpt-6.1-sol";
+const imageModel = "relay/conn-image:gpt-image-2.6-flare";
+const agentKey = "loomic:agent-model";
+const imageKey = "loomic:image-model-preference";
+
 vi.mock("../src/hooks/use-video-model-preference", () => ({
   useVideoModelPreference: () => ({
     preference: { mode: "manual", models: ["video-model"] },
@@ -54,6 +60,18 @@ const seed: HomeExampleSelection = {
 };
 
 describe("HomePrompt", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(agentKey, agentModel);
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({ mode: "manual", models: [imageModel] }),
+    );
+    catalogs.fetchModels.mockResolvedValue({ models: [{ id: agentModel }] });
+    catalogs.fetchImageModels.mockResolvedValue({
+      models: [{ id: imageModel }],
+    });
+  });
   afterEach(() => {
     cleanup();
   });
@@ -71,11 +89,89 @@ describe("HomePrompt", () => {
     expect(onSubmit).toHaveBeenCalledWith(
       "filled prompt",
       undefined,
-      { mode: "manual", models: ["image-model"] },
+      { mode: "manual", models: [imageModel] },
       { mode: "manual", models: ["video-model"] },
-      "agent-model",
+      agentModel,
     );
     expect(input).toHaveValue("");
+  });
+
+  it("sends safely before catalogs load and preserves unavailable stored models", async () => {
+    type Catalog = { models: Array<{ id: string }> };
+    let resolveAgent!: (value: Catalog) => void;
+    let resolveImage!: (value: Catalog) => void;
+    catalogs.fetchModels.mockReturnValueOnce(
+      new Promise<Catalog>((resolve) => {
+        resolveAgent = resolve;
+      }),
+    );
+    catalogs.fetchImageModels.mockReturnValueOnce(
+      new Promise<Catalog>((resolve) => {
+        resolveImage = resolve;
+      }),
+    );
+    localStorage.setItem(agentKey, "change2pro/responses:gpt-6.1-sol");
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({
+        mode: "manual",
+        models: ["change2pro/image-openai:gpt-image-2.6-flare", imageModel],
+      }),
+    );
+    const onSubmit = vi.fn();
+    render(<HomePrompt onSubmit={onSubmit} />);
+    const input = screen.getByPlaceholderText("让 Loomic 帮你设计...");
+    fireEvent.change(input, { target: { value: "immediate" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onSubmit.mock.calls[0]?.[2]).toBeUndefined();
+    expect(onSubmit.mock.calls[0]?.[4]).toBe("change2pro/responses:gpt-6.1-sol");
+    expect(localStorage.getItem(agentKey)).toContain("change2pro/responses");
+
+    await act(async () => {
+      resolveAgent({ models: [{ id: agentModel }] });
+      resolveImage({ models: [{ id: imageModel }] });
+    });
+    await waitFor(() => expect(localStorage.getItem(agentKey)).toBe("change2pro/responses:gpt-6.1-sol"));
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual({
+      mode: "manual",
+      models: ["change2pro/image-openai:gpt-image-2.6-flare", imageModel],
+    });
+    fireEvent.change(input, { target: { value: "catalog ready" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onSubmit.mock.calls[1]?.[2]).toEqual({
+      mode: "manual",
+      models: [imageModel],
+    });
+    expect(onSubmit.mock.calls[1]?.[4]).toBe("change2pro/responses:gpt-6.1-sol");
+  });
+
+  it("retains preferences when one catalog fails and the other is empty", async () => {
+    catalogs.fetchModels.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    catalogs.fetchImageModels.mockResolvedValueOnce({ models: [] });
+    const onSubmit = vi.fn();
+    render(<HomePrompt onSubmit={onSubmit} />);
+    await act(async () => {});
+    expect(localStorage.getItem(agentKey)).toBe(agentModel);
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual({
+      mode: "manual",
+      models: [imageModel],
+    });
+  });
+
+  it("keeps a newer image choice when an older catalog arrives late", async () => {
+    type Catalog = { models: Array<{ id: string }> };
+    let resolveRequest!: (value: Catalog) => void;
+    catalogs.fetchImageModels.mockReturnValueOnce(
+      new Promise<Catalog>((resolve) => {
+        resolveRequest = resolve;
+      }),
+    );
+    const { result } = renderHook(() => useImageModelPreference());
+    const selected = { mode: "manual" as const, models: ["relay/current:img"] };
+    act(() => result.current.setPreference(selected));
+    await act(async () => resolveRequest({ models: [{ id: imageModel }] }));
+    expect(result.current.preference).toEqual(selected);
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual(selected);
   });
 
   it("merges seed image mentions with uploaded attachments and can clear the seed", async () => {
@@ -118,9 +214,9 @@ describe("HomePrompt", () => {
           name: "Product",
         },
       ],
-      { mode: "manual", models: ["image-model"] },
+      { mode: "manual", models: [imageModel] },
       { mode: "manual", models: ["video-model"] },
-      "agent-model",
+      agentModel,
     );
     await userEvent.click(screen.getByRole("button", { name: "清除" }));
     expect(onClear).toHaveBeenCalledOnce();

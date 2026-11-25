@@ -19,6 +19,23 @@ async function getModels(source: NodeJS.ProcessEnv) {
   }
 }
 
+async function getCatalog(env: ReturnType<typeof loadServerEnv>) {
+  const app = Fastify();
+  await registerModelRoutes(app, env);
+  try {
+    const response = await app.inject({ method: "GET", url: "/api/models" });
+    return {
+      statusCode: response.statusCode,
+      body: response.json() as {
+        models: Array<{ id: string }>;
+        defaultModel?: string;
+      },
+    };
+  } finally {
+    await app.close();
+  }
+}
+
 describe("GET /api/models", () => {
   afterEach(clearProviders);
 
@@ -147,5 +164,131 @@ describe("GET /api/models", () => {
       "change2pro/responses:gpt-6-astra",
     );
     expect(JSON.stringify(models)).not.toContain("responses-key");
+  });
+
+  it("normalizes a historical chat route alias in the default model", async () => {
+    const env = loadServerEnv(
+      {
+        agentModel: "relay/chat-responses:gpt-4.1",
+        providerConnections: [
+          {
+            providerId: "relay",
+            connectionId: "chat-responses",
+            protocol: "responses",
+            baseUrl: "https://relay.example/v1",
+            apiKey: "fixture-key",
+            capabilities: ["chat"],
+            models: ["gpt-4.1"],
+            enabled: true,
+          },
+        ],
+      },
+      {},
+    );
+    registerAllProviders(env);
+    const catalog = await getCatalog(env);
+    expect(catalog.body.defaultModel).toBe("relay/responses:gpt-4.1");
+  });
+
+  it("returns the real available default route and keeps the catalog available when Auto is ambiguous", async () => {
+    const connection = (connectionId: string) => ({
+      providerId: "Relay",
+      connectionId,
+      protocol: "responses",
+      baseUrl: "https://example.test/v1",
+      apiKey: "fixture",
+      enabled: true,
+      capabilities: ["chat"] as ProviderCapability[],
+      models: ["gpt-6-sol"],
+    });
+    const env = loadServerEnv(
+      {
+        agentModel: "gpt-6-sol",
+        providerConnections: [connection("first"), connection("second")],
+      },
+      {},
+    );
+    const ambiguous = await getCatalog(env);
+    expect(ambiguous.statusCode).toBe(200);
+    expect(ambiguous.body.models.map(({ id }) => id)).toEqual([
+      "Relay/first:gpt-6-sol",
+      "Relay/second:gpt-6-sol",
+    ]);
+    expect(ambiguous.body).not.toHaveProperty("defaultModel");
+
+    const explicit = await getCatalog({
+      ...env,
+      agentModel: "Relay/second:gpt-6-sol",
+    });
+    expect(explicit.body.defaultModel).toBe("Relay/second:gpt-6-sol");
+  });
+
+  it("uses the authenticated workspace default for an explicit uppercase UUID route", async () => {
+    const env = loadServerEnv(
+      {
+        agentModel: "relay/chat:gpt-6-sol",
+        providerConnections: [
+          {
+            providerId: "Relay",
+            connectionId: "8d5b9e24-3e4e-4c50-b6a3-9c0ea982b8bf",
+            protocol: "responses",
+            baseUrl: "https://example.test/v1",
+            apiKey: "fixture",
+            enabled: true,
+            capabilities: ["chat"],
+            models: ["gpt-6-sol"],
+          },
+        ],
+      },
+      {},
+    );
+    const app = Fastify();
+    await registerModelRoutes(app, env, {
+      auth: {
+        authenticate: async () => ({
+          id: "user",
+          email: "u",
+          accessToken: "fixture",
+          userMetadata: {},
+        }),
+      },
+      viewerService: {
+        ensureViewer: async () => ({ workspace: { id: "workspace" } }),
+      } as never,
+      settingsService: {
+        getWorkspaceSettings: async () => ({
+          defaultModel: "Relay/8d5b9e24-3e4e-4c50-b6a3-9c0ea982b8bf:gpt-6-sol",
+        }),
+      } as never,
+    });
+    try {
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/models",
+        headers: { authorization: "Bearer fixture" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().defaultModel).toBe(
+        "Relay/8d5b9e24-3e4e-4c50-b6a3-9c0ea982b8bf:gpt-6-sol",
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("does not advertise a half-configured Vertex default", async () => {
+    const response = await getCatalog(
+      loadServerEnv(
+        {
+          agentModel: "gemini-2.5-flash",
+          googleVertexProject: "fixture-project",
+          providerConnections: [],
+        },
+        {},
+      ),
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.body.models).toEqual([]);
+    expect(response.body).not.toHaveProperty("defaultModel");
   });
 });

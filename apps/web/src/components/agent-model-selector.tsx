@@ -1,20 +1,8 @@
 "use client";
 
 import { useAgentModel } from "@/hooks/use-agent-model";
-import { fetchModels } from "@/lib/server-api";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-
-type ModelOption = {
-  id: string;
-  name: string;
-  displayName?: string | undefined;
-  model?: string | undefined;
-  provider: string;
-  providerId?: string | undefined;
-  connectionId?: string | undefined;
-  protocol?: string | undefined;
-};
 
 // Sparkle icon SVG path from design spec
 const SPARKLE_ICON_PATH =
@@ -51,58 +39,11 @@ function ProviderLogo({ provider }: { provider: string }) {
   return null;
 }
 
-/**
- * Check if a model option is currently selected.
- * Handles both simple model IDs and composite format (providerId/connectionId:model).
- */
-function isModelSelected(m: ModelOption, currentModel: string | null): boolean {
-  if (!currentModel) return false;
-  if (currentModel === m.id) return true;
-
-  // Try to parse the current model ID
-  const colonIndex = currentModel.indexOf(":");
-  if (colonIndex <= 0) {
-    // Simple format: direct comparison with model name
-    return currentModel === m.model || currentModel === m.id;
-  }
-
-  // Composite format: extract providerId/connectionId:model
-  const route = currentModel.slice(0, colonIndex);
-  const modelName = currentModel.slice(colonIndex + 1);
-
-  const slashIndex = route.indexOf("/");
-  if (slashIndex <= 0) {
-    // No provider/connection info, just compare model name
-    return modelName === m.model || modelName === m.id;
-  }
-
-  const providerId = route.slice(0, slashIndex);
-  const connectionId = route.slice(slashIndex + 1);
-
-  // Match rules:
-  // 1. Model name matches
-  // 2. Provider ID matches
-  // 3. Connection ID matches
-  return (
-    (modelName === m.model || modelName === m.id) &&
-    (m.providerId === providerId || m.provider === providerId) &&
-    m.connectionId === connectionId
-  );
-}
-
 export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
-  const { model, setModel } = useAgentModel();
+  const { model, activeModel, models, setModel, defaultModelUnavailable } = useAgentModel();
   const [open, setOpen] = useState(false);
-  const [models, setModels] = useState<ModelOption[]>([]);
   const btnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-
-  // Fetch available models
-  useEffect(() => {
-    fetchModels()
-      .then((data) => setModels(data.models))
-      .catch(() => {});
-  }, []);
 
   // Close on outside click
   useEffect(() => {
@@ -131,7 +72,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
     return () => document.removeEventListener("keydown", handler);
   }, [open]);
 
-  const isActive = model !== null;
+  const isActive = activeModel !== null;
 
   // Auto-positioning popover (above or below based on available space)
   const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
@@ -200,6 +141,11 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
             <div className="mb-2 px-2 text-xs font-medium text-muted-foreground">
               Agent Model
             </div>
+            {defaultModelUnavailable && (
+              <p role="alert" className="px-2 pb-2 text-xs text-destructive">
+                工作区默认模型不可用，请选择明确的模型路由。
+              </p>
+            )}
             {/* Auto option */}
             <button
               type="button"
@@ -242,7 +188,7 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
                     : first.provider;
               return (
                 <div key={group} className="mt-2">
-                  <div className="flex items-center gap-1.5 px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/60">
+                  <div className="flex items-center gap-1.5 px-2 pb-1 text-[11px] font-medium tracking-wider text-muted-foreground/60">
                     <ProviderLogo provider={first.provider} />
                     {groupLabel}
                   </div>
@@ -250,26 +196,19 @@ export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
                     <button
                       key={m.id}
                       type="button"
-                      aria-pressed={isModelSelected(m, model)}
+                      aria-pressed={m.id === activeModel}
                       onClick={() => {
-                        setModel({
-                          model: m.model ?? m.id,
-                          ...(m.providerId ? { providerId: m.providerId } : {}),
-                          ...(m.connectionId
-                            ? { connectionId: m.connectionId }
-                            : {}),
-                          ...(m.protocol ? { protocol: m.protocol } : {}),
-                        });
+                        setModel(m.id);
                         setOpen(false);
                       }}
                       className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors ${
-                        isModelSelected(m, model)
+                        m.id === activeModel
                           ? "bg-accent/10 text-accent-foreground"
                           : "hover:bg-muted"
                       }`}
                     >
                       <span className="flex-1 text-left">{m.name}</span>
-                      {isModelSelected(m, model) && (
+                      {m.id === activeModel && (
                         <svg
                           aria-hidden="true"
                           className="h-3 w-3 text-accent-foreground"

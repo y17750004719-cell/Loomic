@@ -11,7 +11,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BackgroundJob, ImageArtifact, StreamEvent } from "@loomic/shared";
@@ -21,7 +21,7 @@ import type { CanvasSelectedElement } from "../src/lib/canvas-transform";
 
 import { ToastProvider } from "../src/components/toast";
 import { useChatSessions } from "../src/hooks/use-chat-sessions";
-import { INITIAL_ATTACHMENTS_KEY } from "../src/hooks/use-create-project";
+import { INITIAL_AGENT_MODEL_KEY, INITIAL_ATTACHMENTS_KEY, INITIAL_IMAGE_GENERATION_PREFERENCE_KEY } from "../src/hooks/use-create-project";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
 
 const {
@@ -140,6 +140,7 @@ describe("ChatSidebar", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: vi.fn((query: string) => ({
@@ -209,6 +210,7 @@ describe("ChatSidebar", () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
   });
 
   async function renderTimedOutJobs(
@@ -858,6 +860,87 @@ describe("ChatSidebar", () => {
     );
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
     expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("omits stale model routes before either catalog resolves (initial: %s)", async (initial) => {
+    fetchModelsMock.mockImplementation(() => new Promise(() => {}));
+    fetchImageModelsMock.mockImplementation(() => new Promise(() => {}));
+    const oldAgent = "change2pro/responses:gpt-6.1-sol";
+    const oldImage = JSON.stringify({ mode: "manual", models: ["change2pro/image-openai:gpt-image-2.6-flare"] });
+    localStorage.setItem("loomic:agent-model", oldAgent);
+    localStorage.setItem("loomic:image-model-preference", oldImage);
+    if (initial) {
+      sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, oldAgent);
+      sessionStorage.setItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY, oldImage);
+    }
+    render(
+      <ToastProvider>
+        <ChatSidebar accessToken="token" canvasId="canvas-1"
+          {...(initial ? { initialPrompt: "hello loom" } : {})}
+          {...(initial ? { initialCatalogTimeoutMs: 20 } : {})}
+          open onToggle={() => {}} ws={mockWs} />
+      </ToastProvider>,
+    );
+    if (!initial) {
+      const input = await screen.findByRole("textbox");
+      await userEvent.type(input, "hello loom{Enter}");
+    }
+    if (initial) {
+      expect(await screen.findByRole("alert")).toHaveTextContent("模型目录加载超时");
+      expect(mockWs.startRun).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY)).toBe(oldAgent);
+      expect(sessionStorage.getItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY)).toBe(oldImage);
+      await userEvent.click(screen.getByRole("button", { name: "按默认模型发送" }));
+    }
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
+    const payload = vi.mocked(mockWs.startRun).mock.calls[0]?.[0];
+    expect(payload).toHaveProperty("prompt", "hello loom");
+    expect(payload).not.toHaveProperty("model");
+    expect(payload).not.toHaveProperty("imageGenerationPreference");
+    expect(localStorage.getItem("loomic:agent-model")).toBe(oldAgent);
+  });
+
+  it("waits for slow catalogs and sends the explicit homepage model and attachments once", async () => {
+    const model = "relay/chat:gpt-6.1-sol";
+    const attachment = { assetId: "home-asset", url: "https://example.test/home.png", mimeType: "image/png", source: "upload", name: "home.png" };
+    sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, model);
+    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
+    fetchModelsMock.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      return { models: [{ id: model, model: "gpt-6.1-sol" }] };
+    });
+    render(<ToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="keep this" open onToggle={() => {}} ws={mockWs} /></ToastProvider>);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(mockWs.startRun).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "keep this", model, attachments: [attachment] }), expect.any(Function));
+    expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBeNull();
+  });
+
+  it("preserves an initial payload after catalog failure and retries the explicit route", async () => {
+    const model = "relay/chat:gpt-6.1-sol";
+    const attachment = { assetId: "retry-asset", url: "https://example.test/retry.png", mimeType: "image/png", source: "upload", name: "retry.png" };
+    sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, model);
+    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
+    fetchModelsMock.mockRejectedValue(new Error("offline"));
+    render(<ToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="retry me" open onToggle={() => {}} ws={mockWs} /></ToastProvider>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("目录加载失败");
+    expect(mockWs.startRun).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY)).toBe(model);
+    expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBe(JSON.stringify([attachment]));
+    fetchModelsMock.mockResolvedValue({ models: [{ id: model, model: "gpt-6.1-sol" }] });
+    await userEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "retry me", model, attachments: [attachment] }), expect.any(Function));
+  });
+
+  it("does not consume or duplicate an Auto initial payload under StrictMode", async () => {
+    const attachment = { assetId: "strict-asset", url: "https://example.test/strict.png", mimeType: "image/png", source: "upload", name: "strict.png" };
+    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
+    render(<StrictMode><ToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="strict prompt" open onToggle={() => {}} ws={mockWs} /></ToastProvider></StrictMode>);
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "strict prompt", attachments: [attachment] }), expect.any(Function));
+    expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBeNull();
   });
 
   it("keeps the explicit initial-prompt attachment override separate from canvas selection", async () => {

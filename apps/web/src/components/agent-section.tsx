@@ -1,6 +1,6 @@
 "use client";
 
-import type { ModelInfo } from "@loomic/shared";
+import type { ModelInfo, ModelListResponse } from "@loomic/shared";
 import { useEffect, useState } from "react";
 
 import { Button } from "./ui/button";
@@ -9,7 +9,7 @@ import { Label } from "./ui/label";
 interface AgentSectionProps {
   defaultModel: string;
   onSave: (defaultModel: string) => Promise<void>;
-  fetchModels: () => Promise<{ models: ModelInfo[] }>;
+  fetchModels: () => Promise<ModelListResponse>;
 }
 
 export function AgentSection({
@@ -20,6 +20,7 @@ export function AgentSection({
   const [selectedModel, setSelectedModel] = useState(initialModel);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
+  const [defaultModelUnavailable, setDefaultModelUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -33,12 +34,11 @@ export function AgentSection({
       .then((data) => {
         setModels(data.models);
         const ids = data.models.map((m: ModelInfo) => m.id);
-        const firstModelId = ids[0];
-        if (firstModelId) {
-          setSelectedModel((current) =>
-            ids.includes(current) ? current : firstModelId,
-          );
-        }
+        setDefaultModelUnavailable(!data.defaultModel);
+        if (data.defaultModel && ids.includes(data.defaultModel))
+          setSelectedModel(data.defaultModel);
+        else
+          setSelectedModel((current) => (ids.includes(current) ? current : ""));
       })
       .catch(() => setModels([]))
       .finally(() => setModelsLoading(false));
@@ -53,6 +53,7 @@ export function AgentSection({
 
     try {
       await onSave(selectedModel);
+      setDefaultModelUnavailable(false);
       setFeedback({ type: "success", message: "Agent settings updated." });
     } catch {
       setFeedback({
@@ -83,12 +84,22 @@ export function AgentSection({
               onChange={(e) => setSelectedModel(e.target.value)}
               className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
+              {!selectedModel && (
+                <option value="" disabled>
+                  请选择明确的模型路由...
+                </option>
+              )}
               {models.map((model) => (
                 <option key={model.id} value={model.id}>
                   {model.name} ({model.provider})
                 </option>
               ))}
             </select>
+          )}
+          {defaultModelUnavailable && !modelsLoading && (
+            <output className="text-sm text-destructive">
+              当前工作区默认模型不可用，请选择明确的模型路由并保存。
+            </output>
           )}
           <p className="text-xs text-muted-foreground">
             This model will be used for all new agent runs in your workspace.
@@ -103,7 +114,11 @@ export function AgentSection({
           </p>
         )}
 
-        <Button type="submit" disabled={saving || !hasChanges} size="sm">
+        <Button
+          type="submit"
+          disabled={saving || !hasChanges || !selectedModel}
+          size="sm"
+        >
           {saving ? "Saving..." : "Save"}
         </Button>
       </form>
