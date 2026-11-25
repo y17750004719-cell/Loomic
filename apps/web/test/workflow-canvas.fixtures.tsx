@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   createImageGenerationJob: vi.fn(),
+  createImageRegionEditJob: vi.fn(),
   createVideoGenerationJob: vi.fn(),
   fetchJob: vi.fn(),
   fetchWorkflowCanvas: vi.fn(),

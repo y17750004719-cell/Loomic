@@ -9,6 +9,14 @@ it.each(["transparent-brush", "white-brush"] as const)(
     const ctx = {
       canvas: { ...brush },
       fillStyle: "",
+      getImageData: () => ({
+        data: new Uint8ClampedArray([
+          255,
+          255,
+          255,
+          format === "transparent-brush" ? 0 : 255,
+        ]),
+      }),
       globalCompositeOperation: "source-over",
       fillRect(...args: number[]) {
         commands.push([this.globalCompositeOperation, this.fillStyle, ...args]);

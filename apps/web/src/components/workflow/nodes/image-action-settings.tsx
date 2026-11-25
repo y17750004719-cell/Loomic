@@ -12,6 +12,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { type ImageAction, actionLabels } from "../utils/image-action";
 
+import { stableKey } from "../utils/sync";
+
 const inputClass =
   "w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 
@@ -33,6 +35,8 @@ export function ImageActionSettings({
   onSave: (source: WorkflowActionSource | undefined) => Promise<void>;
 }) {
   const activeSource = isOverridden ? saved : (inherited ?? saved);
+  const activeKey = stableKey(activeSource);
+  const syncedKey = useRef(activeKey);
   const compatibleModels = imageModels.flatMap((model) => {
     const binding = imageToolModelBindingFor(model, action);
     return binding
@@ -73,7 +77,9 @@ export function ImageActionSettings({
   const lock = useRef(false);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    const next = isOverridden ? saved : (inherited ?? saved);
+    if (syncedKey.current === activeKey) return;
+    syncedKey.current = activeKey;
+    const next = activeSource;
     setChoice(
       next
         ? {
@@ -87,7 +93,7 @@ export function ImageActionSettings({
     setAddonBinding(next);
     setModelBinding(workflowModelActionSourceSchema.safeParse(next).data);
     setFormVersion((version) => version + 1);
-  }, [saved, inherited, isOverridden]);
+  }, [activeKey, activeSource]);
   const save = (source: WorkflowActionSource | undefined) => {
     if (lock.current) return;
     lock.current = true;
@@ -95,6 +101,7 @@ export function ImageActionSettings({
     void onSave(source)
       .then(() => {
         const next = source ?? (isOverridden ? inherited : undefined);
+        syncedKey.current = stableKey(next);
         setChoice(
           next
             ? {
@@ -107,7 +114,8 @@ export function ImageActionSettings({
         );
         setAddonBinding(next);
         setModelBinding(workflowModelActionSourceSchema.safeParse(next).data);
-        setFormVersion((version) => version + 1);
+        if (!source && next?.type === choice?.type)
+          setFormVersion((version) => version + 1);
         setStatus(
           source
             ? "已保存绑定"

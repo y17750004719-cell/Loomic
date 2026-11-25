@@ -34,7 +34,8 @@ it("preserves tool sizes and hides the brush ring outside the visible image", ()
   });
   fireEvent.load(original);
   const canvas = screen.getByLabelText<HTMLCanvasElement>("擦除选区");
-  const stage = canvas.parentElement!.parentElement!;
+  const stage = canvas.parentElement?.parentElement;
+  if (!stage) throw new Error("Missing selection stage");
   vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 200, 200),
   );
@@ -211,3 +212,150 @@ it.each(["erase", "repaint"] as const)(
     expect(syncRemote).toHaveBeenCalledTimes(1);
   },
 );
+
+it("preserves pixels and description through source switches, and blocks an erased or subthreshold selection", async () => {
+  const failedSubmit = vi.fn();
+  const submit = vi.fn().mockResolvedValue(undefined);
+  const onSettings = vi.fn();
+  const uploadAsset = vi.fn();
+  const view = (
+    sourceKey: string,
+    source?: { label: string; submit: typeof submit },
+    loading = false,
+    sourceError?: string,
+  ) => (
+    <WorkflowCanvasContext.Provider
+      value={
+        {
+          imageModels: [],
+          uploadAsset,
+        } as unknown as WorkflowCanvasContextValue
+      }
+    >
+      <ImageEraseEditor
+        assetId="fixture"
+        nodeId="image"
+        left={0}
+        top={0}
+        width={200}
+        height={200}
+        operation="repaint"
+        onSettings={onSettings}
+        onClose={vi.fn()}
+        sourceKey={sourceKey}
+        sourceLoading={loading}
+        source={source}
+        sourceError={sourceError}
+      />
+    </WorkflowCanvasContext.Provider>
+  );
+  const { rerender } = render(view("unbound"));
+  const image = screen.getByAltText("重绘原图");
+  Object.defineProperties(image, {
+    naturalWidth: { value: 200 },
+    naturalHeight: { value: 200 },
+  });
+  fireEvent.load(image);
+  const canvas = screen.getByLabelText<HTMLCanvasElement>("重绘选区");
+  let paintedAlpha = 0;
+  let brushAlpha = 64;
+  const context = {
+    globalCompositeOperation: "source-over",
+    clearRect: () => {
+      paintedAlpha = 0;
+    },
+    fillRect: vi.fn(),
+    beginPath: vi.fn(),
+    arc: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+    fill: () => {
+      paintedAlpha =
+        context.globalCompositeOperation === "destination-out" ? 0 : brushAlpha;
+    },
+    getImageData: () => ({
+      data: new Uint8ClampedArray([255, 0, 255, paintedAlpha]),
+    }),
+  };
+  canvas.setPointerCapture = vi.fn();
+  vi.spyOn(canvas, "getContext").mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  );
+  vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 200, 200),
+  );
+  const draw = (x: number) => {
+    for (const kind of ["pointerdown", "pointerup"])
+      fireEvent(
+        canvas,
+        new MouseEvent(kind, { bubbles: true, clientX: x, clientY: 50 }),
+      );
+  };
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button("矩形"));
+  draw(50);
+  expect(button("撤销")).toBeDisabled();
+  fireEvent.click(button("画笔"));
+  draw(50);
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "保持光线" },
+  });
+  fireEvent.click(button("未绑定来源 · 去设置"));
+  expect(onSettings).toHaveBeenCalledTimes(1);
+  rerender(view("A", undefined, true));
+  expect(screen.getByText("正在同步来源…")).toBeVisible();
+  expect(button("重绘")).toBeDisabled();
+  rerender(view("A", { label: "来源 A", submit: failedSubmit }));
+  expect(screen.getByText("来源 A")).toBeVisible();
+  expect(button("重绘")).toBeDisabled();
+  brushAlpha = 255;
+  draw(50);
+  expect(button("重绘")).toBeEnabled();
+  fireEvent.click(button("橡皮"));
+  draw(50);
+  expect(button("重绘")).toBeDisabled();
+  expect(failedSubmit).not.toHaveBeenCalled();
+  fireEvent.click(button("撤销"));
+  rerender(view("B", undefined, false, "来源不可用"));
+  expect(screen.getByRole("alert")).toHaveTextContent("来源不可用");
+  expect(button("重绘")).toBeDisabled();
+  expect(screen.queryByText("来源 A")).toBeNull();
+  rerender(view("B", { label: "来源 B", submit }));
+  expect(screen.getByLabelText("重绘选区")).toBe(canvas);
+  expect(screen.getByRole("textbox")).toHaveValue("保持光线");
+  expect(button("撤销")).toBeEnabled();
+  expect(paintedAlpha).toBe(255);
+  fireEvent.click(button("重绘"));
+  await vi.waitFor(() =>
+    expect(submit).toHaveBeenCalledExactlyOnceWith(canvas, "保持光线"),
+  );
+  expect(failedSubmit).not.toHaveBeenCalled();
+  expect(uploadAsset).not.toHaveBeenCalled();
+});
+
+it("submits a newly selected mask-free cutout source", async () => {
+  const submit = vi.fn().mockResolvedValue(undefined);
+  const onClose = vi.fn();
+  render(
+    <WorkflowCanvasContext.Provider
+      value={{ imageModels: [] } as unknown as WorkflowCanvasContextValue}
+    >
+      <ImageEraseEditor
+        assetId="fixture"
+        nodeId="image"
+        left={0}
+        top={0}
+        width={200}
+        height={200}
+        operation="cutout"
+        source={{ label: "新版抠图", submit }}
+        onSettings={vi.fn()}
+        onClose={onClose}
+      />
+    </WorkflowCanvasContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "开始抠图" }));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(submit).toHaveBeenCalledExactlyOnceWith(null, "");
+});

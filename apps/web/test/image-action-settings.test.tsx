@@ -126,9 +126,11 @@ describe("ImageActionSettings", () => {
       ],
     };
     let imageActions: WorkflowActions = {};
+    let catalogReads = 0;
     vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
       const path = new URL(input).pathname;
       if (path === "/api/runninghub/definitions") {
+        catalogReads++;
         return Response.json({ definitions: [definition] });
       }
       if (path === "/api/image-models") return Response.json({ models: [] });
@@ -184,9 +186,31 @@ describe("ImageActionSettings", () => {
       ).toHaveValue(2048);
     }
     await expectSavedApp();
+    expect(catalogReads).toBe(1);
     first.unmount();
     const reopened = render(tools);
     await expectSavedApp();
+    expect(catalogReads).toBe(2);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "处理分辨率" }), {
+      target: { value: "3072" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
+    await waitFor(() =>
+      expect(imageActions.cutout).toMatchObject({
+        map: { params: { resolution: 3072 } },
+      }),
+    );
+    expect(catalogReads).toBe(2);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "处理分辨率" }), {
+      target: { value: "2048" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
+    await waitFor(() =>
+      expect(imageActions.cutout).toMatchObject({
+        map: { params: { resolution: 2048 } },
+      }),
+    );
+    expect(catalogReads).toBe(2);
     reopened.unmount();
 
     // Older bindings have the definition ID but did not store the variant.
@@ -308,6 +332,98 @@ describe("ImageActionSettings", () => {
       fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
       await waitFor(() => expect(combo(0)).toHaveValue("model"));
       expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
+    },
+  );
+
+  it.each([true, false])(
+    "clears a saved binding after selecting the empty option (canvas: %s)",
+    async (isOverridden) => {
+      const saved = {
+        type: "model",
+        connectionId: "relay/images",
+        modelId: "gpt-image-2.6-flare",
+      } as const;
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      render(
+        <ImageActionSettings
+          action="erase"
+          token="fixture"
+          saved={saved}
+          inherited={isOverridden ? saved : undefined}
+          isOverridden={isOverridden}
+          imageModels={imageModels}
+          onSave={onSave}
+        />,
+      );
+      fireEvent.change(combo(0), { target: { value: "" } });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: isOverridden ? "跟随全局默认" : "清除配置",
+        }),
+      );
+      expect(
+        await screen.findByText(
+          isOverridden ? "已恢复跟随全局默认" : "已清除绑定",
+        ),
+      ).toBeVisible();
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(combo(0)).toHaveValue(isOverridden ? "model" : "");
+      if (isOverridden)
+        expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
+    },
+  );
+
+  it.each(["workflow", "app"] as const)(
+    "explains the required repaint mask channel for %s",
+    async (variant) => {
+      const definition = {
+        id: "00000000-0000-4000-8000-000000000002",
+        connectionId: "runninghub",
+        sourceType: variant,
+        revision: 1,
+        name: "Fixture repaint",
+        archived: false,
+        signature: "fixture",
+        fields: ["image", "mask", "prompt"].map((slotId) => ({
+          slotId,
+          nodeId: slotId,
+          fieldName: slotId,
+          classType: "LoadImage",
+          kind: slotId === "prompt" ? "text" : "image",
+          label: slotId,
+          required: true,
+        })),
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockImplementation(async () =>
+            Response.json({ definitions: [definition] }),
+          ),
+      );
+      render(
+        <ImageActionSettings
+          action="repaint"
+          token="fixture"
+          saved={{
+            type: "runninghub",
+            variant,
+            definitionId: definition.id,
+            revision: 1,
+            map: { image: "image", mask: "mask", prompt: "prompt" },
+          }}
+          onSave={vi.fn()}
+          imageModels={imageModels}
+        />,
+      );
+      expect(
+        await screen.findByText(
+          variant === "app"
+            ? /AI 应用不会自动改写内部蒙版通道/
+            : /请选择读取图像亮度的蒙版输入/,
+        ),
+      ).toBeVisible();
     },
   );
 });

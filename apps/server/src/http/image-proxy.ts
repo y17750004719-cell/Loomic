@@ -4,7 +4,10 @@ import type { FastifyInstance } from "fastify";
  * Proxy endpoint for fetching external images server-side, bypassing browser CORS restrictions.
  * Used by the frontend to load generated images into the canvas.
  */
-export function registerImageProxyRoute(app: FastifyInstance) {
+export function registerImageProxyRoute(
+  app: FastifyInstance,
+  { timeoutMs = 30_000, maxBytes = 25 * 1024 * 1024 } = {},
+) {
   const allowedOrigins = buildAllowedOrigins();
 
   app.get<{
@@ -40,8 +43,12 @@ export function registerImageProxyRoute(app: FastifyInstance) {
     }
 
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
       if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
         if (response.status === 401) {
           return reply
             .status(401)
@@ -64,15 +71,53 @@ export function registerImageProxyRoute(app: FastifyInstance) {
 
       const contentType =
         response.headers.get("content-type") ?? "application/octet-stream";
-      const buffer = Buffer.from(await response.arrayBuffer());
+      const tooLarge = () =>
+        reply.status(413).send({ error: "Image exceeds size limit" });
+      const length = Number(response.headers.get("content-length"));
+      if (Number.isInteger(length) && length > maxBytes) {
+        void response.body?.cancel().catch(() => undefined);
+        return tooLarge();
+      }
+      const reader = response.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      if (reader) {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+              void reader.cancel().catch(() => undefined);
+              return tooLarge();
+            }
+            chunks.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        total = bytes.byteLength;
+        if (total > maxBytes) return tooLarge();
+        chunks.push(bytes);
+      }
 
       return reply
         .header("content-type", contentType)
         .header("cache-control", "private, max-age=300")
-        .send(buffer);
+        .send(Buffer.concat(chunks, total));
     } catch (error) {
+      if (
+        error instanceof Error &&
+        ["TimeoutError", "AbortError"].includes(error.name)
+      ) {
+        return reply
+          .status(504)
+          .send({ error: "Image source request timed out" });
+      }
       request.log.warn(
-        { error: error instanceof Error ? error.message : String(error) },
+        { error: error instanceof Error ? error.name : "UnknownError" },
         "image proxy upstream request failed",
       );
       return reply.status(502).send({ error: "Failed to fetch image" });

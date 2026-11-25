@@ -60,6 +60,7 @@ type Row = {
       kind: "cutout" | "erase" | "repaint";
       imageAssetId: string;
       maskAssetId?: string;
+      maskFormat?: "transparent-brush" | "white-brush";
     };
   };
   generation_started_at?: string;
@@ -215,30 +216,41 @@ export async function executeWorkflow(
         oriented.height !== maskMeta.height
       )
         fail("invalid_input", "蒙版必须是与原图尺寸一致的 PNG。");
-      if (action.kind === "repaint") {
+      if (action.kind === "repaint" || action.maskFormat) {
         const limitInputPixels = 24_000_000;
         if (oriented.width * oriented.height > limitInputPixels)
-          fail("invalid_input", "重绘蒙版像素尺寸过大。");
+          fail("invalid_input", "蒙版像素尺寸过大。");
         const { data, info } = await sharp(mask.buffer, { limitInputPixels })
+          .toColourspace("srgb")
           .ensureAlpha()
           .raw()
-          .toBuffer({ resolveWithObject: true });
-        let white = false;
+          .toBuffer({ resolveWithObject: true })
+          .catch(() => fail("invalid_input", "蒙版无法解码。"));
+        let hasSelection = false;
         for (let i = 0; i < data.length; i += info.channels) {
           const value = data[i];
+          const alpha = data[i + 3] ?? 255;
+          if (action.kind === "erase") {
+            hasSelection =
+              action.maskFormat === "transparent-brush"
+                ? alpha < 255
+                : alpha > 0 && !!(value || data[i + 1] || data[i + 2]);
+            if (hasSelection) break;
+            continue;
+          }
           if (
             (value !== 0 && value !== 255) ||
             data[i + 1] !== value ||
             data[i + 2] !== value ||
-            data[i + 3] !== 255
+            alpha !== 255
           )
             fail(
               "invalid_input",
               "重绘蒙版必须是白色选区、黑色背景的不透明黑白 PNG。",
             );
-          white ||= value === 255;
+          hasSelection ||= value === 255;
         }
-        if (!white) fail("invalid_input", "重绘蒙版没有白色选区。");
+        if (!hasSelection) fail("invalid_input", "蒙版没有有效选区。");
       }
       verified.set(action.imageAssetId, original);
       verified.set(action.maskAssetId, mask);

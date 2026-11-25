@@ -17,6 +17,7 @@ import {
   type ReactNode,
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -37,6 +38,7 @@ import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
 import type { ImageAction } from "./image-action";
 import { useSelectionTools } from "./selection-tools";
+import { stableKey } from "./sync";
 
 import { addonNodes } from "@/providers/addon-nodes";
 import type { WorkflowNode } from "../types";
@@ -319,10 +321,13 @@ function GenerationComposerOverlay({
   const [regionEdit, setRegionEdit] = useState<{
     operation: ImageAction;
     assetId: string;
-    source?: {
-      label: string;
-      submit(selection: HTMLCanvasElement, note: string): Promise<void>;
-    };
+  }>();
+  const [preparedSource, setPreparedSource] = useState<{
+    key: string;
+    prepared?: Awaited<
+      ReturnType<(typeof imageActionAdapters)[number]["prepare"]>
+    >;
+    error?: string;
   }>();
   const [actionError, setActionError] = useState("");
   const [failedAction, setFailedAction] = useState<ImageAction>();
@@ -339,6 +344,76 @@ function GenerationComposerOverlay({
     setPortalTarget(composerBoundaryRef?.current ?? null);
   }, [composerBoundaryRef]);
   const viewport = useViewport();
+  const activeSource = regionEdit && actions?.[regionEdit.operation];
+  const sourceKey = stableKey([regionEdit, activeSource, accessToken]);
+  const activeAdapter = imageActionAdapters.find(
+    (item) => item.sourceType === activeSource?.type,
+  );
+  useEffect(() => {
+    if (!regionEdit || !activeSource || !activeAdapter) {
+      if (preparedSource?.key !== undefined) setPreparedSource(undefined);
+      return;
+    }
+    if (preparedSource?.key === sourceKey) return;
+    let cancelled = false;
+    void activeAdapter
+      .prepare(accessToken, regionEdit.operation, activeSource)
+      .then(
+        (prepared) => {
+          if (!cancelled) setPreparedSource({ key: sourceKey, prepared });
+        },
+        (error) => {
+          if (!cancelled)
+            setPreparedSource({
+              key: sourceKey,
+              error: sanitizeErrorMessage(error, "图片工具来源无法加载。"),
+            });
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    regionEdit,
+    activeSource,
+    activeAdapter,
+    sourceKey,
+    accessToken,
+    preparedSource?.key,
+  ]);
+  const currentPreparation =
+    preparedSource?.key === sourceKey ? preparedSource : undefined;
+  const prepared = activeAdapter && currentPreparation?.prepared;
+  const sourceError =
+    activeSource && activeSource.type !== "model" && !activeAdapter
+      ? "图片工具来源不可用，请重新配置。"
+      : currentPreparation?.error;
+  const source =
+    prepared && activeSource && regionEdit && runImageAction
+      ? {
+          label: prepared.label,
+          submit: async (selection: HTMLCanvasElement | null, note: string) => {
+            const { operation, assetId } = regionEdit;
+            let maskAssetId: string | undefined;
+            if (prepared.createMask) {
+              if (!selection || !uploadAsset)
+                throw new Error("无法上传选区蒙版。");
+              maskAssetId = await uploadAsset(
+                await pngFile(prepared.createMask(selection), "蒙版.png"),
+              );
+            }
+            await runImageAction({
+              kind: operation,
+              sourceNodeId: node.id,
+              imageAssetId: assetId,
+              ...(maskAssetId ? { maskAssetId } : {}),
+              ...(operation === "repaint" ? { note } : {}),
+              source: activeSource,
+            });
+          },
+        }
+      : undefined;
+
   if (composerBoundaryRef && !portalTarget) return null;
 
   const isVideo = node.type === "video-generator";
@@ -434,30 +509,12 @@ function GenerationComposerOverlay({
                   source,
                 );
                 if (prepared.createMask) {
-                  if (!uploadAsset) throw new Error("无法上传选区蒙版。");
-                  const createMask = prepared.createMask;
-                  setRegionEdit({
-                    assetId,
-                    operation: action,
-                    source: {
-                      label: prepared.label,
-                      submit: async (selection, note) => {
-                        const file = await pngFile(
-                          createMask(selection),
-                          "蒙版.png",
-                        );
-                        const maskAssetId = await uploadAsset(file);
-                        await runImageAction({
-                          kind: action,
-                          sourceNodeId: node.id,
-                          imageAssetId: assetId,
-                          maskAssetId,
-                          ...(action === "repaint" ? { note } : {}),
-                          source,
-                        });
-                      },
-                    },
+                  const nextRegion = { assetId, operation: action };
+                  setPreparedSource({
+                    key: stableKey([nextRegion, source, accessToken]),
+                    prepared,
                   });
+                  setRegionEdit(nextRegion);
                 } else
                   await runImageAction({
                     kind: action,
@@ -527,14 +584,20 @@ function GenerationComposerOverlay({
         <ImageEraseEditor
           assetId={regionEdit.assetId}
           operation={regionEdit.operation}
-          source={regionEdit.source}
+          source={source}
+          sourceLoading={Boolean(activeAdapter && !currentPreparation)}
+          sourceError={sourceError}
+          sourceKey={sourceKey}
           nodeId={node.id}
           left={viewport.x + x * viewport.zoom}
           top={top}
           width={size.width * viewport.zoom}
           height={size.height * viewport.zoom}
-          onSettings={() => openSettings(regionEdit.operation)}
-          onClose={() => setRegionEdit(undefined)}
+          onSettings={(trigger) => openSettings(regionEdit.operation, trigger)}
+          onClose={() => {
+            setRegionEdit(undefined);
+            setPreparedSource(undefined);
+          }}
         />
       )}
       {generation && !regionEdit && (

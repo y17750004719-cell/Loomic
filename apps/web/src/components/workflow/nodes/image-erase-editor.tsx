@@ -35,6 +35,19 @@ const tools = {
 };
 type Tool = keyof typeof tools;
 type Stroke = { tool: Tool; width: number; points: Point[] };
+
+function selectionAlpha(canvas: HTMLCanvasElement | null, strokes: Stroke[]) {
+  if (!canvas?.width || !canvas.height || !strokes.length) return 0;
+  const context = canvas.getContext("2d");
+  if (!context?.getImageData)
+    return strokes.some((item) => item.tool !== "eraser") ? 255 : 0;
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  let alpha = 0;
+  for (let i = 3; i < data.length && alpha < 128; i += 4)
+    alpha = Math.max(alpha, data[i] ?? 0);
+  return alpha;
+}
+
 const bar =
   "nodrag nopan nowheel pointer-events-auto absolute flex items-center gap-2 rounded-xl border bg-card p-2 shadow-card";
 
@@ -48,6 +61,9 @@ export function ImageEraseEditor({
   onSettings,
   onClose,
   source,
+  sourceLoading,
+  sourceError,
+  sourceKey,
   operation = "erase",
 }: {
   assetId: string;
@@ -59,10 +75,16 @@ export function ImageEraseEditor({
   height: number;
   onSettings: (trigger: HTMLElement) => void;
   onClose: () => void;
+  sourceLoading?: boolean;
+  sourceError?: string | undefined;
+  sourceKey?: string;
   source?:
     | {
         label: string;
-        submit(selection: HTMLCanvasElement, note: string): Promise<void>;
+        submit(
+          selection: HTMLCanvasElement | null,
+          note: string,
+        ): Promise<void>;
       }
     | undefined;
 }) {
@@ -92,6 +114,8 @@ export function ImageEraseEditor({
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const [cursor, setCursor] = useState<Point | null>(null);
   const [count, setCount] = useState(0);
+  const [alpha, setAlpha] = useState(0);
+  const minAlpha = source && operation === "repaint" ? 128 : 1;
   const history = useRef<Stroke[]>([]);
   const stroke = useRef<Stroke>(null);
   const mask = useRef<HTMLCanvasElement>(null);
@@ -103,6 +127,7 @@ export function ImageEraseEditor({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const request = useRef<ImageToolRequest>(null);
+  const previousSource = useRef(sourceKey);
   const submittedJobId = useRef<string>(null);
   const lock = useRef(false);
   const controller = useRef<AbortController>(null);
@@ -111,11 +136,44 @@ export function ImageEraseEditor({
     closeButton.current?.focus();
     return () => controller.current?.abort();
   }, []);
+  useEffect(() => {
+    if (phase || previousSource.current === sourceKey) return;
+    previousSource.current = sourceKey;
+    if (submittedJobId.current) return;
+    request.current = null;
+    setPending(false);
+    setError("");
+  }, [sourceKey, phase]);
   const fit = natural.width
     ? Math.min(width / natural.width, height / natural.height)
     : 0;
   const center = left + width / 2;
   const disabled = Boolean(phase || pending);
+  const sourceReady = Boolean(
+    (source || binding) && !sourceLoading && !sourceError,
+  );
+  const canSubmit =
+    !phase &&
+    (Boolean(submittedJobId.current) ||
+      (sourceReady &&
+        !noteTooLong &&
+        (!noteRequired || Boolean(note.trim())) &&
+        (operation === "cutout" || alpha >= minAlpha)));
+  const sourceLabel = source?.label ?? model?.displayName ?? binding?.modelId;
+  const sourceSettings = (
+    <Button
+      size="sm"
+      variant="ghost"
+      disabled={disabled}
+      onClick={(event) => onSettings(event.currentTarget)}
+    >
+      {sourceLabel
+        ? "切换来源"
+        : sourceError
+          ? "去设置"
+          : "未绑定来源 · 去设置"}
+    </Button>
+  );
   const strokeTool = stroke.current?.tool ?? tool;
   const scale = fit * zoom;
   const diameter = stroke.current
@@ -196,28 +254,34 @@ export function ImageEraseEditor({
   }
 
   async function submit() {
-    if (
-      (operation !== "cutout" && !mask.current) ||
-      lock.current ||
-      noteTooLong ||
-      (noteRequired && !note.trim()) ||
-      (!source && !binding)
-    )
-      return;
+    if (lock.current) return;
+    if (!submittedJobId.current) {
+      if (!sourceReady || noteTooLong || (noteRequired && !note.trim())) return;
+      if (
+        operation !== "cutout" &&
+        (stroke.current ||
+          selectionAlpha(mask.current, history.current.slice(0, count)) <
+            minAlpha)
+      ) {
+        setError("请先涂抹需要处理的区域。");
+        return;
+      }
+    }
     lock.current = true;
     const nextController = new AbortController();
     controller.current = nextController;
     const signal = nextController.signal;
     setError("");
     try {
-      if (source && mask.current) {
+      if (source && !submittedJobId.current) {
         setPhase(`正在提交${label}…`);
         await source.submit(mask.current, note.trim());
         onClose();
         return;
       }
-      if (!binding || !persistNow || !syncRemote) return;
+      if (!syncRemote) return;
       if (!request.current) {
+        if (!binding || !persistNow) return;
         const input = {
           canvasId: canvas.id,
           sourceNodeId: nodeId,
@@ -322,22 +386,16 @@ export function ImageEraseEditor({
         >
           关闭
         </Button>
-        {binding ? (
-          <Button disabled={Boolean(phase)} onClick={() => void submit()}>
-            {pending && !phase ? "查询抠图任务" : "开始抠图"}
-          </Button>
-        ) : (
-          <Button
-            variant="ghost"
-            onClick={(event) => onSettings(event.currentTarget)}
-          >
-            未绑定兼容来源 · 去设置
-          </Button>
-        )}
+        {sourceLabel && <span className="text-sm">{sourceLabel}</span>}
+        {sourceSettings}
+        <Button disabled={!canSubmit} onClick={() => void submit()}>
+          {pending && !phase ? "查询抠图任务" : "开始抠图"}
+        </Button>
+        {sourceLoading && <output className="text-sm">正在同步来源…</output>}
         {phase && <output className="text-sm">{phase}</output>}
-        {error && (
+        {(sourceError || error) && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {sourceError || error}
           </p>
         )}
       </div>
@@ -413,6 +471,9 @@ export function ImageEraseEditor({
           disabled={disabled || !count}
           onClick={() => {
             repaint(history.current.slice(0, count - 1));
+            setAlpha(
+              selectionAlpha(mask.current, history.current.slice(0, count - 1)),
+            );
             setCount(count - 1);
           }}
         >
@@ -426,6 +487,9 @@ export function ImageEraseEditor({
           disabled={disabled || count >= history.current.length}
           onClick={() => {
             repaint(history.current.slice(0, count + 1));
+            setAlpha(
+              selectionAlpha(mask.current, history.current.slice(0, count + 1)),
+            );
             setCount(count + 1);
           }}
         >
@@ -510,11 +574,22 @@ export function ImageEraseEditor({
             onPointerUp={(event) => {
               if (!stroke.current) return;
               move(event);
-              history.current = [
-                ...history.current.slice(0, count),
-                stroke.current,
-              ];
+              const item = stroke.current;
               stroke.current = null;
+              const first = item.points[0];
+              const last = item.points[item.points.length - 1];
+              if (
+                item.tool === "rect" &&
+                first &&
+                last &&
+                (Math.abs(last.x - first.x) < 1 ||
+                  Math.abs(last.y - first.y) < 1)
+              ) {
+                repaint(history.current.slice(0, count));
+                return;
+              }
+              history.current = [...history.current.slice(0, count), item];
+              setAlpha(selectionAlpha(mask.current, history.current));
               setCount(count + 1);
             }}
             onPointerCancel={() => {
@@ -542,19 +617,9 @@ export function ImageEraseEditor({
         aria-label={`${label}执行栏`}
         style={{ left: center, top: top + height + 8 }}
       >
-        {source || binding ? (
-          <span className="text-sm">
-            {source?.label ?? model?.displayName ?? binding?.modelId}
-          </span>
-        ) : (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={(event) => onSettings(event.currentTarget)}
-          >
-            未绑定来源 · 去设置
-          </Button>
-        )}
+        {sourceLabel && <span className="text-sm">{sourceLabel}</span>}
+        {sourceSettings}
+        {sourceLoading && <output className="text-sm">正在同步来源…</output>}
         {(!source || noteRequired) && (
           <NoteField
             rows={operation === "repaint" ? 2 : undefined}
@@ -580,17 +645,7 @@ export function ImageEraseEditor({
             onChange={(event) => setNote(event.currentTarget.value)}
           />
         )}
-        <Button
-          size="sm"
-          disabled={
-            (!source && !binding) ||
-            !count ||
-            Boolean(phase) ||
-            noteTooLong ||
-            (noteRequired && !note.trim())
-          }
-          onClick={() => void submit()}
-        >
+        <Button size="sm" disabled={!canSubmit} onClick={() => void submit()}>
           {pending && !phase
             ? `查询${label}任务`
             : operation === "repaint"
@@ -599,9 +654,9 @@ export function ImageEraseEditor({
         </Button>
         {phase && <output className="text-sm">{phase}</output>}
         {noteTooLong && <span role="alert">描述最多 2000 字符。</span>}
-        {error && (
+        {(sourceError || error) && (
           <p role="alert" className="basis-full text-sm text-destructive">
-            {error}
+            {sourceError || error}
           </p>
         )}
       </div>
