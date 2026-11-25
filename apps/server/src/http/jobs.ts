@@ -11,27 +11,29 @@ import {
   createImageJobRequestSchema,
   createVideoJobRequestSchema,
   imageEraseRequestSchema,
-  imageRegionEditRequestSchema,
-  storedImageRegionEditRequestSchema,
+  imageToolRequestSchema,
   jobListResponseSchema,
   jobResponseSchema,
+  storedImageToolRequestSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import type { ServerEnv } from "../config/env.js";
-import type { WorkflowCanvasService } from "../features/canvas/workflow-canvas-service.js";
+import type { LocalClient, RequestAuthenticator } from "../database/user.js";
+import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import { CanvasServiceError } from "../features/canvas/canvas-service-error.js";
+import type { WorkflowCanvasService } from "../features/canvas/workflow-canvas-service.js";
 import {
   eraseProvider,
   readEraseAssets,
+  readImageToolAsset,
   validateRegionEditAssets,
 } from "../features/jobs/image-erase.js";
-import type { LocalClient, RequestAuthenticator } from "../database/user.js";
-import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import {
   type JobService,
   JobServiceError,
 } from "../features/jobs/job-service.js";
+import type { SettingsService } from "../features/settings/settings-service.js";
 
 import { assertImageOutputFormatSupported } from "../generation/image-generation.js";
 import { parseImageRequestOptions } from "../generation/image-request.js";
@@ -53,6 +55,7 @@ export async function registerJobRoutes(
       env: ServerEnv;
       createUserClient: (accessToken: string) => LocalClient;
       canvasService: WorkflowCanvasService;
+      settingsService: Pick<SettingsService, "getWorkspaceSettings">;
     };
   },
 ) {
@@ -71,8 +74,10 @@ export async function registerJobRoutes(
                 ...imageEraseRequestSchema.parse(request.body),
                 operation: "erase" as const,
               }
-            : imageRegionEditRequestSchema.parse(request.body);
-        const label = payload.operation === "erase" ? "擦除" : "重绘";
+            : imageToolRequestSchema.parse(request.body);
+        const label = { cutout: "抠图", erase: "擦除", repaint: "重绘" }[
+          payload.operation
+        ];
         const canvas = await erase.canvasService.getCanvas(
           user,
           payload.canvasId,
@@ -92,7 +97,7 @@ export async function registerJobRoutes(
         if (lookupError)
           throw new Error("Unable to check image region edit receipt.");
         if (previous) {
-          const saved = storedImageRegionEditRequestSchema.safeParse(
+          const saved = storedImageToolRequestSchema.safeParse(
             (previous.payload as { region_edit?: unknown } | null)?.region_edit,
           );
           if (!saved.success || !isDeepStrictEqual(saved.data, payload)) {
@@ -116,7 +121,13 @@ export async function registerJobRoutes(
                   canvas.content.nodes.find((node) => node.id === edge.source),
                 )
             : [source];
-        const bound = canvas.content.actions?.[payload.operation];
+        const settings = await erase.settingsService.getWorkspaceSettings(
+          user,
+          workspace.id,
+        );
+        const bound =
+          canvas.content.actions?.[payload.operation] ??
+          settings.imageActions?.[payload.operation];
         if (
           bound?.type !== "model" ||
           bound.connectionId !== payload.binding.connectionId ||
@@ -146,13 +157,23 @@ export async function registerJobRoutes(
             409,
           );
         }
-        const { model } = eraseProvider(erase.env, payload.binding);
-        await validateRegionEditAssets(
-          ...(await readEraseAssets(client, erase.env, payload, {
-            workspaceId: workspace.id,
-            userId: user.id,
-          })),
+        const { model } = eraseProvider(
+          erase.env,
+          payload.binding,
+          payload.operation,
         );
+        const scope = { workspaceId: workspace.id, userId: user.id };
+        if (payload.operation === "cutout")
+          await readImageToolAsset(
+            client,
+            erase.env,
+            payload.imageAssetId,
+            scope,
+          );
+        else
+          await validateRegionEditAssets(
+            ...(await readEraseAssets(client, erase.env, payload, scope)),
+          );
         const job = await options.jobService.createJob(user, {
           workspaceId: workspace.id,
           projectId: canvas.projectId,

@@ -1,3 +1,5 @@
+"use client";
+
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -7,11 +9,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs } from "@base-ui/react/tabs";
-import type { WorkflowActions } from "@loomic/shared";
+import type { ImageModelInfo } from "@/lib/server-api";
+import {
+  type WorkflowActionSource,
+  type WorkflowActions,
+  workflowActionsSchema,
+} from "@loomic/shared";
 import { GripVertical, Pin, PinOff, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { type ImageAction, actionLabels } from "../utils/image-action";
+import type { ImageAction } from "../utils/image-action";
 import {
   type SelectionTool,
   type SelectionToolPreference,
@@ -21,35 +27,56 @@ import {
   selectionTools,
 } from "../utils/selection-tools";
 import { ImageActionSettings } from "./image-action-settings";
-
-type ToolbarSettingsEntry = "layout" | ImageAction;
-const tabList = "flex gap-1 rounded-lg bg-muted p-1";
-const tab =
-  "rounded-md px-3 py-1.5 font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:shadow-sm focus-visible:outline-2 focus-visible:outline-ring";
 const transferType = "application/x-loomic-selection-tool";
-const actions = ["cutout", "erase", "repaint"] as const;
 
 export function SelectionToolbarSettings({
   open,
-  entry,
   trigger,
-  token,
-  saved,
-  onSave,
   preference,
   setPreference,
   onClose,
+  openImageTools,
+  token,
+  imageModels,
+  globalActions,
+  canvasActions,
+  setCanvasActions,
+  entry = "layout",
 }: {
   open: boolean;
-  entry: ToolbarSettingsEntry;
   trigger: HTMLElement;
-  token: string;
-  saved: WorkflowActions | undefined;
-  onSave: (actions: WorkflowActions) => void;
   preference: SelectionToolPreference;
   setPreference: (preference: SelectionToolPreference) => void;
   onClose: () => void;
+  openImageTools: () => void;
+  token: string;
+  imageModels: ImageModelInfo[];
+  globalActions?: WorkflowActions | undefined;
+  canvasActions?: WorkflowActions | undefined;
+  setCanvasActions?:
+    | ((actions: WorkflowActions | undefined) => void)
+    | undefined;
+  entry?: "layout" | ImageAction;
 }) {
+  const [tab, setTab] = useState<"layout" | "sources">(
+    entry === "layout" ? "layout" : "sources",
+  );
+  const [action, setAction] = useState<ImageAction>(
+    entry === "layout" ? "cutout" : entry,
+  );
+  useEffect(() => {
+    setTab(entry === "layout" ? "layout" : "sources");
+    if (entry !== "layout") setAction(entry);
+  }, [entry]);
+  const saveSource = async (source: WorkflowActionSource | undefined) => {
+    if (!setCanvasActions) return;
+    const next: Record<string, WorkflowActionSource | undefined> = {
+      ...(canvasActions ?? {}),
+    };
+    if (source) next[action] = source;
+    else delete next[action];
+    setCanvasActions(workflowActionsSchema.parse(next));
+  };
   return (
     <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
@@ -59,36 +86,74 @@ export function SelectionToolbarSettings({
         <DialogHeader>
           <DialogTitle>自定义工具栏</DialogTitle>
           <DialogDescription>
-            排列常用工具，或为抠图、擦除和重绘绑定来源。
+            固定或排列常用工具，或为当前画布设置图片工具来源。
           </DialogDescription>
         </DialogHeader>
-        <Tabs.Root
-          defaultValue={entry === "layout" ? "layout" : "sources"}
-          className="grid gap-4"
-        >
-          <Tabs.List aria-label="工具栏设置" className={tabList}>
-            <Tabs.Tab value="layout" className={tab}>
-              工具排列
-            </Tabs.Tab>
-            <Tabs.Tab value="sources" className={tab}>
-              工具来源
-            </Tabs.Tab>
-          </Tabs.List>
-          <Tabs.Panel value="layout" className="grid gap-4">
-            <ToolArrangement
-              preference={preference}
-              setPreference={setPreference}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel value="sources" className="grid gap-4">
-            <ToolSources
-              initialAction={entry === "layout" ? "cutout" : entry}
+        <div className="flex gap-1 border-b border-border" role="tablist">
+          <Button
+            type="button"
+            size="sm"
+            variant={tab === "layout" ? "secondary" : "ghost"}
+            onClick={() => setTab("layout")}
+          >
+            工具排列
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={tab === "sources" ? "secondary" : "ghost"}
+            onClick={() => setTab("sources")}
+          >
+            工具来源
+          </Button>
+        </div>
+        {tab === "layout" ? (
+          <ToolArrangement
+            preference={preference}
+            setPreference={setPreference}
+          />
+        ) : (
+          <div className="grid gap-4">
+            <div className="flex gap-1" role="tablist" aria-label="图片工具">
+              {(
+                [
+                  ["cutout", "抠图"],
+                  ["erase", "擦除"],
+                  ["repaint", "局部重绘"],
+                ] as const
+              ).map(([id, label]) => (
+                <Button
+                  key={id}
+                  type="button"
+                  size="sm"
+                  variant={action === id ? "secondary" : "ghost"}
+                  onClick={() => setAction(id)}
+                >
+                  {label}
+                  {canvasActions?.[id] ? "（已覆盖）" : ""}
+                </Button>
+              ))}
+            </div>
+            <ImageActionSettings
+              key={action}
+              action={action}
               token={token}
-              saved={saved}
-              onSave={onSave}
+              saved={canvasActions?.[action]}
+              inherited={globalActions?.[action]}
+              isOverridden={canvasActions?.[action] !== undefined}
+              imageModels={imageModels}
+              onSave={saveSource}
             />
-          </Tabs.Panel>
-        </Tabs.Root>
+            <Button variant="ghost" onClick={openImageTools}>
+              前往设置修改全局默认
+            </Button>
+            <div className="flex justify-end border-t border-border pt-4">
+              <DialogClose render={<Button type="button" size="sm" />}>
+                完成
+              </DialogClose>
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -199,7 +264,7 @@ function ToolArrangement({
     if (!focusPin.current) return;
     pinButtons.current[focusPin.current]?.focus();
     focusPin.current = undefined;
-  }, [pinned]);
+  });
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -255,44 +320,5 @@ function ToolArrangement({
         </DialogClose>
       </div>
     </>
-  );
-}
-
-function ToolSources({
-  initialAction,
-  token,
-  saved,
-  onSave,
-}: {
-  initialAction: ImageAction;
-  token: string;
-  saved: WorkflowActions | undefined;
-  onSave: (actions: WorkflowActions) => void;
-}) {
-  return (
-    <Tabs.Root defaultValue={initialAction} className="grid gap-4">
-      <Tabs.List aria-label="选择要配置的工具" className={tabList}>
-        {actions.map((action) => (
-          <Tabs.Tab value={action} key={action} className={tab}>
-            {actionLabels[action]}
-          </Tabs.Tab>
-        ))}
-      </Tabs.List>
-      {actions.map((action) => (
-        <Tabs.Panel key={action} value={action} keepMounted>
-          <ImageActionSettings
-            action={action}
-            token={token}
-            saved={saved?.[action]}
-            onSave={(source) => onSave({ ...saved, [action]: source })}
-          />
-        </Tabs.Panel>
-      ))}
-      <div className="flex justify-end border-t border-border pt-4">
-        <DialogClose render={<Button type="button" size="sm" />}>
-          完成
-        </DialogClose>
-      </div>
-    </Tabs.Root>
   );
 }

@@ -79,7 +79,8 @@ export function inspectGraph(workflowId: string, prompt: string): Preview {
       )
         continue;
       const kind =
-        node.class_type === "LoadImage" && fieldName === "image"
+        ["LoadImage", "LoadImageMask"].includes(node.class_type) &&
+        fieldName === "image"
           ? "image"
           : typeof v === "number"
             ? "number"

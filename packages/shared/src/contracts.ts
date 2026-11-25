@@ -1,10 +1,10 @@
-import { imageEraseBindingSchema } from "./image-erase.js";
 import { z } from "zod";
 import {
   compactionDetailsSchema,
   contextStatusSchema,
   modelContextSchema,
 } from "./context.js";
+import { imageEraseBindingSchema } from "./image-erase.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
@@ -198,7 +198,8 @@ export const workflowCanvasNodeSchema = z.object({
       originJobId: identifierSchema.optional(),
       imageAction: z
         .object({
-          kind: z.enum(["cutout", "erase"]),
+          kind: z.enum(["cutout", "erase", "repaint"]),
+          note: z.string().trim().max(2000).optional(),
           sourceNodeId: identifierSchema,
           imageAssetId: z.string().uuid(),
           maskAssetId: z.string().uuid().optional(),
@@ -425,14 +426,33 @@ export const workflowActionSourceSchema = z.union([
     .passthrough(),
 ]);
 export type WorkflowActionSource = z.infer<typeof workflowActionSourceSchema>;
-const workflowActionsSchema = z.object({
+export const workflowActionsSchema = z.object({
   cutout: workflowActionSourceSchema.optional(),
   erase: workflowActionSourceSchema.optional(),
-  repaint: imageEraseBindingSchema
-    .extend({ type: z.literal("model") })
-    .optional(),
+  repaint: workflowActionSourceSchema.optional(),
 });
 export type WorkflowActions = z.infer<typeof workflowActionsSchema>;
+
+export function normalizeWorkflowActions(
+  actions: WorkflowActions | null | undefined,
+): WorkflowActions | undefined {
+  if (!actions) return undefined;
+  const normalized: WorkflowActions = {};
+  if (actions.cutout !== undefined) normalized.cutout = actions.cutout;
+  if (actions.erase !== undefined) normalized.erase = actions.erase;
+  if (actions.repaint !== undefined) normalized.repaint = actions.repaint;
+  return Object.keys(normalized).length ? normalized : undefined;
+}
+
+export function resolveEffectiveWorkflowActions(
+  globalActions: WorkflowActions | null | undefined,
+  canvasActions: WorkflowActions | null | undefined,
+): WorkflowActions {
+  return {
+    ...(normalizeWorkflowActions(globalActions) ?? {}),
+    ...(normalizeWorkflowActions(canvasActions) ?? {}),
+  };
+}
 
 export function createWorkflowCanvasContentSchema(
   descriptors: readonly WorkflowConnectionDescriptor[] = [],
@@ -448,7 +468,10 @@ export function createWorkflowCanvasContentSchema(
         y: z.number().finite(),
         zoom: z.number().finite().positive(),
       }),
-      actions: workflowActionsSchema.optional(),
+      // Per-canvas tool sources are optional and inherit workspace defaults.
+      actions: workflowActionsSchema
+        .nullish()
+        .transform((value) => normalizeWorkflowActions(value)),
       backgroundColor: z
         .union([
           z.literal("transparent"),
@@ -517,6 +540,7 @@ export const profileUpdateRequestSchema = z.object({
 
 export const workspaceSettingsSchema = z.object({
   defaultModel: z.string().min(1),
+  imageActions: workflowActionsSchema.optional(),
 });
 
 export const modelInfoSchema = z.object({

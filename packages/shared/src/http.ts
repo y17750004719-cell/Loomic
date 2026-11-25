@@ -177,7 +177,15 @@ export const workspaceSettingsResponseSchema = z.object({
   settings: workspaceSettingsSchema,
 });
 
-export const workspaceSettingsUpdateRequestSchema = workspaceSettingsSchema;
+export const workspaceSettingsUpdateRequestSchema = workspaceSettingsSchema
+  .partial()
+  .refine(
+    (value) =>
+      value.defaultModel !== undefined || value.imageActions !== undefined,
+    {
+      message: "At least one workspace setting must be provided.",
+    },
+  );
 
 export const modelListResponseSchema = z.object({
   defaultModel: z.string().optional(),

@@ -1,3 +1,4 @@
+import type { ImageActionKind } from "@loomic/addon-sdk";
 import { z } from "zod";
 export const scalar = z.union([
   z.string().max(100000),
@@ -145,15 +146,15 @@ export function isMedia(f: Pick<Field, "kind">) {
   return f.kind === "image" || f.kind === "image-url";
 }
 
-export type ImageAction = "cutout" | "erase";
-
 export const imageActionSourceSchema = z.object({
   type: z.literal("runninghub"),
+  variant: sourceType.optional(),
   definitionId: z.string().uuid(),
   revision: z.number().int().positive(),
   map: z.object({
     image: z.string().min(1).max(256),
     mask: z.string().min(1).max(256).optional(),
+    prompt: z.string().min(1).max(256).optional(),
     maskFormat: z.enum(["transparent-brush", "white-brush"]).optional(),
     params: z.record(z.string().min(1).max(256), scalar).optional(),
   }),
@@ -161,11 +162,12 @@ export const imageActionSourceSchema = z.object({
 export type RunningHubSource = z.infer<typeof imageActionSourceSchema>;
 
 export function mappedActionInputs(
-  action: ImageAction,
+  action: ImageActionKind,
   rawSource: unknown,
   definition: Definition | undefined,
   image: string,
   mask?: string,
+  note?: string,
 ): Values {
   const source = imageActionSourceSchema.safeParse(rawSource).data;
   if (
@@ -183,14 +185,18 @@ export function mappedActionInputs(
     );
   if (!imageField(map.image)) throw new Error("请选择原图字段。");
   if (
-    action === "erase" &&
+    action !== "cutout" &&
     (!map.mask ||
       !imageField(map.mask) ||
       map.mask === map.image ||
-      !map.maskFormat ||
+      (action === "erase" && !map.maskFormat) ||
       !mask)
   )
-    throw new Error("请选择独立的蒙版图像字段和蒙版格式。");
+    throw new Error(
+      action === "repaint"
+        ? "请选择独立的蒙版图像字段。"
+        : "请选择独立的蒙版图像字段和蒙版格式。",
+    );
   const params = map.params ?? {};
   if (
     Object.keys(params).some(
@@ -202,7 +208,18 @@ export function mappedActionInputs(
   )
     throw new Error("参数字段已变更，请重新绑定。");
   const values = { ...params, [map.image]: image };
-  if (action === "erase" && map.mask && mask) values[map.mask] = mask;
+  if (action !== "cutout" && map.mask && mask) values[map.mask] = mask;
+  if (action === "repaint") {
+    if (
+      !map.prompt ||
+      !definition.fields.some(
+        (field) => field.slotId === map.prompt && field.kind === "text",
+      )
+    )
+      throw new Error("请选择重绘描述字段。");
+    if (!note?.trim()) throw new Error("请输入重绘描述。");
+    values[map.prompt] = note.trim();
+  }
   validateValues(definition.fields, values);
   return values;
 }

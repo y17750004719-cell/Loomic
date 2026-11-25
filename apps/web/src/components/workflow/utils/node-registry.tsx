@@ -1,7 +1,6 @@
-import type { RegionEditOperation } from "@loomic/shared";
-import { ImageEraseEditor } from "../nodes/image-erase-editor";
-import { sanitizeErrorMessage } from "@/lib/error-message";
 import { ComposerBoundaryContext } from "@/components/canvas/composer-boundary";
+import { sanitizeErrorMessage } from "@/lib/error-message";
+import { imageActionAdapters } from "@/providers/addons";
 import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
 import {
   type InternalNode,
@@ -29,15 +28,15 @@ import {
 } from "../nodes/addon-generation-frame";
 import { GenerationComposer } from "../nodes/generation-composer";
 import { GenerationNode, generationFrameSize } from "../nodes/generation-node";
-import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
-import { useSelectionTools } from "./selection-tools";
-import type { ImageAction } from "./image-action";
-import { imageActionAdapters } from "@/providers/addons";
-import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
+import { ImageEraseEditor } from "../nodes/image-erase-editor";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
+import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
 import { SelectionToolbar } from "../nodes/selection-toolbar";
+import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
+import type { ImageAction } from "./image-action";
+import { useSelectionTools } from "./selection-tools";
 
 import { addonNodes } from "@/providers/addon-nodes";
 import type { WorkflowNode } from "../types";
@@ -290,7 +289,11 @@ function GenerationComposerOverlay({
   const {
     accessToken,
     actions,
-    setActions,
+    globalActions,
+    canvasActions,
+    setCanvasActions,
+    imageModels,
+    openImageTools,
     runImageAction,
     nodesRef,
     composerBoundaryRef,
@@ -305,24 +308,33 @@ function GenerationComposerOverlay({
     open: boolean;
   }>();
   const { preference, setPreference } = useSelectionTools();
-  const openSettings = (
-    entry: "layout" | ImageAction,
-    trigger: HTMLElement,
-  ) => {
-    setSettings({ entry, trigger, open: true });
+  const goToImageTools = (action?: ImageAction) => {
+    void openImageTools?.(action).catch((error) =>
+      setActionError(
+        sanitizeErrorMessage(error, "画布保存失败，无法打开设置。"),
+      ),
+    );
   };
   const [editor, setEditor] = useState<{ assetId: string }>();
   const [regionEdit, setRegionEdit] = useState<{
-    operation: RegionEditOperation;
+    operation: ImageAction;
     assetId: string;
     source?: {
       label: string;
-      submit(selection: HTMLCanvasElement): Promise<void>;
+      submit(selection: HTMLCanvasElement, note: string): Promise<void>;
     };
   }>();
   const [actionError, setActionError] = useState("");
+  const [failedAction, setFailedAction] = useState<ImageAction>();
   const busy = useRef(false);
   const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
+  const openSettings = (
+    entry: "layout" | ImageAction,
+    trigger?: HTMLElement,
+  ) => {
+    const anchor = trigger ?? portalTarget;
+    if (anchor) setSettings({ entry, trigger: anchor, open: true });
+  };
   useLayoutEffect(() => {
     setPortalTarget(composerBoundaryRef?.current ?? null);
   }, [composerBoundaryRef]);
@@ -386,22 +398,17 @@ function GenerationComposerOverlay({
           onSelectOutput={(id) => selectOutput(node.id, id)}
           onCrop={() => setEditor({ assetId })}
           onSettings={(trigger) => openSettings("layout", trigger)}
-          onAction={(action, trigger) => {
+          onAction={(action) => {
             const source = actions?.[action];
-            if (
-              assetId &&
-              (action === "repaint" ||
-                (action === "erase" && (!source || source.type === "model")))
-            ) {
+            if (source?.type === "model" || (!source && action !== "cutout")) {
               setRegionEdit({ assetId, operation: action });
               return;
             }
-            if (action === "repaint") return;
             const adapter = imageActionAdapters.find(
               (item) => item.sourceType === source?.type,
             );
             if (!source || !adapter) {
-              openSettings(action, trigger);
+              openSettings(action);
               return;
             }
             if (
@@ -418,6 +425,7 @@ function GenerationComposerOverlay({
               return;
             busy.current = true;
             setActionError("");
+            setFailedAction(undefined);
             void (async () => {
               try {
                 const prepared = await adapter.prepare(
@@ -425,14 +433,15 @@ function GenerationComposerOverlay({
                   action,
                   source,
                 );
-                if (prepared.createMask && uploadAsset) {
+                if (prepared.createMask) {
+                  if (!uploadAsset) throw new Error("无法上传选区蒙版。");
                   const createMask = prepared.createMask;
                   setRegionEdit({
                     assetId,
-                    operation: "erase",
+                    operation: action,
                     source: {
                       label: prepared.label,
-                      submit: async (selection) => {
+                      submit: async (selection, note) => {
                         const file = await pngFile(
                           createMask(selection),
                           "蒙版.png",
@@ -443,6 +452,7 @@ function GenerationComposerOverlay({
                           sourceNodeId: node.id,
                           imageAssetId: assetId,
                           maskAssetId,
+                          ...(action === "repaint" ? { note } : {}),
                           source,
                         });
                       },
@@ -456,7 +466,7 @@ function GenerationComposerOverlay({
                     source,
                   });
               } catch (error) {
-                openSettings(action, trigger);
+                setFailedAction(action);
                 setActionError(
                   sanitizeErrorMessage(error, "图片工具无法提交。"),
                 );
@@ -467,12 +477,15 @@ function GenerationComposerOverlay({
           }}
         />
       )}
-      {setActions && settings && (
+      {settings && (
         <SelectionToolbarSettings
           {...settings}
           token={accessToken}
-          saved={actions}
-          onSave={setActions}
+          imageModels={imageModels}
+          globalActions={globalActions}
+          canvasActions={canvasActions}
+          setCanvasActions={setCanvasActions}
+          openImageTools={() => goToImageTools()}
           preference={preference}
           setPreference={setPreference}
           onClose={() => setSettings({ ...settings, open: false })}
@@ -484,6 +497,15 @@ function GenerationComposerOverlay({
           className="absolute top-3 left-1/2 -translate-x-1/2 rounded-lg bg-card px-3 py-2 text-sm text-destructive shadow-card"
         >
           {actionError}
+          {failedAction && (
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() => openSettings(failedAction)}
+            >
+              前往设置
+            </button>
+          )}
         </p>
       )}
       {editor && uploadAsset && appendImage && (
@@ -511,7 +533,7 @@ function GenerationComposerOverlay({
           top={top}
           width={size.width * viewport.zoom}
           height={size.height * viewport.zoom}
-          onSettings={(trigger) => openSettings(regionEdit.operation, trigger)}
+          onSettings={() => openSettings(regionEdit.operation)}
           onClose={() => setRegionEdit(undefined)}
         />
       )}

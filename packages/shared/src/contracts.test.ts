@@ -15,15 +15,19 @@ import {
   imageBlockSchema,
   imageEraseRequestSchema,
   imageRegionEditRequestSchema,
-  storedImageRegionEditRequestSchema,
   isValidWorkflowConnection,
   normalizeLoomicError,
   normalizeStreamEvent,
+  normalizeWorkflowActions,
+  resolveEffectiveWorkflowActions,
   runCancelResponseSchema,
   runCreateRequestSchema,
   runCreateResponseSchema,
+  storedImageRegionEditRequestSchema,
   streamEventSchema,
   workflowCanvasContentSchema,
+  workspaceSettingsResponseSchema,
+  workspaceSettingsUpdateRequestSchema,
 } from "./index.js";
 import * as sharedExports from "./index.js";
 
@@ -33,6 +37,54 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("normalizes canvas tool overrides and resolves them over workspace defaults", () => {
+    const global = {
+      erase: { type: "model", connectionId: "global", modelId: "erase" },
+      repaint: { type: "model", connectionId: "global", modelId: "repaint" },
+    };
+    const canvas = {
+      erase: { type: "model", connectionId: "canvas", modelId: "erase" },
+      cutout: { type: "runninghub", definitionId: "canvas-cutout" },
+    };
+    expect(normalizeWorkflowActions({})).toBeUndefined();
+    expect(resolveEffectiveWorkflowActions(global, canvas)).toEqual({
+      ...global,
+      ...canvas,
+    });
+    expect(
+      resolveEffectiveWorkflowActions(global, { erase: undefined }),
+    ).toEqual(global);
+  });
+
+  it("accepts independent agent and tool settings updates and explicit tool clearing", () => {
+    const erase = {
+      type: "model",
+      connectionId: "provider/image",
+      modelId: "image-1",
+    };
+    expect(
+      workspaceSettingsUpdateRequestSchema.parse({ defaultModel: "agent-1" }),
+    ).toEqual({ defaultModel: "agent-1" });
+    expect(
+      workspaceSettingsUpdateRequestSchema.parse({ imageActions: { erase } }),
+    ).toEqual({ imageActions: { erase } });
+    expect(
+      workspaceSettingsUpdateRequestSchema.parse({ imageActions: {} }),
+    ).toEqual({ imageActions: {} });
+    expect(workspaceSettingsUpdateRequestSchema.safeParse({}).success).toBe(
+      false,
+    );
+    expect(
+      workspaceSettingsUpdateRequestSchema.safeParse({ imageActions: null })
+        .success,
+    ).toBe(false);
+    expect(
+      workspaceSettingsResponseSchema.parse({
+        settings: { defaultModel: "agent-1" },
+      }),
+    ).toEqual({ settings: { defaultModel: "agent-1" } });
+  });
+
   it("rejects reversed, duplicate, cyclic and excessive workflow image connections", () => {
     const nodes = [
       { id: "input", type: "image-input" },

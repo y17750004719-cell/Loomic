@@ -1,6 +1,6 @@
 import {
   type ImageRegionEditRequest,
-  imageEraseBindingFor,
+  imageToolModelBindingFor,
 } from "@loomic/shared";
 import sharp from "sharp";
 import type { ServerEnv } from "../../config/env.js";
@@ -15,13 +15,14 @@ import { JobServiceError } from "./job-service.js";
 export function eraseProvider(
   env: ServerEnv,
   binding: ImageRegionEditRequest["binding"],
+  operation: ImageRegionEditRequest["operation"] | "cutout" = "erase",
 ) {
   const model = `${binding.connectionId}:${binding.modelId}`;
   const entry = getAvailableImageModels().find(
     (item) =>
       item.id === model &&
       item.provider === binding.connectionId &&
-      imageEraseBindingFor(item),
+      imageToolModelBindingFor(item, operation),
   );
   if (
     !entry ||
@@ -43,6 +44,7 @@ export function eraseProvider(
   }
   const provider = getImageProvider(entry.provider);
   if (
+    operation !== "cutout" &&
     !provider.generateRegion &&
     !(provider.createRegionPrediction && provider.getPrediction)
   ) {
@@ -61,42 +63,49 @@ export async function readEraseAssets(
   request: Pick<ImageRegionEditRequest, "imageAssetId" | "selectionAssetId">,
   scope: { workspaceId: string; userId: string },
 ) {
-  async function read(id: string, selection: boolean) {
-    const { data } = await client
-      .from("asset_objects")
-      .select(
-        "bucket, object_path, mime_type, byte_size, workspace_id, created_by",
-      )
-      .eq("id", id)
-      .single();
-    // Uploads are content-addressed across projects in the same workspace.
-    if (
-      !data ||
-      data.bucket !== "project-assets" ||
-      data.workspace_id !== scope.workspaceId ||
-      data.created_by !== scope.userId ||
-      ![
-        "image/png",
-        "image/jpeg",
-        "image/webp",
-        "image/gif",
-        "image/avif",
-      ].includes(data.mime_type ?? "") ||
-      data.byte_size === null ||
-      data.byte_size > 25 * 1024 * 1024 ||
-      (selection && data.mime_type !== "image/png")
-    )
-      throw new JobServiceError(
-        "job_create_failed",
-        "没有权限读取局部编辑素材，或素材格式不受支持。",
-        403,
-      );
-    return readLocalAsset(env.localStorageRoot, data.bucket, data.object_path);
-  }
   return Promise.all([
-    read(request.imageAssetId, false),
-    read(request.selectionAssetId, true),
+    readImageToolAsset(client, env, request.imageAssetId, scope),
+    readImageToolAsset(client, env, request.selectionAssetId, scope, true),
   ]);
+}
+
+export async function readImageToolAsset(
+  client: LocalClient,
+  env: ServerEnv,
+  id: string,
+  scope: { workspaceId: string; userId: string },
+  selection = false,
+) {
+  const { data } = await client
+    .from("asset_objects")
+    .select(
+      "bucket, object_path, mime_type, byte_size, workspace_id, created_by",
+    )
+    .eq("id", id)
+    .single();
+  // Uploads are content-addressed across projects in the same workspace.
+  if (
+    !data ||
+    data.bucket !== "project-assets" ||
+    data.workspace_id !== scope.workspaceId ||
+    data.created_by !== scope.userId ||
+    ![
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ].includes(data.mime_type ?? "") ||
+    data.byte_size === null ||
+    data.byte_size > 25 * 1024 * 1024 ||
+    (selection && data.mime_type !== "image/png")
+  )
+    throw new JobServiceError(
+      "job_create_failed",
+      "没有权限读取局部编辑素材，或素材格式不受支持。",
+      403,
+    );
+  return readLocalAsset(env.localStorageRoot, data.bucket, data.object_path);
 }
 
 export async function validateRegionEditAssets(
@@ -154,7 +163,7 @@ export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
   const rgba = Buffer.alloc(alpha.length * 4, 255);
   for (let i = 0; i < alpha.length; i++) {
     rgba[i * 4 + 1] = 0;
-    rgba[i * 4 + 3] = Math.round(alpha[i]! * 0.62);
+    rgba[i * 4 + 3] = Math.round((alpha[i] ?? 0) * 0.62);
   }
   const marked = await sharp(clean)
     .composite([{ input: rgba, raw: { width, height, channels: 4 } }])

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { runningHubClient } from "@loomic/addon-runninghub/client";
+import type { ImageActionKind } from "@loomic/addon-sdk";
 import type { AddonConnection } from "@loomic/addon-sdk";
 import type Database from "better-sqlite3";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -7,6 +8,7 @@ import { z } from "zod";
 import { connection, workflowNodeDescriptor } from "../addon.js";
 import {
   type Definition,
+  imageActionSourceSchema,
   isMedia,
   mappedActionInputs,
   scalar,
@@ -77,13 +79,16 @@ const run = z.object({
   canvas_id: z.string().uuid(),
   inputs: z.record(z.string(), scalar),
   idempotency_key: z.string().uuid(),
-  image_action: z.enum(["cutout", "erase"]).optional(),
+  image_action: z.enum(["cutout", "erase", "repaint"]).optional(),
 });
 export type RunningHubRouteOptions = Omit<DefinitionRouteOptions, "store"> & {
   auth: RunningHubRequestAuthenticator;
   store: RunningHubProviderStore;
   getAdminClient: () => AdminClient;
   jobService: RunningHubJobService;
+  getImageActions(
+    user: RunningHubUser,
+  ): Promise<Partial<Record<ImageActionKind, unknown>> | undefined>;
 };
 
 type WorkflowContent = {
@@ -92,12 +97,12 @@ type WorkflowContent = {
     type: string;
     data: Record<string, unknown>;
   }[];
-  actions?: Record<string, Parameters<typeof mappedActionInputs>[1]>;
   edges: {
     source: string;
     target: string;
     targetHandle?: string | null;
   }[];
+  actions?: Partial<Record<ImageActionKind, unknown>>;
 };
 
 function workflowImageAsset(node: WorkflowContent["nodes"][number]) {
@@ -217,18 +222,20 @@ export function registerRunningHub(
         if (!content || !node) throw conflict("请先保存当前画布。");
         let imageAction:
           | {
-              kind: "cutout" | "erase";
+              kind: ImageActionKind;
               imageAssetId: string;
               maskAssetId?: string | undefined;
             }
           | undefined;
         if (body.image_action) {
+          const actions = await options.getImageActions(user);
           const action = z
             .object({
               kind: z.literal(body.image_action),
               imageAssetId: z.string().uuid(),
               sourceNodeId: z.string(),
               maskAssetId: z.string().uuid().optional(),
+              note: z.string().trim().max(2000).optional(),
               runKey: z.literal(body.idempotency_key),
               source: z.object({ type: z.literal("runninghub") }).optional(),
             })
@@ -251,16 +258,26 @@ export function registerRunningHub(
           if (current !== action.data.imageAssetId)
             throw conflict("原图已更改，请重新提交。");
           if (
-            body.image_action === "erase" &&
+            body.image_action !== "cutout" &&
             action.data.maskAssetId === action.data.imageAssetId
           )
             throw conflict("蒙版必须是单独的图片素材。");
+          const bound = imageActionSourceSchema.safeParse(
+            content.actions?.[body.image_action] ??
+              actions?.[body.image_action],
+          ).data;
+          if (
+            bound?.definitionId !== definition.id ||
+            bound.revision !== definition.revision
+          )
+            throw conflict("图片工具绑定已更改，请重新提交。");
           const expected = mappedActionInputs(
             body.image_action,
-            content.actions?.[body.image_action],
+            bound,
             definition,
             action.data.imageAssetId,
             action.data.maskAssetId,
+            action.data.note,
           );
           if (!isDeepStrictEqual(expected, body.inputs))
             throw conflict("图片工具绑定或参数已更改，请重新提交。");

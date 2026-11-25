@@ -67,6 +67,11 @@ export function getOpenAIImageCapabilities(model: string) {
     resolutions,
     inputModes: gptImage ? ["text-to-image", "image-to-image"] : [],
     maxInputImages: gptImage ? 16 : 1,
+    ...(/^(?:gpt-image-1(?:-mini|\.5)?|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
+      nativeModel,
+    )
+      ? { transparentBackground: true }
+      : {}),
     maxOutputs: 1,
     supportsCustomSize: customSize,
     ...(supportsComplexity

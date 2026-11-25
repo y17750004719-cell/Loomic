@@ -1,5 +1,5 @@
 import { paintMask } from "@loomic/addon-runninghub/brush-mask";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 it.each(["transparent-brush", "white-brush"] as const)(
   "paints the %s preset at the original size",
@@ -39,3 +39,24 @@ it.each(["transparent-brush", "white-brush"] as const)(
     ).toThrow("尺寸");
   },
 );
+
+it("converts RunningHub repaint selections to opaque white on opaque black", () => {
+  const brush = { width: 3, height: 1 } as HTMLCanvasElement;
+  const data = new Uint8ClampedArray([
+    255, 0, 255, 255, 255, 0, 255, 127, 0, 0, 0, 0,
+  ]);
+  const imageData = { data };
+  const context = {
+    canvas: brush,
+    drawImage: vi.fn(),
+    getImageData: vi.fn(() => imageData),
+    putImageData: vi.fn(),
+  };
+  paintMask(
+    context as unknown as CanvasRenderingContext2D,
+    brush,
+    "binary-white-brush",
+  );
+  expect([...data]).toEqual([255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
+  expect(context.putImageData).toHaveBeenCalledWith(imageData, 0, 0);
+});

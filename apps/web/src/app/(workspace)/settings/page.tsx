@@ -5,6 +5,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { AgentSection } from "@/components/agent-section";
 import { GenerationModelsSection } from "@/components/generation-models-section";
+import { ImageToolsSection } from "@/components/image-tools-section";
 import { PluginsSection } from "@/components/plugins-section";
 import { ProfileSection } from "@/components/profile-section";
 import { ProviderSection } from "@/components/provider-section";
@@ -18,13 +19,20 @@ import {
   updateWorkspaceSettings,
 } from "@/lib/server-api";
 
-type SettingsTab = "profile" | "agent" | "providers" | "models" | "plugins";
+type SettingsTab =
+  | "profile"
+  | "agent"
+  | "providers"
+  | "models"
+  | "plugins"
+  | "tools";
 
 const tabs: Array<{ id: SettingsTab; label: string }> = [
   { id: "profile", label: "Profile" },
   { id: "agent", label: "Agent" },
   { id: "providers", label: "Providers" },
   { id: "models", label: "Models" },
+  { id: "tools", label: "Tools" },
   { id: "plugins", label: "Plugins" },
 ];
 
@@ -116,7 +124,10 @@ function SettingsPageContent() {
     [getToken],
   );
 
-  const stableFetchModels = useCallback(() => fetchModels(), []);
+  const stableFetchModels = useCallback(
+    () => fetchModels(session?.access_token),
+    [session?.access_token],
+  );
 
   if (pageLoading) {
     return <SettingsSkeleton />;
@@ -180,6 +191,11 @@ function SettingsPageContent() {
           <ProviderSection />
         ) : activeTab === "models" ? (
           <GenerationModelsSection />
+        ) : activeTab === "tools" && session?.access_token ? (
+          <ImageToolsSection
+            token={session.access_token}
+            action={searchParams.get("action")}
+          />
         ) : activeTab === "plugins" ? (
           <PluginsSection />
         ) : null}

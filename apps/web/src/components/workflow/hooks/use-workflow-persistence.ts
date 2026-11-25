@@ -4,7 +4,7 @@ import {
 } from "@/hooks/use-workflow-thumbnail";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
-import type { WorkflowActions } from "@loomic/shared";
+import { type WorkflowActions, normalizeWorkflowActions } from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowCanvasProps } from "../types";
@@ -40,11 +40,14 @@ export function useWorkflowPersistence(
     setViewport,
     setBackgroundColor,
   } = graph;
-  const [actions, setActionsState] = useState(canvas.content.actions);
+  const [actions, setActionsState] = useState(() =>
+    normalizeWorkflowActions(canvas.content.actions),
+  );
   const actionsRef = useRef(actions);
   const setActions = useCallback((value: WorkflowActions | undefined) => {
-    actionsRef.current = value;
-    setActionsState(value);
+    const normalized = normalizeWorkflowActions(value);
+    actionsRef.current = normalized;
+    setActionsState(normalized);
   }, []);
   const snapshotKey = useMemo(
     () =>

@@ -57,7 +57,7 @@ type Row = {
     definition: Definition;
     inputs: Values;
     image_action?: {
-      kind: "cutout" | "erase";
+      kind: "cutout" | "erase" | "repaint";
       imageAssetId: string;
       maskAssetId?: string;
     };
@@ -198,7 +198,7 @@ export async function executeWorkflow(
       return { buffer, mime: String(a.mime_type) };
     };
     const verified = new Map<string, Awaited<ReturnType<typeof readImage>>>();
-    if (action?.kind === "erase") {
+    if (action && action.kind !== "cutout") {
       if (!action.maskAssetId) fail("invalid_input", "缺少蒙版素材。");
       const original = await readImage(action.imageAssetId);
       const mask = await readImage(action.maskAssetId);
@@ -215,6 +215,31 @@ export async function executeWorkflow(
         oriented.height !== maskMeta.height
       )
         fail("invalid_input", "蒙版必须是与原图尺寸一致的 PNG。");
+      if (action.kind === "repaint") {
+        const limitInputPixels = 24_000_000;
+        if (oriented.width * oriented.height > limitInputPixels)
+          fail("invalid_input", "重绘蒙版像素尺寸过大。");
+        const { data, info } = await sharp(mask.buffer, { limitInputPixels })
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let white = false;
+        for (let i = 0; i < data.length; i += info.channels) {
+          const value = data[i];
+          if (
+            (value !== 0 && value !== 255) ||
+            data[i + 1] !== value ||
+            data[i + 2] !== value ||
+            data[i + 3] !== 255
+          )
+            fail(
+              "invalid_input",
+              "重绘蒙版必须是白色选区、黑色背景的不透明黑白 PNG。",
+            );
+          white ||= value === 255;
+        }
+        if (!white) fail("invalid_input", "重绘蒙版没有白色选区。");
+      }
       verified.set(action.imageAssetId, original);
       verified.set(action.maskAssetId, mask);
     }
@@ -234,6 +259,31 @@ export async function executeWorkflow(
         `image.${mime.split("/")[1]}`,
       );
     });
+    if (action?.kind === "repaint" && definition.sourceType !== "app") {
+      const maskField = definition.fields.find(
+        (field) =>
+          field.classType === "LoadImageMask" &&
+          field.fieldName === "image" &&
+          inputs[field.slotId] === action.maskAssetId,
+      );
+      const channel = graph.fields.find(
+        (field) =>
+          field.nodeId === maskField?.nodeId && field.fieldName === "channel",
+      );
+      if (channel) {
+        const existing = fields.find(
+          (field) =>
+            field.nodeId === channel.nodeId && field.fieldName === "channel",
+        );
+        if (existing) existing.fieldValue = "red";
+        else
+          fields.push({
+            nodeId: channel.nodeId,
+            fieldName: "channel",
+            fieldValue: "red",
+          });
+      }
+    }
     const claimed = await lock(() =>
       db
         .prepare(

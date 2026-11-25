@@ -1,6 +1,6 @@
 import {
-  storedImageRegionEditRequestSchema,
   normalizeLegacyImageJobOptions,
+  storedImageToolRequestSchema,
 } from "@loomic/shared";
 import type { ImageOutputFormat } from "@loomic/shared";
 import sharp from "sharp";
@@ -38,6 +38,7 @@ import {
   eraseProvider,
   prepareEraseAssets,
   readEraseAssets,
+  readImageToolAsset,
 } from "../image-erase.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 
@@ -169,9 +170,11 @@ registerExecutor(
       typeof jobRow.payload === "object" &&
       !Array.isArray(jobRow.payload) &&
       jobRow.payload.region_edit
-        ? storedImageRegionEditRequestSchema.parse(jobRow.payload.region_edit)
+        ? storedImageToolRequestSchema.parse(jobRow.payload.region_edit)
         : undefined;
-    const editLabel = edit?.operation === "repaint" ? "重绘" : "擦除";
+    const editLabel = { cutout: "抠图", erase: "擦除", repaint: "重绘" }[
+      edit?.operation ?? "erase"
+    ];
     if (!payload.prompt && !edit)
       throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
 
@@ -184,7 +187,7 @@ registerExecutor(
     const providerName =
       (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
     const editProvider = edit
-      ? eraseProvider(ctx.env, edit.binding)
+      ? eraseProvider(ctx.env, edit.binding, edit.operation)
       : undefined;
     if (
       editProvider &&
@@ -283,22 +286,45 @@ registerExecutor(
             `${editLabel}任务缺少项目或素材归属。`,
           );
         }
-        const region = edit
+        const assetScope = { workspaceId, userId: createdBy ?? "" };
+        const regionEdit = edit?.operation === "cutout" ? undefined : edit;
+        const region = regionEdit
           ? await prepareEraseAssets(
-              ...(await readEraseAssets(admin, ctx.env, edit, {
-                workspaceId,
-                userId: createdBy!,
-              })),
+              ...(await readEraseAssets(
+                admin,
+                ctx.env,
+                regionEdit,
+                assetScope,
+              )),
             )
           : undefined;
-        if (region && edit) {
+        if (edit?.operation === "cutout") {
+          const input = await readImageToolAsset(
+            admin,
+            ctx.env,
+            edit.imageAssetId,
+            assetScope,
+          );
+          const original = await sharp(input, { limitInputPixels: 24_000_000 })
+            .rotate()
+            .png()
+            .toBuffer();
+          params.inputImages = [
+            `data:image/png;base64,${original.toString("base64")}`,
+          ];
+          params.outputFormat = "png";
+          params.background = "transparent";
+          params.prompt =
+            "Remove the background entirely and keep only the main subject from the reference image. Preserve the subject’s shape, colors, details, and edges. Use a transparent background without any added elements.";
+        }
+        if (region && regionEdit) {
           try {
             params.prompt = await regionEditInstruction(
               ctx.env,
               region.original,
               region.marked,
-              edit.operation,
-              edit.note,
+              regionEdit.operation,
+              regionEdit.note,
             );
           } catch {
             throw new ImageJobError(
@@ -325,9 +351,12 @@ registerExecutor(
         ) {
           let prediction: AsyncImagePrediction;
           try {
-            prediction = region
-              ? await provider.createRegionPrediction!(params, region)
-              : await provider.createPrediction!(params);
+            const submitted = region
+              ? await provider.createRegionPrediction?.(params, region)
+              : await provider.createPrediction?.(params);
+            if (!submitted)
+              throw new Error("Provider did not submit a prediction.");
+            prediction = submitted;
           } catch (error) {
             throw new ImageJobError(
               "provider_submit_failed",
@@ -506,6 +535,17 @@ registerExecutor(
             `下载的图片无法解析：${error instanceof Error ? error.message : String(error)}`,
             { cause: error },
           );
+      }
+      if (
+        edit?.operation === "cutout" &&
+        (metadata.format !== "png" ||
+          !metadata.hasAlpha ||
+          (await sharp(buffer).stats()).isOpaque)
+      ) {
+        throw new ImageJobError(
+          "image_download_invalid",
+          "抠图模型未返回带透明背景的 PNG。",
+        );
       }
       generated = {
         ...generated,

@@ -12,7 +12,7 @@ import type { WorkflowGraph } from "./use-workflow-graph";
 type ActionRun = NonNullable<WorkflowNodeData["imageAction"]>;
 
 export function useImageAction(
-  { accessToken, canvas }: WorkflowCanvasProps,
+  { accessToken, canvas, refreshImageActions, syncRemote }: WorkflowCanvasProps,
   { nodesRef, updateNodeData }: WorkflowGraph,
   actions: WorkflowCanvasContextValue["actions"],
   appendImage: NonNullable<WorkflowCanvasContextValue["appendImage"]>,
@@ -71,11 +71,21 @@ export function useImageAction(
           nodeId,
           imageAssetId: action.imageAssetId,
           maskAssetId: action.maskAssetId,
+          note: action.note,
           idempotencyKey,
         });
         updateNodeData(nodeId, { jobId, imageAction: pending });
         await persistNow().catch(() => undefined);
       } catch (error) {
+        const bindingChanged =
+          error &&
+          typeof error === "object" &&
+          "status" in error &&
+          error.status === 409;
+        if (bindingChanged) {
+          void refreshImageActions?.();
+          void syncRemote?.();
+        }
         if (!nodeId) throw error;
         if (
           error &&
@@ -84,9 +94,12 @@ export function useImageAction(
           Number(error.status) < 500 &&
           adapter
         ) {
-          pending = { ...pending };
-          delete pending[adapter.idempotencyField];
-          delete pending.source;
+          const {
+            [adapter.idempotencyField]: _idempotency,
+            source: _source,
+            ...rest
+          } = pending;
+          pending = rest as ActionRun;
         }
         updateNodeData(nodeId, {
           status: "failed",
@@ -106,6 +119,8 @@ export function useImageAction(
       canvas.projectId,
       nodesRef,
       persistNow,
+      refreshImageActions,
+      syncRemote,
       updateNodeData,
     ],
   );

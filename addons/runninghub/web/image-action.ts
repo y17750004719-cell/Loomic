@@ -1,8 +1,8 @@
 import type { ImageActionAdapter } from "@loomic/addon-sdk";
 import { imageActionDescriptor } from "../addon.js";
 import { imageActionSourceSchema, mappedActionInputs } from "../workflow.js";
-import { paintMask } from "./brush-mask.js";
 import { requestWorkflow } from "./api.js";
+import { paintMask } from "./brush-mask.js";
 import { ImageActionSettings } from "./image-action-settings.js";
 
 import {
@@ -17,7 +17,7 @@ export const imageActions: ImageActionAdapter<
   ...imageActionDescriptor,
   variants: [
     { value: "workflow", label: "RunningHub 工作流" },
-    { value: "app", label: "RunningHub AI 应用" },
+    { value: "app", label: "RunningHub 人工智能应用" },
   ],
   Settings: ImageActionSettings,
   async prepare(token, kind, source) {
@@ -31,18 +31,19 @@ export const imageActions: ImageActionAdapter<
     const definition = definitions.find(
       ({ id }) => id === binding.definitionId,
     );
+    const maskFormat =
+      kind === "repaint" ? "binary-white-brush" : binding.map.maskFormat;
     return {
       label: definition?.name ?? "RunningHub",
-      ...(kind === "erase" && binding.map.maskFormat
+      ...(kind !== "cutout" && maskFormat
         ? {
             createMask(selection: HTMLCanvasElement) {
               const canvas = document.createElement("canvas");
               canvas.width = selection.width;
               canvas.height = selection.height;
               const context = canvas.getContext("2d");
-              const format = binding.map.maskFormat;
-              if (!context || !format) throw new Error("无法创建蒙版。");
-              paintMask(context, selection, format);
+              if (!context) throw new Error("无法创建蒙版。");
+              paintMask(context, selection, maskFormat);
               return canvas;
             },
           }
@@ -54,6 +55,7 @@ export const imageActions: ImageActionAdapter<
           definition,
           input.imageAssetId,
           input.maskAssetId,
+          input.note,
         );
         const { job } = await requestWorkflow<{ job: { id: string } }>(
           token,

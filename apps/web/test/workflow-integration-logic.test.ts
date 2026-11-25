@@ -1,5 +1,4 @@
 import type { WorkflowNode } from "@/components/workflow/types";
-import { discoveredNodes } from "@/providers/generated-addons";
 import {
   getWorkflowImageItems,
   selectedWorkflowImageIds,
@@ -12,7 +11,9 @@ import {
 import {
   mergeWorkflowRemote,
   reconcileWorkflowNodes,
+  workflowContentKey,
 } from "@/components/workflow/utils/sync";
+import { discoveredNodes } from "@/providers/generated-addons";
 import type { WorkflowCanvasContent } from "@loomic/shared";
 import { describe, expect, it } from "vitest";
 
@@ -203,11 +204,33 @@ describe("workflow background result synchronization", () => {
       type: "image-input",
       data: { assetId: "asset-job" },
     });
-    expect(getWorkflowImageItems(merged.nodes as WorkflowNode[])).toContainEqual(
+    expect(
+      getWorkflowImageItems(merged.nodes as WorkflowNode[]),
+    ).toContainEqual(
       expect.objectContaining({ assetId: "asset-job", mimeType: "image/webp" }),
     );
     expect(merged.viewport).toEqual(local.viewport);
     expect(merged.backgroundColor).toBe(local.backgroundColor);
+  });
+  it("ignores cleaned legacy sources when merging a background append over a local edit", () => {
+    const persisted = content([node("keep")]);
+    const legacy = {
+      ...persisted,
+      actions: { cutout: { type: "runninghub", definitionId: "old" } },
+    };
+    const local = {
+      ...content([{ ...node("keep"), position: { x: 5, y: 10 } }]),
+      actions: legacy.actions,
+    };
+    const remote = {
+      ...content([...(persisted.nodes as WorkflowNode[]), agent()]),
+      actions: legacy.actions,
+    };
+    expect(workflowContentKey(legacy)).not.toBe(workflowContentKey(persisted));
+    expect(mergeWorkflowRemote(legacy, local, remote).nodes).toEqual([
+      ...local.nodes,
+      remote.nodes[1],
+    ]);
   });
   it("rejects another editor's changes instead of silently overwriting local work", () => {
     const base = content([node("edit")]);
