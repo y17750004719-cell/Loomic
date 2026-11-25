@@ -19,6 +19,7 @@ import { LOCAL_WORKSPACE_ID } from "./config/constants.js";
 import { type ServerEnv, loadServerEnv } from "./config/env.js";
 import type { RuntimeProviderConfigStore } from "./config/runtime-provider-config.js";
 import {
+  type AuthenticatedUser,
   type RequestAuthenticator,
   createLocalRequestAuthenticator,
 } from "./database/user.js";
@@ -282,6 +283,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       getAdminClient,
       jobService,
       workspaceId: LOCAL_WORKSPACE_ID,
+      getImageActions: async (user: AuthenticatedUser) =>
+        (await settingsService.getWorkspaceSettings(user, LOCAL_WORKSPACE_ID))
+          .imageActions,
     });
     registerProviderAddonExecutors();
     void registerAddonRoutes(app, { auth, store, onChange });
@@ -313,7 +317,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     auth,
     projectService,
   });
-  const workflowCanvasService = createWorkflowCanvasService({ createUserClient });
+  const workflowCanvasService = createWorkflowCanvasService({
+    createUserClient,
+    settingsService,
+  });
   void registerWorkflowCanvasRoutes(app, {
     auth,
     workflowCanvasService,
@@ -323,7 +330,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     settingsService,
     viewerService,
   });
-  void registerModelRoutes(app, env);
+  void registerModelRoutes(app, env, { auth, settingsService, viewerService });
   void registerImageModelRoutes(app);
   void registerVideoModelRoutes(app);
   void registerChatRoutes(app, {
@@ -347,7 +354,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       auth,
       jobService,
       viewerService,
-      erase: { env, createUserClient, canvasService: workflowCanvasService },
+      erase: {
+        env,
+        createUserClient,
+        canvasService: workflowCanvasService,
+        settingsService,
+      },
     });
   }
   const skillService = createSkillService({ createUserClient, viewerService });

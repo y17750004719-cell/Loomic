@@ -1,10 +1,11 @@
 import {
   type WorkflowCanvasContent,
+  normalizeWorkflowActions,
   workflowCanvasContentSchema,
 } from "@loomic/shared";
 import type { WorkflowNode } from "../types";
 import { constrainGenerationDimensions } from "./generation-dimensions";
-export const workflowContentKey = (value: unknown) =>
+const stableKey = (value: unknown) =>
   JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(
@@ -12,8 +13,17 @@ export const workflowContentKey = (value: unknown) =>
         )
       : item,
   );
-const equal = (a: unknown, b: unknown) =>
-  workflowContentKey(a) === workflowContentKey(b);
+export const workflowContentKey = ({
+  actions,
+  ...content
+}: WorkflowCanvasContent) =>
+  stableKey({
+    ...content,
+    ...(normalizeWorkflowActions(actions)
+      ? { actions: normalizeWorkflowActions(actions) }
+      : {}),
+  });
+const equal = (a: unknown, b: unknown) => stableKey(a) === stableKey(b);
 
 /** Only background Agent append operations can be merged over dirty local edits. */
 export function mergeWorkflowRemote(
@@ -21,7 +31,7 @@ export function mergeWorkflowRemote(
   local: WorkflowCanvasContent,
   remote: WorkflowCanvasContent,
 ): WorkflowCanvasContent {
-  if (equal(base, local)) return remote;
+  if (workflowContentKey(base) === workflowContentKey(local)) return remote;
   const baseIds = new Set(base.nodes.map((node) => node.id));
   const additions = remote.nodes.filter((node) => !baseIds.has(node.id));
   if (
@@ -32,7 +42,10 @@ export function mergeWorkflowRemote(
     !equal(remote.edges, base.edges) ||
     !equal(remote.viewport, base.viewport) ||
     remote.backgroundColor !== base.backgroundColor ||
-    !equal(remote.actions, base.actions) ||
+    !equal(
+      normalizeWorkflowActions(remote.actions),
+      normalizeWorkflowActions(base.actions),
+    ) ||
     additions.some(
       (node) =>
         node.data.origin !== "agent" ||

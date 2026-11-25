@@ -8,9 +8,8 @@ import {
   fetchJob,
 } from "@/lib/server-api";
 import {
-  type ImageRegionEditRequest,
-  type RegionEditOperation,
-  imageEraseBindingFor,
+  type ImageToolRequest,
+  imageToolModelBindingFor,
   isJobTerminal,
 } from "@loomic/shared";
 import {
@@ -24,8 +23,8 @@ import {
   X,
 } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { type ImageAction, actionLabels } from "../utils/image-action";
 import { useWorkflowCanvas } from "../workflow-context";
-import { actionLabels } from "../utils/image-action";
 import { pngFile } from "./image-region-editor";
 
 type Point = { x: number; y: number };
@@ -52,7 +51,7 @@ export function ImageEraseEditor({
   operation = "erase",
 }: {
   assetId: string;
-  operation?: RegionEditOperation;
+  operation?: ImageAction;
   nodeId: string;
   left: number;
   top: number;
@@ -61,7 +60,10 @@ export function ImageEraseEditor({
   onSettings: (trigger: HTMLElement) => void;
   onClose: () => void;
   source?:
-    | { label: string; submit(selection: HTMLCanvasElement): Promise<void> }
+    | {
+        label: string;
+        submit(selection: HTMLCanvasElement, note: string): Promise<void>;
+      }
     | undefined;
 }) {
   const {
@@ -72,6 +74,7 @@ export function ImageEraseEditor({
     uploadAsset,
     persistNow,
     syncRemote,
+    refreshImageActions,
   } = useWorkflowCanvas();
   const label = actionLabels[operation];
   const saved = actions?.[operation];
@@ -81,7 +84,7 @@ export function ImageEraseEditor({
           (item) => item.id === `${saved.connectionId}:${saved.modelId}`,
         )
       : undefined;
-  const binding = model && imageEraseBindingFor(model);
+  const binding = model && imageToolModelBindingFor(model, operation);
   const [tool, setTool] = useState<Tool>("brush");
   const [sizes, setSizes] = useState({ brush: 24, eraser: 24 });
   const [zoom, setZoom] = useState(1);
@@ -95,10 +98,11 @@ export function ImageEraseEditor({
   const editor = useRef<HTMLDivElement>(null);
   const [note, setNote] = useState("");
   const noteTooLong = note.trim().length > 2000;
+  const noteRequired = !!source && operation === "repaint";
   const [phase, setPhase] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const request = useRef<ImageRegionEditRequest>(null);
+  const request = useRef<ImageToolRequest>(null);
   const submittedJobId = useRef<string>(null);
   const lock = useRef(false);
   const controller = useRef<AbortController>(null);
@@ -134,8 +138,9 @@ export function ImageEraseEditor({
     if (!context) return;
     context.clearRect(0, 0, natural.width, natural.height);
     for (const item of draft ? [...items, draft] : items) {
-      const first = item.points[0]!;
-      const last = item.points[item.points.length - 1]!;
+      const first = item.points[0];
+      const last = item.points[item.points.length - 1];
+      if (!first || !last) continue;
       context.globalCompositeOperation =
         item.tool === "eraser" ? "destination-out" : "source-over";
       context.fillStyle = context.strokeStyle = "#ff00ff";
@@ -192,37 +197,53 @@ export function ImageEraseEditor({
 
   async function submit() {
     if (
-      !mask.current ||
+      (operation !== "cutout" && !mask.current) ||
       lock.current ||
       noteTooLong ||
-      (!source && (!binding || !uploadAsset || !persistNow || !syncRemote))
+      (noteRequired && !note.trim()) ||
+      (!source && !binding)
     )
       return;
     lock.current = true;
-    const signal = (controller.current = new AbortController()).signal;
+    const nextController = new AbortController();
+    controller.current = nextController;
+    const signal = nextController.signal;
     setError("");
     try {
-      if (source) {
+      if (source && mask.current) {
         setPhase(`正在提交${label}…`);
-        await source.submit(mask.current);
+        await source.submit(mask.current, note.trim());
         onClose();
         return;
       }
-      if (!binding || !uploadAsset || !persistNow || !syncRemote) return;
+      if (!binding || !persistNow || !syncRemote) return;
       if (!request.current) {
-        setPhase("正在保存选区…");
-        const file = await pngFile(mask.current, `${operation}-selection.png`);
-        await persistNow();
-        request.current = {
+        const input = {
           canvasId: canvas.id,
           sourceNodeId: nodeId,
           imageAssetId: assetId,
-          selectionAssetId: await uploadAsset(file),
           binding,
-          operation,
           note: note.trim(),
           requestId: crypto.randomUUID(),
         };
+        if (operation === "cutout") {
+          setPhase("正在保存画布…");
+          await persistNow();
+          request.current = { ...input, operation };
+        } else {
+          if (!mask.current || !uploadAsset) return;
+          setPhase("正在保存选区…");
+          const file = await pngFile(
+            mask.current,
+            `${operation}-selection.png`,
+          );
+          await persistNow();
+          request.current = {
+            ...input,
+            operation,
+            selectionAssetId: await uploadAsset(file),
+          };
+        }
         setPending(true);
       }
       setPhase(`等待${label}任务…`);
@@ -260,6 +281,14 @@ export function ImageEraseEditor({
     } catch (failure) {
       if (
         !submittedJobId.current &&
+        failure instanceof ApiApplicationError &&
+        failure.status === 409
+      ) {
+        void refreshImageActions?.();
+        void syncRemote?.();
+      }
+      if (
+        !submittedJobId.current &&
         (failure instanceof ApiAuthError ||
           (failure instanceof ApiApplicationError &&
             [400, 403, 409].includes(failure.status ?? 0)))
@@ -275,6 +304,44 @@ export function ImageEraseEditor({
       lock.current = false;
       if (!signal.aborted) setPhase("");
     }
+  }
+
+  if (operation === "cutout") {
+    return (
+      <div
+        className={`${bar} -translate-x-1/2`}
+        style={{ left: center, top }}
+        role="toolbar"
+        aria-label="抠图工具"
+      >
+        <Button
+          variant="ghost"
+          ref={closeButton}
+          onClick={onClose}
+          disabled={Boolean(phase)}
+        >
+          关闭
+        </Button>
+        {binding ? (
+          <Button disabled={Boolean(phase)} onClick={() => void submit()}>
+            {pending && !phase ? "查询抠图任务" : "开始抠图"}
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            onClick={(event) => onSettings(event.currentTarget)}
+          >
+            未绑定兼容来源 · 去设置
+          </Button>
+        )}
+        {phase && <output className="text-sm">{phase}</output>}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    );
   }
 
   const NoteField = operation === "repaint" ? "textarea" : "input";
@@ -485,21 +552,28 @@ export function ImageEraseEditor({
             variant="ghost"
             onClick={(event) => onSettings(event.currentTarget)}
           >
-            未绑定来源
+            未绑定来源 · 去设置
           </Button>
         )}
-        {!source && (
+        {(!source || noteRequired) && (
           <NoteField
             rows={operation === "repaint" ? 2 : undefined}
             className="min-w-0 rounded-md border bg-background px-2 py-1 text-sm"
             placeholder={
               operation === "repaint"
-                ? "描述你想改变什么（选填）"
+                ? noteRequired
+                  ? "描述你想改变什么"
+                  : "描述你想改变什么（选填）"
                 : "补充说明（可选）"
             }
             aria-label={
-              operation === "repaint" ? "描述你想改变什么（选填）" : "补充说明"
+              operation === "repaint"
+                ? noteRequired
+                  ? "描述你想改变什么"
+                  : "描述你想改变什么（选填）"
+                : "补充说明"
             }
+            required={noteRequired}
             aria-invalid={noteTooLong || undefined}
             disabled={disabled}
             value={note}
@@ -509,7 +583,11 @@ export function ImageEraseEditor({
         <Button
           size="sm"
           disabled={
-            (!source && !binding) || !count || Boolean(phase) || noteTooLong
+            (!source && !binding) ||
+            !count ||
+            Boolean(phase) ||
+            noteTooLong ||
+            (noteRequired && !note.trim())
           }
           onClick={() => void submit()}
         >
@@ -519,11 +597,7 @@ export function ImageEraseEditor({
               ? label
               : "移除"}
         </Button>
-        {phase && (
-          <span role="status" className="text-sm">
-            {phase}
-          </span>
-        )}
+        {phase && <output className="text-sm">{phase}</output>}
         {noteTooLong && <span role="alert">描述最多 2000 字符。</span>}
         {error && (
           <p role="alert" className="basis-full text-sm text-destructive">

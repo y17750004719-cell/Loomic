@@ -91,7 +91,10 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
     };
     const graph = {
       "10": { class_type: "LoadImage", inputs: { image: "a.png" } },
-      "20": { class_type: "LoadImage", inputs: { image: "b.png" } },
+      "20": {
+        class_type: "LoadImageMask",
+        inputs: { image: "b.png", channel: "alpha" },
+      },
       "30": { class_type: "CLIPTextEncode", inputs: { text: "sky" } },
     };
     const png = await sharp({
@@ -107,6 +110,8 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       ),
     };
     let lost = false;
+    let repaintNote: string | undefined;
+    const repaintUploads: Buffer[] = [];
     let breakDownload = true;
     let uploads = 0;
     let submits = 0;
@@ -142,6 +147,12 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           });
         if (path.endsWith("/binary")) {
           uploads++;
+          if (repaintNote) {
+            const file = (init?.body as FormData).get("file");
+            assert(file instanceof Blob);
+            expect(file.type).toBe("image/png");
+            repaintUploads.push(Buffer.from(await file.arrayBuffer()));
+          }
           return Response.json({
             code: 0,
             data: {
@@ -169,7 +180,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
               ? [
                   ["39", "uploaded.png"],
                   ["40", "uploaded.png"],
-                  ["52", "A blue sky"],
+                  ["52", repaintNote ?? "A blue sky"],
                   ["37", "pro"],
                   [h3imageRatioField.nodeId, h3imageRatios[6]],
                   ["53", "4"],
@@ -178,7 +189,8 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
               : [
                   ["10", "uploaded.png"],
                   ["20", "uploaded.png"],
-                  ["30", "sky"],
+                  ["30", repaintNote ?? "sky"],
+                  ...(repaintNote ? [["20", "red"]] : []),
                 ],
           );
           if (lost) throw new TypeError("connection lost");
@@ -250,6 +262,9 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       const def = (
         await post("definitions", {
           ...preview,
+          fields: preview.fields.filter(
+            (field) => field.fieldName !== "channel",
+          ),
           name: "人物换背景",
           revision: 0,
         })
@@ -264,7 +279,12 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           })
         ).statusCode,
       ).toBe(409);
-      await post("definitions", { ...preview, name: "更新", revision: 1 });
+      await post("definitions", {
+        ...preview,
+        fields: def.fields,
+        name: "更新",
+        revision: 1,
+      });
       expect(
         (await app.inject(`/api/runninghub/definitions/${def.id}/1`)).json()
           .name,
@@ -304,7 +324,10 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
         "fixture/a.png",
         png,
       );
-      const [a, b, text] = def.fields;
+      const [a, b] = def.fields;
+      const text = def.fields.find(
+        (field) => field.nodeId === (isApp ? "52" : "30"),
+      );
       assert(a && b && text);
       const values = { [a.slotId]: asset, [b.slotId]: asset };
       if (isApp) {
@@ -644,6 +667,22 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       expect((await saveCanvas(content)).statusCode).toBe(200);
       const savedAction = (await app.inject(url)).json().canvas.content;
       expect(savedAction.actions).toEqual(content.actions);
+      const saveSources = (imageActions: unknown) =>
+        app.inject({
+          method: "PUT",
+          url: "/api/workspace/settings",
+          payload: { imageActions },
+        });
+      // Keep the canvas override on `binding` while the workspace default points
+      // elsewhere; the saved canvas binding must win at runtime.
+      expect(
+        (
+          await saveSources({
+            ...content.actions,
+            erase: { ...binding, definitionId: companion.id },
+          })
+        ).statusCode,
+      ).toBe(200);
       expect(savedAction.nodes.at(-1).data.imageAction).toEqual(pendingAction);
       const actionBody = {
         ...body,
@@ -660,8 +699,14 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       expect(createdAction.statusCode, createdAction.body).toBe(200);
       const actionJobId = createdAction.json().job.id;
       // Rebind while the old request is pending, then recover by its saved run key.
-      content.actions.erase = { ...binding, definitionId: companion.id };
-      expect((await saveCanvas(content)).statusCode).toBe(200);
+      expect(
+        (
+          await saveSources({
+            ...content.actions,
+            erase: { ...binding, definitionId: companion.id },
+          })
+        ).statusCode,
+      ).toBe(200);
       const recovered = (await app.inject(`${url}?recoverJobs=true`)).json()
         .canvas.content;
       expect(recovered.nodes.at(-1).data).toMatchObject({
@@ -689,6 +734,75 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       await service.markSucceeded(actionJobId, actionResult);
       expect(actionResult.outputs).toHaveLength(1);
       expect(submits).toBe(beforeImageActionSubmits + 1);
+      const repaintMask = await sharp(png)
+        .composite([
+          {
+            input: Buffer.from([0, 0, 0]),
+            raw: { width: 1, height: 1, channels: 3 },
+            left: 0,
+            top: 0,
+          },
+        ])
+        .png()
+        .toBuffer();
+      await writeLocalAsset(
+        env.localStorageRoot,
+        "project-assets",
+        maskPath,
+        repaintMask,
+        true,
+      );
+      const repaintBinding = {
+        ...binding,
+        map: { ...binding.map, prompt: text.slotId, maskFormat: undefined },
+      };
+      const repaintAction = {
+        ...pendingAction,
+        kind: "repaint",
+        runKey: randomUUID(),
+        note: "换成蓝色",
+        source: repaintBinding,
+      };
+      content.actions.repaint = repaintBinding;
+      content.nodes.push({
+        ...resultNode,
+        id: "repaint-result",
+        data: { ...resultNode.data, imageAction: repaintAction },
+      });
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const repaintBody = {
+        ...actionBody,
+        node_id: "repaint-result",
+        image_action: "repaint",
+        idempotency_key: repaintAction.runKey,
+        inputs: {
+          ...actionBody.inputs,
+          [text.slotId]: repaintAction.note,
+        },
+      };
+      expect(
+        (await post("run", { ...repaintBody, inputs: actionBody.inputs }))
+          .statusCode,
+      ).toBe(409);
+      const repaint = await post("run", repaintBody);
+      expect(repaint.statusCode, repaint.body).toBe(200);
+      const repaintJob = repaint.json().job;
+      expect(repaintJob.payload.image_action).toMatchObject({
+        kind: "repaint",
+        maskAssetId: maskAsset,
+      });
+      await service.markRunning(repaintJob.id);
+      repaintNote = repaintAction.note;
+      phase = "RUNNING";
+      await expect(
+        executeWorkflow(repaintJob.id, {}, ctx),
+      ).rejects.toMatchObject({ code: "workflow_pending" });
+      phase = "SUCCESS";
+      const repaintResult = await executeWorkflow(repaintJob.id, {}, ctx);
+      await service.markSucceeded(repaintJob.id, repaintResult);
+      expect(repaintResult.outputs).toHaveLength(1);
+      expect(repaintUploads).toEqual([png, repaintMask]);
+      repaintNote = undefined;
       if (isApp) {
         const select = demo.nodeInfoList.find(
           (field) => field.fieldName === "model",
@@ -716,7 +830,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           code: "invalid_input",
         },
       );
-      expect(submits).toBe(isApp ? 5 : 4);
+      expect(submits).toBe(isApp ? 6 : 5);
       expect(
         (await post("archive", { id: def.id, revision: 2 })).statusCode,
       ).toBe(200);

@@ -823,18 +823,21 @@ export type Database = {
         Row: {
           created_at: string
           default_model: string
+          image_actions?: Json | null
           updated_at: string
           workspace_id: string
         }
         Insert: {
           created_at?: string
           default_model?: string
+          image_actions?: Json | null
           updated_at?: string
           workspace_id: string
         }
         Update: {
           created_at?: string
           default_model?: string
+          image_actions?: Json | null
           updated_at?: string
           workspace_id?: string
         }

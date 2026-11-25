@@ -37,7 +37,10 @@ function setup() {
     query,
     get,
     prepare,
-    service: createWorkflowCanvasService({ createUserClient }),
+    service: createWorkflowCanvasService({
+      createUserClient,
+      settingsService: { getWorkspaceSettings: vi.fn() },
+    }),
   };
 }
 

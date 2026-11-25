@@ -12,7 +12,10 @@ import {
   getNodeDescriptor,
   useDiscoveredCanvasContexts,
 } from "@/providers/addon-nodes";
-import { connectedWorkflowImages } from "@loomic/shared";
+import {
+  connectedWorkflowImages,
+  resolveEffectiveWorkflowActions,
+} from "@loomic/shared";
 import {
   type Edge,
   ReactFlow,
@@ -58,7 +61,15 @@ import { WorkflowViewportControls } from "./workflow-viewport-controls";
 import { WorkflowWorkspaceChrome } from "./workflow-workspace-chrome";
 
 function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
-  const { canvas, accessToken, imageModels, videoModels = [] } = props;
+  const {
+    canvas,
+    accessToken,
+    imageModels,
+    videoModels = [],
+    imageActions: globalActions,
+    refreshImageActions,
+    openImageTools,
+  } = props;
   const breakpoint = useBreakpoint();
   const reducedMotion = useReducedMotion();
   const [chatOpen, setChatOpen] = useState(
@@ -119,16 +130,20 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     flush,
     saveError,
     saveState,
-    actions,
-    setActions,
+    actions: canvasActions,
+    setActions: setCanvasActions,
   } = useWorkflowPersistence(props, graph, history.acceptExternal);
+  const actions = useMemo(
+    () => resolveEffectiveWorkflowActions(globalActions, canvasActions),
+    [globalActions, canvasActions],
+  );
   const { selectOutput } = useWorkflowMedia(graph);
   const { uploadImage, uploadAsset, appendImage } = useWorkflowUpload(
     props,
     graph,
   );
   const runImageAction = useImageAction(
-    props,
+    { ...props, syncRemote },
     graph,
     actions,
     appendImage,
@@ -373,7 +388,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       persistNow,
       syncRemote,
       actions,
-      setActions,
+      globalActions,
+      canvasActions,
+      setCanvasActions,
+      refreshImageActions,
+      openImageTools,
       runImageAction,
       appendImage,
       updateNodeData,
@@ -405,7 +424,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       persistNow,
       syncRemote,
       actions,
-      setActions,
+      globalActions,
+      canvasActions,
+      setCanvasActions,
+      refreshImageActions,
+      openImageTools,
       runImageAction,
       appendImage,
       updateNodeData,

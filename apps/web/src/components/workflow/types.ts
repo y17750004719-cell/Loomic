@@ -102,7 +102,13 @@ export type WorkflowCanvasContextValue = {
     retryId?: string,
   ) => Promise<void>;
   actions?: WorkflowActions | undefined;
-  setActions?: (value: WorkflowActions | undefined) => void;
+  globalActions?: WorkflowActions | undefined;
+  canvasActions?: WorkflowActions | undefined;
+  setCanvasActions?: (actions: WorkflowActions | undefined) => void;
+  refreshImageActions?: (() => Promise<void>) | undefined;
+  openImageTools?:
+    | ((action?: import("./utils/image-action").ImageAction) => Promise<void>)
+    | undefined;
   uploadAsset?: (file: File) => Promise<string>;
   persistNow?: () => Promise<void>;
   syncRemote?: () => Promise<void>;
@@ -121,6 +127,10 @@ export type WorkflowCanvasProps = {
   projectName: string;
   imageModels: ImageModelInfo[];
   videoModels?: VideoModelInfo[];
+  imageActions?: WorkflowActions | undefined;
+  refreshImageActions?: WorkflowCanvasContextValue["refreshImageActions"];
+  syncRemote?: WorkflowCanvasContextValue["syncRemote"];
+  openImageTools?: WorkflowCanvasContextValue["openImageTools"];
   initialPrompt?: string | undefined;
   initialSessionId?: string | undefined;
   onSessionChange?: ((sessionId: string) => void) | undefined;

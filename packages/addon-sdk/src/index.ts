@@ -11,7 +11,7 @@ export interface ProtocolDescriptor {
   requiresModels: boolean;
   capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
 }
-export type ImageActionKind = "cutout" | "erase";
+export type ImageActionKind = "cutout" | "erase" | "repaint";
 export type ImageActionSource = { type: string } & Record<string, unknown>;
 export interface ImageActionDescriptor {
   sourceType: string;
@@ -44,6 +44,7 @@ export interface ImageActionAdapter<Form, Selection>
       nodeId: string;
       imageAssetId: string;
       maskAssetId?: string | undefined;
+      note?: string | undefined;
       idempotencyKey: string;
     }): Promise<string>;
   }>;

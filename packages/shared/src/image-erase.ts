@@ -2,20 +2,34 @@ import { z } from "zod";
 
 import type { ImageModelCapabilities } from "./image-generation.js";
 
-export function imageEraseBindingFor(model: {
+type ImageToolModel = {
   id: string;
   providerId?: string;
   connectionId?: string;
   model?: string;
   imageCapabilities?: ImageModelCapabilities;
-}) {
+};
+
+export function imageEraseBindingFor(model: ImageToolModel) {
+  if (model.imageCapabilities?.regionEdit) return imageToolConnection(model);
+}
+
+export function imageToolModelBindingFor(
+  model: ImageToolModel,
+  operation: RegionEditOperation | "cutout",
+) {
+  if (operation !== "cutout") return imageEraseBindingFor(model);
+  const capabilities = model.imageCapabilities;
   if (
-    !model.imageCapabilities?.regionEdit ||
-    !model.providerId ||
-    !model.connectionId ||
-    !model.model
+    capabilities?.transparentBackground &&
+    capabilities.inputModes.includes("image-to-image") &&
+    capabilities.outputFormats.includes("png")
   )
-    return;
+    return imageToolConnection(model);
+}
+
+function imageToolConnection(model: ImageToolModel) {
+  if (!model.providerId || !model.connectionId || !model.model) return;
   const connectionId = `${model.providerId}/${model.connectionId}`;
   if (model.id === `${connectionId}:${model.model}`)
     return { connectionId, modelId: model.model };
@@ -51,3 +65,18 @@ export const storedImageRegionEditRequestSchema =
 export type ImageRegionEditRequest = z.infer<
   typeof imageRegionEditRequestSchema
 >;
+
+const imageCutoutRequestSchema = imageEraseRequestSchema
+  .omit({ selectionAssetId: true })
+  .extend({
+    operation: z.literal("cutout"),
+  });
+export const imageToolRequestSchema = z.union([
+  imageRegionEditRequestSchema,
+  imageCutoutRequestSchema,
+]);
+export const storedImageToolRequestSchema = z.union([
+  storedImageRegionEditRequestSchema,
+  imageCutoutRequestSchema,
+]);
+export type ImageToolRequest = z.infer<typeof imageToolRequestSchema>;

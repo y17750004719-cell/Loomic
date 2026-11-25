@@ -201,6 +201,7 @@ export function getZhenzhenImageCapabilities(model: string) {
         : ["text-to-image"],
     maxInputImages,
     maxOutputs: 1,
+    ...(supportsOutputFormat ? { transparentBackground: true } : {}),
     ...(is26
       ? {
           requestFields: [
@@ -215,7 +216,9 @@ export function getZhenzhenImageCapabilities(model: string) {
             "svg",
             "frame_count",
             "frame_duration_ms",
-            ...(supportsComplexity ? ["complexity", "mask_url", "markup_url"] : []),
+            ...(supportsComplexity
+              ? ["complexity", "mask_url", "markup_url"]
+              : []),
           ],
           ...(supportsComplexity ? { regionEdit: "mask" as const } : {}),
         }

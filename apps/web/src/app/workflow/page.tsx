@@ -20,8 +20,10 @@ import {
   fetchProject,
   fetchVideoModels,
   fetchWorkflowCanvas,
+  fetchWorkspaceSettings,
+  imageActionsChannel,
 } from "@/lib/server-api";
-import type { WorkflowCanvasDetail } from "@loomic/shared";
+import type { WorkflowActions, WorkflowCanvasDetail } from "@loomic/shared";
 
 function WorkflowPageContent() {
   const searchParams = useSearchParams();
@@ -40,9 +42,51 @@ function WorkflowPageContent() {
   const [projectName, setProjectName] = useState("");
   const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
   const [videoModels, setVideoModels] = useState<VideoModelInfo[]>([]);
+  const [imageActions, setImageActions] = useState<WorkflowActions>();
+  const refreshSequence = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
+
+  const refreshImageActions = useCallback(async () => {
+    if (!accessToken) return;
+    const sequence = ++refreshSequence.current;
+    try {
+      const { settings } = await fetchWorkspaceSettings(accessToken);
+      if (sequence === refreshSequence.current)
+        setImageActions(settings.imageActions);
+    } catch {
+      // A failed background refresh leaves the last settings available.
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken || loading) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void refreshImageActions();
+    };
+    const channel =
+      typeof BroadcastChannel === "undefined"
+        ? undefined
+        : new BroadcastChannel(imageActionsChannel);
+    channel?.addEventListener("message", refreshImageActions);
+    window.addEventListener("focus", refreshImageActions);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      refreshSequence.current++;
+      channel?.close();
+      window.removeEventListener("focus", refreshImageActions);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [accessToken, loading, refreshImageActions]);
+
+  const openImageTools = useCallback(
+    async (action?: "cutout" | "erase" | "repaint") => {
+      await beforeLeaveRef.current?.();
+      router.push(`/settings?tab=tools${action ? `&action=${action}` : ""}`);
+    },
+    [router],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadVersion retries the same canvas after a failed load.
   useEffect(() => {
@@ -64,19 +108,28 @@ function WorkflowPageContent() {
       fetchWorkflowCanvas(accessToken, canvasId),
       fetchImageModels().catch(() => ({ models: [] })),
       fetchVideoModels().catch(() => ({ models: [] })),
+      fetchWorkspaceSettings(accessToken),
     ])
-      .then(([{ canvas: detail }, { models }, { models: videos }]) => {
-        if (cancelled) return;
-        setCanvas(detail);
-        setProjectName(detail.name);
-        setImageModels(models);
-        setVideoModels(videos);
-        void fetchProject(accessToken, detail.projectId)
-          .then(({ project }) => {
-            if (!cancelled) setProjectName(project.name);
-          })
-          .catch(() => undefined);
-      })
+      .then(
+        ([
+          { canvas: detail },
+          { models },
+          { models: videos },
+          { settings },
+        ]) => {
+          if (cancelled) return;
+          setCanvas(detail);
+          setProjectName(detail.name);
+          setImageModels(models);
+          setVideoModels(videos);
+          setImageActions(settings.imageActions);
+          void fetchProject(accessToken, detail.projectId)
+            .then(({ project }) => {
+              if (!cancelled) setProjectName(project.name);
+            })
+            .catch(() => undefined);
+        },
+      )
       .catch((loadError) => {
         if (!cancelled)
           setError(sanitizeErrorMessage(loadError, "无法加载工作流画布。"));
@@ -113,6 +166,9 @@ function WorkflowPageContent() {
           projectName={projectName || canvas.name}
           imageModels={imageModels}
           videoModels={videoModels}
+          imageActions={imageActions}
+          refreshImageActions={refreshImageActions}
+          openImageTools={openImageTools}
           beforeLeaveRef={beforeLeaveRef}
           ws={ws}
           initialPrompt={initialPrompt}

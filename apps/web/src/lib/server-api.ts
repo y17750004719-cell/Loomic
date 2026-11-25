@@ -1,7 +1,4 @@
-import type {
-  ImageRegionEditRequest,
-  ImageModelCapabilities,
-} from "@loomic/shared";
+import type { ImageModelCapabilities, ImageToolRequest } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
@@ -33,6 +30,7 @@ import type {
   WorkflowCanvasContent,
   WorkflowCanvasDetail,
   WorkspaceSettingsResponse,
+  WorkspaceSettingsUpdateRequest,
   WorkspaceSkillListResponse,
 } from "@loomic/shared";
 
@@ -289,6 +287,8 @@ export async function updateProfile(
   return (await response.json()) as ProfileUpdateResponse;
 }
 
+export const imageActionsChannel = "loomic:image-actions";
+
 export async function fetchWorkspaceSettings(
   accessToken: string,
 ): Promise<WorkspaceSettingsResponse> {
@@ -301,7 +301,7 @@ export async function fetchWorkspaceSettings(
 
 export async function updateWorkspaceSettings(
   accessToken: string,
-  data: { defaultModel: string },
+  data: WorkspaceSettingsUpdateRequest,
 ): Promise<WorkspaceSettingsResponse> {
   const response = await fetch(`${getServerBaseUrl()}/api/workspace/settings`, {
     method: "PUT",
@@ -312,12 +312,19 @@ export async function updateWorkspaceSettings(
   return (await response.json()) as WorkspaceSettingsResponse;
 }
 
-export async function fetchModels(): Promise<ModelListResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/models`);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch models: ${response.status}`);
-  }
-  return (await response.json()) as ModelListResponse;
+export function fetchModels(accessToken?: string): Promise<ModelListResponse> {
+  return dedupeRequest(
+    `agent-models:${accessToken ?? "anonymous"}`,
+    async () => {
+      const response = await fetch(`${getServerBaseUrl()}/api/models`, {
+        ...(accessToken ? { headers: authHeaders(accessToken) } : {}),
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to fetch models: ${response.status}`);
+      }
+      return (await response.json()) as ModelListResponse;
+    },
+  );
 }
 
 // --- Chat Session API ---
@@ -501,11 +508,13 @@ export type ImageModelInfo = {
 export async function fetchImageModels(): Promise<{
   models: ImageModelInfo[];
 }> {
-  const response = await fetch(`${getServerBaseUrl()}/api/image-models`);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch image models: ${response.status}`);
-  }
-  return (await response.json()) as { models: ImageModelInfo[] };
+  return dedupeRequest("image-models", async () => {
+    const response = await fetch(`${getServerBaseUrl()}/api/image-models`);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch image models: ${response.status}`);
+    }
+    return (await response.json()) as { models: ImageModelInfo[] };
+  });
 }
 
 export type VideoModelInfo = {
@@ -564,7 +573,7 @@ export async function fetchVideoModels(): Promise<{
 
 export async function createImageRegionEditJob(
   accessToken: string,
-  request: ImageRegionEditRequest,
+  request: ImageToolRequest,
   signal: AbortSignal,
 ): Promise<JobResponse> {
   const response = await fetch(

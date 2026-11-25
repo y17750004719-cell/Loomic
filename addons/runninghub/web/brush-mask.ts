@@ -1,7 +1,7 @@
 export function paintMask(
   target: CanvasRenderingContext2D,
   brush: HTMLCanvasElement,
-  format: "transparent-brush" | "white-brush",
+  format: "transparent-brush" | "white-brush" | "binary-white-brush",
 ) {
   if (
     target.canvas.width !== brush.width ||
@@ -16,6 +16,18 @@ export function paintMask(
     return;
   }
   target.drawImage(brush, 0, 0);
+  if (format === "binary-white-brush") {
+    const mask = target.getImageData(0, 0, brush.width, brush.height);
+    for (let i = 0; i < mask.data.length; i += 4) {
+      const value = (mask.data[i + 3] ?? 0) >= 128 ? 255 : 0;
+      mask.data[i] = value;
+      mask.data[i + 1] = value;
+      mask.data[i + 2] = value;
+      mask.data[i + 3] = 255;
+    }
+    target.putImageData(mask, 0, 0);
+    return;
+  }
   target.globalCompositeOperation = "source-in";
   target.fillStyle = "white";
   target.fillRect(0, 0, brush.width, brush.height);

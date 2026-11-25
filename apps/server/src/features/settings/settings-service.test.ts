@@ -13,7 +13,10 @@ const user: AuthenticatedUser = {
 describe("settings service", () => {
   it("normalizes the legacy default model when reading settings", async () => {
     const maybeSingle = vi.fn().mockResolvedValue({
-      data: { default_model: "change2pro/responses:gpt-6-astra" },
+      data: {
+        default_model: "change2pro/responses:gpt-6-astra",
+        image_actions: {},
+      },
       error: null,
     });
     const service = createSettingsService({
@@ -27,15 +30,25 @@ describe("settings service", () => {
       service.getWorkspaceSettings(user, "workspace-1"),
     ).resolves.toEqual({
       defaultModel: "change2pro/responses:gpt-6-sol",
+      imageActions: {},
     });
   });
 
   it("surfaces update failures with a stable service error", async () => {
-    const upsert = vi
-      .fn()
-      .mockResolvedValue({ error: { message: "database unavailable" } });
+    const query = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      update: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({
+        data: { default_model: "model-0", image_actions: {} },
+        error: null,
+      }),
+      single: vi
+        .fn()
+        .mockResolvedValue({ error: { message: "database unavailable" } }),
+    };
     const service = createSettingsService({
-      createUserClient: () => ({ from: () => ({ upsert }) }) as never,
+      createUserClient: () => ({ from: () => query }) as never,
     });
 
     await expect(

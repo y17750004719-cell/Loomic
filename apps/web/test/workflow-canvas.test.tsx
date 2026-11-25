@@ -170,12 +170,14 @@ describe("workflow image loop", () => {
         "text-1": "模糊",
       });
 
-      fireEvent.click(screen.getByRole("button", { name: "选择工作流" }));
       fireEvent.click(
-        await screen.findByRole("menuitem", { name: "参考图处理" }),
+        screen.getByRole("button", { name: "选择工作流或 AI 应用" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "工作流 · 参考图处理" }),
       );
       expect(
-        screen.getByRole("button", { name: "选择工作流" }),
+        screen.getByRole("button", { name: "选择工作流或 AI 应用" }),
       ).toHaveTextContent("参考图处理");
       expect(screen.getByRole("button", { name: "启动" })).toBeDisabled();
       expect(screen.queryByText("请填写参考图。")).not.toBeInTheDocument();
@@ -322,7 +324,7 @@ describe("workflow image loop", () => {
         ).toHaveAttribute("aria-pressed", "true");
         expect(region.getByRole("img", { name: "生成结果" })).toHaveAttribute(
           "src",
-          expect.stringContaining("/api/uploads/new-first/preview?size=768"),
+          expect.stringContaining("/api/uploads/new-first/preview?size=256"),
         );
       });
       expect(api.getAssetUrl).not.toHaveBeenCalledWith("token", "new-first");
@@ -390,7 +392,7 @@ describe("workflow image loop", () => {
             .querySelector(".workflow-generator-preview img"),
         ).toHaveAttribute(
           "src",
-          expect.stringContaining("/api/uploads/asset-two/preview?size=768"),
+          expect.stringContaining("/api/uploads/asset-two/preview?size=256"),
         ),
       );
       expect(api.getAssetUrl).not.toHaveBeenCalledWith("token", "asset-two");
@@ -625,7 +627,7 @@ describe("workflow image loop", () => {
     await waitFor(() =>
       expect(preview.getByRole("img")).toHaveAttribute(
         "src",
-        expect.stringContaining("/api/uploads/asset-two/preview?size=768"),
+        expect.stringContaining("/api/uploads/asset-two/preview?size=256"),
       ),
     );
     const previousImage = preview.getByRole("img").getAttribute("src");

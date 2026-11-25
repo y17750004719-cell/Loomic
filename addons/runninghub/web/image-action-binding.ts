@@ -28,6 +28,7 @@ export function bindingError(
       definitions.find(({ id }) => id === binding?.definitionId),
       placeholder,
       placeholder,
+      "改",
     );
     return "";
   } catch (error) {

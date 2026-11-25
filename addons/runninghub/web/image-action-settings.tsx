@@ -45,6 +45,7 @@ export function ImageActionSettings({
   }, [token]);
   const kind =
     variant ??
+    source?.variant ??
     definitions?.find((item) => item.id === source?.definitionId)?.sourceType ??
     "workflow";
   useEffect(() => {
@@ -55,7 +56,10 @@ export function ImageActionSettings({
       (item) =>
         !item.archived &&
         (item.sourceType ?? "workflow") === kind &&
-        item.fields.some((field) => field.kind === "image"),
+        item.fields.filter((field) => field.kind === "image").length >=
+          (action === "cutout" ? 1 : 2) &&
+        (action !== "repaint" ||
+          item.fields.some((field) => field.kind === "text")),
     ) ?? [];
   const definition = options.find((item) => item.id === source?.definitionId);
   const imageFields =
@@ -66,6 +70,16 @@ export function ImageActionSettings({
   const patch = (value: Partial<RunningHubSource["map"]>) => {
     if (source) setSource({ ...source, map: { ...source.map, ...value } });
   };
+  const maskChannel =
+    action === "repaint" &&
+    kind === "workflow" &&
+    definition?.fields.find(
+      (field) =>
+        field.classType === "LoadImageMask" &&
+        field.fieldName === "channel" &&
+        field.nodeId ===
+          definition.fields.find(({ slotId }) => slotId === map?.mask)?.nodeId,
+    );
   const fieldOptions = (fields: Field[]) =>
     fields.map((field) => (
       <option key={field.slotId} value={field.slotId}>
@@ -90,6 +104,7 @@ export function ImageActionSettings({
                 item
                   ? {
                       type: imageActionDescriptor.sourceType,
+                      variant: item.sourceType ?? "workflow",
                       definitionId: item.id,
                       revision: item.revision,
                       map: { image: "" },
@@ -122,7 +137,7 @@ export function ImageActionSettings({
               {fieldOptions(imageFields)}
             </select>
           </label>
-          {action === "erase" && (
+          {action !== "cutout" && (
             <>
               <label className="grid gap-1">
                 蒙版字段
@@ -139,27 +154,57 @@ export function ImageActionSettings({
                   )}
                 </select>
               </label>
-              <label className="grid gap-1">
-                蒙版格式
-                <select
-                  className={inputClass}
-                  value={map.maskFormat ?? ""}
-                  onChange={(event) =>
-                    patch({
-                      maskFormat: (event.currentTarget.value ||
-                        undefined) as typeof map.maskFormat,
-                    })
-                  }
-                >
-                  <option value="">请选择</option>
-                  <option value="transparent-brush">白底 · 透明笔刷</option>
-                  <option value="white-brush">黑底 · 白色笔刷</option>
-                </select>
-              </label>
+              {action === "repaint" && (
+                <p className="text-xs text-muted-foreground">
+                  上传黑白
+                  PNG，白色重绘，黑色保留。请选择读取图像亮度的蒙版输入。
+                </p>
+              )}
+              {action === "erase" && (
+                <label className="grid gap-1">
+                  蒙版格式
+                  <select
+                    className={inputClass}
+                    value={map.maskFormat ?? ""}
+                    onChange={(event) =>
+                      patch({
+                        maskFormat: (event.currentTarget.value ||
+                          undefined) as typeof map.maskFormat,
+                      })
+                    }
+                  >
+                    <option value="">请选择</option>
+                    <option value="transparent-brush">白底 · 透明笔刷</option>
+                    <option value="white-brush">黑底 · 白色笔刷</option>
+                  </select>
+                </label>
+              )}
             </>
           )}
+          {action === "repaint" && (
+            <label className="grid gap-1">
+              重绘描述字段
+              <select
+                className={inputClass}
+                value={map.prompt ?? ""}
+                onChange={(event) =>
+                  patch({ prompt: event.currentTarget.value || undefined })
+                }
+              >
+                <option value="">请选择</option>
+                {fieldOptions(
+                  definition.fields.filter((field) => field.kind === "text"),
+                )}
+              </select>
+            </label>
+          )}
           {definition.fields
-            .filter((field) => !isMedia(field))
+            .filter(
+              (field) =>
+                !isMedia(field) &&
+                (action !== "repaint" || field.slotId !== map.prompt) &&
+                (!maskChannel || field.slotId !== maskChannel.slotId),
+            )
             .map((field) => (
               <FieldControl
                 key={field.slotId}

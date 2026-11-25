@@ -1,4 +1,8 @@
-import type { WorkflowActions, WorkflowCanvasContent } from "@loomic/shared";
+import {
+  type WorkflowActions,
+  type WorkflowCanvasContent,
+  normalizeWorkflowActions,
+} from "@loomic/shared";
 import type { Edge, Viewport } from "@xyflow/react";
 import type { WorkflowNode, WorkflowNodeData } from "../types";
 
@@ -31,6 +35,7 @@ export function serializeGraph(
   backgroundColor?: string,
   actions?: WorkflowActions,
 ): WorkflowCanvasContent {
+  const normalizedActions = normalizeWorkflowActions(actions);
   return {
     format: "loomic-workflow",
     version: 1,
@@ -51,7 +56,7 @@ export function serializeGraph(
       ...(edge.type ? { type: edge.type } : {}),
     })),
     viewport,
-    ...(actions ? { actions } : {}),
+    ...(normalizedActions ? { actions: normalizedActions } : {}),
     ...(backgroundColor !== undefined ? { backgroundColor } : {}),
   };
 }
