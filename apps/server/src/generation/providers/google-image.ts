@@ -113,10 +113,7 @@ export class GoogleImageProvider implements ImageProvider {
         model.capabilityModel ?? modelMap[model.id] ?? model.model ?? model.id;
       const capabilities = getGeminiImageCapabilities(nativeModel);
       const regionEdit =
-        model.providerId === "change2pro" &&
-        model.connectionId === "image-gemini" &&
-        model.protocol === "gemini" &&
-        (modelMap[model.id] ?? model.model) === "nano-banana-2.1";
+        model.protocol === "gemini" && nativeModel === "nano-banana-2.1";
       return {
         ...model,
         optionsProvider: "gemini",

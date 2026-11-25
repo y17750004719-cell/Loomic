@@ -248,7 +248,7 @@ export function VideoGeneratorControls({
                         if (!firstModel) return null;
                         return (
                           <div key={key}>
-                            <div className="px-3 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60 first:pt-1">
+                            <div className="px-3 pb-1 pt-2 text-[10px] font-medium tracking-wider text-muted-foreground/60 first:pt-1">
                               {getProviderModelGroupLabel(firstModel)}
                             </div>
                             {group.map((m) => (

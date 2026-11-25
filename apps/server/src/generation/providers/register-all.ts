@@ -94,12 +94,20 @@ export function registerAllProviders(env: ServerEnv): void {
               name: providerName,
               baseUrl: connection.baseUrl,
               modelMap,
+              providerId: connection.providerId,
+              connectionId: connection.connectionId,
+              protocol: connection.protocol,
             })
           : new OpenAIVideoProvider(
               connection.apiKey,
               connection.baseUrl,
               providerName,
               modelMap,
+              {
+                providerId: connection.providerId,
+                connectionId: connection.connectionId,
+                protocol: connection.protocol,
+              },
             ),
       );
     }

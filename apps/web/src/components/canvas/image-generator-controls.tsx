@@ -301,7 +301,7 @@ export function ImageGeneratorControls({
                 if (!firstModel) return null;
                 return (
                   <DropdownMenuGroup key={key}>
-                    <DropdownMenuLabel className="px-2 py-1 text-[10px] uppercase tracking-wider text-muted-foreground/60">
+                    <DropdownMenuLabel className="px-2 py-1 text-[10px] tracking-wider text-muted-foreground/60">
                       {getProviderModelGroupLabel(firstModel)}
                     </DropdownMenuLabel>
                     {group.map((m) => (

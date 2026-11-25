@@ -23,8 +23,19 @@ afterEach(async () => {
 async function fixture() {
   directory = await mkdtemp(join(tmpdir(), "loomic-addon-http-"));
   const store = createRuntimeProviderConfigStore(directory);
-  await store.initialize([]);
-  await store.upsert([
+  await store.initialize([
+    {
+      providerId: "other",
+      connectionId: "other-chat",
+      protocol: "chat-completions",
+      baseUrl: "https://example.test/v1",
+      capabilities: ["chat"],
+      models: ["gpt-4"],
+      enabled: true,
+      apiKey: "other-private-key",
+    },
+  ]);
+  await store.update([
     {
       providerId: "ZHENZHEN",
       connectionId: "z-chat",
@@ -52,15 +63,6 @@ async function fixture() {
       capabilities: ["video"],
       models: ["MiniMax-H3"],
       enabled: true,
-    },
-    {
-      providerId: "other",
-      connectionId: "other-chat",
-      protocol: "chat-completions",
-      baseUrl: "https://example.test/v1",
-      capabilities: ["chat"],
-      models: ["gpt-4"],
-      apiKey: "other-private-key",
     },
   ]);
   let authenticated = true;
@@ -144,6 +146,60 @@ describe("plugin settings", () => {
       ).statusCode,
     ).toBe(401);
     expect(f.store.isAddonEnabled("zhenzhen")).toBe(true);
+  });
+
+  it("registers generated connection IDs and preserves existing model references through edits and deletion", async () => {
+    const f = await fixture();
+    const models = async () =>
+      (await f.app.inject("/api/image-models")).json().models;
+    const legacy = "other/other-chat:gpt-4";
+    const created = await f.app.inject({
+      method: "POST",
+      url: "/api/provider-settings/connections",
+      payload: {
+        providerId: "other",
+        displayName: "Image relay",
+        protocol: "openai-image",
+        baseUrl: "https://relay.test/v1",
+        apiKey: "fixture-private-key",
+        models: ["gpt-image-2.6-flare"],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const { connectionId } = created.json().connection;
+    const model = expect.objectContaining({
+      id: `other/${connectionId}:gpt-image-2.6-flare`,
+    });
+    expect(await models()).toContainEqual(model);
+    const updated = await f.app.inject({
+      method: "PUT",
+      url: "/api/provider-settings",
+      payload: {
+        providers: [
+          {
+            connectionId,
+            displayName: "New image relay name",
+            baseUrl: "https://relay.test/v1",
+          },
+          {
+            connectionId: "other-chat",
+            displayName: "New chat relay name",
+            baseUrl: "https://example.test/v1",
+          },
+        ],
+      },
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(await models()).toContainEqual(model);
+    const removed = await f.app.inject({
+      method: "DELETE",
+      url: `/api/provider-settings/${connectionId}`,
+    });
+    expect(removed.statusCode).toBe(200);
+    expect(await models()).not.toContainEqual(model);
+    expect((await f.app.inject("/api/models")).json().models).toContainEqual(
+      expect.objectContaining({ id: legacy }),
+    );
   });
 
   it("removes plugin models immediately, blocks stale submissions and restores the saved configuration", async () => {

@@ -12,7 +12,7 @@ import {
 } from "../lib/model-grouping";
 import type { ImageModelInfo } from "../lib/server-api";
 import type { VideoModelInfo } from "../lib/server-api";
-import { fetchImageModels, fetchVideoModels } from "../lib/server-api";
+import { fetchVideoModels } from "../lib/server-api";
 
 export function ImageModelPreferencePopover({
   open,
@@ -23,8 +23,7 @@ export function ImageModelPreferencePopover({
   onClose: () => void;
   anchorRef: React.RefObject<HTMLElement | null>;
 }) {
-  const { preference, setMode, toggleModel } = useImageModelPreference();
-  const [models, setModels] = useState<ImageModelInfo[]>([]);
+  const { preference, models, setMode, toggleModel } = useImageModelPreference(open);
   const [activeTab, setActiveTab] = useState<"image" | "video">("image");
   const videoPreference = useVideoModelPreference();
   const [videoModels, setVideoModels] = useState<VideoModelInfo[]>([]);
@@ -37,9 +36,6 @@ export function ImageModelPreferencePopover({
 
   useEffect(() => {
     if (!open) return;
-    fetchImageModels()
-      .then((data) => setModels(data.models))
-      .catch(() => {});
     fetchVideoModels()
       .then((data) => setVideoModels(data.models))
       .catch(() => {});
@@ -153,7 +149,7 @@ export function ImageModelPreferencePopover({
               if (!firstModel) return null;
               return (
                 <div key={key} className="pt-2 first:pt-0">
-                  <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/60">
+                  <div className="px-2 pb-1 text-[11px] font-medium tracking-wider text-muted-foreground/60">
                     {getProviderModelGroupLabel(firstModel)}
                   </div>
                   {group.map((m) => {

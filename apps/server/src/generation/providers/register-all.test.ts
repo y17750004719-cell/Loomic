@@ -1,13 +1,24 @@
-import { imageEraseBindingFor } from "@loomic/shared";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { imageEraseBindingFor, imageToolModelBindingFor } from "@loomic/shared";
 import Fastify from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import sharp from "sharp";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
+import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
-import { registerImageModelRoutes } from "../../http/image-models.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
+import { getExecutor } from "../../features/jobs/job-executor.js";
+import { createJobService } from "../../features/jobs/job-service.js";
+import "../../features/jobs/executors/image-generation.js";
+import { emptyWorkflowContent } from "../../features/canvas/workflow-canvas-service.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
+import { createLocalClient } from "../../local-client.js";
 import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
+import { createFileQueue } from "../../queue/file-queue.js";
 import { registerAllProviders } from "./register-all.js";
 import {
   clearProviders,
@@ -59,7 +70,7 @@ describe("registerAllProviders OpenAI connections", () => {
     expect(getAvailableVideoModels()).toHaveLength(1);
   });
 
-  it("publishes erase capability only for the supported connection, protocol and model", async () => {
+  it("uses the same declared model capabilities in the directory and repaint submission", async () => {
     const openai = [
       "gpt-image-2.5-flare",
       "gpt-image-2.5-sunburst",
@@ -76,54 +87,65 @@ describe("registerAllProviders OpenAI connections", () => {
       baseUrl: "https://relay.test/v1",
       capabilities: ["image"] as const,
     };
-    registerAllProviders(
-      loadServerEnv(
-        {
-          providerConnections: [
-            {
-              ...connection,
-              providerId: "change2pro",
-              connectionId: "image-openai",
-              protocol: "openai-image",
-              models: [...openai, "gpt-image-1"],
-            },
-            {
-              ...connection,
-              providerId: "change2pro",
-              connectionId: "wrong-protocol",
-              protocol: "responses",
-              models: openai,
-            },
-            {
-              ...connection,
-              providerId: "change2pro",
-              connectionId: "other-image",
-              protocol: "openai-image",
-              models: openai,
-            },
-            {
-              ...connection,
-              providerId: "change2pro",
-              connectionId: "image-gemini",
-              protocol: "gemini",
-              models: ["nano-banana-2.1"],
-            },
-            {
-              ...connection,
-              providerId: "ZHENZHEN",
-              connectionId: "z-image",
-              protocol: "openai-image",
-              models: [...zhenzhen, "zhenzhen-image-g-v2.6-lowprice"],
-            },
-          ].map((item) => ({ ...item, capabilities: [...item.capabilities] })),
-        },
-        {},
-      ),
+    const root = await mkdtemp(join(tmpdir(), "loomic-region-capabilities-"));
+    const env = loadServerEnv(
+      {
+        dataRoot: root,
+        localStorageRoot: join(root, "storage"),
+        providerConnections: [
+          {
+            ...connection,
+            providerId: "change2pro",
+            connectionId: "image-openai",
+            protocol: "openai-image",
+            models: [...openai, "gpt-image-1"],
+          },
+          {
+            ...connection,
+            providerId: "change2pro",
+            connectionId: "wrong-protocol",
+            protocol: "responses",
+            models: openai,
+          },
+          {
+            ...connection,
+            providerId: "relay",
+            connectionId: "other-image",
+            protocol: "openai-image",
+            models: openai,
+          },
+          {
+            ...connection,
+            providerId: "change2pro",
+            connectionId: "image-gemini",
+            protocol: "gemini",
+            models: ["nano-banana-2.1", "gemini-3.1-flash-image-preview"],
+          },
+          {
+            ...connection,
+            providerId: "relay",
+            connectionId: "gemini",
+            protocol: "gemini",
+            models: ["nano-banana-2.1"],
+          },
+          {
+            ...connection,
+            providerId: "ZHENZHEN",
+            connectionId: "z-image",
+            protocol: "openai-image",
+            models: [...zhenzhen, "zhenzhen-image-g-v2.6-lowprice"],
+          },
+        ].map((item) => ({ ...item, capabilities: [...item.capabilities] })),
+      },
+      {},
     );
 
-    const app = Fastify();
+    const app = buildApp({ env });
+    const upstream = vi.fn(() => {
+      throw new Error("Unexpected provider request");
+    });
+    vi.stubGlobal("fetch", upstream);
     try {
-      await registerImageModelRoutes(app);
       const response = await app.inject("/api/image-models");
       expect(response.statusCode).toBe(200);
       const models = response.json().models as ReturnType<
@@ -136,7 +158,12 @@ describe("registerAllProviders OpenAI connections", () => {
           connectionId: "change2pro/image-openai",
           modelId,
         })),
+        ...openai.map((modelId) => ({
+          connectionId: "relay/other-image",
+          modelId,
+        })),
         { connectionId: "change2pro/image-gemini", modelId: "nano-banana-2.1" },
+        { connectionId: "relay/gemini", modelId: "nano-banana-2.1" },
         ...zhenzhen.map((modelId) => ({
           connectionId: "ZHENZHEN/z-image",
           modelId,
@@ -161,8 +188,204 @@ describe("registerAllProviders OpenAI connections", () => {
         models.find((model) => model.model?.endsWith("lowprice"))
           ?.imageCapabilities?.requestFields,
       ).not.toContain("mask_url");
+
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: { name: "Repaint fixture" },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const {
+        id: projectId,
+        primaryCanvas: { id: canvasId },
+      } = created.json().project;
+      async function upload(name: string, bytes: Buffer) {
+        const form = new FormData();
+        form.append("projectId", projectId);
+        form.append("canvasId", canvasId);
+        form.append(
+          "file",
+          new Blob([new Uint8Array(bytes)], { type: "image/png" }),
+          name,
+        );
+        const body = new Response(form);
+        const contentType = body.headers.get("content-type");
+        if (!contentType) throw new Error("Missing multipart content type");
+        const result = await app.inject({
+          method: "POST",
+          url: "/api/uploads",
+          headers: { "content-type": contentType },
+          payload: Buffer.from(await body.arrayBuffer()),
+        });
+        expect(result.statusCode, result.body).toBe(201);
+        return result.json().asset.id;
+      }
+      const imageAssetId = await upload(
+        "original.png",
+        await sharp({
+          create: { width: 2, height: 2, channels: 3, background: "blue" },
+        })
+          .png()
+          .toBuffer(),
+      );
+      const selectionAssetId = await upload(
+        "selection.png",
+        await sharp(
+          Buffer.from([
+            255, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
+          ]),
+          { raw: { width: 2, height: 2, channels: 4 } },
+        )
+          .png()
+          .toBuffer(),
+      );
+      const saved = await app.inject({
+        method: "PUT",
+        url: `/api/workflow-canvases/${canvasId}`,
+        payload: {
+          content: {
+            ...emptyWorkflowContent,
+            nodes: [
+              {
+                id: "source",
+                type: "image-input",
+                position: { x: 0, y: 0 },
+                data: { label: "Original", assetId: imageAssetId },
+              },
+            ],
+          },
+        },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      for (const model of models) {
+        const binding = { connectionId: model.provider, modelId: model.model };
+        const settings = await app.inject({
+          method: "PUT",
+          url: "/api/workspace/settings",
+          payload: { imageActions: { repaint: { type: "model", ...binding } } },
+        });
+        expect(settings.statusCode, settings.body).toBe(200);
+        const submission = await app.inject({
+          method: "POST",
+          url: "/api/jobs/image-region-edit",
+          payload: {
+            canvasId,
+            sourceNodeId: "source",
+            imageAssetId,
+            selectionAssetId,
+            binding,
+            operation: "repaint",
+            requestId: crypto.randomUUID(),
+          },
+        });
+        if (imageEraseBindingFor(model)) {
+          expect(submission.statusCode, `${model.id}: ${submission.body}`).toBe(
+            201,
+          );
+          expect(submission.json().job.payload).toMatchObject({
+            model: model.id,
+            region_edit: { operation: "repaint", binding },
+          });
+        } else {
+          expect(submission.statusCode, `${model.id}: ${submission.body}`).toBe(
+            400,
+          );
+          expect(submission.json().error.message).toContain("不支持该型号");
+        }
+      }
+      const cutoutModel = models.find((model) => model.model === "gpt-image-1");
+      const binding =
+        cutoutModel && imageToolModelBindingFor(cutoutModel, "cutout");
+      if (!cutoutModel || !binding)
+        throw new Error("Missing transparent image model fixture");
+      const settings = await app.inject({
+        method: "PUT",
+        url: "/api/workspace/settings",
+        payload: { imageActions: { cutout: { type: "model", ...binding } } },
+      });
+      expect(settings.statusCode, settings.body).toBe(200);
+      const cutoutRequest = {
+        canvasId,
+        sourceNodeId: "source",
+        imageAssetId,
+        binding,
+        operation: "cutout",
+        requestId: crypto.randomUUID(),
+      };
+      const cutout = await app.inject({
+        method: "POST",
+        url: "/api/jobs/image-region-edit",
+        payload: cutoutRequest,
+      });
+      expect(cutout.statusCode, cutout.body).toBe(201);
+      const queued = cutout.json().job;
+      expect(queued.payload).toMatchObject({
+        model: cutoutModel.id,
+        region_edit: cutoutRequest,
+      });
+      const retry = await app.inject({
+        method: "POST",
+        url: "/api/jobs/image-region-edit",
+        payload: cutoutRequest,
+      });
+      expect(retry.json().job.id).toBe(queued.id);
+      const admin = createLocalClient(env);
+      const jobService = createJobService({
+        createUserClient: () => admin,
+        getAdminClient: () => admin,
+      });
+      const png = await sharp(Buffer.from([10, 20, 30, 255, 0, 0, 0, 0]), {
+        raw: { width: 2, height: 1, channels: 4 },
+      })
+        .png()
+        .toBuffer();
+      const provider = getImageProvider(binding.connectionId);
+      const generate = vi
+        .spyOn(provider, "generate")
+        .mockResolvedValue({
+          url: `data:image/png;base64,${png.toString("base64")}`,
+          mimeType: "image/png",
+          width: 2,
+          height: 1,
+        });
+      const run = getExecutor("image_generation");
+      if (!run) throw new Error("Missing image generation executor");
+      await jobService.markRunning(queued.id);
+      const result = await run(queued.id, queued.payload, {
+        jobService,
+        env,
+        queueClient: createFileQueue(root),
+        getAdminClient: () => admin,
+        queue: "image_generation_jobs",
+        msgId: 1,
+        renewVt: async () => {},
+      });
+      expect(generate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          background: "transparent",
+          outputFormat: "png",
+          inputImages: [expect.stringMatching(/^data:image\/png;base64,/)],
+        }),
+      );
+      expect(result).toMatchObject({
+        mime_type: "image/png",
+        width: 2,
+        height: 1,
+      });
+      const updated = (
+        await app.inject(`/api/workflow-canvases/${canvasId}`)
+      ).json().canvas.content;
+      expect(
+        updated.nodes.some(
+          (node: { data: { label: string } }) => node.data.label === "抠图结果",
+        ),
+      ).toBe(true);
+      expect(upstream).not.toHaveBeenCalled();
     } finally {
+      vi.unstubAllGlobals();
       await app.close();
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
     }
   });
 
@@ -583,6 +806,15 @@ describe("registerAllProviders OpenAI connections", () => {
         "metaso/minimax-h3",
         `mixed/all:${model}`,
       ]);
+      expect(
+        getAvailableVideoModels().find(
+          (item) => item.id === `mixed/all:${model}`,
+        ),
+      ).toMatchObject({
+        providerId: "mixed",
+        connectionId: "all",
+        protocol,
+      });
       expect(resolveVideoProviderName(`mixed/all:${model}`)).toBe("mixed/all");
       expect(getAvailableImageModels().map((item) => item.id)).toEqual([
         "mixed/all:dall-e-3",

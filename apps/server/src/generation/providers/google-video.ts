@@ -230,6 +230,9 @@ export class GoogleVideoProvider implements VideoProvider {
       name?: string;
       baseUrl?: string;
       modelMap?: Record<string, string>;
+      providerId?: string;
+      connectionId?: string;
+      protocol?: string;
     } = {},
   ) {
     this.name = options.name ?? PROVIDER_NAME;
@@ -237,14 +240,19 @@ export class GoogleVideoProvider implements VideoProvider {
     this.models = options.modelMap
       ? Object.entries(options.modelMap)
           .filter(([, model]) => MODEL_CAPABILITIES[model])
-          .map(([id, model]) =>
-            buildVideoModelInfo(
+          .map(([id, model]) => ({
+            ...buildVideoModelInfo(
               id,
               model,
               "Configured Gemini video model",
               model,
             ),
-          )
+            ...(options.providerId ? { providerId: options.providerId } : {}),
+            ...(options.connectionId
+              ? { connectionId: options.connectionId }
+              : {}),
+            ...(options.protocol ? { protocol: options.protocol } : {}),
+          }))
       : GOOGLE_VIDEO_MODELS;
     this.apiKey = apiKey;
     this.client = new GoogleGenAI({

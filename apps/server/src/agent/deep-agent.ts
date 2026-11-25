@@ -20,15 +20,14 @@ import {
   createAgent,
   todoListMiddleware,
 } from "langchain";
-import { classifyProviderModel } from "../addons/registry.js";
 import { resolveModelContext } from "../config/model-profiles.js";
 import { contextBudget } from "./context-budget.js";
 
 import { getProviderAddon } from "../addons/registry.js";
 import {
-  DEFAULT_AGENT_MODEL,
-  DEFAULT_GOOGLE_AGENT_MODEL,
   type ServerEnv,
+  resolveAgentModelSpecifier,
+  resolveChatConnection,
 } from "../config/env.js";
 import type { LocalClient } from "../database/user.js";
 import { createDeepSeekChatModel } from "../providers/deepseek/deepseek-adapter.js";
@@ -228,25 +227,16 @@ export function createStreamingChatModel(
   specifier: string,
   env: ServerEnv,
 ): BaseLanguageModel {
-  const { outputReserve } = contextBudget(resolveModelContext(specifier, env));
-  const colonIdx = specifier.indexOf(":");
-  let provider =
-    colonIdx > 0 ? specifier.slice(0, colonIdx) : "change2pro/responses";
-  const modelName = colonIdx > 0 ? specifier.slice(colonIdx + 1) : specifier;
-
-  let connection = undefined;
-  if (provider.includes("/")) {
-    const [providerId, route] = provider.split("/", 2);
-    connection = env.providerConnections.find(
-      (candidate) =>
-        candidate.providerId === providerId &&
-        candidate.enabled &&
-        classifyProviderModel(candidate, modelName) === "chat" &&
-        candidate.models.includes(modelName) &&
-        (candidate.connectionId === route || candidate.protocol === route),
-    );
-    provider = connection?.protocol ?? route ?? provider;
+  const resolvedSpecifier = resolveAgentModelSpecifier({ ...env, agentModel: specifier });
+  const { outputReserve } = contextBudget(resolveModelContext(resolvedSpecifier, env));
+  const colonIdx = resolvedSpecifier.indexOf(":");
+  const route = resolvedSpecifier.slice(0, colonIdx);
+  const modelName = resolvedSpecifier.slice(colonIdx + 1);
+  const connection = resolveChatConnection(route, modelName, env.providerConnections);
+  if (route.includes("/") && !connection) {
+    throw new Error("The selected chat model connection is not configured.");
   }
+  const provider = connection?.protocol ?? route;
 
   const addon = connection ? getProviderAddon(connection) : undefined;
   if (
@@ -330,7 +320,7 @@ export function createStreamingChatModel(
     case "responses":
       if (!connection?.apiKey) {
         throw new Error(
-          `Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-responses"}`,
+          `Provider connection is not configured: ${connection?.connectionId ?? provider}`,
         );
       }
       return new ChatOpenAIResponses({
@@ -381,21 +371,4 @@ export function createStreamingChatModel(
   }
 }
 
-/** Known model-name prefixes that map to Google Gemini. */
-const GOOGLE_MODEL_PREFIXES = ["gemini-"];
-
-export function createDefaultModelSpecifier(
-  env: Pick<ServerEnv, "agentModel">,
-) {
-  const model = env.agentModel;
-  // Already has an explicit provider prefix — pass through as-is.
-  if (model.includes(":")) return model;
-  // Auto-detect Google models by name prefix.
-  if (GOOGLE_MODEL_PREFIXES.some((p) => model.startsWith(p)))
-    return `google:${model}`;
-  const defaultRoute = DEFAULT_AGENT_MODEL.slice(
-    0,
-    DEFAULT_AGENT_MODEL.lastIndexOf(":"),
-  );
-  return `${defaultRoute}:${model}`;
-}
+export const createDefaultModelSpecifier = resolveAgentModelSpecifier;

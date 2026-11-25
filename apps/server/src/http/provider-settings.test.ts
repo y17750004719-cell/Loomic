@@ -99,43 +99,28 @@ describe("provider settings routes", () => {
     expect(onChange).toHaveBeenCalledOnce();
 
     const add = await app.inject({
-      method: "PUT",
-      url: "/api/provider-settings",
+      method: "POST",
+      url: "/api/provider-settings/connections",
       payload: {
-        providers: [
-          {
-            providerId: "openai",
-            connectionId: "image-backup",
-            protocol: "openai-image",
-            baseUrl: "https://openai.example/v1",
-            capabilities: ["image"],
-            models: ["dall-e-test"],
-            apiKey: "backup-secret",
-          },
-        ],
+        providerId: "openai",
+        protocol: "openai-image",
+        baseUrl: "https://openai.example/v1",
+        capabilities: ["image"],
+        models: ["dall-e-test"],
+        apiKey: "backup-secret",
       },
     });
-    expect(add.statusCode).toBe(200);
+    expect(add.statusCode).toBe(201);
     expect(add.body).not.toContain("backup-secret");
-    expect(add.json().providers).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          providerId: "openai",
-          connectionId: "image-backup",
-        }),
-      ]),
-    );
-
+    const created = add.json().connection;
+    expect(created.providerId).toBe("openai");
+    expect(add.json().providers).toContainEqual(created);
     const remove = await app.inject({
       method: "DELETE",
-      url: "/api/provider-settings/image-backup",
+      url: `/api/provider-settings/${created.connectionId}`,
     });
     expect(remove.statusCode).toBe(200);
-    expect(remove.json().providers).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ connectionId: "image-backup" }),
-      ]),
-    );
+    expect(remove.json().providers).not.toContainEqual(created);
   });
 
   it("marks DeepSeek official as built in, fixes its endpoint, and prevents deletion", async () => {
@@ -370,30 +355,167 @@ describe("provider model discovery and import", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("accepts and persists API capabilities with a mixed model list", async () => {
+  it("creates same-name connections with generated IDs and keeps legacy updates on the original identity", async () => {
     const models = ["gpt-4", "dall-e-3", "sora-2"];
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/provider-settings",
-      payload: {
-        providers: [
-          {
-            providerId: "openai",
-            connectionId: "openai-all",
-            protocol: "responses",
-            baseUrl: "https://api.example.test/v1",
-            apiKey: "new-private-key",
-            capabilities: ["chat", "image", "video"],
-            models,
-          },
-        ],
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.body).not.toContain("new-private-key");
+    const payload = {
+      providerId: "test",
+      newProvider: false,
+      protocol: "responses",
+      baseUrl: "https://api.example.test/v1",
+      apiKey: "new-private-key",
+      capabilities: ["chat", "image", "video"],
+      models,
+    };
+    const url = "/api/provider-settings/connections";
+    const create = (body: Record<string, unknown> = payload) =>
+      app.inject({ method: "POST", url, payload: body });
+    authenticated = false;
+    expect((await create()).statusCode).toBe(401);
+    authenticated = true;
     expect(
-      (await store.reload()).find((item) => item.connectionId === "openai-all"),
-    ).toMatchObject({ capabilities: ["chat", "image", "video"], models });
+      (
+        await create({
+          ...payload,
+          connectionId: connection.connectionId,
+        })
+      ).statusCode,
+    ).toBe(400);
+    const [first, second] = await Promise.all([create(), create()]);
+    const ids = [first, second].map((response) => {
+      expect(response.statusCode, response.body).toBe(201);
+      expect(response.body).not.toContain(payload.apiKey);
+      const created = response.json().connection;
+      expect(created).toMatchObject({
+        providerId: payload.providerId,
+        hasKey: true,
+      });
+      expect(created.connectionId).toMatch(
+        /^conn-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(response.json().providers).toContainEqual(created);
+      return created.connectionId;
+    });
+    expect(ids[0]).not.toBe(ids[1]);
+    const reloaded = await store.reload();
+    for (const id of ids)
+      expect(reloaded.find((item) => item.connectionId === id)).toMatchObject({
+        providerId: payload.providerId,
+        protocol: payload.protocol,
+        baseUrl: payload.baseUrl,
+        capabilities: payload.capabilities,
+        models: payload.models,
+      });
+    const put = (patch: Record<string, unknown>) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/provider-settings",
+        payload: { providers: [patch] },
+      });
+    expect(
+      (await put({ ...payload, connectionId: "unknown-id" })).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await put({
+          ...payload,
+          providerId: "openai",
+          connectionId: connection.connectionId,
+        })
+      ).statusCode,
+    ).toBe(400);
+    const beforeKeys = await readFile(join(directory, ".env"), "utf8");
+    const updated = await put({
+      connectionId: connection.connectionId,
+      baseUrl: connection.baseUrl,
+      displayName: "Renamed relay",
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(await store.reload()).toContainEqual({
+      ...connection,
+      displayName: "Renamed relay",
+    });
+    expect(await readFile(join(directory, ".env"), "utf8")).toBe(beforeKeys);
+    expect(
+      store.getConnections().some((item) => item.connectionId === "unknown-id"),
+    ).toBe(false);
+    expect(fetchModels).not.toHaveBeenCalled();
+    const existingReference = await app.inject(
+      `/api/provider-settings/models?connectionId=${connection.connectionId}`,
+    );
+    expect(existingReference.statusCode).toBe(200);
+    expect(fetchModels).toHaveBeenCalledWith(
+      `${connection.baseUrl}/models`,
+      expect.objectContaining({
+        headers: { Authorization: `Bearer ${connection.apiKey}` },
+      }),
+    );
+    const removed = await app.inject({
+      method: "DELETE",
+      url: `/api/provider-settings/${ids[0]}`,
+    });
+    expect(removed.statusCode).toBe(200);
+    expect(
+      (await store.reload())
+        .filter((item) => ids.includes(item.connectionId))
+        .map((item) => item.connectionId),
+    ).toEqual([ids[1]]);
+  });
+
+  it("creates the requested ID once and rejects a different payload for the same ID", async () => {
+    const connectionId = "conn-55555555-5555-4555-8555-555555555555";
+    const payload = {
+      connectionId,
+      providerId: "relay",
+      displayName: "Primary relay",
+      protocol: "openai-image",
+      baseUrl: "https://relay.test/v1",
+      apiKey: "test-key-for-explicit-id",
+      modelRules: { "gpt-image-2.6-flare": { category: "image" } },
+      models: ["gpt-image-2.6-flare"],
+    };
+    const post = (body = payload) =>
+      app.inject({
+        method: "POST",
+        url: "/api/provider-settings/connections",
+        payload: body,
+      });
+    const [first, second] = await Promise.all([post(), post()]);
+    expect([first.statusCode, second.statusCode].sort()).toEqual([200, 201]);
+    for (const response of [first, second]) {
+      expect(response.json().connection).toMatchObject({
+        connectionId,
+        hasKey: true,
+      });
+      expect(response.body).not.toContain(payload.apiKey);
+    }
+    expect(onChange).toHaveBeenCalledOnce();
+    await store.reload();
+    const config = await readFile(
+      join(directory, "provider_connections.json"),
+      "utf8",
+    );
+    const keys = await readFile(join(directory, ".env"), "utf8");
+    expect((await post()).statusCode).toBe(200);
+    for (const change of [
+      { displayName: "Different relay" },
+      { providerId: "other" },
+      { apiKey: "different-key" },
+    ]) {
+      const conflict = await post({ ...payload, ...change });
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.body).not.toContain(payload.apiKey);
+    }
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(
+      await readFile(join(directory, "provider_connections.json"), "utf8"),
+    ).toBe(config);
+    expect(await readFile(join(directory, ".env"), "utf8")).toBe(keys);
+    expect(
+      store
+        .getConnections()
+        .filter((item) => item.connectionId === connectionId),
+    ).toEqual([expect.objectContaining(payload)]);
+    expect(fetchModels).not.toHaveBeenCalled();
   });
 
   it("rejects discovery without enabled connections with keys", async () => {
@@ -644,25 +766,23 @@ describe("provider model discovery and import", () => {
   });
 
   it("fetches only the requested connection, excluding siblings and other providers", async () => {
-    await store.upsert([
-      {
-        ...connection,
-        connectionId: "same-provider",
-        baseUrl: "https://selected.example.test/v1",
-      },
-      {
-        ...connection,
-        providerId: "other",
-        connectionId: "other-provider",
-        baseUrl: "https://other.example.test/v1",
-      },
-    ]);
+    const { connection: selected } = await store.createConnection({
+      ...connection,
+      connectionId: undefined,
+      baseUrl: "https://selected.example.test/v1",
+    });
+    await store.createConnection({
+      ...connection,
+      connectionId: undefined,
+      providerId: "other",
+      baseUrl: "https://other.example.test/v1",
+    });
     fetchModels.mockResolvedValueOnce(
       Response.json({ data: [{ id: "nano-banana-2.1" }] }),
     );
     const response = await app.inject({
       method: "GET",
-      url: "/api/provider-settings/models?connectionId=%20same-provider%20",
+      url: `/api/provider-settings/models?connectionId=%20${selected.connectionId}%20`,
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
@@ -679,16 +799,22 @@ describe("provider model discovery and import", () => {
   });
 
   it("does not fall back to other connections when the selected one is unavailable", async () => {
-    await store.upsert([
-      { ...connection, connectionId: "disabled", enabled: false },
-      {
-        connectionId: "no-key",
-        providerId: connection.providerId,
-        protocol: connection.protocol,
-        baseUrl: connection.baseUrl,
-      },
-    ]);
-    for (const connectionId of ["missing", "disabled", "no-key"]) {
+    const { connection: disabled } = await store.createConnection({
+      ...connection,
+      connectionId: undefined,
+      enabled: false,
+    });
+    const {
+      apiKey: _apiKey,
+      connectionId: _connectionId,
+      ...noKeySettings
+    } = connection;
+    const { connection: noKey } = await store.createConnection(noKeySettings);
+    for (const connectionId of [
+      "missing",
+      disabled.connectionId,
+      noKey.connectionId,
+    ]) {
       const response = await app.inject({
         method: "GET",
         url: `/api/provider-settings/models?connectionId=${connectionId}`,
@@ -714,30 +840,34 @@ describe("provider model discovery and import", () => {
   });
 
   it("fetches in parallel, skips inactive connections, deduplicates and classifies without saving", async () => {
-    await store.upsert([
+    await store.update([
       {
         connectionId: connection.connectionId,
         baseUrl: connection.baseUrl,
         models: [],
       },
-      {
-        ...connection,
-        connectionId: "second",
-        baseUrl: "https://second.example.test",
-      },
-      {
-        ...connection,
-        connectionId: "failed",
-        baseUrl: "https://failed.example.test/v1",
-      },
-      { ...connection, connectionId: "disabled", enabled: false },
-      {
-        connectionId: "no-key",
-        providerId: connection.providerId,
-        protocol: connection.protocol,
-        baseUrl: connection.baseUrl,
-      },
     ]);
+    await store.createConnection({
+      ...connection,
+      connectionId: undefined,
+      baseUrl: "https://second.example.test",
+    });
+    const { connection: failed } = await store.createConnection({
+      ...connection,
+      connectionId: undefined,
+      baseUrl: "https://failed.example.test/v1",
+    });
+    await store.createConnection({
+      ...connection,
+      connectionId: undefined,
+      enabled: false,
+    });
+    const {
+      apiKey: _apiKey,
+      connectionId: _connectionId,
+      ...noKeySettings
+    } = connection;
+    await store.createConnection(noKeySettings);
     const before = await readFile(
       join(directory, "provider_connections.json"),
       "utf8",
@@ -802,7 +932,7 @@ describe("provider model discovery and import", () => {
         image: ["FLUX.1", "dall-e-3", "flux-pro", "stable-diffusion-xl"],
         video: ["image-to-video", "runway-gen3", "sora-1.0", "veo-3.1"],
       },
-      failures: [{ connectionId: "failed", message: "HTTP 403" }],
+      failures: [{ connectionId: failed.connectionId, message: "HTTP 403" }],
     });
     expect(new Set(response.json().raw).size).toBe(12);
     expect(response.body).not.toContain(connection.apiKey);
