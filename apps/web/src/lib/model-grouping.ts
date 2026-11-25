@@ -15,9 +15,7 @@ export function getProviderModelGroupKey(model: ProviderModelMetadata) {
 
 export function getProviderModelGroupLabel(model: ProviderModelMetadata) {
   const provider = model.providerId ?? model.provider;
-  return model.protocol
-    ? `${provider} / ${model.protocol}`.toUpperCase()
-    : provider.toUpperCase();
+  return model.protocol ? `${provider} / ${model.protocol}` : provider;
 }
 
 export function groupProviderModels<T extends ProviderModelMetadata>(

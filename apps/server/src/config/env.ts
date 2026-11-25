@@ -24,6 +24,7 @@ export const DEFAULT_LOCAL_STORAGE_ROOT = join(DEFAULT_DATA_ROOT, "storage");
 export function resolveDefaultAgentModel(env: {
   googleApiKey?: string | undefined;
   googleVertexProject?: string | undefined;
+  googleVertexLocation?: string | undefined;
   providerConnections?: ProviderConnection[] | undefined;
 }): string {
   for (const connection of env.providerConnections ?? []) {
@@ -34,7 +35,7 @@ export function resolveDefaultAgentModel(env: {
     if (model)
       return `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`;
   }
-  const hasGoogle = !!(env.googleApiKey || env.googleVertexProject);
+  const hasGoogle = hasGoogleAgentCredentials(env);
 
   if (hasGoogle) return DEFAULT_GOOGLE_AGENT_MODEL;
   return DEFAULT_AGENT_MODEL;
@@ -49,6 +50,60 @@ export function providerConnectionRoute(
   return connection.connectionId;
 }
 
+function chatConnectionRoute(connection: ProviderConnection) {
+  return `${connection.providerId}/${providerConnectionRoute(connection)}`;
+}
+
+function matchesChatModel(connection: ProviderConnection, model: string) {
+  return connection.enabled && connection.models.includes(model) &&
+    classifyProviderModel(connection, model) === "chat";
+}
+
+export function resolveChatConnection(
+  route: string,
+  model: string,
+  connections: ProviderConnection[],
+) {
+  const candidates = connections.filter((connection) => matchesChatModel(connection, model));
+  const exact = candidates.find((connection) =>
+    route === `${connection.providerId}/${connection.connectionId}`,
+  );
+  if (exact) return exact;
+  const aliases = candidates.filter((connection) => chatConnectionRoute(connection) === route);
+  return aliases.length === 1 ? aliases[0] : undefined;
+}
+
+type AgentModelEnv = Pick<ServerEnv, "agentModel"> & Partial<Pick<ServerEnv,
+  "providerConnections" | "googleApiKey" | "googleVertexProject" | "googleVertexLocation"
+>>;
+
+export function hasGoogleAgentCredentials(env: {
+  googleApiKey?: string | undefined;
+  googleVertexProject?: string | undefined;
+  googleVertexLocation?: string | undefined;
+}) {
+  return Boolean(env.googleApiKey || (env.googleVertexProject && env.googleVertexLocation));
+}
+
+export function resolveAgentModelSpecifier(env: AgentModelEnv) {
+  const model = env.agentModel;
+  if (model.includes(":")) return model;
+  const matches = (env.providerConnections ?? []).filter((connection) =>
+    connection.apiKey?.trim() && matchesChatModel(connection, model),
+  );
+  if (matches.length > 1) {
+    throw new Error("Ambiguous chat model. Select an explicit provider connection.");
+  }
+  if (matches[0]) return `${chatConnectionRoute(matches[0])}:${model}`;
+  if (model.startsWith("gemini-") && (env.providerConnections === undefined || hasGoogleAgentCredentials(env))) {
+    return `google:${model}`;
+  }
+  if (env.providerConnections === undefined) {
+    return `${DEFAULT_AGENT_MODEL.split(":", 1)[0]}:${model}`;
+  }
+  throw new Error("No configured chat connection offers this model.");
+}
+
 export type AgentBackendMode = "filesystem" | "state";
 export type AuthMode = "local";
 
@@ -56,6 +111,7 @@ export type ProviderProtocol = string;
 export type ProviderCapability = "chat" | "image" | "video" | "workflow";
 
 export type ProviderConnection = {
+  displayName?: string | undefined;
   modelRules?: ModelRules | undefined;
   modelContexts?: Record<string, ModelContext> | undefined;
   providerId: string;
@@ -197,6 +253,7 @@ export function loadServerEnv(
     resolveDefaultAgentModel({
       googleApiKey,
       googleVertexProject,
+      googleVertexLocation,
       providerConnections,
     });
 

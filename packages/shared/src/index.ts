@@ -8,6 +8,7 @@ export * from "./providers/openai-image.js";
 export * from "./providers/nano-image.js";
 export * from "./providers/gemini.js";
 export * from "./providers/model-rules.js";
+export * from "./provider-id.js";
 export * from "./providers/image-options.js";
 export * from "./credits.js";
 export * from "./errors.js";

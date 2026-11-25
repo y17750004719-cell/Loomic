@@ -14,7 +14,6 @@ import {
 } from "../addons/registry.js";
 import type { ProviderConnection } from "../config/env.js";
 import {
-  type ProviderSettingsPatch,
   type RuntimeProviderConfigStore,
   isHttpUrl,
   modelContextSettingSchema,
@@ -31,38 +30,44 @@ import {
   isDeepSeekConnection,
 } from "../providers/deepseek/deepseek-config.js";
 
+const connectionSettingsSchema = z
+  .object({
+    displayName: z.string().trim().max(120).optional(),
+    modelContexts: z.record(z.string(), modelContextSettingSchema).optional(),
+    connectionId: z
+      .string()
+      .min(1)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    baseUrl: z.string().url().refine(isHttpUrl),
+    providerId: z
+      .string()
+      .min(1)
+      .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
+      .optional(),
+    newProvider: z.boolean().optional(),
+    protocol: z.string().min(1).max(64).optional(),
+    capabilities: z
+      .array(z.enum(["chat", "image", "video", "workflow"]))
+      .optional(),
+    models: z.array(z.string().trim().min(1)).optional(),
+    modelRules: modelRulesSettingSchema.optional(),
+    enabled: z.boolean().optional(),
+    webToolsEnabled: z.boolean().optional(),
+    apiKey: z.string().trim().min(1).max(4096).optional(),
+    clearApiKey: z.boolean().optional(),
+  })
+  .strict();
+
+const createSchema = connectionSettingsSchema
+  .omit({ clearApiKey: true })
+  .partial({ connectionId: true })
+  .required({ protocol: true, providerId: true });
+
 const updateSchema = z.object({
   providers: z.array(
-    z
-      .object({
-        modelContexts: z
-          .record(z.string(), modelContextSettingSchema)
-          .optional(),
-        connectionId: z
-          .string()
-          .min(1)
-          .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-        baseUrl: z.string().url().refine(isHttpUrl),
-        providerId: z
-          .string()
-          .min(1)
-          .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
-          .optional(),
-        protocol: z.string().min(1).max(64).optional(),
-        capabilities: z
-          .array(z.enum(["chat", "image", "video", "workflow"]))
-          .optional(),
-        models: z.array(z.string().trim().min(1)).optional(),
-        modelRules: modelRulesSettingSchema.optional(),
-        enabled: z.boolean().optional(),
-        webToolsEnabled: z.boolean().optional(),
-        apiKey: z.string().trim().min(1).max(4096).optional(),
-        clearApiKey: z.boolean().optional(),
-      })
-      .strict()
-      .refine(
-        (provider) => !(provider.clearApiKey && provider.apiKey !== undefined),
-      ),
+    connectionSettingsSchema.refine(
+      (provider) => !(provider.clearApiKey && provider.apiKey !== undefined),
+    ),
   ),
 });
 
@@ -83,7 +88,8 @@ const temporaryConnectionSchema = z
     providerId: z
       .string()
       .min(1)
-      .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i),
+      .regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i)
+      .optional(),
     protocol: z.enum([
       "responses",
       "chat-completions",
@@ -108,8 +114,10 @@ type ModelDiscoveryResult = {
 };
 
 async function fetchModelsFromProvider(
-  connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey"> &
-    Partial<Pick<ProviderConnection, "providerId" | "connectionId">>,
+  connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey"> & {
+    providerId?: string | undefined;
+    connectionId?: string;
+  },
 ): Promise<ModelDiscoveryResult> {
   if (
     connection.providerId === DEEPSEEK_CONFIG.providerId &&
@@ -481,6 +489,53 @@ export async function registerProviderSettingsRoutes(
     },
   );
 
+  app.post<{ Body: unknown }>(
+    "/api/provider-settings/connections",
+    async (request, reply) => {
+      const user = await options.auth.authenticate(request);
+      if (!user) return sendUnauthorized(reply);
+      const parsed = createSchema.safeParse(request.body);
+      if (!parsed.success || !isKnownProviderProtocol(parsed.data.protocol))
+        return reply.code(400).send({ message: "Invalid provider settings." });
+      try {
+        const { connection, created } = await options.store.createConnection(
+          parsed.data,
+        );
+        if (created) options.onChange(options.store.getConnections());
+        return reply.code(created ? 201 : 200).send({
+          ...providerSettingsResponse(),
+          connection: publicProvider(connection),
+        });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.startsWith("Invalid provider settings")
+        )
+          return reply.code(400).send({ message: error.message });
+        if (
+          error instanceof Error &&
+          error.message.startsWith("Unknown provider ID")
+        )
+          return reply.code(400).send({ message: error.message });
+        if (
+          error instanceof Error &&
+          (error.message.startsWith("Connection ID is already in use") ||
+            error.message.startsWith("Provider ID is already in use"))
+        )
+          return reply.code(409).send({ message: error.message });
+        if (
+          error instanceof Error &&
+          error.message.startsWith("Could not allocate")
+        )
+          return reply.code(503).send({ message: error.message });
+        app.log.error({ err: error }, "Failed to create provider connection");
+        return reply
+          .code(500)
+          .send({ message: "Failed to create provider connection." });
+      }
+    },
+  );
+
   app.put<{ Body: unknown }>(
     "/api/provider-settings",
     async (request, reply) => {
@@ -501,7 +556,7 @@ export async function registerProviderSettingsRoutes(
       }
 
       try {
-        const patches = parsed.data.providers as ProviderSettingsPatch[];
+        const patches = parsed.data.providers;
         if (
           patches.some((patch) =>
             providerAddons.some(
@@ -516,7 +571,7 @@ export async function registerProviderSettingsRoutes(
           return reply
             .code(404)
             .send({ message: "Provider connection not found." });
-        const connections = await options.store.upsert(patches);
+        const connections = await options.store.update(patches);
         options.onChange(connections);
         return reply.send(providerSettingsResponse(connections));
       } catch (error) {
@@ -530,7 +585,7 @@ export async function registerProviderSettingsRoutes(
           error instanceof Error &&
           error.message.startsWith("Unknown provider")
         ) {
-          return reply.code(400).send({ message: error.message });
+          return reply.code(404).send({ message: error.message });
         }
         app.log.error({ err: error }, "Failed to save provider settings");
         return reply

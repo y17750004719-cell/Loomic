@@ -189,7 +189,7 @@ export function GenerationModelsSection() {
                 >
                   {directory.models.map((model) => (
                     <option key={model.id} value={model.id}>
-                      {model.displayName} ({model.provider})
+                      {model.displayName} ({model.providerId ?? model.provider})
                     </option>
                   ))}
                 </select>
@@ -252,7 +252,7 @@ function ModelList({
                   {model.displayName}
                 </span>
                 <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {model.provider}
+                  {model.providerId ?? model.provider}
                   {summary ? ` · ${summary}` : ""}
                 </span>
               </span>
@@ -324,7 +324,7 @@ function ModelDetails({
             {model.displayName}
           </h3>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {model.provider}
+            {model.providerId ?? model.provider}
           </p>
           {model.description && (
             <p className="mt-3 break-words text-sm leading-5 text-foreground/80">

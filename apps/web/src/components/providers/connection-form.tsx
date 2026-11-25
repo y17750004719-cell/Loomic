@@ -1,6 +1,11 @@
 "use client";
 
-import type { ModelContext, ModelRules } from "@loomic/shared";
+import {
+  type ModelContext,
+  type ModelRules,
+  normalizeProviderEnvKey,
+  validateCustomProviderId,
+} from "@loomic/shared";
 import { ArrowLeft, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -24,8 +29,9 @@ type Capability = ProviderSettingsConnection["capabilities"][number];
 export type ProviderFormData = {
   modelRules?: ModelRules;
   modelContexts?: Record<string, ModelContext>;
-  providerId: string;
   connectionId: string;
+  providerId: string;
+  newProvider: boolean;
   protocol: Protocol;
   baseUrl: string;
   apiKey: string;
@@ -37,9 +43,10 @@ export type ProviderFormData = {
 
 export function ConnectionForm({
   mode,
-  providerIdLocked,
   token,
   data,
+  existingProviderIds,
+  reservedProviderIds,
   editingConnectionId,
   keyPreview,
   saving,
@@ -51,9 +58,10 @@ export function ConnectionForm({
   onCancel,
 }: {
   mode: "edit" | "create";
-  providerIdLocked: boolean;
   token: string | undefined;
   data: ProviderFormData;
+  existingProviderIds: string[];
+  reservedProviderIds: string[];
   editingConnectionId: string | null;
   keyPreview: string;
   saving: boolean;
@@ -80,14 +88,17 @@ export function ConnectionForm({
     .split(",")
     .map((model) => model.trim())
     .filter(Boolean);
-  const missingPreviewFields =
-    !data.providerId.trim() || !data.baseUrl.trim() || !data.apiKey.trim();
-  const invalidProviderId =
-    !!data.providerId &&
-    !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(data.providerId);
-  const invalidConnectionId =
-    !!data.connectionId &&
-    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.connectionId);
+  const missingPreviewFields = !data.baseUrl.trim() || !data.apiKey.trim();
+  const providerIdError = data.newProvider
+    ? (validateCustomProviderId(data.providerId, reservedProviderIds) ??
+      (existingProviderIds.some(
+        (id) =>
+          normalizeProviderEnvKey(id) ===
+          normalizeProviderEnvKey(data.providerId.trim()),
+      )
+        ? `Provider "${data.providerId.trim()}" already exists. Select it in the sidebar and click Add connection.`
+        : null))
+    : null;
 
   async function fetchModels() {
     if (!token) return;
@@ -202,10 +213,14 @@ export function ConnectionForm({
         </Button>
         <div>
           <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
-            {mode === "create" ? "New connection" : "Edit connection"}
+            {mode === "edit"
+              ? "Edit connection"
+              : data.newProvider
+                ? "New provider"
+                : "New connection"}
           </p>
           <h2 className="text-lg font-semibold">
-            {editingConnectionId ?? data.providerId ?? "Provider"}
+            {data.providerId || "Provider settings"}
           </h2>
         </div>
       </div>
@@ -213,46 +228,25 @@ export function ConnectionForm({
         <Label htmlFor="provider-id">Provider ID</Label>
         <Input
           id="provider-id"
-          required
-          disabled={providerIdLocked}
           value={data.providerId}
+          maxLength={64}
+          readOnly={!data.newProvider}
+          aria-invalid={Boolean(providerIdError)}
           onChange={(event) => set("providerId", event.target.value)}
-          placeholder="openai"
-          pattern="[a-zA-Z0-9]+(?:(?:-|_)[a-zA-Z0-9]+)*"
-          aria-invalid={invalidProviderId}
-          aria-describedby={invalidProviderId ? "provider-id-error" : undefined}
+          placeholder="OpenRouter"
         />
-        {invalidProviderId && (
-          <p id="provider-id-error" className="text-xs text-destructive">
-            Use letters, numbers, and single hyphens or underscores (no dots).
+        {providerIdError ? (
+          <p className="text-xs text-destructive">{providerIdError}</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Used as the provider name in the sidebar and model lists. Fixed
+            after creation.
           </p>
         )}
       </div>
       <div className="space-y-2">
-        <Label htmlFor="connection-id">Connection ID</Label>
-        <Input
-          id="connection-id"
-          required
-          disabled={mode === "edit"}
-          value={data.connectionId}
-          onChange={(event) => set("connectionId", event.target.value)}
-          placeholder="image-openai"
-          pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-          aria-invalid={invalidConnectionId}
-          aria-describedby={
-            invalidConnectionId ? "connection-id-error" : undefined
-          }
-        />
-        {invalidConnectionId && (
-          <p id="connection-id-error" className="text-xs text-destructive">
-            Use lowercase letters, numbers, and single hyphens.
-          </p>
-        )}
-        {mode === "edit" && (
-          <p className="text-xs text-muted-foreground">
-            Connection ID cannot be changed after creation.
-          </p>
-        )}
+        <Label htmlFor="connection-id">System connection ID</Label>
+        <Input id="connection-id" readOnly value={data.connectionId} />
       </div>
       <div className="space-y-2">
         <Label htmlFor="protocol">Protocol</Label>
@@ -320,13 +314,15 @@ export function ConnectionForm({
                 fetchingModels ||
                 !token ||
                 (mode === "create"
-                  ? missingPreviewFields
+                  ? missingPreviewFields ||
+                    !data.providerId.trim() ||
+                    Boolean(providerIdError)
                   : !editingConnectionId || !keyPreview || data.clearApiKey)
               }
               title={
                 mode === "create"
                   ? missingPreviewFields
-                    ? "Please fill in Provider ID, Protocol, Base URL, and API Key"
+                    ? "Please fill in Base URL and API Key"
                     : "Test this connection and fetch available models"
                   : !editingConnectionId
                     ? "Please save this connection first"
@@ -573,7 +569,16 @@ export function ConnectionForm({
           </output>
         ))}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={saving || fetchingModels}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={
+            saving ||
+            fetchingModels ||
+            (mode === "create" &&
+              (!data.providerId.trim() || Boolean(providerIdError)))
+          }
+        >
           {saving ? "Saving..." : "Save"}
         </Button>
         <Button
@@ -591,7 +596,7 @@ export function ConnectionForm({
           models={fetchedModels.models}
           failures={fetchedModels.failures}
           existingModels={models}
-          connectionId={editingConnectionId ?? data.providerId}
+          connectionId={data.connectionId}
           saveToForm={mode === "create"}
           onClose={() => setFetchedModels(null)}
           onSave={importModels}

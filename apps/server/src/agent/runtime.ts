@@ -436,9 +436,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       try {
         try {
           const resolvedModel = run.modelOverride
-            ? run.modelOverride.includes(":")
-              ? run.modelOverride
-              : createDefaultModelSpecifier({ agentModel: run.modelOverride })
+            ? createDefaultModelSpecifier({ ...options.env, agentModel: run.modelOverride })
             : options.model;
 
           // Pre-write workspace skill SKILL.md files AND associated files

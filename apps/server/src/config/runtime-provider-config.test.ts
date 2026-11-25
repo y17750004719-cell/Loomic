@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { structuredLogger } from "../utils/structured-logger.js";
 import { createRuntimeProviderConfigStore } from "./runtime-provider-config.js";
+
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return { ...actual, randomUUID: vi.fn(actual.randomUUID) };
+});
 
 describe("runtime provider config store", () => {
   let directory: string;
@@ -50,17 +57,22 @@ describe("runtime provider config store", () => {
       ...connection,
       protocol: "missing-addon-protocol",
     });
-    expect(restarted.isConnectionEnabled(dormant!)).toBe(false);
+    expect(dormant).toBeDefined();
+    if (!dormant) return;
+    expect(restarted.isConnectionEnabled(dormant)).toBe(false);
     expect(restarted.getActiveConnections()).not.toContainEqual(dormant);
     expect(restarted.getActiveConnections(true)).not.toContainEqual(dormant);
     expect(warn).toHaveBeenCalledWith(
       "provider_connection_unknown_protocol_disabled",
       expect.objectContaining({ connectionId: "example" }),
     );
-    await restarted.upsert([{ ...connection, connectionId: "other" }]);
+    await restarted.createConnection({
+      ...connection,
+      connectionId: undefined,
+    });
     expect(restarted.getConnections()).toContainEqual(dormant);
     await expect(
-      restarted.upsert([{ ...connection, protocol: "missing-addon-protocol" }]),
+      restarted.update([{ ...connection, protocol: "missing-addon-protocol" }]),
     ).rejects.toThrow("Invalid provider settings");
 
     const restored = (await readFile(configPath, "utf8")).replace(
@@ -167,7 +179,7 @@ describe("runtime provider config store", () => {
     expect(
       await readFile(join(directory, "provider_connections.json"), "utf8"),
     ).toBe(before);
-    await restarted.upsert([
+    await restarted.update([
       {
         connectionId: "z-chat",
         baseUrl: image.baseUrl,
@@ -181,7 +193,7 @@ describe("runtime provider config store", () => {
         .filter((c) => c.providerId === "ZHENZHEN")
         .every((connection) => connection.apiKey === "rotated-key"),
     ).toBe(true);
-    await restarted.upsert([
+    await restarted.update([
       { connectionId: "z-image", baseUrl: image.baseUrl, clearApiKey: true },
     ]);
     expect(
@@ -203,24 +215,23 @@ describe("runtime provider config store", () => {
     directory = await mkdtemp(join(tmpdir(), "loomic-mixed-provider-"));
     const store = createRuntimeProviderConfigStore(directory);
     await store.initialize([]);
-    await store.upsert([
-      {
-        providerId: "openai",
-        connectionId: "openai-all",
-        protocol: "chat-completions",
-        baseUrl: "https://api.example.test/v1",
-        apiKey: "mixed-secret",
-        capabilities: ["chat", "image", "video"],
-        models: ["gpt-4", "dall-e-3", "sora-2"],
-        webToolsEnabled: true,
-        modelContexts: {
-          "gpt-4": { contextWindow: 256000, maxOutputTokens: 8192 },
-        },
+    const { connection: created } = await store.createConnection({
+      providerId: "openai",
+      protocol: "chat-completions",
+      baseUrl: "https://api.example.test/v1",
+      apiKey: "mixed-secret",
+      capabilities: ["chat", "image", "video"],
+      models: ["gpt-4", "dall-e-3", "sora-2"],
+      webToolsEnabled: true,
+      modelContexts: {
+        "gpt-4": { contextWindow: 256000, maxOutputTokens: 8192 },
       },
-    ]);
+    });
     const reloaded = await store.reload();
     expect(
-      reloaded.find((connection) => connection.connectionId === "openai-all"),
+      reloaded.find(
+        (connection) => connection.connectionId === created.connectionId,
+      ),
     ).toMatchObject({
       protocol: "chat-completions",
       capabilities: ["chat", "image", "video"],
@@ -236,9 +247,9 @@ describe("runtime provider config store", () => {
       await readFile(join(directory, "provider_connections.json"), "utf8"),
     ).not.toContain("mixed-secret");
     await expect(
-      store.upsert([
+      store.update([
         {
-          connectionId: "openai-all",
+          connectionId: created.connectionId,
           baseUrl: "https://api.example.test/v1",
           capabilities: ["audio"] as never,
         },
@@ -247,7 +258,7 @@ describe("runtime provider config store", () => {
     await expect(
       store.update([
         {
-          connectionId: "openai-all",
+          connectionId: created.connectionId,
           baseUrl: "https://api.example.test/v1",
           modelContexts: { "gpt-4": { contextWindow: -1 } },
         },
@@ -255,14 +266,14 @@ describe("runtime provider config store", () => {
     ).rejects.toThrow("Invalid provider settings");
     await store.update([
       {
-        connectionId: "openai-all",
+        connectionId: created.connectionId,
         baseUrl: "https://api.example.test/v1",
         modelContexts: {},
       },
     ]);
     expect(
       (await store.reload()).find(
-        (connection) => connection.connectionId === "openai-all",
+        (connection) => connection.connectionId === created.connectionId,
       )?.modelContexts,
     ).toEqual({});
   });
@@ -338,43 +349,129 @@ describe("runtime provider config store", () => {
     ]);
   });
 
-  it("upserts new connections and removes their key when deleted", async () => {
-    directory = await mkdtemp(join(tmpdir(), "loomic-provider-settings-crud-"));
+  it("restores keys after a config write fails and allows retry", async () => {
+    directory = await mkdtemp(
+      join(tmpdir(), "loomic-provider-settings-retry-"),
+    );
     const store = createRuntimeProviderConfigStore(directory);
     await store.initialize([]);
-
-    await store.upsert([
-      {
-        providerId: "openai",
-        connectionId: "image-backup",
-        protocol: "openai-image",
-        baseUrl: "https://api.openai.example/v1",
-        capabilities: ["image"],
-        models: ["dall-e-test"],
-        enabled: true,
-        apiKey: "openai-secret",
-      },
-    ]);
-    expect(
-      store
-        .getConnections()
-        .filter(
-          (connection) =>
-            !["ZHENZHEN", "runninghub"].includes(connection.providerId),
-        ),
-    ).toMatchObject([{ providerId: "openai", connectionId: "image-backup" }]);
-
-    await store.deleteConnection("image-backup");
-    expect(await readFile(join(directory, ".env"), "utf8")).not.toContain(
-      "openai-secret",
+    const before = store.getConnections();
+    const configFile = join(directory, "provider_connections.json");
+    const envFile = join(directory, ".env");
+    const beforeEnv = await readFile(envFile, "utf8");
+    const beforeConfig = await readFile(configFile, "utf8");
+    const rename = fs.rename;
+    const mock = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (to === configFile) throw new Error("Fixture config write failure");
+      return rename(from, to);
+    });
+    const input = {
+      providerId: "relay",
+      connectionId: "conn-33333333-3333-4333-8333-333333333333",
+      protocol: "responses",
+      baseUrl: "https://relay.test/v1",
+      apiKey: "fixture-private-key",
+    };
+    await expect(store.createConnection(input)).rejects.toThrow(
+      "Fixture config write failure",
     );
+    expect(store.getConnections()).toEqual(before);
+    expect(await readFile(configFile, "utf8")).toBe(beforeConfig);
+    expect(await readFile(envFile, "utf8")).toBe(beforeEnv);
+    mock.mockRestore();
+    const { connection, created } = await store.createConnection(input);
+    expect(created).toBe(true);
+    expect(connection.connectionId).toBe(input.connectionId);
+    expect(await store.reload()).toContainEqual(connection);
+  });
+
+  it("checks persisted IDs, retries allocation and preserves concurrent writes across restart", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-provider-settings-crud-"));
+    const collidingId = "11111111-1111-4111-8111-111111111111";
+    const reservedEnvId = "22222222-2222-4222-8222-222222222222";
+    const reservedEnvKey = `LOOMIC_PROVIDER_OPENAI_CONN_${reservedEnvId.toUpperCase().replaceAll("-", "_")}_API_KEY`;
+    const store = createRuntimeProviderConfigStore(directory);
+    const input = {
+      providerId: "openai",
+      displayName: "Image relay",
+      protocol: "openai-image",
+      baseUrl: "https://api.openai.example/v1",
+      capabilities: ["image" as const],
+      models: ["gpt-image-2.6-flare"],
+      enabled: true,
+      apiKey: "openai-secret",
+    };
+    await store.initialize([{ ...input, connectionId: `conn-${collidingId}` }]);
+    const envFile = join(directory, ".env");
+    await writeFile(
+      envFile,
+      `${await readFile(envFile, "utf8")}
+${reservedEnvKey}=reserved
+`,
+    );
+    await expect(
+      store.createConnection({
+        ...input,
+        connectionId: `conn-${reservedEnvId}`,
+      }),
+    ).rejects.toThrow("Connection ID is already in use");
+    const uuid = vi.mocked(randomUUID);
+    for (let attempt = 0; attempt < 5; attempt++)
+      uuid.mockReturnValueOnce(collidingId);
+    uuid.mockReturnValueOnce(collidingId).mockReturnValueOnce(reservedEnvId);
+    const [rejected, first, second] = await Promise.allSettled([
+      store.createConnection(input),
+      store.createConnection(input),
+      store.createConnection({ ...input, apiKey: "second-secret" }),
+    ]);
+    expect(rejected.status === "rejected" && rejected.reason.message).toMatch(
+      /Try again/,
+    );
+    if (first.status !== "fulfilled" || second.status !== "fulfilled")
+      throw new Error("Concurrent create failed");
+    const id = first.value.connection.connectionId;
     expect(
-      store
-        .getConnections()
-        .filter(
-          (connection) =>
-            !["ZHENZHEN", "runninghub"].includes(connection.providerId),
-        ),
-    ).toEqual([]);
+      new Set([
+        id,
+        second.value.connection.connectionId,
+        `conn-${collidingId}`,
+        `conn-${reservedEnvId}`,
+      ]).size,
+    ).toBe(4);
+    const restarted = createRuntimeProviderConfigStore(directory);
+    await restarted.initialize([]);
+    expect(restarted.getActiveConnections()).toEqual(
+      expect.arrayContaining([first.value.connection, second.value.connection]),
+    );
+    expect(await readFile(envFile, "utf8")).toContain(
+      `${reservedEnvKey}=reserved`,
+    );
+    await restarted.deleteConnection(id);
+    const keys = await readFile(envFile, "utf8");
+    expect(keys).not.toContain(id.toUpperCase().replaceAll("-", "_"));
+    expect(keys).toContain("second-secret");
+  });
+
+  it("treats an identical new-provider replay as idempotent", async () => {
+    directory = await mkdtemp(
+      join(tmpdir(), "loomic-provider-settings-idempotent-"),
+    );
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([]);
+    const input = {
+      providerId: "replay-relay",
+      connectionId: "conn-33333333-3333-4333-8333-333333333333",
+      newProvider: true,
+      protocol: "responses" as const,
+      baseUrl: "https://relay.test/v1",
+      capabilities: ["chat" as const],
+      models: ["relay-model"],
+      enabled: true,
+      apiKey: "fixture-key",
+    };
+    const first = await store.createConnection(input);
+    const second = await store.createConnection(input);
+    expect(first.created).toBe(true);
+    expect(second).toEqual({ connection: first.connection, created: false });
   });
 });

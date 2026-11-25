@@ -1,13 +1,13 @@
 "use client";
 
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import {
   type ProviderSettingsConnection,
-  type ProviderSettingsPatch,
+  createProviderConnection,
   deleteProviderConnection,
   fetchProviderSettings,
   updateProviderSettings,
@@ -28,8 +28,9 @@ type Protocol = ProviderSettingsConnection["protocol"];
 type ViewMode = "list" | "edit" | "create";
 
 const emptyForm: ProviderFormData = {
-  providerId: "",
   connectionId: "",
+  providerId: "",
+  newProvider: true,
   protocol: "responses",
   baseUrl: "https://api.example.com/v1",
   apiKey: "",
@@ -49,13 +50,13 @@ export function ProviderSection() {
   const [selectedProviderId, setSelectedProviderId] =
     useState<string>(DEEPSEEK_BUILTIN_KEY);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const [creatingForProvider, setCreatingForProvider] = useState(false);
   const [editingConnectionId, setEditingConnectionId] = useState<string | null>(
     null,
   );
   const [formData, setFormData] = useState<ProviderFormData>(emptyForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingConnection = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -87,10 +88,7 @@ export function ProviderSection() {
       .map(([providerId, items]) => ({
         key: customProviderKey(providerId),
         providerId,
-        displayName: protocolLabel(
-          items.find((item) => item.capabilities.includes("chat"))?.protocol ??
-            items[0]?.protocol,
-        ),
+        displayName: providerId,
         connectionCount: items.length,
         hasAllKeys: items.every((item) => item.hasKey),
       }))
@@ -167,13 +165,14 @@ export function ProviderSection() {
   }
 
   function startCreate(providerId?: string) {
-    setCreatingForProvider(providerId !== undefined);
     const first = connections.find(
       (connection) => connection.providerId === providerId,
     );
     setFormData({
       ...emptyForm,
       providerId: providerId ?? "",
+      newProvider: providerId === undefined,
+      connectionId: `conn-${crypto.randomUUID()}`,
       baseUrl: first?.baseUrl ?? emptyForm.baseUrl,
       capabilities: first?.capabilities ?? emptyForm.capabilities,
     });
@@ -185,8 +184,9 @@ export function ProviderSection() {
 
   function startEdit(connection: ProviderSettingsConnection) {
     setFormData({
-      providerId: connection.providerId,
       connectionId: connection.connectionId,
+      providerId: connection.providerId,
+      newProvider: false,
       protocol: connection.protocol,
       baseUrl: connection.baseUrl,
       apiKey: "",
@@ -205,7 +205,9 @@ export function ProviderSection() {
 
   async function saveForm(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!token) return;
+    if (!token || !formData.connectionId || savingConnection.current) return;
+    if (viewMode === "create" && !formData.providerId.trim()) return;
+    savingConnection.current = true;
     setSaving(true);
     setError(null);
     setSaved(false);
@@ -213,10 +215,9 @@ export function ProviderSection() {
       .split(",")
       .map((model) => model.trim())
       .filter(Boolean);
-    const patch: ProviderSettingsPatch = {
-      connectionId: formData.connectionId.trim(),
+    const patch = {
+      connectionId: formData.connectionId,
       baseUrl: formData.baseUrl.trim(),
-      providerId: formData.providerId.trim(),
       protocol: formData.protocol,
       capabilities: formData.capabilities,
       models,
@@ -226,12 +227,27 @@ export function ProviderSection() {
         : {}),
       enabled: formData.enabled,
       ...(formData.apiKey.trim() ? { apiKey: formData.apiKey.trim() } : {}),
-      ...(formData.clearApiKey ? { clearApiKey: true } : {}),
     };
     try {
-      const result = await updateProviderSettings(token, [patch]);
+      const result =
+        viewMode === "edit"
+          ? await updateProviderSettings(token, [
+              {
+                ...patch,
+                ...(formData.clearApiKey ? { clearApiKey: true } : {}),
+              },
+            ])
+          : await createProviderConnection(token, {
+              ...patch,
+              providerId: formData.providerId.trim(),
+              newProvider: formData.newProvider,
+            });
       setConnections(result.providers);
-      setSelectedProviderId(customProviderKey(patch.providerId ?? ""));
+      const savedConnection = result.providers.find(
+        (item) => item.connectionId === patch.connectionId,
+      );
+      if (savedConnection)
+        setSelectedProviderId(customProviderKey(savedConnection.providerId));
       setViewMode("list");
       setEditingConnectionId(null);
       setSaved(true);
@@ -242,6 +258,7 @@ export function ProviderSection() {
           : "Failed to save provider settings.",
       );
     } finally {
+      savingConnection.current = false;
       setSaving(false);
     }
   }
@@ -385,7 +402,6 @@ export function ProviderSection() {
           />
         ) : !loading && viewMode === "list" && selectedProviderId ? (
           <ConnectionList
-            providerId={selectedProviderId.replace(/^custom:/, "")}
             connections={selectedConnections}
             onAdd={() =>
               startCreate(selectedProviderId.replace(/^custom:/, ""))
@@ -397,11 +413,14 @@ export function ProviderSection() {
           <EmptyPanel onAdd={() => startCreate()} />
         ) : !loading ? (
           <ConnectionForm
-            key={editingConnectionId ?? "create"}
+            key={formData.connectionId}
             mode={viewMode === "create" ? "create" : "edit"}
-            providerIdLocked={viewMode === "create" && creatingForProvider}
             token={token}
             data={formData}
+            existingProviderIds={[
+              ...customSummaries.map((summary) => summary.providerId),
+            ]}
+            reservedProviderIds={builtinProviderIds}
             editingConnectionId={editingConnectionId}
             keyPreview={
               connections.find(
@@ -426,13 +445,11 @@ export function ProviderSection() {
 }
 
 function ConnectionList({
-  providerId,
   connections,
   onAdd,
   onEdit,
   onDelete,
 }: {
-  providerId: string;
   connections: ProviderSettingsConnection[];
   onAdd: () => void;
   onEdit: (connection: ProviderSettingsConnection) => void;
@@ -441,12 +458,7 @@ function ConnectionList({
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
-            Provider
-          </p>
-          <h2 className="text-lg font-semibold">{providerId}</h2>
-        </div>
+        <h2 className="text-lg font-semibold">Connections</h2>
         <Button type="button" size="sm" onClick={onAdd}>
           <Plus aria-hidden="true" />
           Add connection
@@ -547,7 +559,7 @@ function ProviderSidebarButton({
     >
       <span className="min-w-0">
         <span className="block truncate text-sm font-medium">
-          {builtin ? summary.displayName : summary.providerId}
+          {summary.displayName}
         </span>
         {builtin ? (
           <span className="block text-xs">
@@ -559,7 +571,6 @@ function ProviderSidebarButton({
           </span>
         ) : (
           <>
-            <span className="block text-xs">{summary.displayName}</span>
             <span className="block text-xs">
               {summary.connectionCount} connection
               {summary.connectionCount === 1 ? "" : "s"}

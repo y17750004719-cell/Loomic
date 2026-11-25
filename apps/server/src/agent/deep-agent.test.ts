@@ -3,7 +3,7 @@ import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
 import { describe, expect, it } from "vitest";
 
 import type { ProviderConnection, ServerEnv } from "../config/env.js";
-import { createStreamingChatModel } from "./deep-agent.js";
+import { createDefaultModelSpecifier, createStreamingChatModel } from "./deep-agent.js";
 
 function deepSeekConnection(
   apiKey?: string,
@@ -34,6 +34,40 @@ function testEnv(providerConnections: ProviderConnection[]): ServerEnv {
     webOrigin: "http://localhost:3000",
   };
 }
+
+it("requires the exact route for a system-assigned connection ID", () => {
+  const connection: ProviderConnection = {
+    providerId: "change2pro",
+    connectionId: "conn-00000000-0000-4000-8000-000000000000",
+    protocol: "responses",
+    apiKey: "test-key",
+    baseUrl: "https://relay.test",
+    capabilities: ["chat"],
+    models: ["gpt-6.1-sol"],
+    enabled: true,
+  };
+  const env = testEnv([connection]);
+  expect(
+    createStreamingChatModel(
+      `change2pro/${connection.connectionId}:gpt-6.1-sol`,
+      env,
+    ),
+  ).toBeInstanceOf(ChatOpenAIResponses);
+  expect(createDefaultModelSpecifier({ ...env, agentModel: "gpt-6.1-sol" })).toBe(
+    `change2pro/${connection.connectionId}:gpt-6.1-sol`,
+  );
+  expect(createStreamingChatModel("gpt-6.1-sol", env)).toBeInstanceOf(ChatOpenAIResponses);
+  const other = { ...connection, providerId: "backup" };
+  const ambiguous = testEnv([connection, other]);
+  expect(() => createStreamingChatModel("gpt-6.1-sol", ambiguous)).toThrow("Ambiguous chat model");
+  expect(() => createStreamingChatModel("unlisted-model", env)).toThrow("No configured chat connection");
+  expect(createStreamingChatModel(`backup/${other.connectionId}:gpt-6.1-sol`, ambiguous)).toBeInstanceOf(ChatOpenAIResponses);
+  for (const route of ["responses", "chat-responses"]) {
+    expect(() =>
+      createStreamingChatModel(`change2pro/${route}:gpt-6.1-sol`, env),
+    ).toThrow();
+  }
+});
 
 describe("DeepSeek Agent routing", () => {
   it.each([

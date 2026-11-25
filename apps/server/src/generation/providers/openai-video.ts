@@ -23,6 +23,9 @@ export class OpenAIVideoProvider implements VideoProvider {
       fetch?: typeof fetch;
       pollIntervalMs?: number;
       timeoutMs?: number;
+      providerId?: string;
+      connectionId?: string;
+      protocol?: string;
     } = {},
   ) {
     this.client = new OpenAI({
@@ -37,6 +40,11 @@ export class OpenAIVideoProvider implements VideoProvider {
       model,
       displayName: model,
       description: "OpenAI-compatible video model",
+      ...(this.options.providerId ? { providerId: this.options.providerId } : {}),
+      ...(this.options.connectionId
+        ? { connectionId: this.options.connectionId }
+        : {}),
+      ...(this.options.protocol ? { protocol: this.options.protocol } : {}),
       capabilities: {
         textToVideo: true,
         imageToVideo: true,

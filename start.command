@@ -55,7 +55,7 @@ env_value() {
   line="$(awk -v key="$key" '
     $0 ~ "^[[:space:]]*" key "[[:space:]]*=" { value = $0 }
     END { print value }
-  ' "$ENV_FILE" 2>/dev/null)"
+  ' "${2:-$ENV_FILE}" 2>/dev/null)"
 
   [[ -n "$line" ]] || return 1
   value="${line#*=}"
@@ -68,28 +68,6 @@ env_value() {
   fi
   [[ -n "$value" ]] || return 1
   printf '%s' "$value"
-}
-
-is_placeholder() {
-  local value="$1"
-  [[ "$value" =~ ^(your-|YOUR_|your_|<|>) ]] && return 0
-  [[ "$value" == *"YOUR_PROJECT"* || "$value" == *"your-project"* ]] && return 0
-  [[ "$value" == *"your-"* || "$value" == *"replace-me"* ]] && return 0
-  return 1
-}
-
-missing=()
-add_missing() {
-  missing+=("$1")
-}
-
-require_env() {
-  local key="$1"
-  local value
-  value="$(env_value "$key" 2>/dev/null || true)"
-  if [[ -z "$value" ]] || is_placeholder "$value"; then
-    add_missing "$key"
-  fi
 }
 
 print_line ""
@@ -139,56 +117,15 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 
 
-provider_configured=0
-for key in GOOGLE_API_KEY GOOGLE_VERTEX_PROJECT; do
-  value="$(env_value "$key" 2>/dev/null || true)"
-  if [[ -n "$value" ]] && ! is_placeholder "$value"; then
-    provider_configured=1
-    break
-  fi
-done
-
-if [[ "$provider_configured" -eq 0 ]] && [[ "$(env_value LOOMIC_PROVIDER_CHANGE2PRO_ENABLED 2>/dev/null || true)" == "true" ]] && [[ -n "$(env_value LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL 2>/dev/null || true)" ]]; then
-  for suffix in CHAT_RESPONSES CHAT_GEMINI; do
-    route_enabled="$(env_value "LOOMIC_PROVIDER_CHANGE2PRO_${suffix}_ENABLED" 2>/dev/null || true)"
-    route_key="$(env_value "LOOMIC_PROVIDER_CHANGE2PRO_${suffix}_API_KEY" 2>/dev/null || true)"
-    route_models="$(env_value "LOOMIC_PROVIDER_CHANGE2PRO_${suffix}_MODELS" 2>/dev/null || true)"
-    if [[ "$route_enabled" != "false" ]] && [[ -n "$route_key" ]] && ! is_placeholder "$route_key" && [[ -n "$route_models" ]]; then
-      provider_configured=1
-      break
-    fi
-  done
+# The preflight imports the same shared package as the server.
+if [[ ! -f "$ROOT_DIR/packages/shared/dist/index.js" ]] && ! "${PNPM_CMD[@]}" --filter @loomic/shared build; then
+  print_line "错误：无法构建启动检查所需的共享模块。"
+  pause_before_exit
+  exit 1
 fi
 
-if [[ "$provider_configured" -eq 0 ]]; then
-  add_missing "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY、LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY 或官方 Google 配置（至少一项）"
-fi
-
-# A selected route must have credentials for that specific provider connection.
-default_model="$(env_value LOOMIC_AGENT_MODEL 2>/dev/null || true)"
-case "$default_model" in
-  change2pro/responses:*)
-    require_env "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY"
-    ;;
-  change2pro/gemini:*)
-    require_env "LOOMIC_PROVIDER_CHANGE2PRO_CHAT_GEMINI_API_KEY"
-    ;;
-  google:*)
-    google_key="$(env_value GOOGLE_API_KEY 2>/dev/null || true)"
-    google_project="$(env_value GOOGLE_VERTEX_PROJECT 2>/dev/null || true)"
-    if [[ -z "$google_key" && -z "$google_project" ]]; then
-      add_missing "GOOGLE_API_KEY 或 GOOGLE_VERTEX_PROJECT（官方 Google 路由）"
-    fi
-    ;;
-esac
-
-if [[ "${#missing[@]}" -gt 0 ]]; then
-  print_line "错误：.env.local 中缺少有效配置："
-  for key in "${missing[@]}"; do
-    print_line "  - $key"
-  done
-  print_line ""
-  print_line "请参考 .env.example 填写配置后再运行此文件。"
+if ! (cd "$ROOT_DIR/apps/server" && node --env-file="$ENV_FILE" --import tsx scripts/check-agent-provider.ts); then
+  print_line "请检查当前数据目录中的聊天连接、模型及凭据配置，或参考 .env.example。"
   pause_before_exit
   exit 1
 fi

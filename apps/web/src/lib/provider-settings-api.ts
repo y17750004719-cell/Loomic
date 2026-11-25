@@ -3,6 +3,8 @@ import type { ModelContext, ModelRules } from "@loomic/shared";
 import { getServerBaseUrl } from "./env";
 
 export type ProviderSettingsConnection = {
+  /** Retained for reading older responses; never used as a provider label. */
+  displayName?: string;
   modelRules?: ModelRules;
   modelContexts?: Record<string, ModelContext>;
   providerId: string;
@@ -51,6 +53,7 @@ export function updateAddonSettings(
 }
 
 export type ProviderSettingsPatch = {
+  displayName?: string;
   modelRules?: ModelRules;
   modelContexts?: Record<string, ModelContext>;
   connectionId: string;
@@ -64,6 +67,14 @@ export type ProviderSettingsPatch = {
   apiKey?: string;
   clearApiKey?: boolean;
 };
+
+type NewProviderConnection = Omit<
+  ProviderSettingsPatch,
+  "clearApiKey" | "providerId"
+> &
+  Required<Pick<ProviderSettingsPatch, "protocol" | "providerId">> & {
+    newProvider?: boolean;
+  };
 
 export type FetchModelsResponse = {
   metadata?: Array<{
@@ -82,7 +93,7 @@ export type FetchModelsResponse = {
 };
 
 export type TemporaryConnectionParams = {
-  providerId: string;
+  providerId?: string;
   protocol: ProviderSettingsConnection["protocol"];
   baseUrl: string;
   apiKey: string;
@@ -105,7 +116,10 @@ async function requestProviderSettings<T = ProviderSettingsResponse>(
     throw new Error(
       body?.message ??
         body?.error?.message ??
-        (init?.method === "PUT" || init?.method === "PATCH"
+        (init?.method === "PUT" ||
+        init?.method === "PATCH" ||
+        (init?.method === "POST" &&
+          path === "/api/provider-settings/connections")
           ? "Failed to save provider settings."
           : "Failed to load provider settings."),
     );
@@ -165,6 +179,23 @@ export function updateProviderConnection(
 
 export function fetchProviderSettings(accessToken: string) {
   return requestProviderSettings(accessToken);
+}
+
+export function createProviderConnection(
+  accessToken: string,
+  connection: NewProviderConnection,
+) {
+  return requestProviderSettings<
+    ProviderSettingsResponse & { connection: ProviderSettingsConnection }
+  >(
+    accessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(connection),
+    },
+    "/api/provider-settings/connections",
+  );
 }
 
 export function updateProviderSettings(

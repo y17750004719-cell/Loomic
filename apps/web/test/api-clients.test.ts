@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchGoogleFonts } from "../src/lib/font-api";
 import {
+  createProviderConnection,
   deleteProviderConnection,
   fetchAvailableModels,
   fetchModelsFromTemporaryConnection,
@@ -59,6 +60,41 @@ describe("authenticated API clients", () => {
         method: "DELETE",
         headers: { Authorization: "Bearer token" },
       }),
+    );
+  });
+
+  it("sends the displayed connection ID and returns the saved connection", async () => {
+    const input = {
+      providerId: "PrimaryRelay",
+      connectionId: "conn-55555555-5555-4555-8555-555555555555",
+      protocol: "openai-image",
+      baseUrl: "https://example.test/v1",
+    };
+    const connection = {
+      ...input,
+      hasKey: false,
+    };
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        providers: [connection],
+        builtinProviderIds: [],
+        connection,
+      }),
+    });
+    await expect(
+      createProviderConnection("token", input),
+    ).resolves.toMatchObject({ connection });
+    expect(mockFetch).toHaveBeenCalledWith(
+      "http://localhost:3001/api/provider-settings/connections",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(input),
+      },
     );
   });
 
