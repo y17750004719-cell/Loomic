@@ -5,7 +5,7 @@ import {
 } from "@loomic/shared";
 import type { WorkflowNode } from "../types";
 import { constrainGenerationDimensions } from "./generation-dimensions";
-const stableKey = (value: unknown) =>
+export const stableKey = (value: unknown) =>
   JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(

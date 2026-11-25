@@ -156,8 +156,10 @@ export function ImageActionSettings({
               </label>
               {action === "repaint" && (
                 <p className="text-xs text-muted-foreground">
-                  上传黑白
-                  PNG，白色重绘，黑色保留。请选择读取图像亮度的蒙版输入。
+                  上传黑白 PNG，白色重绘，黑色保留。
+                  {kind === "app"
+                    ? "AI 应用不会自动改写内部蒙版通道，请确认蒙版字段按图像亮度或 RGB 白色区域读取；如有通道选项，请选择红通道或亮度通道。"
+                    : "请选择读取图像亮度的蒙版输入。"}
                 </p>
               )}
               {action === "erase" && (

@@ -2,6 +2,7 @@ import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
 import type { WorkflowImageSettings } from "@/providers/image-options";
 import type {
   ImageOutputOptions,
+  WorkflowActionSource,
   WorkflowActions,
   WorkflowCanvasDetail,
   WorkflowCanvasNode,
@@ -9,6 +10,7 @@ import type {
 import type { Node } from "@xyflow/react";
 import type { Edge } from "@xyflow/react";
 import type { RefObject } from "react";
+import type { ImageAction } from "./utils/image-action";
 import type { createPreviewQualityController } from "./utils/preview-quality";
 export type WorkflowNodeType = string;
 
@@ -104,7 +106,10 @@ export type WorkflowCanvasContextValue = {
   actions?: WorkflowActions | undefined;
   globalActions?: WorkflowActions | undefined;
   canvasActions?: WorkflowActions | undefined;
-  setCanvasActions?: (actions: WorkflowActions | undefined) => void;
+  setCanvasActions?: (
+    action: ImageAction,
+    source: WorkflowActionSource | undefined,
+  ) => Promise<void>;
   refreshImageActions?: (() => Promise<void>) | undefined;
   openImageTools?:
     | ((action?: import("./utils/image-action").ImageAction) => Promise<void>)

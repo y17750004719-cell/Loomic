@@ -6,9 +6,11 @@ import { registerImageProxyRoute } from "./image-proxy.js";
 describe("GET /api/proxy-image", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  async function createApp() {
+  async function createApp(
+    options?: Parameters<typeof registerImageProxyRoute>[1],
+  ) {
     const app = Fastify();
-    registerImageProxyRoute(app);
+    registerImageProxyRoute(app, options);
     await app.ready();
     return app;
   }
@@ -87,4 +89,58 @@ describe("GET /api/proxy-image", () => {
       await app.close();
     }
   });
+
+  it.each([
+    [new DOMException("fixture", "TimeoutError"), 504],
+    [new TypeError("redirect disallowed"), 502],
+  ])("fails closed for %s", async (error, statusCode) => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(error);
+    vi.stubGlobal("fetch", fetchMock);
+    const app = await createApp();
+    try {
+      const url = "https://replicate.delivery/generated.png";
+      const result = await app.inject(
+        `/api/proxy-image?url=${encodeURIComponent(url)}`,
+      );
+      expect(result.statusCode).toBe(statusCode);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
+        redirect: "error",
+        signal: expect.any(AbortSignal),
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each([true, false])(
+    "cancels oversized responses (declared length: %s)",
+    async (declared) => {
+      const cancel = vi.fn();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(12));
+          controller.enqueue(new Uint8Array(8));
+        },
+        cancel,
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(stream, {
+            headers: declared ? { "content-length": "20" } : {},
+          }),
+        ),
+      );
+      const app = await createApp({ maxBytes: 16 });
+      try {
+        const result = await app.inject(
+          "/api/proxy-image?url=https://replicate.delivery/generated.png",
+        );
+        expect(result.statusCode).toBe(413);
+        expect(cancel).toHaveBeenCalledTimes(1);
+      } finally {
+        await app.close();
+      }
+    },
+  );
 });

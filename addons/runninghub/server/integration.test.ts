@@ -401,6 +401,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           })
         ).statusCode,
       ).toBe(409);
+      const otherWorkspace = randomUUID();
       if (isApp) {
         const listField = def.fields.find(
           (field) => field.fieldName === "model",
@@ -415,7 +416,6 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           ).statusCode,
         ).toBe(400);
         const otherUser = randomUUID();
-        const otherWorkspace = randomUUID();
         const unavailable = randomUUID();
         expect(
           (await client.from("profiles").insert({ id: otherUser })).error,
@@ -618,12 +618,23 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           })
         ).error,
       ).toBeNull();
-      await writeLocalAsset(
-        env.localStorageRoot,
-        "project-assets",
-        maskPath,
-        png,
-      );
+      const eraseMask = isApp
+        ? png
+        : await sharp(png).ensureAlpha(0.5).png().toBuffer();
+      const blackMask = await sharp({
+        create: { width: 4, height: 4, channels: 3, background: "black" },
+      })
+        .png()
+        .toBuffer();
+      const writeMask = (bytes: Buffer) =>
+        writeLocalAsset(
+          env.localStorageRoot,
+          "project-assets",
+          maskPath,
+          bytes,
+          true,
+        );
+      await writeMask(eraseMask);
       const binding = {
         type: "runninghub",
         definitionId: def.id,
@@ -695,9 +706,52 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       expect(
         (await post("run", { ...actionBody, inputs: values })).statusCode,
       ).toBe(409);
+      const db = client.database.sqlite;
+      const jobCount = () =>
+        db.prepare("SELECT count(*) AS count FROM background_jobs").get();
+      const countBefore = jobCount();
+      for (const input of [body, actionBody]) {
+        const fresh = { ...input, idempotency_key: randomUUID() };
+        expect(
+          (await post("run", { ...fresh, project_id: randomUUID() }))
+            .statusCode,
+        ).toBe(404);
+        db.prepare(
+          "UPDATE canvases SET data=json_set(data,'$.deleted_at',?) WHERE id=?",
+        ).run(new Date().toISOString(), body.canvas_id);
+        expect((await post("run", fresh)).statusCode).toBe(404);
+        db.prepare(
+          "UPDATE canvases SET data=json_remove(data,'$.deleted_at') WHERE id=?",
+        ).run(body.canvas_id);
+        db.prepare(
+          "UPDATE projects SET data=json_set(data,'$.deleted_at',?) WHERE id=?",
+        ).run(new Date().toISOString(), project.id);
+        expect((await post("run", fresh)).statusCode).toBe(404);
+        db.prepare(
+          "UPDATE projects SET data=json_remove(data,'$.deleted_at') WHERE id=?",
+        ).run(project.id);
+      }
+      if (isApp) {
+        const changeWorkspace = db.prepare(
+          "UPDATE projects SET data=json_set(data,'$.workspace_id',?) WHERE id=?",
+        );
+        changeWorkspace.run(otherWorkspace, project.id);
+        for (const input of [body, actionBody]) {
+          expect(
+            (await post("run", { ...input, idempotency_key: randomUUID() }))
+              .statusCode,
+          ).toBe(404);
+        }
+        changeWorkspace.run(project.workspace.id, project.id);
+      }
+      expect(jobCount()).toEqual(countBefore);
       const createdAction = await post("run", actionBody);
       expect(createdAction.statusCode, createdAction.body).toBe(200);
-      const actionJobId = createdAction.json().job.id;
+      const actionJob = createdAction.json().job;
+      const actionJobId = actionJob.id;
+      expect(actionJob.payload.image_action.maskFormat).toBe(
+        binding.map.maskFormat,
+      );
       // Rebind while the old request is pending, then recover by its saved run key.
       expect(
         (
@@ -725,6 +779,20 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       });
       expect((await post("run", actionBody)).json().job.id).toBe(actionJobId);
       await service.markRunning(actionJobId);
+      const beforeInvalid = vi.mocked(fetch).mock.calls.length;
+      await writeMask(isApp ? blackMask : png);
+      await expect(executeWorkflow(actionJobId, {}, ctx)).rejects.toMatchObject(
+        { code: "invalid_input" },
+      );
+      expect(fetch).toHaveBeenCalledTimes(beforeInvalid);
+      await writeMask(eraseMask);
+      if (isApp) {
+        // Emulate a queued erase job saved before maskFormat was persisted.
+        db.prepare(
+          "UPDATE background_jobs SET data=json_remove(data,'$.payload.image_action.maskFormat') WHERE id=?",
+        ).run(actionJobId);
+        await writeMask(blackMask);
+      }
       phase = "RUNNING";
       await expect(executeWorkflow(actionJobId, {}, ctx)).rejects.toMatchObject(
         { code: "workflow_pending" },
@@ -792,6 +860,13 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
         maskAssetId: maskAsset,
       });
       await service.markRunning(repaintJob.id);
+      const beforeInvalidRepaint = vi.mocked(fetch).mock.calls.length;
+      await writeMask(blackMask);
+      await expect(
+        executeWorkflow(repaintJob.id, {}, ctx),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+      expect(fetch).toHaveBeenCalledTimes(beforeInvalidRepaint);
+      await writeMask(repaintMask);
       repaintNote = repaintAction.note;
       phase = "RUNNING";
       await expect(

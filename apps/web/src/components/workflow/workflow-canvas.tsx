@@ -131,7 +131,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     saveError,
     saveState,
     actions: canvasActions,
-    setActions: setCanvasActions,
+    saveActions: setCanvasActions,
   } = useWorkflowPersistence(props, graph, history.acceptExternal);
   const actions = useMemo(
     () => resolveEffectiveWorkflowActions(globalActions, canvasActions),

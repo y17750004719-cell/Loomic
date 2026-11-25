@@ -212,12 +212,20 @@ export function registerRunningHub(
         validateValues(definition.fields, body.inputs);
         const canvas = db()
           .prepare(
-            "SELECT data FROM canvases WHERE id=? AND project_id=? AND deleted_at IS NULL",
+            `SELECT c.data FROM canvases c JOIN projects p ON p.id=c.project_id
+             WHERE c.id=? AND c.project_id=? AND c.deleted_at IS NULL
+               AND p.workspace_id=? AND p.deleted_at IS NULL`,
           )
-          .get(body.canvas_id, body.project_id) as { data: string } | undefined;
-        const content = canvas
-          ? (JSON.parse(canvas.data).content as WorkflowContent | undefined)
-          : undefined;
+          .get(body.canvas_id, body.project_id, options.workspaceId) as
+          | { data: string }
+          | undefined;
+        if (!canvas)
+          throw Object.assign(new Error("画布不存在或无权访问。"), {
+            statusCode: 404,
+          });
+        const content = JSON.parse(canvas.data).content as
+          | WorkflowContent
+          | undefined;
         const node = content?.nodes.find((item) => item.id === body.node_id);
         if (!content || !node) throw conflict("请先保存当前画布。");
         let imageAction:
@@ -225,6 +233,7 @@ export function registerRunningHub(
               kind: ImageActionKind;
               imageAssetId: string;
               maskAssetId?: string | undefined;
+              maskFormat?: "transparent-brush" | "white-brush" | undefined;
             }
           | undefined;
         if (body.image_action) {
@@ -285,6 +294,9 @@ export function registerRunningHub(
             kind: body.image_action,
             imageAssetId: action.data.imageAssetId,
             maskAssetId: action.data.maskAssetId,
+            ...(body.image_action === "erase"
+              ? { maskFormat: bound.map.maskFormat }
+              : {}),
           };
         } else {
           if (

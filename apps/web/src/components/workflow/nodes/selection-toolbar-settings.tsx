@@ -10,13 +10,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ImageModelInfo } from "@/lib/server-api";
-import {
-  type WorkflowActionSource,
-  type WorkflowActions,
-  workflowActionsSchema,
-} from "@loomic/shared";
+import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
 import { GripVertical, Pin, PinOff, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { WorkflowCanvasContextValue } from "../types";
 import type { ImageAction } from "../utils/image-action";
 import {
   type SelectionTool,
@@ -53,9 +50,7 @@ export function SelectionToolbarSettings({
   imageModels: ImageModelInfo[];
   globalActions?: WorkflowActions | undefined;
   canvasActions?: WorkflowActions | undefined;
-  setCanvasActions?:
-    | ((actions: WorkflowActions | undefined) => void)
-    | undefined;
+  setCanvasActions?: WorkflowCanvasContextValue["setCanvasActions"];
   entry?: "layout" | ImageAction;
 }) {
   const [tab, setTab] = useState<"layout" | "sources">(
@@ -65,17 +60,13 @@ export function SelectionToolbarSettings({
     entry === "layout" ? "cutout" : entry,
   );
   useEffect(() => {
+    if (!open) return;
     setTab(entry === "layout" ? "layout" : "sources");
     if (entry !== "layout") setAction(entry);
-  }, [entry]);
+  }, [entry, open]);
   const saveSource = async (source: WorkflowActionSource | undefined) => {
-    if (!setCanvasActions) return;
-    const next: Record<string, WorkflowActionSource | undefined> = {
-      ...(canvasActions ?? {}),
-    };
-    if (source) next[action] = source;
-    else delete next[action];
-    setCanvasActions(workflowActionsSchema.parse(next));
+    if (!setCanvasActions) throw new Error("无法保存画布工具来源。");
+    await setCanvasActions(action, source);
   };
   return (
     <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
