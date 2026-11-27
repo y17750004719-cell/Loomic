@@ -12,6 +12,8 @@ import {
 import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
+const previewLoadError = "图片加载失败，请重新上传。";
+
 export function ImageInputNode({
   id,
   data,
@@ -44,22 +46,23 @@ export function ImageInputNode({
             adaptive
             alt={data.fileName ?? "已上传图片"}
             className="h-full w-full object-contain"
-            onLoad={(event) => {
-              const image = event.currentTarget;
-              if (
-                !data.aspectRatio &&
-                image.naturalWidth > 0 &&
-                image.naturalHeight > 0
-              )
+            onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+              if (naturalWidth <= 0 || naturalHeight <= 0) return;
+              const clearPreviewError = data.error === previewLoadError;
+              if (clearPreviewError || !data.aspectRatio) {
                 updateNodeData(id, {
-                  aspectRatio: `${image.naturalWidth}:${image.naturalHeight}`,
+                  ...(clearPreviewError ? { error: undefined } : {}),
+                  ...(!data.aspectRatio
+                    ? { aspectRatio: `${naturalWidth}:${naturalHeight}` }
+                    : {}),
                 });
+              }
             }}
             onError={() => {
               setFailedAssetId(data.assetId);
               updateNodeData(id, {
                 imageUrl: undefined,
-                error: "图片加载失败，请重新上传。",
+                error: previewLoadError,
               });
             }}
           />

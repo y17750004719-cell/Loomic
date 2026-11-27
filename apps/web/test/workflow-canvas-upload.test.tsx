@@ -330,6 +330,30 @@ describe("workflow image uploads and references", () => {
     });
   });
 
+  it("clears a saved preview error once the same image loads", async () => {
+    const detail = inputCanvas();
+    assert(detail.content.nodes[0]);
+    detail.content.nodes[0].data = {
+      label: "图片素材",
+      assetId: "portrait",
+      fileName: "portrait.png",
+      aspectRatio: "9:16",
+      error: "图片加载失败，请重新上传。",
+    };
+    show(detail);
+    const image = await screen.findByRole("img", { name: "portrait.png" });
+    expect(screen.getByRole("alert")).toHaveTextContent("图片加载失败");
+    Object.defineProperties(image, {
+      naturalWidth: { value: 900 },
+      naturalHeight: { value: 1600 },
+    });
+    fireEvent.load(image);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const stored = await save();
+    expect(stored.nodes[0].data.assetId).toBe("portrait");
+    expect(stored.nodes[0].data.error).toBeUndefined();
+  });
+
   it("fits landscape images to their natural ratio and allows retry after a decoding failure", async () => {
     const detail = inputCanvas();
     assert(detail.content.nodes[0]);
