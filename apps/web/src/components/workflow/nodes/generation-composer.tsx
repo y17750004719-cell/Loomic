@@ -19,6 +19,7 @@ import {
 } from "@/providers/image-options";
 import { useState } from "react";
 import type { WorkflowNodeData } from "../types";
+import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
 import { useWorkflowCanvas } from "../workflow-context";
 import { ReferenceImageMenu } from "./reference-image-menu";
 
@@ -40,6 +41,7 @@ export function GenerationComposer({
     resolveIncomingImages,
     runNode,
     uploadImage,
+    imageConnection,
   } = useWorkflowCanvas();
   const models = isVideo ? videoModels : imageModels;
   const model = data.model ?? models[0]?.id ?? "";
@@ -57,7 +59,11 @@ export function GenerationComposer({
         )
       : [];
   const imageCapabilities = imageModel?.imageCapabilities;
-  const loading = data.status === "queued" || data.status === "running";
+  const pendingConnection = imageConnection?.nodeId === id;
+  const { loading, uploading, blocked } = getWorkflowNodeBlockingState(
+    data,
+    pendingConnection,
+  );
   const incoming = resolveIncomingImages(id);
   const imageMode = incoming.length ? "image-to-image" : "text-to-image";
   const [showModelDropdown, setShowModelDropdown] = useState(false);
@@ -197,11 +203,12 @@ export function GenerationComposer({
         if (!isVideo || videoOptionsValid) runNode(id);
       }}
       loading={loading}
-      uploading={data.uploading === true}
+      uploading={uploading}
+      blocked={blocked}
       references={
         isVideo ? (
           videoAddon && !videoAddon.usesVideoFrames(model) ? null : (
-            <fieldset disabled={loading || data.uploading}>
+            <fieldset disabled={blocked}>
               <VideoGeneratorFrames
                 firstFrame={
                   data.firstFrameAssetId || data.firstFrameUrl
@@ -253,8 +260,7 @@ export function GenerationComposer({
               label="上传图片"
               ariaLabel="上传参考图"
               disabled={
-                data.uploading === true ||
-                loading ||
+                blocked ||
                 !canUseImageInputs ||
                 svgTextOnly ||
                 incoming.length >= maxInputImages
@@ -284,7 +290,7 @@ export function GenerationComposer({
                 <button
                   key={action.label}
                   type="button"
-                  disabled={loading}
+                  disabled={blocked}
                   className="rounded border border-border px-2 py-1 text-xs hover:bg-muted"
                   onClick={() => {
                     const {
@@ -364,7 +370,7 @@ export function GenerationComposer({
             (!data.prompt?.trim() &&
               (!videoAddon || videoAddon.requiresVideoPrompt(model))) ||
             loading ||
-            data.uploading === true ||
+            blocked ||
             !videoModel
           }
           onGenerate={() => {
@@ -388,7 +394,7 @@ export function GenerationComposer({
           models={imageModels}
           currentModel={imageModel}
           choices={choices}
-          uploading={data.uploading === true}
+          uploading={uploading || pendingConnection}
           handleAspectRatioChange={(nextRatio, nextResolution = resolution) =>
             patch({
               aspectRatio: choices.ratios[nextRatio] ?? customRatio,
