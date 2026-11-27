@@ -37,6 +37,7 @@ import { SelectionToolbar } from "../nodes/selection-toolbar";
 import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
 import type { ImageAction } from "./image-action";
+import { getWorkflowNodeBlockingState } from "./node-blocking";
 import { useSelectionTools } from "./selection-tools";
 import { stableKey } from "./sync";
 
@@ -299,6 +300,7 @@ function GenerationComposerOverlay({
     runImageAction,
     nodesRef,
     composerBoundaryRef,
+    imageConnection,
     resolveIncomingImages,
     selectOutput,
     uploadAsset,
@@ -331,7 +333,32 @@ function GenerationComposerOverlay({
   }>();
   const [actionError, setActionError] = useState("");
   const [failedAction, setFailedAction] = useState<ImageAction>();
+  const [preparingAction, setPreparingAction] = useState<ImageAction | null>(
+    null,
+  );
   const busy = useRef(false);
+  const nodeBlock = getWorkflowNodeBlockingState(
+    node.data,
+    imageConnection?.nodeId === node.id,
+  );
+  const activeImageActionKey = useStore((state) =>
+    (state.nodes as WorkflowNode[])
+      .filter(
+        (candidate) =>
+          candidate.data.imageAction?.sourceNodeId === node.id &&
+          (candidate.data.status === "queued" ||
+            candidate.data.status === "running"),
+      )
+      .map((candidate) => candidate.data.imageAction?.kind)
+      .filter((kind): kind is ImageAction => Boolean(kind))
+      .sort()
+      .join(","),
+  );
+  const activeImageActions = new Set<ImageAction>(
+    activeImageActionKey
+      ? (activeImageActionKey.split(",") as ImageAction[])
+      : [],
+  );
   const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
   const openSettings = (
     entry: "layout" | ImageAction,
@@ -462,18 +489,35 @@ function GenerationComposerOverlay({
     >
       {portalTarget && assetId && toolbarVisible && (
         <SelectionToolbar
-          boundary={portalTarget}
           x={position.x}
           top={top}
           assetId={assetId}
           video={video}
           preference={preference}
+          blocked={nodeBlock.blocked}
+          busy={preparingAction !== null}
+          disabledActions={activeImageActions}
           outputs={node.data.outputs}
           currentOutputId={node.data.currentOutputId}
-          onSelectOutput={(id) => selectOutput(node.id, id)}
-          onCrop={() => setEditor({ assetId })}
-          onSettings={(trigger) => openSettings("layout", trigger)}
+          onSelectOutput={(id) => {
+            if (!nodeBlock.blocked) selectOutput(node.id, id);
+          }}
+          onCrop={() => {
+            if (!nodeBlock.blocked && preparingAction === null)
+              setEditor({ assetId });
+          }}
+          onSettings={(trigger) => {
+            if (!nodeBlock.blocked && preparingAction === null)
+              openSettings("layout", trigger);
+          }}
           onAction={(action) => {
+            if (
+              nodeBlock.blocked ||
+              preparingAction !== null ||
+              busy.current ||
+              activeImageActions.has(action)
+            )
+              return;
             const source = actions?.[action];
             if (source?.type === "model" || (!source && action !== "cutout")) {
               setRegionEdit({ assetId, operation: action });
@@ -489,7 +533,6 @@ function GenerationComposerOverlay({
             if (
               !runImageAction ||
               !assetId ||
-              busy.current ||
               nodesRef.current.some(
                 ({ data }) =>
                   data.imageAction?.sourceNodeId === node.id &&
@@ -499,6 +542,7 @@ function GenerationComposerOverlay({
             )
               return;
             busy.current = true;
+            setPreparingAction(action);
             setActionError("");
             setFailedAction(undefined);
             void (async () => {
@@ -529,6 +573,7 @@ function GenerationComposerOverlay({
                 );
               } finally {
                 busy.current = false;
+                setPreparingAction(null);
               }
             })();
           }}

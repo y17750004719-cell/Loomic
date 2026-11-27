@@ -71,6 +71,7 @@ export function GeneratorComposer({
   onGenerate,
   loading,
   uploading = false,
+  blocked = false,
   references,
   textInputs,
   notice,
@@ -83,6 +84,7 @@ export function GeneratorComposer({
   onGenerate?: () => void;
   loading: boolean;
   uploading?: boolean;
+  blocked?: boolean;
   references: ReactNode;
   textInputs?: readonly ComposerTextInput[];
   notice?: ReactNode;
@@ -127,7 +129,7 @@ export function GeneratorComposer({
           <ComposerTextarea
             key={id}
             {...input}
-            disabled={loading || !input.change || !!input.disabled}
+            disabled={blocked || loading || !input.change || !!input.disabled}
             isVideo={isVideo}
             showLabel={index > 0 || input.label !== "提示词"}
             additional={index > 0}
@@ -135,7 +137,7 @@ export function GeneratorComposer({
               textInputs
                 ? undefined
                 : () => {
-                    if (!uploading) onGenerate?.();
+                    if (!blocked && !uploading) onGenerate?.();
                   }
             }
           />

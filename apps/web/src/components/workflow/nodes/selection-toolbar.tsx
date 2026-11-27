@@ -1,3 +1,4 @@
+import { useComposerBoundary } from "@/components/canvas/composer-boundary";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -6,22 +7,21 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { assetDownloadUrl } from "@/lib/local-media-url";
 import { Download, MoreHorizontal, Settings2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { WorkflowOutput } from "../types";
+import type { ImageAction } from "../utils/image-action";
 import {
   type SelectionTool,
   type SelectionToolPreference,
   allSelectionTools,
   selectionTools,
 } from "../utils/selection-tools";
-import type { ImageAction } from "../utils/image-action";
 
 const selectionToolbarHeight = 42;
 const control =
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted-foreground";
 
 export function SelectionToolbar({
-  boundary,
   x,
   top,
   assetId,
@@ -33,8 +33,10 @@ export function SelectionToolbar({
   onCrop,
   onAction,
   onSettings,
+  blocked = false,
+  busy = false,
+  disabledActions,
 }: {
-  boundary: HTMLElement;
   x: number;
   top: number;
   assetId: string;
@@ -46,13 +48,24 @@ export function SelectionToolbar({
   onCrop?: () => void;
   onAction: (action: ImageAction, trigger: HTMLElement) => void;
   onSettings: (trigger: HTMLElement) => void;
+  blocked?: boolean;
+  busy?: boolean;
+  disabledActions?: ReadonlySet<ImageAction>;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const moreTools = allSelectionTools.filter(
     (id) => !preference.pinned.includes(id),
   );
   const download = assetDownloadUrl(assetId);
+  const collisionBoundary = useComposerBoundary();
+  const isToolDisabled = (id: SelectionTool) =>
+    blocked ||
+    (id === "crop"
+      ? busy
+      : id !== "download" && (busy || disabledActions?.has(id) === true));
+  const stopDownload = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (blocked) event.preventDefault();
+  };
   const run = (
     id: Exclude<SelectionTool, "download">,
     trigger: HTMLElement,
@@ -60,36 +73,20 @@ export function SelectionToolbar({
     if (id === "crop") onCrop?.();
     else onAction(id, trigger);
   };
-  const [left, setLeft] = useState<number>();
-  useLayoutEffect(() => {
-    const toolbar = ref.current;
-    if (!toolbar) return;
-    const update = () => {
-      const width = toolbar.offsetWidth;
-      setLeft(
-        Math.max(8, Math.min(x - width / 2, boundary.clientWidth - width - 8)),
-      );
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(boundary);
-    observer.observe(toolbar);
-    return () => observer.disconnect();
-  }, [boundary, x]);
   return (
     <div
-      ref={ref}
       role="toolbar"
       aria-label={video ? "视频工具" : "图片工具"}
-      className="nodrag nowheel pointer-events-auto absolute z-[101] flex items-center gap-1 rounded-xl border border-border bg-card/95 px-1 shadow-card backdrop-blur-lg motion-safe:transition-opacity"
+      className="nodrag nopan nowheel pointer-events-auto absolute z-[101] flex w-max max-w-[calc(100vw-24px)] items-center gap-1 rounded-xl border border-border bg-card/95 px-1 shadow-card backdrop-blur-lg motion-safe:transition-opacity"
       style={{
-        left: left ?? x,
+        left: x,
         height: selectionToolbarHeight,
         top: top - selectionToolbarHeight - 8,
-        maxWidth: "calc(100% - 16px)",
+        transform: "translateX(-50%)",
       }}
       onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onWheel={(event) => event.stopPropagation()}
     >
       {video ? (
         <>
@@ -100,6 +97,7 @@ export function SelectionToolbar({
                   key={output.id}
                   type="button"
                   className={control}
+                  disabled={blocked}
                   aria-label={`选择第 ${index + 1} 个生成结果`}
                   aria-pressed={output.id === currentOutputId}
                   onClick={() => onSelectOutput(output.id)}
@@ -115,6 +113,9 @@ export function SelectionToolbar({
             title="下载视频"
             href={download}
             download="video.mp4"
+            aria-disabled={blocked}
+            tabIndex={blocked ? -1 : undefined}
+            onClick={stopDownload}
           >
             <Download size={16} aria-hidden="true" />
           </a>
@@ -127,7 +128,7 @@ export function SelectionToolbar({
               const className = `${control} ${preference.showNames ? "w-auto gap-1.5 px-2 text-xs whitespace-nowrap" : ""}`;
               const content = (
                 <>
-                  <Icon size={16} aria-hidden="true" />
+                  <Icon key={id} size={16} aria-hidden="true" />
                   {preference.showNames && label}
                 </>
               );
@@ -135,6 +136,9 @@ export function SelectionToolbar({
                 <a
                   key={id}
                   className={className}
+                  aria-disabled={blocked}
+                  tabIndex={blocked ? -1 : undefined}
+                  onClick={stopDownload}
                   aria-label={label}
                   title={label}
                   href={download}
@@ -147,6 +151,7 @@ export function SelectionToolbar({
                   key={id}
                   type="button"
                   className={className}
+                  disabled={isToolDisabled(id)}
                   aria-label={label}
                   title={label}
                   onClick={(event) => run(id, event.currentTarget)}
@@ -161,13 +166,15 @@ export function SelectionToolbar({
               <DropdownMenuTrigger
                 ref={moreRef}
                 className={control}
+                disabled={blocked}
                 aria-label="更多工具"
                 title="更多工具"
               >
                 <MoreHorizontal size={16} aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent
-                positionerClassName="z-[102]"
+                collisionBoundary={collisionBoundary}
+                positionerClassName="z-[110]"
                 className="motion-reduce:animate-none"
                 onPointerDown={(event) => event.stopPropagation()}
               >
@@ -175,20 +182,33 @@ export function SelectionToolbar({
                   const { label, icon: Icon } = selectionTools[id];
                   const content = (
                     <>
-                      <Icon aria-hidden="true" />
+                      <Icon key={id} aria-hidden="true" />
                       {label}
                     </>
                   );
                   return id === "download" ? (
                     <DropdownMenuItem
                       key={id}
-                      render={<a href={download} download="image.png" />}
+                      disabled={isToolDisabled(id)}
+                      render={
+                        <a
+                          href={download}
+                          download="image.png"
+                          aria-label="下载图片"
+                          aria-disabled={blocked}
+                          tabIndex={blocked ? -1 : undefined}
+                          onClick={stopDownload}
+                        >
+                          <span className="sr-only">下载图片</span>
+                        </a>
+                      }
                     >
                       {content}
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem
                       key={id}
+                      disabled={isToolDisabled(id)}
                       onClick={(event) =>
                         run(id, moreRef.current ?? event.currentTarget)
                       }
@@ -203,6 +223,7 @@ export function SelectionToolbar({
           <button
             type="button"
             className={control}
+            disabled={blocked || busy}
             aria-label="图片工具设置"
             title="图片工具设置"
             onClick={(event) => onSettings(event.currentTarget)}

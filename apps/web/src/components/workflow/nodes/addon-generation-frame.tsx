@@ -24,6 +24,7 @@ import { Check } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { groupedImageHandle } from "../hooks/use-workflow-graph";
 import type { WorkflowNode } from "../types";
+import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
 import { useWorkflowCanvas } from "../workflow-context";
 import { GenerationFrame } from "./generation-node";
 import { ReferenceImageMenu } from "./reference-image-menu";
@@ -102,9 +103,11 @@ export function AddonGenerationComposer({
 }) {
   const { imageConnection } = useWorkflowCanvas();
   const pending = imageConnection?.nodeId === id ? imageConnection : null;
-  const loading = data.status === "queued" || data.status === "running";
-  const uploading = data.uploading === true;
-  const canRun = content.canRun && !loading && !uploading && !pending;
+  const { loading, uploading, blocked } = getWorkflowNodeBlockingState(
+    data,
+    pending !== null,
+  );
+  const canRun = content.canRun && !blocked;
   const { selection } = content;
   return (
     <GeneratorComposer
@@ -112,6 +115,7 @@ export function AddonGenerationComposer({
       textInputs={content.textInputs ?? []}
       loading={loading}
       uploading={uploading}
+      blocked={blocked}
       references={
         content.imageInputs.length > 0 &&
         content.imageInputs.map(
@@ -133,7 +137,7 @@ export function AddonGenerationComposer({
                 portId={portId}
                 label={label}
                 imageUrl={imageUrl}
-                disabled={loading || uploading || disabled === true}
+                disabled={blocked || disabled === true}
               />
             ) : (
               <ComposerPopover
@@ -194,7 +198,7 @@ export function AddonGenerationComposer({
               <DropdownMenuTrigger
                 aria-label={selection.label}
                 className={`${imageGeneratorDropdownClass} gap-1.5`}
-                disabled={loading || pending !== null || selection.disabled}
+                disabled={blocked || selection.disabled}
               >
                 <ImageGeneratorDropdownLabel>
                   {selection.items.find(
