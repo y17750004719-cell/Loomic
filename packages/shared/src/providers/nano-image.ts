@@ -1,7 +1,6 @@
 import type { ImageModelCapabilities } from "../image-generation.js";
 
-function isNanoBananaModelName(model: string): boolean {
-  const native = model.trim().toLowerCase().split(/[/:]/).at(-1) ?? "";
+function isNanoBananaModelName(native: string): boolean {
   return (
     /(?:^|[/_-])nano[-_ ]banana(?:$|[/_.-])/.test(native) ||
     /^gemini-[^/]+-image(?:-preview)?$/.test(native)
@@ -12,13 +11,21 @@ function isNanoBananaModelName(model: string): boolean {
 export function getNanoBananaCapabilities(
   model: string,
 ): ImageModelCapabilities | undefined {
-  if (!isNanoBananaModelName(model)) return undefined;
+  const native = model.trim().toLowerCase().split(/[/:]/).at(-1) ?? "";
+  if (!isNanoBananaModelName(native)) return undefined;
+  const supportsImageSize =
+    native === "nano-banana-pro" ||
+    /^(?:gemini-)?nano[-_ ]banana[-_ ]2\.1$/.test(native);
   return {
     outputFormats: [],
     qualities: ["auto", "low", "medium", "high"],
-    resolutions: ["auto"],
-    requestFields: ["aspect_ratio", "quality"],
+    resolutions: supportsImageSize ? ["1k", "2k", "4k", "auto"] : ["auto"],
+    ...(supportsImageSize ? { defaultResolution: "auto" } : {}),
+    requestFields: supportsImageSize
+      ? ["aspect_ratio", "quality", "image_size"]
+      : ["aspect_ratio", "quality"],
     inputModes: ["text-to-image", "image-to-image"],
+    maxInputImages: 14,
     maxOutputs: 1,
   };
 }

@@ -43,8 +43,10 @@ it("stores only references on new writes, deduplicates uploads against existing 
         session_id: session.data.id,
         role: "user",
         content: "image",
-        content_blocks: [{ type: "image", assetId: "old", url: image }],
-        tool_activities: [{ input: JSON.stringify({ input_images: [image] }) }],
+        content_blocks: [
+          { type: "image", assetId: "old", url: image },
+          { type: "tool", input: JSON.stringify({ input_images: [image] }) },
+        ],
       })
       .select("*")
       .single();

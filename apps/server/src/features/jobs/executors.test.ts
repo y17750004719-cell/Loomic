@@ -8,7 +8,7 @@ import { closeSqlite } from "../../database/sqlite-connection.js";
 const mocks = vi.hoisted(() => ({
   applyWatermark: vi.fn(async (buffer: Buffer) => buffer),
   downloadImageBuffer: vi.fn(async () => Buffer.from("image")),
-  imageProviderGenerate: vi.fn(async () => ({
+  imageProviderGenerate: vi.fn(async (_params: unknown) => ({
     height: 20,
     mimeType: "image/png",
     url: "https://provider/image.png",
@@ -48,8 +48,17 @@ vi.mock("../../generation/video-generation.js", () => ({
   generateVideo: mocks.generateVideo,
 }));
 vi.mock("../../generation/providers/registry.js", () => ({
-  getAvailableImageModels: () => [],
+  getAvailableImageModels: vi.fn(() => []),
   getVideoProvider: vi.fn(() => ({ generate: mocks.generateVideo })),
+  getAvailableVideoModels: vi.fn(() => [
+    {
+      id: "wan-video/wan-2.6",
+      provider: "video-provider",
+      displayName: "Wan",
+      description: "Wan",
+    },
+  ]),
+  getDefaultVideoModelId: () => "wan-video/wan-2.6",
   getDefaultImageModelId: () => "image-model",
   getImageProvider: vi.fn(() => ({ generate: mocks.imageProviderGenerate })),
   resolveImageProviderName: () => "image-provider",
@@ -58,6 +67,8 @@ vi.mock("../../generation/providers/registry.js", () => ({
 
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import {
+  getAvailableImageModels,
+  getAvailableVideoModels,
   getImageProvider,
   getVideoProvider,
 } from "../../generation/providers/registry.js";
@@ -171,7 +182,8 @@ describe("generation job executors", () => {
         model,
         output_format: "gif",
         resolution: "auto",
-        provider_options: { openai: { frameCount: 6, frameDurationMs: 300 } },
+        frame_count: 6,
+        frame_duration_ms: 300,
       });
       const executor = getExecutor("image_generation");
       assert(executor);
@@ -180,7 +192,11 @@ describe("generation job executors", () => {
       expect(fetchImpl).toHaveBeenCalledOnce();
       expect(
         JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)),
-      ).toMatchObject({ frame_count: 6, frame_duration_ms: 300 });
+      ).toMatchObject({
+        model: "zhenzhen-image-g-v2.6-flare",
+        frame_count: 6,
+        frame_duration_ms: 300,
+      });
       const writes = (
         admin as { from: ReturnType<typeof vi.fn> }
       ).from.mock.results.flatMap((call) =>
@@ -210,13 +226,9 @@ describe("generation job executors", () => {
               model,
               output_format: "gif",
               resolution: "auto",
-              provider_options: {
-                zhenzhen: {
-                  size: "512x512",
-                  frameCount: 6,
-                  frameDurationMs: 3000,
-                },
-              },
+              size: "512x512",
+              frame_count: 6,
+              frame_duration_ms: 3000,
             },
             {
               attempt_count: 2,
@@ -447,11 +459,9 @@ describe("generation job executors", () => {
       context(
         adminClient({
           prompt: "A cat",
-          ratio: "custom",
-          custom_ratio: "1.78",
+          aspect_ratio: "89:50",
           resolution: "1k",
           quality: "high",
-          api_version: "v2",
           output_format: "webp",
           background: "transparent",
           output_compression: 0,
@@ -461,11 +471,8 @@ describe("generation job executors", () => {
     );
     expect(mocks.imageProviderGenerate).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        ratio: "custom",
-        customRatio: "1.78",
+        aspectRatio: "89:50",
         resolution: "1k",
-        quality: "high",
-        apiVersion: "v2",
         outputFormat: "webp",
         background: "transparent",
         outputCompression: 0,
@@ -505,8 +512,7 @@ describe("generation job executors", () => {
         expect.objectContaining({
           model: "openai/official:gpt-image-2.6-sunburst",
           outputFormat: "gif",
-          resolution: "auto",
-          quality: "high",
+          aspectRatio: "1:1",
           frameCount: 6,
           frameDurationMs: 150,
         }),
@@ -611,6 +617,10 @@ it("resumes a persisted video download after restart without resubmission or dup
     fetch: vendorFetch,
   });
   vi.mocked(getVideoProvider).mockReturnValue(provider);
+  vi.mocked(getAvailableVideoModels)
+    .mockReturnValueOnce([{ ...profile, id: model, provider: provider.name }])
+    .mockReturnValueOnce([{ ...profile, id: model, provider: provider.name }])
+    .mockReturnValueOnce([{ ...profile, id: model, provider: provider.name }]);
   const download = vi
     .fn<typeof fetch>()
     .mockRejectedValueOnce(new Error("Connection reset"))
@@ -694,6 +704,9 @@ it("resumes a persisted video download after restart without resubmission or dup
       result: { provider_metadata: { taskId: "video-task" } },
     });
     expect(vendorFetch).toHaveBeenCalledTimes(2);
+    expect(
+      JSON.parse(String(vendorFetch.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({ model: profile.model });
     expect(download).toHaveBeenCalledTimes(2);
     const executor = getExecutor("video_generation");
     assert(executor);

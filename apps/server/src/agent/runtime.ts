@@ -47,26 +47,12 @@ import {
 export function buildUserMessage(
   prompt: string,
   attachments: ImageAttachment[],
-  imageGenerationPreference?: ImageGenerationPreference,
   mentions: MessageMention[] = [],
-  videoGenerationPreference?: VideoGenerationPreference,
 ): { text: string } {
   const xmlBlocks: string[] = [];
 
   const inputImagesXml = buildInputImagesXml(attachments);
   if (inputImagesXml) xmlBlocks.push(inputImagesXml);
-
-  const imageGenerationPreferenceXml = buildImageGenerationPreferenceXml(
-    imageGenerationPreference,
-  );
-  if (imageGenerationPreferenceXml)
-    xmlBlocks.push(imageGenerationPreferenceXml);
-
-  const videoGenerationPreferenceXml = buildVideoGenerationPreferenceXml(
-    videoGenerationPreference,
-  );
-  if (videoGenerationPreferenceXml)
-    xmlBlocks.push(videoGenerationPreferenceXml);
 
   const mentionXmlBlocks = buildMentionXmlBlocks(mentions);
   xmlBlocks.push(...mentionXmlBlocks);
@@ -88,46 +74,6 @@ function buildInputImagesXml(attachments: ImageAttachment[]): string | null {
     .join("\n  ");
 
   return `<input_images count="${attachments.length}">\n  ${imageXml}\n</input_images>`;
-}
-
-function buildImageGenerationPreferenceXml(
-  imageGenerationPreference?: ImageGenerationPreference,
-): string | null {
-  if (
-    imageGenerationPreference?.mode !== "manual" ||
-    imageGenerationPreference.models.length === 0
-  ) {
-    return null;
-  }
-
-  const modelXml = imageGenerationPreference.models
-    .map(
-      (model, i) =>
-        `<preferred_model index="${i + 1}" id="${escapeXmlAttribute(model)}" />`,
-    )
-    .join("\n  ");
-
-  return `<human_image_generation_preference mode="manual" count="${imageGenerationPreference.models.length}">\n  ${modelXml}\n</human_image_generation_preference>`;
-}
-
-function buildVideoGenerationPreferenceXml(
-  videoGenerationPreference?: VideoGenerationPreference,
-): string | null {
-  if (
-    videoGenerationPreference?.mode !== "manual" ||
-    videoGenerationPreference.models.length === 0
-  ) {
-    return null;
-  }
-
-  const modelXml = videoGenerationPreference.models
-    .map(
-      (model, i) =>
-        `<preferred_model index="${i + 1}" id="${escapeXmlAttribute(model)}" />`,
-    )
-    .join("\n  ");
-
-  return `<human_video_generation_preference mode="manual" count="${videoGenerationPreference.models.length}">\n  ${modelXml}\n</human_video_generation_preference>`;
 }
 
 function buildMentionXmlBlocks(mentions: MessageMention[]): string[] {
@@ -396,10 +342,16 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         return;
       }
 
+      const mentionedImageModels = run.mentions
+        ?.filter((mention) => mention.mentionType === "image-model")
+        .map(({ id }) => id);
       const { submitImageJob, submitVideoJob, persistImage } =
         options.createMediaTasks?.({
           runId: run.runId,
           signal: run.controller.signal,
+          mentionedImageModels,
+          imageGenerationPreference: run.imageGenerationPreference,
+          videoGenerationPreference: run.videoGenerationPreference,
           ...(run.accessToken ? { accessToken: run.accessToken } : {}),
           ...(run.userId ? { userId: run.userId } : {}),
           ...(run.canvasId ? { canvasId: run.canvasId } : {}),
@@ -436,7 +388,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       try {
         try {
           const resolvedModel = run.modelOverride
-            ? createDefaultModelSpecifier({ ...options.env, agentModel: run.modelOverride })
+            ? createDefaultModelSpecifier({
+                ...options.env,
+                agentModel: run.modelOverride,
+              })
             : options.model;
 
           // Pre-write workspace skill SKILL.md files AND associated files
@@ -497,6 +452,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               ? { createUserClient: options.createUserClient }
               : {}),
             ...(resolvedModel ? { model: resolvedModel } : {}),
+            mediaPreferences: {
+              mentionedImageModels,
+              imageGenerationPreference: run.imageGenerationPreference,
+              videoGenerationPreference: run.videoGenerationPreference,
+            },
             ...(persistImage ? { persistImage } : {}),
             ...(submitImageJob ? { submitImageJob } : {}),
             ...(submitVideoJob ? { submitVideoJob } : {}),
@@ -584,9 +544,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             const { text: enrichedPrompt } = buildUserMessage(
               run.prompt,
               attachments,
-              run.imageGenerationPreference,
               run.mentions,
-              run.videoGenerationPreference,
             );
 
             // Build assetId → data URI map for tool-level resolution
@@ -602,9 +560,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             const { text: enrichedPrompt } = buildUserMessage(
               run.prompt,
               [],
-              run.imageGenerationPreference,
               run.mentions,
-              run.videoGenerationPreference,
             );
             userMessage = new HumanMessage(enrichedPrompt);
           }
@@ -620,9 +576,23 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               run.canvasId ||
               run.accessToken ||
               run.userId ||
+              run.imageGenerationPreference ||
+              run.videoGenerationPreference ||
               Object.keys(attachmentDataMap).length > 0
                 ? {
                     configurable: {
+                      ...(run.imageGenerationPreference
+                        ? {
+                            imageGenerationPreference:
+                              run.imageGenerationPreference,
+                          }
+                        : {}),
+                      ...(run.videoGenerationPreference
+                        ? {
+                            videoGenerationPreference:
+                              run.videoGenerationPreference,
+                          }
+                        : {}),
                       ...(run.threadId ? { thread_id: run.threadId } : {}),
                       ...(run.canvasId ? { canvas_id: run.canvasId } : {}),
                       ...(run.sessionId ? { session_id: run.sessionId } : {}),

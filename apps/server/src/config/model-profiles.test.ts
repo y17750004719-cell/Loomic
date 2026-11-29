@@ -64,7 +64,6 @@ it("uses plain SDK capacity data only for official models without catalog entrie
   ).toMatchObject({ profile: {}, source: "unknown" });
 });
 it("scales known windows, reserves output and honors optional input ceilings", () => {
-  vi.stubEnv("LOOMIC_AUTO_COMPACT_LIMIT", "");
   const resolved = {
     route: "test",
     profile: { contextWindow: 128000, maxOutputTokens: 16000 },

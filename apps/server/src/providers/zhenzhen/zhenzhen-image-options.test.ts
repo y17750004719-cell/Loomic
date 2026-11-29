@@ -1,34 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { imageOutputOptionsSchema } from "../../generation/image-options.js";
 import { parseImageRequestOptions } from "../../generation/image-request.js";
 import { zhenzhenImageRequestSchema } from "./zhenzhen-image-options.js";
 const model = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst";
 
 describe("ZHENZHEN image parameter boundary", () => {
-  it("normalizes legacy shared fields and retains vendor-owned size", () => {
+  it("parses canonical GIF settings", () => {
     expect(
       parseImageRequestOptions({
         model,
         outputFormat: "gif",
-        providerOptions: {
-          zhenzhen: { quality: "max", frameCount: 4, frameDurationMs: 3000 },
-        },
+        quality: "max",
+        frameCount: 4,
+        frameDurationMs: 3000,
       }),
     ).toMatchObject({
       quality: "max",
       frameCount: 4,
       frameDurationMs: 3000,
     });
-    const legacy = imageOutputOptionsSchema.safeParse({
-      outputFormat: "gif",
-      providerOptions: { openai: { frameCount: 4, frameDurationMs: 3000 } },
-    });
-    expect(legacy.success).toBe(true);
-    if (legacy.success)
-      expect(legacy.data).toMatchObject({
-        frameCount: 4,
-        frameDurationMs: 3000,
-      });
   });
   it.each([
     { quality: "ultra" },
@@ -42,23 +31,12 @@ describe("ZHENZHEN image parameter boundary", () => {
       zhenzhenImageRequestSchema.safeParse({
         model,
         outputFormat: "gif",
-        providerOptions: { zhenzhen },
-      }).success,
-    ).toBe(false);
-  });
-  it("does not accept ZHENZHEN-only settings in the OpenAI options schema", () => {
-    expect(
-      imageOutputOptionsSchema.safeParse({
-        providerOptions: {
-          openai: { size: "1024x1024" },
-          zhenzhen: { size: "1:1" },
-        },
+        ...zhenzhen,
       }).success,
     ).toBe(false);
   });
   it("owns defaults, native ratios/resolutions and model reference limits", () => {
     expect(parseImageRequestOptions({ model })).toMatchObject({
-      ratio: "square",
       resolution: "2k",
       quality: "high",
     });
@@ -68,11 +46,11 @@ describe("ZHENZHEN image parameter boundary", () => {
     expect(
       parseImageRequestOptions({
         model,
-        ratio: "5:4",
+        aspectRatio: "5:4",
         quality: "max",
         inputImages: Array(16).fill("https://cdn/ref.png"),
       }),
-    ).toMatchObject({ ratio: "5:4", quality: "max" });
+    ).toMatchObject({ aspectRatio: "5:4", quality: "max" });
     expect(() =>
       parseImageRequestOptions({
         model,
@@ -84,7 +62,7 @@ describe("ZHENZHEN image parameter boundary", () => {
       parseImageRequestOptions({
         model: nano,
         resolution: "0.5k",
-        ratio: "8:1",
+        aspectRatio: "8:1",
       }).resolution,
     ).toBe("0.5k");
     expect(() =>
@@ -108,29 +86,26 @@ describe("ZHENZHEN image parameter boundary", () => {
       }).resolution,
     ).toBe("1k");
   });
-  it("validates native sizes independently and keeps unknown namespaces out", () => {
+  it("validates canonical exact pixel sizes", () => {
     expect(
       parseImageRequestOptions({
         model,
-        providerOptions: { zhenzhen: { size: "1600x1200" } },
+        size: "1600x1200",
       }),
-    ).toHaveProperty("providerOptions.zhenzhen.size", "1600x1200");
+    ).toHaveProperty("size", "1600x1200");
     for (const size of ["1601x1200", "4096x1024", "0x0"])
       expect(() =>
         parseImageRequestOptions({
           model,
-          providerOptions: { zhenzhen: { size } },
+          size,
         }),
       ).toThrow();
     expect(() =>
       parseImageRequestOptions({
         model,
         outputFormat: "gif",
-        providerOptions: { zhenzhen: { size: "16:9" } },
+        size: "16:9",
       }),
-    ).toThrow("exact pixels");
-    expect(() =>
-      parseImageRequestOptions({ model, providerOptions: { other: {} } }),
     ).toThrow();
   });
 });

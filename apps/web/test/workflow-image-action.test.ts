@@ -1,10 +1,10 @@
+import { bindingError } from "@loomic/addon-runninghub/image-action-binding";
 import {
   type Definition,
   type Field,
   type RunningHubSource,
   mappedActionInputs,
 } from "@loomic/addon-runninghub/workflow";
-import { bindingError } from "@loomic/addon-runninghub/image-action-binding";
 import { workflowCanvasContentSchema } from "@loomic/shared";
 import { expect, it } from "vitest";
 
@@ -71,7 +71,13 @@ it("maps only the configured media slots and validates required parameters", () 
     mappedActionInputs(
       "cutout",
       binding,
-      { ...definition, fields: [definition.fields[0]!, definition.fields[2]!] },
+      {
+        ...definition,
+        fields: [definition.fields.at(0), definition.fields.at(2)].filter(
+          (field): field is (typeof definition.fields)[number] =>
+            field !== undefined,
+        ),
+      },
       image,
       mask,
     ),

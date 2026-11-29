@@ -80,27 +80,6 @@ describe("local context windows", () => {
     ).toThrow(/输出预留/);
   });
 
-  it("uses only injected legacy configuration and preserves its ceiling minus buffer", () => {
-    vi.stubEnv("LOOMIC_AUTO_COMPACT_LIMIT", "30000");
-    const resolved = resolve({ contextWindow: 1048576 });
-    expect(contextBudget(resolved, contextConfig({})).limit).toBe(204800);
-    expect(
-      contextBudget(
-        resolved,
-        contextConfig({ LOOMIC_AUTO_COMPACT_LIMIT: "180000" }),
-      ).limit,
-    ).toBe(160000);
-    expect(
-      contextBudget(
-        resolved,
-        contextConfig({
-          LOOMIC_USER_CONTEXT_LIMIT: "128000",
-          LOOMIC_AUTO_COMPACT_LIMIT: "180000",
-        }),
-      ).limit,
-    ).toBe(102400);
-  });
-
   it("applies an explicitly configured unknown-route ceiling without reporting it as model capacity", () => {
     const policy = contextConfig({ LOOMIC_UNKNOWN_CONTEXT_LIMIT: "60000" });
     expect(contextBudget(resolve({}), policy)).toMatchObject({

@@ -137,12 +137,6 @@ export function createContextMiddleware({
   emitContext?: boolean;
 }) {
   const budget = contextBudget(resolved, config);
-  if (config.autoCompactLimit !== undefined)
-    structuredLogger.warn("context.deprecated_config", {
-      route: resolved.route,
-      message:
-        "LOOMIC_AUTO_COMPACT_LIMIT is deprecated; use LOOMIC_USER_CONTEXT_LIMIT and LOOMIC_COMPACT_THRESHOLD. The legacy ceiling minus buffer still applies.",
-    });
   if (
     budget.modelCapacity !== undefined &&
     budget.userLimit > budget.modelCapacity

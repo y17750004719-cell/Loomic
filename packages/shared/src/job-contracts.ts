@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { normalizeLegacyImageJobOptions } from "./providers/image-options.js";
+import { canonicalImageJobFields } from "./image-request.js";
 
 const imageDataUrlSchema = z
   .string()
@@ -61,22 +61,24 @@ const imageOutputPayloadFields = {
 
 // --- Payloads ---
 
-export const imageGenerationPayloadSchema = z.preprocess(
-  normalizeLegacyImageJobOptions,
-  z.object({
+export const imageGenerationPayloadSchema = z
+  .object({
+    project_id: z.string().uuid().optional(),
+    canvas_id: z.string().uuid().optional(),
+    idempotency_key: z.string().min(1).max(200).optional(),
     prompt: z.string().min(1),
     model: z.string().optional(),
+    title: z.string().optional(),
     quality: z.string().optional(),
     thinking_level: z.enum(["minimal", "medium", "high"]).optional(),
-    resolution: z.string().optional(),
-    aspect_ratio: z.string().optional(),
+    ...canonicalImageJobFields,
     output_format: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
     ...imageOutputPayloadFields,
-    provider_options: z.record(z.string(), z.unknown()).optional(),
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),
-  }),
-);
+    region_edit: z.unknown().optional(),
+  })
+  .strict();
 export type ImageGenerationPayload = z.infer<
   typeof imageGenerationPayloadSchema
 >;
@@ -175,9 +177,8 @@ export function isJobTerminal(
 
 // --- API Request schemas ---
 
-export const createImageJobRequestSchema = z.preprocess(
-  normalizeLegacyImageJobOptions,
-  z.object({
+export const createImageJobRequestSchema = z
+  .object({
     project_id: z.string().uuid().optional(),
     canvas_id: z.string().uuid().optional(),
     session_id: z.string().uuid().optional(),
@@ -186,16 +187,14 @@ export const createImageJobRequestSchema = z.preprocess(
     model: z.string().optional(),
     quality: z.string().optional(),
     thinking_level: z.enum(["minimal", "medium", "high"]).optional(),
-    resolution: z.string().optional(),
-    aspect_ratio: z.string().optional(),
+    ...canonicalImageJobFields,
     output_format: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
     ...imageOutputPayloadFields,
-    provider_options: z.record(z.string(), z.unknown()).optional(),
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),
     idempotency_key: z.string().min(1).max(200).optional(),
-  }),
-);
+  })
+  .strict();
 export type CreateImageJobRequest = z.infer<typeof createImageJobRequestSchema>;
 
 // --- API Response schemas ---

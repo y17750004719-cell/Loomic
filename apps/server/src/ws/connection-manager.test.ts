@@ -31,10 +31,9 @@ describe("ConnectionManager", () => {
     manager.pushToUser("u1", event);
     expect(first.send).toHaveBeenCalledTimes(2);
     expect(second.send).toHaveBeenCalledTimes(2);
-    expect(manager.getByUser("u1")).toBe(first);
     expect(manager.getEntry("c1")?.canvasId).toBe("canvas-2");
     expect(manager.sendTo("c1", { ok: true })).toBe(true);
-    expect(manager.send("u1", { ok: true })).toBe(true);
+    expect(manager.sendToUser("u1", { ok: true })).toBe(true);
     expect(manager.sendTo("missing", {})).toBe(false);
   });
 

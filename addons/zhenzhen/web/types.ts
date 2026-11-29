@@ -4,7 +4,10 @@ import type {
   ImageOutputOptions,
 } from "../image-types.js";
 export type ImageSettingsValue = ImageOutputOptions &
-  Pick<ImageGenerationOptions, "quality">;
+  Pick<ImageGenerationOptions, "quality" | "aspectRatio" | "resolution"> & {
+    size?: string | undefined;
+    inputFidelity?: "high" | "low" | undefined;
+  };
 export interface ImageModelInfo {
   id: string;
   model?: string;
@@ -12,6 +15,8 @@ export interface ImageModelInfo {
   supportsOutputFormat?: boolean;
 }
 export interface ImageProviderSettingsProps {
+  surface?: "canvas" | "preference";
+  disabled?: boolean;
   model: ImageModelInfo | undefined;
   value: ImageSettingsValue;
   quality?: string;

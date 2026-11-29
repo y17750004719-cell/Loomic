@@ -14,9 +14,6 @@ import { ToolCallGroup } from "./chat/tool-call-group";
 // Re-export types for backward compatibility with existing consumers
 export type { ContentBlock, ToolArtifact };
 
-/** @deprecated Use ToolBlock from @loomic/shared instead */
-export type ToolActivity = ToolBlock;
-
 /* ------------------------------------------------------------------ */
 /*  ChatMessage                                                        */
 /* ------------------------------------------------------------------ */

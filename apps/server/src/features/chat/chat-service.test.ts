@@ -35,13 +35,22 @@ function createClient(messages: unknown[], jobs: unknown[] = []) {
 
 describe("chat service", () => {
   it("reconciles late video results while keeping retryable video jobs pending", async () => {
+    const generationDetails = {
+      version: 1,
+      medium: "video",
+      preferenceMode: "auto",
+      modelSource: "agent_auto",
+      model: "fixture-video",
+      submission: "queued",
+      effective: { duration: 8 },
+      task: { inputImageCount: 0, hasInputVideo: false },
+    };
     const client = createClient(
       [
         {
           id: "m-video",
           role: "assistant",
           content: "",
-          tool_activities: null,
           content_blocks: ["complete", "retry", "failed"].map((id) => ({
             type: "tool",
             toolCallId: `call-${id}`,
@@ -51,6 +60,7 @@ describe("chat service", () => {
               jobId: id,
               jobType: "video_generation",
               jobPending: true,
+              generationDetails,
             },
           })),
           created_at: "2026-11-09T00:00:00Z",
@@ -90,6 +100,11 @@ describe("chat service", () => {
       threadService: { createThreadId: () => "thread-1" },
     });
     const [message] = await service.listMessages(user, "session-1");
+    expect(
+      message?.contentBlocks?.map((block) =>
+        block.type === "tool" ? block.output?.generationDetails : null,
+      ),
+    ).toEqual([generationDetails, generationDetails, generationDetails]);
     expect(message?.contentBlocks).toEqual([
       expect.objectContaining({
         output: expect.objectContaining({
@@ -137,22 +152,20 @@ describe("chat service", () => {
     await service.getSessionStats(user, "owned");
     expect(getSessionStats).toHaveBeenCalledWith("owned");
   });
-  it("synthesizes legacy content blocks and removes duplicate messages", async () => {
+  it("preserves consecutive messages with identical text", async () => {
     const client = createClient([
       {
         id: "m-1",
         role: "assistant",
         content: "hello",
-        tool_activities: [],
-        content_blocks: null,
+        content_blocks: [{ type: "text", text: "hello" }],
         created_at: "2026-10-18T00:00:00Z",
       },
       {
         id: "m-2",
         role: "assistant",
         content: "hello",
-        tool_activities: [],
-        content_blocks: null,
+        content_blocks: [{ type: "text", text: "hello" }],
         created_at: "2026-10-18T00:00:01Z",
       },
     ]);
@@ -163,6 +176,11 @@ describe("chat service", () => {
 
     await expect(service.listMessages(user, "session-1")).resolves.toEqual([
       expect.objectContaining({
+        id: "m-1",
+        contentBlocks: [{ type: "text", text: "hello" }],
+      }),
+      expect.objectContaining({
+        id: "m-2",
         contentBlocks: [{ type: "text", text: "hello" }],
       }),
     ]);
@@ -175,7 +193,6 @@ describe("chat service", () => {
           id: "m-1",
           role: "assistant",
           content: "",
-          tool_activities: null,
           content_blocks: [
             {
               type: "tool",

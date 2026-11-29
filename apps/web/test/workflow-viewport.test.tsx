@@ -1,11 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { SelectedGenerationComposer } from "@/components/workflow/utils/node-registry";
 import { GenerationNode } from "@/components/workflow/nodes/generation-node";
 import { ImageInputNode } from "@/components/workflow/nodes/image-input-node";
 import type {
   WorkflowCanvasContextValue,
   WorkflowNode,
 } from "@/components/workflow/types";
+import { SelectedGenerationComposer } from "@/components/workflow/utils/node-registry";
 import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
 import { WorkflowCanvasContext } from "@/components/workflow/workflow-context";
 import { WorkflowViewportControls } from "@/components/workflow/workflow-viewport-controls";
@@ -378,10 +378,15 @@ it.each([
     expect(toolbar()).toBeInTheDocument();
     expect(composer).toBeVisible();
 
-    const state = probes.store!.getState();
-    const selectedNode = state.nodeLookup.get("first")!;
+    const store = probes.store;
+    expect(store).toBeDefined();
+    if (!store) return;
+    const state = store.getState();
+    const selectedNode = state.nodeLookup.get("first");
+    expect(selectedNode).toBeDefined();
+    if (!selectedNode) return;
     act(() =>
-      probes.store?.setState({
+      store.setState({
         nodeLookup: new Map(state.nodeLookup).set("first", {
           ...selectedNode,
           dragging: true,

@@ -4,10 +4,6 @@ import {
   getZhenzhenImageCapabilities,
   resolveZhenzhenImageOptions,
 } from "../image-options.js";
-import {
-  normalizeLegacyImageJobOptions,
-  normalizeLegacyImageOutputOptions,
-} from "../legacy-image-options.js";
 
 describe("ZHENZHEN image contracts", () => {
   it("uses its documented model catalog instead of inferring capabilities from image 2.6", () => {
@@ -38,68 +34,24 @@ describe("ZHENZHEN image contracts", () => {
 
   it("owns pixel calculation and preserves explicit native pixels", () => {
     expect(
-      calculateZhenzhenImageSize({ ratio: "wide", resolution: "1k" }),
+      calculateZhenzhenImageSize({ aspectRatio: "16:9", resolution: "1k" }),
     ).toEqual({ width: 1280, height: 720 });
     expect(
-      calculateZhenzhenImageSize({ ratio: "square", resolution: "4k" }),
+      calculateZhenzhenImageSize({ aspectRatio: "1:1", resolution: "4k" }),
     ).toEqual({ width: 2880, height: 2880 });
     expect(
       calculateZhenzhenImageSize({
         resolution: "auto",
-        providerOptions: { zhenzhen: { size: "1600x1200" } },
+        size: "1600x1200",
       }),
     ).toEqual({ width: 1600, height: 1200 });
     expect(
       calculateZhenzhenImageSize({
-        providerOptions: { zhenzhen: { size: "16:9" } },
+        aspectRatio: "16:9",
       }),
     ).toEqual({ width: 2048, height: 1152 });
     expect(
-      resolveZhenzhenImageOptions({ quality: "max", ratio: "5:4" }),
+      resolveZhenzhenImageOptions({ quality: "max", aspectRatio: "5:4" }),
     ).toMatchObject({ quality: "max", aspectRatio: "5:4", resolution: "2k" });
-  });
-  it("migrates old canvas and queued job settings without mutating or changing custom connections", () => {
-    const model = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare";
-    const source = {
-      model,
-      frameCount: 6,
-      providerOptions: {
-        openai: { background: "opaque" },
-        zhenzhen: { quality: "max" },
-      },
-    };
-    expect(normalizeLegacyImageOutputOptions(source)).toEqual({
-      model,
-      frameCount: 6,
-      background: "opaque",
-      quality: "max",
-    });
-    expect(source).toHaveProperty("frameCount", 6);
-    expect(source.providerOptions).toHaveProperty("openai");
-    expect(
-      normalizeLegacyImageJobOptions({
-        model,
-        frame_duration_ms: 300,
-        provider_options: { openai: { frameCount: 6 } },
-      }),
-    ).toEqual({
-      model,
-      frame_count: 6,
-      frame_duration_ms: 300,
-    });
-    expect(
-      normalizeLegacyImageOutputOptions({
-        ...source,
-        model: "custom/image:zhenzhen-image-g-v2.6-flare",
-      }),
-    ).toHaveProperty("background", "opaque");
-  });
-
-  it("leaves malformed legacy provider settings for validation", () => {
-    const value = {
-      model: "ZHENZHEN/z-image:test",
-      providerOptions: { openai: [], zhenzhen: { frameCount: 6 } },
-    };
-    expect(normalizeLegacyImageOutputOptions(value)).toEqual(value);
   });
 });

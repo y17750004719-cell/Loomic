@@ -7,7 +7,6 @@ import {
   isZhenzhenImageModel,
   resolveZhenzhenImageOptions,
 } from "../image-options.js";
-import { normalizeLegacyImageOutputOptions } from "../legacy-image-options.js";
 import {
   getZhenzhenImageOutputSummary,
   normalizeZhenzhenImageOutputOptions,
@@ -44,7 +43,6 @@ export const zhenzhenWebPlugin = {
   calculateImageSize: calculateZhenzhenImageSize,
   getImageCapabilities: getZhenzhenImageCapabilities,
   imageRatios: ZHENZHEN_IMAGE_RATIOS,
-  normalizeLegacyImageOutputOptions,
   imageOutputSummary: getZhenzhenImageOutputSummary,
   normalizeImageOutputOptions: normalizeZhenzhenImageOutputOptions,
   ImageSettings: ZhenzhenImageSettings,

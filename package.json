@@ -16,7 +16,6 @@
     "probe:providers": "node --env-file=.env.local scripts/probe-provider-models.mjs",
     "typecheck": "turbo run typecheck",
     "health": "node scripts/health-check.mjs",
-    "migrate:sqlite": "pnpm --filter @loomic/server migrate:sqlite",
     "verify:sqlite": "pnpm --filter @loomic/server verify:sqlite",
     "backup:data": "pnpm --filter @loomic/server backup:data",
     "restore:data": "pnpm --filter @loomic/server restore:data",

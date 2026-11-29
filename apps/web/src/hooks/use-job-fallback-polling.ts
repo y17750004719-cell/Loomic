@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef } from "react";
 
 import {
-  isJobTerminal,
   type BackgroundJob,
   type StreamEvent,
   type ToolArtifact,
+  isJobTerminal,
 } from "@loomic/shared";
 
 import { clientLogger } from "../lib/client-logger";

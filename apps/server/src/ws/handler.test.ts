@@ -49,6 +49,17 @@ describe("Agent WebSocket stream", () => {
       outputReserve: 8192,
       updatedAt: "2026-10-18T00:00:00.000Z",
     };
+    const generationDetails = {
+      version: 1,
+      medium: "image",
+      preferenceMode: "manual",
+      modelSource: "manual_preference",
+      model: "fixture-image",
+      submission: "queued",
+      selected: { aspectRatio: "2:3" },
+      effective: { aspectRatio: "2:3" },
+      task: { inputImageCount: 0, hasInputVideo: false },
+    };
     const agent = {
       stream: vi.fn(),
       streamEvents: vi.fn(() =>
@@ -86,6 +97,18 @@ describe("Agent WebSocket stream", () => {
           };
           yield {
             event: "on_tool_start",
+            name: "generate_image",
+            run_id: "image-tool",
+            data: { input: { prompt: "Cloud" } },
+          };
+          yield {
+            event: "on_tool_end",
+            name: "generate_image",
+            run_id: "image-tool",
+            data: { output: { generationDetails } },
+          };
+          yield {
+            event: "on_tool_start",
             name: "web_search",
             run_id: "orphaned-tool",
             data: { input: { query: "DeepSeek" } },
@@ -101,7 +124,6 @@ describe("Agent WebSocket stream", () => {
         role: "assistant",
         content: "Hello",
         contentBlocks: [{ type: "text", text: "Hello" }],
-        toolActivities: null,
         createdAt: "2026-10-18T00:00:00.000Z",
       });
     const agentRuns = createAgentRunService({
@@ -196,6 +218,8 @@ describe("Agent WebSocket stream", () => {
       "message.delta",
       "context.updated",
       "tool.started",
+      "tool.completed",
+      "tool.started",
       "run.completed",
     ]);
     await vi.waitFor(() =>
@@ -224,6 +248,19 @@ describe("Agent WebSocket stream", () => {
               },
             },
             { type: "text", text: "Hello" },
+            {
+              type: "tool",
+              toolCallId: "image-tool",
+              toolName: "generate_image",
+              status: "completed",
+              input: {
+                prompt: "Cloud",
+                inputImageCount: 0,
+                hasInputVideo: false,
+              },
+              output: { generationDetails },
+              outputSummary: expect.any(String),
+            },
             {
               type: "tool",
               toolCallId: "orphaned-tool",

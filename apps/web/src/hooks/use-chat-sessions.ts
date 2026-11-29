@@ -74,29 +74,11 @@ export function mapServerMessages(
   serverMessages: ChatMessageData[],
 ): Message[] {
   return serverMessages.map((m) => {
-    let blocks: ContentBlock[];
-    if (m.contentBlocks && m.contentBlocks.length > 0) {
-      blocks = m.contentBlocks;
-    } else {
-      blocks = [];
-      if (m.content) {
-        blocks.push({ type: "text", text: m.content });
-      }
-      if (m.toolActivities) {
-        for (const ta of m.toolActivities) {
-          blocks.push({
-            type: "tool",
-            toolCallId: ta.toolCallId,
-            toolName: ta.toolName,
-            status: ta.status as "running" | "completed",
-            ...(ta.input ? { input: ta.input } : {}),
-            ...(ta.output ? { output: ta.output } : {}),
-            ...(ta.outputSummary ? { outputSummary: ta.outputSummary } : {}),
-            ...(ta.artifacts ? { artifacts: ta.artifacts } : {}),
-          });
-        }
-      }
-    }
+    const blocks: ContentBlock[] = m.contentBlocks?.length
+      ? m.contentBlocks
+      : m.content
+        ? [{ type: "text", text: m.content }]
+        : [];
     // Persisted replies are final; live tool state arrives through stream events.
     const contentBlocks = blocks.map((block) =>
       block.type === "tool" && block.status === "running"

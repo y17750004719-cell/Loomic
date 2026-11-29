@@ -1,8 +1,10 @@
 import sharp from "sharp";
 
 import { sanitizeSvg } from "../lib/svg-sanitizer.js";
-import { parseImageRequestOptions } from "./image-request.js";
-import { getImageProvider } from "./providers/registry.js";
+import {
+  type PreparedImageRequest,
+  prepareCanonicalImageRequest,
+} from "./image-request-service.js";
 import type {
   GeneratedImage,
   ImageGenerateParams,
@@ -14,12 +16,17 @@ export async function generateImage(
   providerName: string,
   initialParams: ImageGenerateParams,
 ): Promise<GeneratedImage> {
-  const params = {
-    ...initialParams,
-    ...parseImageRequestOptions(initialParams),
-  };
-  const provider = getImageProvider(providerName);
-  assertImageOutputFormatSupported(provider, params);
+  const prepared = prepareCanonicalImageRequest(initialParams, {
+    providerName,
+  });
+  return generatePreparedImage(prepared);
+}
+
+export async function generatePreparedImage({
+  params,
+  provider,
+  providerName,
+}: PreparedImageRequest): Promise<GeneratedImage> {
   const image = await provider.generate(params);
   let buffer: Buffer;
   try {
@@ -118,17 +125,6 @@ export function assertImageOutputFormatSupported(
       provider.name,
       "unsupported_format",
       `SVG output is not enabled for ${params.model}.`,
-    );
-  }
-  if (
-    params.providerOptions &&
-    Object.keys(params.providerOptions).length > 0 &&
-    !provider.validateParams
-  ) {
-    throw new GenerationError(
-      provider.name,
-      "unsupported_option",
-      `Provider-specific options are not enabled for ${params.model}.`,
     );
   }
   provider.validateParams?.(params);

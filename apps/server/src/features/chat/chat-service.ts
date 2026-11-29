@@ -59,29 +59,6 @@ export type ChatService = {
   ): Promise<ChatMessage>;
 };
 
-/**
- * Synthesize content blocks from legacy `content` + `tool_activities` columns.
- * Produces the same ordering the old client saw: text first, then tool blocks.
- */
-function synthesizeLegacyBlocks(
-  content: string | null,
-  toolActivities: unknown[] | null,
-): ContentBlock[] | null {
-  const blocks: ContentBlock[] = [];
-  if (content) {
-    blocks.push({ type: "text", text: content });
-  }
-  if (toolActivities && Array.isArray(toolActivities)) {
-    for (const t of toolActivities) {
-      blocks.push({
-        type: "tool",
-        ...(t as Omit<ContentBlock & { type: "tool" }, "type">),
-      });
-    }
-  }
-  return blocks.length > 0 ? blocks : null;
-}
-
 export function createChatService(options: {
   createUserClient: (accessToken: string) => LocalClient;
   getSessionStats?: (sessionId: string) => Promise<SessionStats>;
@@ -202,9 +179,7 @@ export function createChatService(options: {
       const client = options.createUserClient(user.accessToken);
       const { data, error } = await client
         .from("chat_messages")
-        .select(
-          "id, role, content, tool_activities, content_blocks, created_at",
-        )
+        .select("id, role, content, content_blocks, created_at")
         .eq("session_id", sessionId)
         .order("created_at", { ascending: true });
 
@@ -236,34 +211,15 @@ export function createChatService(options: {
         ]),
       );
 
-      const rows = (data ?? []).map((row) => {
-        const contentBlocks =
-          Array.isArray(row.content_blocks) && row.content_blocks.length > 0
-            ? (row.content_blocks as ContentBlock[])
-            : synthesizeLegacyBlocks(
-                row.content,
-                row.tool_activities as unknown[] | null,
-              );
-
+      return (data ?? []).map((row) => {
+        const contentBlocks = row.content_blocks as ContentBlock[] | null;
         return {
           id: row.id,
           role: row.role as "user" | "assistant",
           content: row.content,
-          toolActivities: row.tool_activities as ChatMessage["toolActivities"],
           contentBlocks: reconcileImageJobBlocks(contentBlocks, imageJobs),
           createdAt: row.created_at,
         };
-      });
-
-      // Deduplicate consecutive messages with same role + content
-      // (caused by dual client+server save in earlier versions)
-      return rows.filter((msg, i) => {
-        const previous = rows[i - 1];
-        return (
-          !previous ||
-          msg.role !== previous.role ||
-          msg.content !== previous.content
-        );
       });
     },
 
@@ -275,16 +231,12 @@ export function createChatService(options: {
           session_id: sessionId,
           role: input.role,
           content: input.content,
-          ...(input.toolActivities
-            ? { tool_activities: input.toolActivities as unknown as Json }
-            : {}),
-          ...(input.contentBlocks
-            ? { content_blocks: input.contentBlocks as unknown as Json }
-            : {}),
+          content_blocks: (input.contentBlocks ??
+            (input.content
+              ? [{ type: "text", text: input.content }]
+              : [])) as unknown as Json,
         })
-        .select(
-          "id, role, content, tool_activities, content_blocks, created_at",
-        )
+        .select("id, role, content, content_blocks, created_at")
         .single();
 
       if (error || !data) {
@@ -301,20 +253,11 @@ export function createChatService(options: {
         .update({ updated_at: new Date().toISOString() })
         .eq("id", sessionId);
 
-      const contentBlocks =
-        Array.isArray(data.content_blocks) && data.content_blocks.length > 0
-          ? (data.content_blocks as ContentBlock[])
-          : synthesizeLegacyBlocks(
-              data.content,
-              data.tool_activities as unknown[] | null,
-            );
-
       return {
         id: data.id,
         role: data.role as "user" | "assistant",
         content: data.content,
-        toolActivities: data.tool_activities as ChatMessage["toolActivities"],
-        contentBlocks,
+        contentBlocks: data.content_blocks as ContentBlock[] | null,
         createdAt: data.created_at,
       };
     },

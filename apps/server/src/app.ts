@@ -319,7 +319,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   const workflowCanvasService = createWorkflowCanvasService({
     createUserClient,
-    settingsService,
   });
   void registerWorkflowCanvasRoutes(app, {
     auth,

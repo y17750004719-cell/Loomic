@@ -2,8 +2,8 @@
 
 import type { ContextStatus } from "@loomic/shared";
 import { useEffect, useMemo, useState } from "react";
-import { fetchModels } from "../lib/server-api";
 import { useAuth } from "../lib/auth-context";
+import { fetchModels } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 
 export function latestContextStatus(

@@ -29,6 +29,11 @@ export function getImageProvider(name: string): ImageProvider {
   return provider;
 }
 
+/** Used only by direct-generation test/custom adapters with an unlisted default model. */
+export function getFirstImageProvider(): ImageProvider | undefined {
+  return imageProviders.values().next().value as ImageProvider | undefined;
+}
+
 export function getVideoProvider(name: string): VideoProvider {
   const provider = videoProviders.get(name);
   if (!provider) {
@@ -99,6 +104,23 @@ export function getDefaultImageModelId(): string | undefined {
       ?.id ??
     models.find((model) => model.provider.startsWith("change2pro/"))?.id ??
     models[0]?.id
+  );
+}
+
+export function isVideoGenerationModel(model: AvailableVideoModel): boolean {
+  const operation = (
+    model.details as { rules?: { operation?: string } } | undefined
+  )?.rules?.operation;
+  return !operation || operation === "generate";
+}
+
+export function getDefaultVideoModelId(
+  models = getAvailableVideoModels(),
+): string | undefined {
+  const generationModels = models.filter(isVideoGenerationModel);
+  return (
+    generationModels.find((model) => model.id === "wan-video/wan-2.6")?.id ??
+    generationModels[0]?.id
   );
 }
 

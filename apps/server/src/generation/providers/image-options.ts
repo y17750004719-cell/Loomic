@@ -1,13 +1,5 @@
 import type { ImageOutputOptions } from "@loomic/shared";
-import { z } from "zod";
-import { openAIImageOptionsSchema } from "./openai-image-options.js";
-
-export const imageProviderOptionsSchema = z
-  .object({
-    openai: openAIImageOptionsSchema.optional(),
-  })
-  .strict();
-
+import type { z } from "zod";
 export function validateImageProviderOptions(
   options: ImageOutputOptions,
   context: z.RefinementCtx,

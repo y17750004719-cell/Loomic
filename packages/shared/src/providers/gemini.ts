@@ -4,7 +4,6 @@ import {
   type ImageOutputOptions,
   type ImageThinkingLevel,
   parseImageRatio,
-  resolveImageOptions,
 } from "../image-generation.js";
 
 export function isGeminiNanoBanana21(model: string) {
@@ -40,7 +39,7 @@ export function getGeminiImageCapabilities(model: string): {
   return {
     ratios,
     resolutions: nanoBanana21
-      ? ["1k", "2k", "4k"]
+      ? ["1k", "2k", "4k", "auto"]
       : flash25
         ? ["1k", "auto"]
         : flash31
@@ -68,15 +67,13 @@ export function resolveGeminiImageOptions(
     ImageOutputOptions & { model?: string | undefined },
 ) {
   const caps = getGeminiImageCapabilities(input.model ?? "");
+  if (input.quality !== undefined)
+    throw new Error("Gemini images do not support quality.");
   const resolution =
     input.resolution ??
     caps.defaultResolution ??
     (caps.resolutions.includes("2k") ? "2k" : "1k");
-  const ratio = input.ratio ?? "square";
-  const aspect =
-    ratio === "custom"
-      ? (input.customRatio ?? "")
-      : (caps.ratios[ratio] ?? ratio);
+  const aspect = input.aspectRatio ?? "1:1";
   const numeric = parseImageRatio(aspect);
   const aspectRatio = Object.values(caps.ratios).find(
     (value) => Math.abs(parseImageRatio(value) - numeric) < 0.000001,
@@ -96,16 +93,8 @@ export function resolveGeminiImageOptions(
   )
     throw new Error(`此 Gemini 模型不支持思考等级 ${input.thinkingLevel}。`);
   return {
-    ...resolveImageOptions({
-      ...input,
-      ratio: "custom",
-      customRatio: aspectRatio,
-      resolution: resolution === "0.5k" ? "1k" : resolution,
-    }),
-    ratio,
     aspectRatio,
     resolution,
-    customRatio: aspectRatio,
     ...(thinkingLevel ? { thinkingLevel } : {}),
   };
 }

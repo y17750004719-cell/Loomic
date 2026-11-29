@@ -1,6 +1,5 @@
 import {
   ZHENZHEN_IMAGE_QUALITIES,
-  type ZhenzhenImageOptions,
   getZhenzhenImageCapabilities,
 } from "../image-options.js";
 import type { ImageModelInfo } from "./types.js";
@@ -28,27 +27,17 @@ export function normalizeZhenzhenImageOutputOptions(
   const supportsOutputFormat = model.imageCapabilities
     ? capabilities.outputFormats.length > 0
     : model.supportsOutputFormat === true;
-  const stored = value.providerOptions?.zhenzhen;
-  const input = (
-    typeof stored === "object" && stored !== null && !Array.isArray(stored)
-      ? stored
-      : {}
-  ) as ZhenzhenImageOptions;
-  const zhenzhen: ZhenzhenImageOptions = {};
-  if (typeof input.size === "string" && input.size.trim())
-    zhenzhen.size = input.size.trim();
-  const { zhenzhen: _legacyZhenzhen, ...otherProviderOptions } =
-    value.providerOptions ?? {};
-  const providerOptions = Object.keys(zhenzhen).length
-    ? { ...otherProviderOptions, zhenzhen }
-    : otherProviderOptions;
+  const size =
+    capabilities.supportsExactSize || capabilities.supportsCustomSize
+      ? value.size
+      : undefined;
 
   if (!supportsOutputFormat)
     return {
       ...(value.quality && capabilities.qualities.includes(value.quality)
         ? { quality: value.quality }
         : {}),
-      ...(Object.keys(providerOptions).length ? { providerOptions } : {}),
+      ...(size ? { size } : {}),
     };
 
   const requestedFormat = value.outputFormat;
@@ -59,17 +48,19 @@ export function normalizeZhenzhenImageOutputOptions(
     : undefined;
   const result: ImageSettingsValue = {
     ...value,
+    ...(size ? { size } : { size: undefined }),
     ...(outputFormat ? { outputFormat } : { outputFormat: undefined }),
     quality:
       value.quality && capabilities.qualities.includes(value.quality)
         ? value.quality
         : undefined,
     background:
-      value.background === "opaque" ||
-      (value.background === "transparent" &&
-        (outputFormat === undefined ||
-          outputFormat === "png" ||
-          outputFormat === "webp"))
+      value.background &&
+      capabilities.backgrounds?.includes(value.background) &&
+      (value.background !== "transparent" ||
+        outputFormat === undefined ||
+        outputFormat === "png" ||
+        outputFormat === "webp")
         ? value.background
         : undefined,
     outputCompression:
@@ -85,7 +76,8 @@ export function normalizeZhenzhenImageOutputOptions(
         ? value.complexity
         : undefined,
     moderation:
-      value.moderation === "auto" || value.moderation === "low"
+      value.moderation &&
+      capabilities.moderationLevels?.includes(value.moderation)
         ? value.moderation
         : undefined,
     frameCount:
@@ -123,9 +115,5 @@ export function normalizeZhenzhenImageOutputOptions(
           }
         : undefined,
   };
-  const { providerOptions: _oldProviderOptions, ...commonOptions } = result;
-  return {
-    ...commonOptions,
-    ...(Object.keys(providerOptions).length ? { providerOptions } : {}),
-  };
+  return result;
 }

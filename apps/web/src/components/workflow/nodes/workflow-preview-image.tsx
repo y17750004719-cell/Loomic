@@ -24,13 +24,16 @@ function observeVisibility(
     onVisibility(true);
     return;
   }
-  const shared = (observer ??= new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries)
-        callbacks.get(entry.target)?.(entry.isIntersecting);
-    },
-    { rootMargin: "160px" },
-  ));
+  if (!observer) {
+    observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries)
+          callbacks.get(entry.target)?.(entry.isIntersecting);
+      },
+      { rootMargin: "160px" },
+    );
+  }
+  const shared = observer;
   callbacks.set(element, onVisibility);
   shared.observe(element);
   return () => {
@@ -93,8 +96,14 @@ export function WorkflowPreviewImage({
       const canvas = element.closest(".react-flow")?.getBoundingClientRect();
       const left = canvas?.left ?? 0;
       const top = canvas?.top ?? 0;
-      const right = Math.min(canvas?.right ?? Infinity, window.innerWidth);
-      const bottom = Math.min(canvas?.bottom ?? Infinity, window.innerHeight);
+      const right = Math.min(
+        canvas?.right ?? Number.POSITIVE_INFINITY,
+        window.innerWidth,
+      );
+      const bottom = Math.min(
+        canvas?.bottom ?? Number.POSITIVE_INFINITY,
+        window.innerHeight,
+      );
       const visible =
         near &&
         box.right > left &&

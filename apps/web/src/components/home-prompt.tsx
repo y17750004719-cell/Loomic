@@ -55,7 +55,7 @@ const toolbarButtons = [
     path: "M16 1.1A4.9 4.9 0 0 1 20.9 6a4.9 4.9 0 0 1-1.429 3.457h.001l-8.414 8.587-.007.006a2.9 2.9 0 0 1-3.887.193l-.213-.192a2.9 2.9 0 0 1-.007-4.095l8.414-8.586a.9.9 0 0 1 1.286 1.26L8.23 15.216l-.007.006a1.1 1.1 0 0 0 1.556 1.555l8.407-8.579.007-.007a3.1 3.1 0 0 0 .105-4.271l-.105-.112a3.1 3.1 0 0 0-4.384 0L5.4 12.387l-.007.006a5.1 5.1 0 0 0 7.214 7.213l7.749-7.934a.9.9 0 0 1 1.288 1.256l-7.753 7.938q-.005.007-.012.014a6.9 6.9 0 0 1-9.758-9.76l8.408-8.578.007-.007A4.9 4.9 0 0 1 16 1.1",
   },
   {
-    name: "Agent",
+    name: "设置偏好",
     viewBox: "0 0 24 24",
     path: "M10.8 1.307a2.33 2.33 0 0 1 2.4 0l7.67 4.602A2.33 2.33 0 0 1 22 7.907v8.361a2.33 2.33 0 0 1-1.13 1.998l-7.67 4.602-.141.078a2.33 2.33 0 0 1-2.258-.078l-7.67-4.602A2.33 2.33 0 0 1 2 16.268V7.907a2.33 2.33 0 0 1 1.003-1.915l.128-.083z",
   },
@@ -86,8 +86,10 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
     const agentBtnRef = useRef<HTMLButtonElement>(null);
-    const { activeImageGenerationPreference, preference } = useImageModelPreference();
-    const { preference: videoPreference } = useVideoModelPreference();
+    const { activeImageGenerationPreference, preference } =
+      useImageModelPreference();
+    const { preference: videoPreference, activeVideoGenerationPreference } =
+      useVideoModelPreference();
     const { model } = useAgentModel();
 
     useImperativeHandle(ref, () => ({
@@ -145,10 +147,8 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
       onSubmit(
         trimmed,
         mergedAttachments,
-        activeImageGenerationPreference,
-        videoPreference.mode === "manual" && videoPreference.models.length > 0
-          ? videoPreference
-          : undefined,
+        activeImageGenerationPreference ?? { mode: "auto", models: [] },
+        activeVideoGenerationPreference ?? { mode: "auto", models: [] },
         model ?? undefined,
       );
       setValue("");
@@ -163,7 +163,7 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
       attachments,
       readyAttachments,
       activeImageGenerationPreference,
-      videoPreference,
+      activeVideoGenerationPreference,
       model,
       selectedSeed,
     ]);
@@ -286,59 +286,37 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
           <div className="flex items-center gap-2">
             <AgentModelSelector />
             <div className="flex items-center gap-0.5">
-              {toolbarButtons.slice(1).map((btn) => {
-                if (btn.name === "Agent") {
-                  return (
-                    <div key={btn.name} className="relative">
-                      <button
-                        ref={agentBtnRef}
-                        type="button"
-                        onClick={() => setModelPopoverOpen((prev) => !prev)}
-                        title={btn.name}
-                        className={`flex h-10 w-10 items-center justify-center rounded-full border-[0.5px] transition-colors sm:h-8 sm:w-8 ${
-                          preference.mode === "manual"
-                            ? "border-accent bg-accent/30 text-accent-foreground"
-                            : "border-border text-foreground hover:bg-muted"
-                        }`}
-                      >
-                        <svg
-                          className="h-[14px] w-[14px]"
-                          viewBox={btn.viewBox}
-                          fill="currentColor"
-                          role="img"
-                          aria-label={btn.name}
-                        >
-                          <path d={btn.path} />
-                        </svg>
-                      </button>
-                      <ImageModelPreferencePopover
-                        open={modelPopoverOpen}
-                        onClose={() => setModelPopoverOpen(false)}
-                        anchorRef={agentBtnRef}
-                      />
-                    </div>
-                  );
-                }
-                return (
-                  <button
-                    key={btn.name}
-                    type="button"
-                    disabled
-                    title={btn.name}
-                    className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-full border-[0.5px] border-border text-foreground opacity-30 transition-colors sm:h-8 sm:w-8"
+              <div className="relative">
+                <button
+                  ref={agentBtnRef}
+                  type="button"
+                  onClick={() => setModelPopoverOpen((prev) => !prev)}
+                  title="设置偏好"
+                  aria-label="设置偏好"
+                  aria-haspopup="dialog"
+                  aria-expanded={modelPopoverOpen}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full border-[0.5px] transition-colors sm:h-8 sm:w-8 ${
+                    preference.mode === "manual" ||
+                    videoPreference.mode === "manual"
+                      ? "border-accent bg-accent/30 text-accent-foreground"
+                      : "border-border text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <svg
+                    className="h-[14px] w-[14px]"
+                    viewBox={toolbarButtons[1].viewBox}
+                    fill="currentColor"
+                    aria-hidden="true"
                   >
-                    <svg
-                      className="h-[14px] w-[14px]"
-                      viewBox={btn.viewBox}
-                      fill="currentColor"
-                      role="img"
-                      aria-label={btn.name}
-                    >
-                      <path d={btn.path} />
-                    </svg>
-                  </button>
-                );
-              })}
+                    <path d={toolbarButtons[1].path} />
+                  </svg>
+                </button>
+                <ImageModelPreferencePopover
+                  open={modelPopoverOpen}
+                  onClose={() => setModelPopoverOpen(false)}
+                  anchorRef={agentBtnRef}
+                />
+              </div>
             </div>
             <button
               type="button"

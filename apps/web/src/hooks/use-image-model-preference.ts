@@ -1,193 +1,24 @@
 "use client";
 
-import type { ImageGenerationPreference } from "@loomic/shared";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { parseStoredImagePreference } from "@loomic/shared";
+import { sanitizeImagePreferenceForModel } from "../lib/media-preference-sanitize";
+import { fetchImageModels } from "../lib/server-api";
+import {
+  createMediaPreferenceStore,
+  useMediaPreference,
+} from "./use-media-preference";
 
-import { type ImageModelInfo, fetchImageModels } from "../lib/server-api";
-
-const STORAGE_KEY = "loomic:image-model-preference";
-
-export type ImageModelPreference = ImageGenerationPreference;
-
-const defaultPreference: ImageModelPreference = {
-  mode: "auto",
-  models: [],
-};
-
-// Listeners for cross-component reactivity
-const listeners = new Set<() => void>();
-let selectionVersion = 0;
-function emitChange() {
-  selectionVersion++;
-  for (const listener of listeners) listener();
-}
-
-// Cache parsed result — useSyncExternalStore requires stable references
-let cachedRaw: string | null = null;
-let cachedPreference: ImageModelPreference = defaultPreference;
-
-function getSnapshot(): ImageModelPreference {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw !== cachedRaw) {
-      cachedRaw = raw;
-      cachedPreference = raw
-        ? normalizePreference(
-            JSON.parse(raw) as Partial<ImageModelPreference> & {
-              model?: string;
-            },
-          )
-        : defaultPreference;
-    }
-    return cachedPreference;
-  } catch {
-    return defaultPreference;
-  }
-}
-
-function getServerSnapshot(): ImageModelPreference {
-  return defaultPreference;
-}
-
-function subscribe(callback: () => void): () => void {
-  listeners.add(callback);
-  return () => listeners.delete(callback);
-}
-
-function normalizePreference(
-  preference?: Partial<ImageModelPreference> & { model?: string },
-): ImageModelPreference {
-  if (!preference) return defaultPreference;
-
-  const models = Array.isArray(preference.models)
-    ? preference.models.filter(
-        (model): model is string =>
-          typeof model === "string" && model.length > 0,
-      )
-    : typeof preference.model === "string" && preference.model.length > 0
-      ? [preference.model]
-      : defaultPreference.models;
-
-  return {
-    mode: preference.mode === "manual" && models.length > 0 ? "manual" : "auto",
-    models,
-  };
-}
-
-export function useImageModelPreference(open = false) {
-  const preference = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getServerSnapshot,
+const store = createMediaPreferenceStore(
+  "loomic:image-model-preference",
+  parseStoredImagePreference,
+);
+export function useImageModelPreference(open = false, loadCatalog = true) {
+  const state = useMediaPreference(
+    store,
+    fetchImageModels,
+    sanitizeImagePreferenceForModel,
+    open,
+    loadCatalog,
   );
-
-  // Persist migration of old local canvas preferences after hydration.
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<ImageModelPreference> & {
-        model?: string;
-      };
-      const normalized = normalizePreference(parsed);
-      if (JSON.stringify(normalized) !== raw) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-        cachedRaw = localStorage.getItem(STORAGE_KEY);
-      }
-    } catch {
-      // Ignore unavailable or malformed browser storage.
-    }
-  }, []);
-
-  const setPreference = useCallback((next: ImageModelPreference) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    emitChange();
-  }, []);
-
-  const setMode = useCallback(
-    (mode: "auto" | "manual") => {
-      setPreference({ ...preference, mode });
-    },
-    [preference, setPreference],
-  );
-
-  const toggleModel = useCallback(
-    (model: string) => {
-      const isSelected = preference.models.includes(model);
-
-      if (isSelected && preference.models.length === 1) {
-        return;
-      }
-
-      const models = isSelected
-        ? preference.models.filter((item) => item !== model)
-        : [model]; // 单选模式：直接替换，而不是追加
-
-      setPreference({
-        mode: "manual",
-        models,
-      });
-    },
-    [preference.models, setPreference],
-  );
-
-  const [models, setModels] = useState<ImageModelInfo[]>([]);
-  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">(
-    open || preference.mode === "manual" ? "loading" : "ready",
-  );
-  const [reloadToken, setReloadToken] = useState(0);
-  const needsCatalog = open || preference.mode === "manual";
-  useEffect(() => {
-    void reloadToken;
-    if (!needsCatalog) {
-      setCatalogStatus("ready");
-      return;
-    }
-    let active = true;
-    fetchImageModels()
-      .then(({ models }) => {
-        if (!active || !Array.isArray(models)) return;
-        setModels(models);
-        setCatalogStatus("ready");
-      })
-      .catch(() => { if (active) setCatalogStatus("error"); });
-    return () => {
-      active = false;
-    };
-  }, [needsCatalog, reloadToken]);
-
-  const validatePreference = useCallback(
-    (value?: ImageModelPreference) => preferenceInCatalog(value, models),
-    [models],
-  );
-  const activeImageGenerationPreference = validatePreference(preference);
-
-  return {
-    preference,
-    models,
-    validatePreference,
-    setPreference,
-    setMode,
-    toggleModel,
-    activeImageGenerationPreference,
-    catalogStatus,
-    retryCatalog: useCallback(() => {
-      setCatalogStatus("loading");
-      setReloadToken((value) => value + 1);
-    }, []),
-  };
-}
-
-function preferenceInCatalog(
-  value: ImageModelPreference | undefined,
-  models: ImageModelInfo[],
-) {
-  if (value?.mode !== "manual" || !Array.isArray(value.models)) return;
-  const valid = value.models.filter((id) =>
-    models.some((model) => model.id === id),
-  );
-  if (valid.length)
-    return valid.length === value.models.length
-      ? value
-      : { ...value, models: valid };
+  return { ...state, activeImageGenerationPreference: state.activePreference };
 }

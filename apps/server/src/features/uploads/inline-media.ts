@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileTypeFromBuffer } from "file-type";
 import type { FileState, RecordData } from "../../database/file-store.js";
 import { validateFileType } from "../../lib/file-validation.js";
 import { sanitizeSvg } from "../../lib/svg-sanitizer.js";
 import { localAssetUrl, readLocalAsset } from "../../storage/local-assets.js";
-import { structuredLogger } from "../../utils/structured-logger.js";
 
 const MIME_EXT: Record<string, string> = {
   "image/png": "png",
@@ -24,7 +22,6 @@ export async function externalizeMedia<T>(
   assets: RecordData[],
   workspaceId: string,
   baseUrl = "http://localhost:3001",
-  repairLegacyMime = false,
 ): Promise<T> {
   if (typeof value === "string") {
     const match =
@@ -44,7 +41,6 @@ export async function externalizeMedia<T>(
             assets,
             workspaceId,
             baseUrl,
-            repairLegacyMime,
           ),
         ) as T;
       }
@@ -52,27 +48,13 @@ export async function externalizeMedia<T>(
     }
     if (!/^[a-zA-Z0-9_-]{1,256}$/.test(workspaceId))
       throw new Error("Invalid media workspace");
-    let mime = match[1].toLowerCase();
+    const mime = match[1].toLowerCase();
     let bytes = Buffer.from(match[2], "base64");
     if (
       !bytes.length ||
       bytes.toString("base64") !== match[2].replace(/\s/g, "")
     )
       throw new Error("Invalid inline image encoding");
-    if (repairLegacyMime) {
-      const detected = await fileTypeFromBuffer(bytes);
-      if (
-        detected &&
-        Object.hasOwn(MIME_EXT, detected.mime) &&
-        detected.mime !== mime
-      ) {
-        structuredLogger.warn("legacy_image_mime_repaired", {
-          declared: mime,
-          detected: detected.mime,
-        });
-        mime = detected.mime;
-      }
-    }
     if (mime === "image/svg+xml") bytes = Buffer.from(sanitizeSvg(bytes));
     await validateFileType(bytes, mime);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -114,14 +96,7 @@ export async function externalizeMedia<T>(
     const result = [];
     for (const item of value)
       result.push(
-        await externalizeMedia(
-          item,
-          storageRoot,
-          assets,
-          workspaceId,
-          baseUrl,
-          repairLegacyMime,
-        ),
+        await externalizeMedia(item, storageRoot, assets, workspaceId, baseUrl),
       );
     return result as T;
   }
@@ -138,7 +113,6 @@ export async function externalizeMedia<T>(
         assets,
         workspaceId,
         baseUrl,
-        repairLegacyMime,
       );
       if (
         key === "dataURL" &&

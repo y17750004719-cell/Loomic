@@ -27,12 +27,22 @@ export interface ImageModelCapabilities {
   regionEdit?: "mask" | "reference-images" | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
+  providerAspectRatio?:
+    | "size-auto"
+    | "size-auto-with-resolution"
+    | "aspect-ratio-auto"
+    | "omit";
   inputModes: readonly ImageGenerationMode[];
   maxInputImages?: number | undefined;
   maxOutputs: number;
   thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
   defaultThinkingLevel?: ImageThinkingLevel | undefined;
   supportsCustomSize?: boolean | undefined;
+  supportsExactSize?: boolean | undefined;
+  exactSizes?: readonly string[] | undefined;
+  backgrounds?: readonly ImageBackground[] | undefined;
+  supportsOutputCompression?: boolean | undefined;
+  moderationLevels?: readonly ("auto" | "low")[] | undefined;
   complexityLevels?: readonly ImageComplexity[] | undefined;
   inputFidelities?: readonly ("high" | "low")[] | undefined;
   svg?: {
@@ -59,25 +69,25 @@ export type ImageOutputOptions = {
   frameCount?: number | undefined;
   frameDurationMs?: number | undefined;
   svg?: ImageSvgOptions | undefined;
-  providerOptions?: Record<string, unknown> | undefined;
 };
 
 export interface ImageGenerationOptions {
-  apiVersion?: "v2" | undefined;
-  ratio?: string | undefined;
+  aspectRatio?: string | undefined;
+  size?: string | undefined;
   resolution?: string | undefined;
   quality?: string | undefined;
   thinkingLevel?: ImageThinkingLevel | undefined;
-  customRatio?: string | undefined;
 }
 
 export interface ImageGenerateParams
   extends ImageGenerationOptions,
     ImageOutputOptions {
+  aspectRatioMode?: "provider" | undefined;
   prompt: string;
   model: string;
   inputImages?: string[];
   metadata?: Record<string, unknown>;
+  editMask?: Buffer;
 }
 export interface ModelInfo {
   id: string;

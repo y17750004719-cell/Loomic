@@ -32,6 +32,10 @@ export function getOpenAIImageCapabilities(model: string) {
     /^(?:gpt-image-2|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
     );
+  const fixedSizeModels =
+    /^(?:gpt-image-1(?:-mini|\.5)?|chatgpt-image-latest)(?:-\d{4}-\d{2}-\d{2})?$/.test(
+      nativeModel,
+    );
   const extendedQuality =
     supportsGifAnimation ||
     /^gpt-image-2\.5-(?:sunburst|flare)(?:-|$)/.test(nativeModel);
@@ -41,11 +45,9 @@ export function getOpenAIImageCapabilities(model: string) {
   const qualities = extendedQuality
     ? ["auto", "low", "medium", "high", "xhigh", "max"]
     : ["auto", "low", "medium", "high"];
-  const resolutions = nanoBanana
-    ? ["auto"]
-    : gptImage && !customSize
-      ? ["1k", "auto"]
-      : ["1k", "2k", "4k", "auto"];
+  const resolutions =
+    nanoCapabilities?.resolutions ??
+    (gptImage && !customSize ? ["1k", "auto"] : ["1k", "2k", "4k", "auto"]);
   const inputFidelities: ("high" | "low")[] = /^gpt-image-1\.5(?:-|$)/.test(
     nativeModel,
   )
@@ -70,10 +72,25 @@ export function getOpenAIImageCapabilities(model: string) {
     ...(/^(?:gpt-image-1(?:-mini|\.5)?|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
     )
-      ? { transparentBackground: true }
-      : {}),
+      ? {
+          transparentBackground: true,
+          backgrounds: ["auto", "opaque", "transparent"],
+        }
+      : gptImage
+        ? { backgrounds: ["auto", "opaque"] }
+        : {}),
     maxOutputs: 1,
+    ...(gptImage
+      ? { supportsOutputCompression: true, moderationLevels: ["auto", "low"] }
+      : {}),
     supportsCustomSize: customSize,
+    ...(fixedSizeModels
+      ? {
+          supportsExactSize: true,
+          aspectRatios: ["1:1", "3:2", "2:3"],
+          exactSizes: ["1024x1024", "1536x1024", "1024x1536"] as const,
+        }
+      : {}),
     ...(supportsComplexity
       ? { complexityLevels: ["low", "medium", "high"] as const }
       : {}),
@@ -125,20 +142,50 @@ export function resolveOpenAIImageOptions(
     ImageOutputOptions & { model?: string | undefined },
 ) {
   const caps = getOpenAIImageCapabilities(input.model ?? "");
-  const quality = caps.supportsQuality ? (input.quality ?? "high") : "high";
-  const nativeSize = (
-    input.providerOptions?.openai as OpenAIImageOptions | undefined
-  )?.size;
+  const quality = caps.supportsQuality ? (input.quality ?? "high") : undefined;
+  const nativeSize = input.size;
+  const inputAspect = input.aspectRatio;
+  if (
+    caps.supportsAspectRatio &&
+    inputAspect !== undefined &&
+    !/^[1-9]\d*:[1-9]\d*$/.test(inputAspect)
+  )
+    throw new Error(
+      "Nano Banana OpenAI requests require an integer W:H aspect ratio.",
+    );
   if (caps.supportsAspectRatio && nativeSize)
     throw new Error("Nano Banana OpenAI requests use aspect_ratio, not size.");
-  if (caps.supportsQuality && !caps.qualities.includes(quality))
+  const nanoResolution =
+    input.resolution ?? caps.imageCapabilities.defaultResolution ?? "auto";
+  if (caps.supportsAspectRatio && !caps.resolutions.includes(nanoResolution))
+    throw new Error(
+      `Nano Banana OpenAI models only support resolution ${caps.resolutions.join(", ")}.`,
+    );
+  if (
+    quality !== undefined &&
+    caps.supportsQuality &&
+    !caps.qualities.includes(quality)
+  )
     throw new Error(`此模型不支持质量 ${quality}。`);
+  // Native OpenAI sends size rather than aspect_ratio for still images.
+  const useFixedSize =
+    caps.supportsOutputFormat &&
+    inputAspect !== undefined &&
+    !nativeSize &&
+    input.outputFormat !== "gif" &&
+    input.resolution === "auto";
   const resolved = resolveImageOptions({
     ...input,
-    quality: "high",
+    ...(quality !== undefined
+      ? {
+          quality: ["auto", "low", "medium", "high"].includes(quality)
+            ? quality
+            : "high",
+        }
+      : {}),
     resolution: caps.supportsAspectRatio
-      ? "auto"
-      : ((nativeSize ? "auto" : input.resolution) ??
+      ? nanoResolution
+      : ((nativeSize ? "auto" : useFixedSize ? undefined : input.resolution) ??
         (input.outputFormat === "gif"
           ? "auto"
           : caps.resolutions.includes("2k")
@@ -150,7 +197,7 @@ export function resolveOpenAIImageOptions(
     !caps.resolutions.includes(resolved.resolution)
   )
     throw new Error("此模型仅支持标准尺寸或 auto，请选择 1K 或自动尺寸。");
-  return { ...resolved, quality };
+  return { ...resolved, ...(quality !== undefined ? { quality } : {}) };
 }
 
 /** The displayed dimensions and the wire size share the same model rules. */
@@ -159,14 +206,19 @@ export function calculateOpenAIImageSize(
     ImageOutputOptions & { model?: string | undefined },
 ) {
   const options = resolveOpenAIImageOptions(input);
-  const nativeSize = (
-    input.providerOptions?.openai as OpenAIImageOptions | undefined
-  )?.size;
+  const nativeSize = input.size;
   const caps = getOpenAIImageCapabilities(input.model ?? "");
-  if (caps.supportsAspectRatio)
-    return { width: 1024, height: 1024, size: "auto" };
   if (nativeSize === "auto" || (!nativeSize && options.resolution === "auto"))
     return { width: 1024, height: 1024, size: "auto" };
+  if (caps.supportsAspectRatio)
+    return {
+      ...calculateImageSize(
+        options.ratio,
+        options.resolution,
+        options.customRatio,
+      ),
+      size: options.resolution.toUpperCase(),
+    };
   let width: number;
   let height: number;
   if (nativeSize) {
@@ -215,90 +267,4 @@ export function calculateOpenAIImageSize(
   )
     throw new Error("此模型仅支持 1024x1024、1536x1024、1024x1536 或 auto。");
   return { width, height, size: `${width}x${height}` };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Read shared settings from legacy provider namespaces without mutating them. */
-export function normalizeLegacyOpenAIImageOptions(
-  value: unknown,
-  snakeCase = false,
-): unknown {
-  if (!isRecord(value)) return value;
-  const result = { ...value };
-  const optionsKey = snakeCase ? "provider_options" : "providerOptions";
-  const providerOptions = result[optionsKey];
-  if (providerOptions !== undefined && !isRecord(providerOptions)) return value;
-  const nextProviders = { ...(providerOptions ?? {}) };
-  const rootKeys = [
-    ["n", "n"],
-    ["background", "background"],
-    [
-      "outputCompression",
-      snakeCase ? "output_compression" : "outputCompression",
-    ],
-    ["complexity", "complexity"],
-    ["moderation", "moderation"],
-    ["frameCount", snakeCase ? "frame_count" : "frameCount"],
-    ["frameDurationMs", snakeCase ? "frame_duration_ms" : "frameDurationMs"],
-    ["svg", "svg"],
-  ] as const;
-  const gifOptions = result.gifOptions;
-  if (gifOptions !== undefined && !isRecord(gifOptions)) return value;
-  for (const [namespace, options] of Object.entries(nextProviders)) {
-    if (options !== undefined && !isRecord(options)) return value;
-    if (!isRecord(options) || namespace !== "openai") continue;
-    const migrated = { ...options };
-    for (const [field, rootKey] of rootKeys) {
-      const nestedValue =
-        migrated[field] ?? (snakeCase ? migrated[rootKey] : undefined);
-      if (result[rootKey] === undefined && nestedValue !== undefined)
-        result[rootKey] = nestedValue;
-      delete migrated[field];
-      if (snakeCase) delete migrated[rootKey];
-    }
-    if (result.quality === undefined && migrated.quality !== undefined)
-      result.quality = migrated.quality;
-    // Remove the legacy key so strict request schemas do not receive it.
-    // biome-ignore lint/performance/noDelete: the property must be absent.
-    delete migrated.quality;
-    if (Object.keys(migrated).length) nextProviders[namespace] = migrated;
-    else delete nextProviders[namespace];
-  }
-  if (isRecord(gifOptions)) {
-    const frameCountKey = snakeCase ? "frame_count" : "frameCount";
-    const frameDurationKey = snakeCase
-      ? "frame_duration_ms"
-      : "frameDurationMs";
-    const legacyGifOptions = Object.fromEntries(
-      Object.entries(gifOptions).filter(
-        ([key]) =>
-          ![
-            "frameCount",
-            "frameDurationMs",
-            ...(snakeCase ? ["frame_count", "frame_duration_ms"] : []),
-          ].includes(key),
-      ),
-    );
-    const frameCount =
-      gifOptions.frameCount ?? (snakeCase ? gifOptions.frame_count : undefined);
-    const frameDurationMs =
-      gifOptions.frameDurationMs ??
-      (snakeCase ? gifOptions.frame_duration_ms : undefined);
-    if (result[frameCountKey] === undefined && frameCount !== undefined)
-      result[frameCountKey] = frameCount;
-    if (result[frameDurationKey] === undefined && frameDurationMs !== undefined)
-      result[frameDurationKey] = frameDurationMs;
-    // Keep malformed legacy fields visible to the strict schema instead of
-    // silently dropping them during compatibility normalization.
-    if (Object.keys(legacyGifOptions).length) return value;
-  }
-  // Remove the legacy key so strict request schemas do not receive it.
-  // biome-ignore lint/performance/noDelete: the property must be absent.
-  delete result.gifOptions;
-  if (Object.keys(nextProviders).length) result[optionsKey] = nextProviders;
-  else delete result[optionsKey];
-  return result;
 }

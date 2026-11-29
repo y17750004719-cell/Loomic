@@ -1,8 +1,13 @@
 "use client";
 import { useComposerBoundary } from "@/components/canvas/composer-boundary";
 import { Popover } from "@base-ui/react/popover";
-import type { ImageOutputOptions, ImageThinkingLevel } from "@loomic/shared";
-import { Check, ChevronDown, Link2, X } from "lucide-react";
+import { IMAGE_ASPECT_RATIO_AUTO } from "@loomic/shared";
+import type {
+  ImageGenerationMode,
+  ImageOutputOptions,
+  ImageThinkingLevel,
+} from "@loomic/shared";
+import { Check, ChevronDown, X } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   getProviderModelGroupLabel,
@@ -12,7 +17,6 @@ import type { ImageModelInfo } from "../../lib/server-api";
 import type { getImageParameterChoices } from "../../providers/image-options";
 import { getImageOutputSummary } from "../../providers/image-options";
 import type { ImageSettingsValue } from "../../providers/image-options";
-import { ImageProviderSettings } from "../../providers/image-settings";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,7 +26,10 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { GenerateButton } from "./generator-composer";
-import { ImageSizeControls } from "./image-size-controls";
+import {
+  ImageGenerationSettingsForm,
+  QUALITIES,
+} from "./image-generation-settings-form";
 
 export const imageGeneratorDropdownClass =
   "flex h-8 min-w-0 items-center rounded-lg px-2 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
@@ -41,20 +48,6 @@ export function ImageGeneratorDropdownLabel({
   );
 }
 
-const QUALITIES = [
-  { value: "auto", label: "自动" },
-  { value: "max", label: "最高" },
-  { value: "xhigh", label: "超高" },
-  { value: "high", label: "高" },
-  { value: "medium", label: "中" },
-  { value: "low", label: "低" },
-] as const;
-const THINKING_LEVELS = [
-  { value: "minimal", label: "最低" },
-  { value: "medium", label: "中等" },
-  { value: "high", label: "高" },
-] as const;
-
 export type ImageGeneratorControlsProps = {
   model: string;
   ratio: string;
@@ -66,6 +59,7 @@ export type ImageGeneratorControlsProps = {
   thinkingLevel: ImageThinkingLevel;
   outputFormat: ImageOutputOptions["outputFormat"];
   outputOptions: ImageSettingsValue;
+  imageMode: ImageGenerationMode;
   loading: boolean;
   prompt: string;
   models: ImageModelInfo[];
@@ -94,6 +88,7 @@ export function ImageGeneratorControls({
   thinkingLevel,
   outputFormat,
   outputOptions,
+  imageMode,
   loading,
   prompt,
   models,
@@ -112,12 +107,6 @@ export function ImageGeneratorControls({
   portalContainer,
 }: ImageGeneratorControlsProps) {
   const collisionBoundary = useComposerBoundary();
-  const formatGrid =
-    choices.formats.length >= 5
-      ? "grid-cols-5"
-      : choices.formats.length === 4
-        ? "grid-cols-4"
-        : "grid-cols-3";
   const modelGroups = groupProviderModels(models);
   return (
     <>
@@ -127,8 +116,11 @@ export function ImageGeneratorControls({
           className={`${imageGeneratorDropdownClass} gap-1`}
         >
           <ImageGeneratorDropdownLabel>
-            {getImageOutputSummary(currentModel, outputOptions, quality) ??
-              `${choices.qualities.length ? `${QUALITIES.find((option) => option.value === quality)?.label ?? quality} · ` : ""}${resolution === "auto" ? "auto" : `${ratio === "custom" ? customRatio : (choices.ratios[ratio] ?? ratio)} · ${resolution.toUpperCase()}`}`}
+            {ratio === IMAGE_ASPECT_RATIO_AUTO &&
+            Object.keys(choices.ratios).length
+              ? "自动"
+              : (getImageOutputSummary(currentModel, outputOptions, quality) ??
+                `${choices.qualities.length ? `${QUALITIES.find((option) => option.value === quality)?.label ?? quality} · ` : ""}${resolution === "auto" ? "auto" : `${Object.keys(choices.ratios).length ? `${ratio === "custom" ? customRatio : ratio} · ` : ""}${resolution.toUpperCase()}`}`)}
           </ImageGeneratorDropdownLabel>
         </Popover.Trigger>
         <Popover.Portal container={portalContainer}>
@@ -151,119 +143,27 @@ export function ImageGeneratorControls({
                   <X aria-hidden="true" className="h-3.5 w-3.5" />
                 </Popover.Close>
               </div>
-              {choices.resolutions.length > 0 && (
-                <fieldset className="mb-5">
-                  <legend className="mb-2 text-xs font-medium">清晰度</legend>
-                  <div className="grid grid-cols-4 gap-2">
-                    {choices.resolutions.map((value) => {
-                      const label =
-                        value === "auto" ? "自动" : value.toUpperCase();
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-label={`清晰度 ${label}`}
-                          aria-pressed={resolution === value}
-                          onClick={() => handleResolutionChange(value)}
-                          className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${resolution === value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              )}
-              {currentModel?.optionsProvider !== "zhenzhen" &&
-                choices.qualities.length > 0 && (
-                  <fieldset>
-                    <legend className="mb-2 text-xs font-medium">质量</legend>
-                    <div className="grid grid-cols-4 gap-2">
-                      {QUALITIES.filter((option) =>
-                        choices.qualities.includes(option.value),
-                      ).map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          aria-pressed={quality === option.value}
-                          onClick={() => handleQualityChange(option.value)}
-                          className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${quality === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-                )}
-              {!!currentModel?.imageCapabilities?.thinkingLevels?.length && (
-                <fieldset className="mb-5">
-                  <legend className="mb-2 text-xs font-medium">思考等级</legend>
-                  <div className="grid grid-cols-3 gap-2">
-                    {THINKING_LEVELS.filter((option) =>
-                      currentModel.imageCapabilities?.thinkingLevels?.includes(
-                        option.value,
-                      ),
-                    ).map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={thinkingLevel === option.value}
-                        onClick={() => handleThinkingLevelChange(option.value)}
-                        className={`h-8 rounded-md border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${thinkingLevel === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-              {choices.formats.length > 0 && (
-                <fieldset className="mt-5">
-                  <legend className="mb-2 text-xs font-medium">输出格式</legend>
-                  <div
-                    className={`grid ${formatGrid} gap-1 rounded-lg bg-muted p-1`}
-                  >
-                    {choices.formats.map((format) => (
-                      <button
-                        key={format}
-                        type="button"
-                        aria-pressed={(outputFormat ?? "png") === format}
-                        onClick={() => handleOutputFormatChange(format)}
-                        className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${(outputFormat ?? "png") === format ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {format === "jpg"
-                          ? "JPEG"
-                          : format === "webp"
-                            ? "WebP"
-                            : format.toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-              <ImageProviderSettings
-                model={currentModel}
-                value={outputOptions}
-                quality={quality}
-                onChange={handleOutputOptionsChange}
-              />
-              <ImageSizeControls
+              <ImageGenerationSettingsForm
                 ratio={ratio}
                 resolution={resolution}
                 customRatio={customRatio}
                 sizeError={sizeError}
                 dimensions={dimensions}
+                quality={quality}
+                thinkingLevel={thinkingLevel}
+                outputFormat={outputFormat}
                 outputOptions={outputOptions}
+                imageMode={imageMode}
                 currentModel={currentModel}
                 choices={choices}
                 handleAspectRatioChange={handleAspectRatioChange}
                 handleCustomRatioChange={handleCustomRatioChange}
+                handleResolutionChange={handleResolutionChange}
+                handleQualityChange={handleQualityChange}
+                handleThinkingLevelChange={handleThinkingLevelChange}
+                handleOutputFormatChange={handleOutputFormatChange}
+                handleOutputOptionsChange={handleOutputOptionsChange}
               />
-              {sizeError && (
-                <p role="alert" className="mt-2 text-xs text-destructive">
-                  {sizeError}
-                </p>
-              )}
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

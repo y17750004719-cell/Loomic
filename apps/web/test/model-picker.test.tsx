@@ -106,6 +106,11 @@ describe("ModelPicker", () => {
         onClose={onClose}
       />,
     );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("textbox", { name: "Search models" }),
+      ).toHaveFocus(),
+    );
     const chatTab = screen.getByRole("tab", { name: "Chat Models (2)" });
     await user.click(chatTab);
     await user.keyboard("{ArrowRight}");

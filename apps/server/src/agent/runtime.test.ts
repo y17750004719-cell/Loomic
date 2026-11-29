@@ -60,18 +60,14 @@ describe("agent runtime", () => {
 
   it("builds escaped prompt metadata and attachment data URIs", () => {
     expect(
-      buildUserMessage(
-        "Make it",
-        [
-          {
-            assetId: 'asset"<&',
-            mimeType: "image/png",
-            name: "reference<&.png",
-            url: "https://example.com/reference.png",
-          },
-        ],
-        { mode: "manual", models: ["model<&"] },
-      ).text,
+      buildUserMessage("Make it", [
+        {
+          assetId: 'asset"<&',
+          mimeType: "image/png",
+          name: "reference<&.png",
+          url: "https://example.com/reference.png",
+        },
+      ]).text,
     ).toContain(
       '<image index="1" asset_id="asset&quot;&lt;&amp;" mime_type="image/png" name="reference&lt;&amp;.png" />',
     );
@@ -85,7 +81,6 @@ describe("agent runtime", () => {
     const enriched = buildUserMessage(
       "Use the references",
       [],
-      { mode: "manual", models: ["image-model"] },
       [
         { mentionType: "image-model", id: "image-model", label: "Image" },
         {
@@ -102,12 +97,11 @@ describe("agent runtime", () => {
           slug: "design",
         },
       ],
-      { mode: "manual", models: ["video-model"] },
     ).text;
     expect(enriched).toContain("human_image_model_mentions");
     expect(enriched).toContain("human_brand_kit_mentions");
     expect(enriched).toContain("human_skill_mentions");
-    expect(enriched).toContain("human_video_generation_preference");
+    expect(enriched).not.toContain("human_video_generation_preference");
   });
 
   it("creates a run and streams a single completed response with its auth context", async () => {
@@ -121,14 +115,30 @@ describe("agent runtime", () => {
         };
       })(),
     );
-    const { service, agent } = createService(streamEvents);
+    const createMediaTasks = vi.fn(() => ({}));
+    const { service, agent } = createService(streamEvents, {
+      createMediaTasks,
+    });
     const dispose = vi.fn();
     agent.dispose = dispose;
-    const response = service.createRun(baseInput, {
-      accessToken: "secret-token",
-      model: "provider:model",
-      userId: "user-1",
-    });
+    const imageGenerationPreference = {
+      mode: "manual" as const,
+      models: ["image"],
+      params: { resolution: "2k" },
+    };
+    const videoGenerationPreference = {
+      mode: "manual" as const,
+      models: ["video"],
+      params: { duration: 8 },
+    };
+    const response = service.createRun(
+      { ...baseInput, imageGenerationPreference, videoGenerationPreference },
+      {
+        accessToken: "secret-token",
+        model: "provider:model",
+        userId: "user-1",
+      },
+    );
 
     expect(response).toEqual({
       conversationId: baseInput.conversationId,
@@ -147,12 +157,20 @@ describe("agent runtime", () => {
     expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({
       configurable: {
         access_token: "secret-token",
+        imageGenerationPreference,
+        videoGenerationPreference,
         session_id: "session-1",
         user_id: "user-1",
       },
       signal: expect.any(AbortSignal),
       version: "v2",
     });
+    expect(createMediaTasks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        imageGenerationPreference,
+        videoGenerationPreference,
+      }),
+    );
     expect(await collect(service.streamRun(response.runId))).toEqual([]);
     expect(dispose).toHaveBeenCalledOnce();
   });

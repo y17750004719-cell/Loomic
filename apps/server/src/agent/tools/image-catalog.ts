@@ -105,7 +105,7 @@ export async function collectImages(
   for (let offset = 0; ; offset += 100) {
     const { data, error } = await client
       .from("chat_messages")
-      .select("id, role, content, content_blocks, tool_activities, created_at")
+      .select("id, role, content, content_blocks, created_at")
       .eq("session_id", scope.sessionId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -115,11 +115,6 @@ export async function collectImages(
       const blocks = Array.isArray(row.content_blocks)
         ? row.content_blocks
         : [];
-      const tools = blocks.length
-        ? []
-        : Array.isArray(row.tool_activities)
-          ? row.tool_activities
-          : [];
       let ordinal = 0;
       const add = (
         value: Record<string, unknown>,
@@ -151,10 +146,7 @@ export async function collectImages(
         ordinal++;
       };
       const resolved = reconcileImageJobBlocks(
-        [
-          ...blocks,
-          ...tools.map((tool) => ({ ...record(tool), type: "tool" })),
-        ] as ContentBlock[],
+        blocks as ContentBlock[],
         imageJobs,
       );
       for (const raw of resolved ?? []) {

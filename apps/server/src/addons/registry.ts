@@ -136,19 +136,6 @@ export function initializeAddonConnections(
   }, connections);
 }
 
-export function normalizeAddonImageOptions(
-  input: unknown,
-  snakeCase = false,
-): unknown {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
-  const addon = getImageAddon((input as Record<string, unknown>).model);
-  return addon
-    ? snakeCase
-      ? addon.normalizeImageJobOptions(input)
-      : addon.normalizeImageOptions(input)
-    : input;
-}
-
 export function getVideoAddon(model: unknown) {
   return mediaAddons.find((addon) => addon.ownsVideo(model));
 }

@@ -1,4 +1,5 @@
 import {
+  IMAGE_ASPECT_RATIO_AUTO,
   IMAGE_RATIOS,
   type ImageGenerationMode,
   type ImageGenerationOptions,
@@ -8,7 +9,8 @@ import {
   calculateOpenAIImageSize,
   getGeminiImageCapabilities,
   getOpenAIImageCapabilities,
-  normalizeLegacyImageOutputOptions,
+  imageModelSupportsAspectRatio,
+  normalizeImageAspectRatioSelection,
   resolveGeminiImageOptions,
   resolveImageOptions,
   resolveOpenAIImageOptions,
@@ -21,7 +23,10 @@ import {
 } from "./openai/image-options";
 
 export type ImageSettingsValue = ImageOutputOptions &
-  Pick<ImageGenerationOptions, "quality">;
+  Pick<ImageGenerationOptions, "quality" | "aspectRatio" | "resolution"> & {
+    size?: string | undefined;
+    inputFidelity?: "high" | "low" | undefined;
+  };
 
 export function getImageOutputSummary(
   model: ImageModelInfo | undefined,
@@ -41,21 +46,7 @@ export function normalizeImageOutputOptionsForModel(
   value: ImageSettingsValue,
   mode: ImageGenerationMode = "text-to-image",
 ): ImageSettingsValue {
-  const addon =
-    getOptionsAddon(model?.optionsProvider) ?? getImageAddon(model?.id);
-  const legacyAddon =
-    addon ??
-    Object.keys(value.providerOptions ?? {})
-      .map(getOptionsAddon)
-      .find(Boolean);
-  const { model: _legacyModel, ...normalized } = (
-    legacyAddon
-      ? legacyAddon.normalizeLegacyImageOutputOptions({
-          ...value,
-          model: model?.id,
-        })
-      : normalizeLegacyImageOutputOptions(value)
-  ) as ImageSettingsValue & { model?: string };
+  const normalized = value;
   let result = normalized;
   const optionsAddon = getOptionsAddon(model?.optionsProvider);
   if (model && optionsAddon)
@@ -93,6 +84,12 @@ export function normalizeImageOutputOptionsForModel(
         quality: qualities.includes("high") ? "high" : qualities[0],
       };
   }
+  result = {
+    ...result,
+    aspectRatio: normalized.aspectRatio,
+    resolution: normalized.resolution,
+    ...(mode === "text-to-image" ? { inputFidelity: undefined } : {}),
+  };
   return Object.fromEntries(
     Object.entries(result).filter(([, field]) => field !== undefined),
   ) as ImageSettingsValue;
@@ -113,7 +110,6 @@ export function readWorkflowImageSettings(
     thinkingLevel,
     quality,
     outputFormat,
-    providerOptions,
     background,
     outputCompression,
     complexity,
@@ -121,6 +117,8 @@ export function readWorkflowImageSettings(
     frameCount,
     frameDurationMs,
     svg,
+    size,
+    inputFidelity,
   } = value;
   return {
     aspectRatio,
@@ -128,7 +126,6 @@ export function readWorkflowImageSettings(
     thinkingLevel,
     quality,
     outputFormat,
-    providerOptions,
     background,
     outputCompression,
     complexity,
@@ -136,6 +133,8 @@ export function readWorkflowImageSettings(
     frameCount,
     frameDurationMs,
     svg,
+    size,
+    inputFidelity,
   };
 }
 
@@ -149,8 +148,6 @@ export function normalizeWorkflowImageSettings(
     info,
     readWorkflowImageSettings({
       ...value,
-      aspectRatio: undefined,
-      resolution: undefined,
       thinkingLevel: undefined,
     }),
     mode,
@@ -158,28 +155,23 @@ export function normalizeWorkflowImageSettings(
   const choices = getImageParameterChoices(model, info, mode);
   const capabilities = info?.imageCapabilities;
   const defaultResolution = capabilities?.defaultResolution ?? "2k";
+  const requestedResolution = output.resolution ?? value.resolution;
+  const requestedRatio = output.aspectRatio ?? value.aspectRatio;
   const resolution =
-    value.resolution && choices.resolutions.includes(value.resolution)
-      ? value.resolution
+    requestedResolution && choices.resolutions.includes(requestedResolution)
+      ? requestedResolution
       : choices.resolutions.includes(defaultResolution)
         ? defaultResolution
         : choices.resolutions[0];
-  const aspectRatio = resolveImageOptionsForModel(
-    {
-      model,
-      customRatio: value.aspectRatio,
-      resolution,
-      ...output,
-      ...(value.aspectRatio
-        ? {
-            ratio: (Object.entries(choices.ratios).find(
-              ([, ratio]) => ratio === value.aspectRatio,
-            )?.[0] ?? "custom") as ImageGenerationOptions["ratio"],
-          }
-        : {}),
-    },
-    info,
-  ).aspectRatio;
+  const allowedRatios = Object.values(choices.ratios);
+  const aspectRatio = !allowedRatios.length
+    ? undefined
+    : requestedRatio === IMAGE_ASPECT_RATIO_AUTO
+      ? normalizeImageAspectRatioSelection(requestedRatio, allowedRatios)
+      : resolveImageOptionsForModel(
+          { model, ...output, aspectRatio: requestedRatio, resolution },
+          info,
+        ).aspectRatio;
   const quality =
     output.quality && choices.qualities.includes(output.quality)
       ? output.quality
@@ -276,26 +268,46 @@ export function getImageParameterChoices(
   formats: readonly string[];
   qualities: readonly string[];
 } {
+  const ratiosFor = (
+    ratios: Record<string, string>,
+    declared = info?.imageCapabilities,
+  ) => {
+    const allowed = declared?.aspectRatios;
+    if (!imageModelSupportsAspectRatio(declared)) return {};
+    if (!allowed) return ratios;
+    const values = Object.values(ratios);
+    return Object.fromEntries([
+      ...Object.entries(ratios).filter(([, ratio]) => allowed.includes(ratio)),
+      ...allowed
+        .filter((ratio) => !values.includes(ratio))
+        .map((ratio) => [ratio, ratio]),
+    ]);
+  };
   const addon = getImageAddon(model);
   if (addon) {
     const native = addon.getImageCapabilities(model);
     const capabilities = info?.imageCapabilities ?? native.imageCapabilities;
     return {
-      ratios: addon.imageRatios,
+      ratios: ratiosFor(addon.imageRatios, capabilities),
       resolutions: info?.imageCapabilities?.resolutions ?? native.resolutions,
       formats: capabilities.outputFormats.filter(
-        (format) => format !== "svg" || capabilities.svg?.modes.includes(mode),
+        (format) =>
+          (format !== "svg" || capabilities.svg?.modes.includes(mode)) &&
+          (format !== "gif" || capabilities.gif?.modes.includes(mode)),
       ),
       qualities: capabilities.qualities,
     };
   }
   const native = info?.capabilityModel ?? info?.model ?? model;
-  if (isGemini({ model }, info))
+  if (isGemini({ model }, info)) {
+    const caps = getGeminiImageCapabilities(native);
     return {
-      ...getGeminiImageCapabilities(native),
+      ...caps,
+      ratios: ratiosFor(caps.ratios),
       formats: [],
       qualities: [],
     };
+  }
   const caps = getOpenAIImageCapabilities(native);
   const capabilities = info?.imageCapabilities ?? caps.imageCapabilities;
   const formats =
@@ -306,14 +318,18 @@ export function getImageParameterChoices(
         ? ["png", "jpg", "webp"]
         : []);
   return {
-    ratios: capabilities.requestFields?.includes("aspect_ratio")
-      ? (IMAGE_RATIOS as Record<string, string>)
-      : caps.supportsOutputFormat && !caps.supportsCustomSize
-        ? { square: "1:1", portrait: "2:3", landscape: "3:2" }
-        : (IMAGE_RATIOS as Record<string, string>),
+    ratios: ratiosFor(
+      capabilities.requestFields?.includes("aspect_ratio")
+        ? (IMAGE_RATIOS as Record<string, string>)
+        : caps.supportsOutputFormat && !caps.supportsCustomSize
+          ? { square: "1:1", portrait: "2:3", landscape: "3:2" }
+          : (IMAGE_RATIOS as Record<string, string>),
+    ),
     resolutions: capabilities.resolutions,
     formats: formats.filter(
-      (format) => format !== "svg" || capabilities.svg?.modes.includes(mode),
+      (format) =>
+        (format !== "svg" || capabilities.svg?.modes.includes(mode)) &&
+        (format !== "gif" || capabilities.gif?.modes.includes(mode)),
     ),
     qualities:
       info?.imageCapabilities?.qualities ??

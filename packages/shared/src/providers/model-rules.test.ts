@@ -36,7 +36,7 @@ describe("official model rules", () => {
     expect(() =>
       calculateOpenAIImageSize({
         model: "nano-banana",
-        providerOptions: { openai: { size: "1024x1024" } },
+        size: "1024x1024",
       }),
     ).toThrow("aspect_ratio, not size");
   });
@@ -45,7 +45,7 @@ describe("official model rules", () => {
       calculateOpenAIImageSize({
         model: "gpt-image-1.5",
         resolution: "2k",
-        providerOptions: { openai: { size: "1536x1024" } },
+        size: "1536x1024",
       }),
     ).toEqual({ width: 1536, height: 1024, size: "1536x1024" });
     expect(
@@ -58,7 +58,7 @@ describe("official model rules", () => {
     expect(
       calculateOpenAIImageSize({
         model: "gpt-image-2",
-        providerOptions: { openai: { size: "1536x864" } },
+        size: "1536x864",
       }),
     ).toEqual({ width: 1536, height: 864, size: "1536x864" });
     expect(
@@ -68,36 +68,38 @@ describe("official model rules", () => {
       expect(() =>
         calculateOpenAIImageSize({
           model: "gpt-image-2",
-          providerOptions: { openai: { size } },
+          size,
         }),
       ).toThrow();
     expect(() =>
-      calculateOpenAIImageSize({ model: "gpt-image-1.5", ratio: "wide" }),
+      calculateOpenAIImageSize({ model: "gpt-image-1.5", aspectRatio: "16:9" }),
     ).toThrow();
   });
   it("uses Gemini model ratios and resolutions without rounding user intent", () => {
     expect(
       resolveGeminiImageOptions({
         model: "gemini-3.1-flash-image",
-        ratio: "1:8",
+        aspectRatio: "1:8",
         resolution: "0.5k",
       }),
     ).toMatchObject({ aspectRatio: "1:8", resolution: "0.5k" });
     expect(
       calculateGeminiImageSize({
         model: "gemini-3.1-flash-image",
-        ratio: "1:8",
+        aspectRatio: "1:8",
         resolution: "0.5k",
       }),
     ).toEqual({ width: 192, height: 1536 });
     expect(() =>
-      resolveGeminiImageOptions({ model: "gemini-3-pro-image", ratio: "1:8" }),
+      resolveGeminiImageOptions({
+        model: "gemini-3-pro-image",
+        aspectRatio: "1:8",
+      }),
     ).toThrow();
     expect(() =>
       resolveGeminiImageOptions({
         model: "gemini-3-pro-image",
-        ratio: "custom",
-        customRatio: "1.78",
+        aspectRatio: "1.78",
       }),
     ).toThrow();
     expect(
@@ -136,10 +138,23 @@ describe("official model rules", () => {
       }),
     ).toThrow("思考等级");
   });
+  it.each(["nano-banana-pro", "gemini-3-pro-image-preview"])(
+    "uses the native Pro Gemini resolution tiers for %s",
+    (model) => {
+      expect(getGeminiImageCapabilities(model)).toMatchObject({
+        resolutions: ["1k", "2k", "4k", "auto"],
+        supportsImageSize: true,
+      });
+      expect(resolveGeminiImageOptions({ model }).resolution).toBe("2k");
+      expect(
+        resolveGeminiImageOptions({ model, resolution: "auto" }).resolution,
+      ).toBe("auto");
+    },
+  );
   it("uses Nano Banana 2.1 Gemini capabilities and defaults", () => {
     const model = "gemini-nano-banana-2.1";
     expect(getGeminiImageCapabilities(model)).toMatchObject({
-      resolutions: ["1k", "2k", "4k"],
+      resolutions: ["1k", "2k", "4k", "auto"],
       defaultResolution: "1k",
       maxInputImages: 14,
       thinkingLevels: ["minimal", "medium", "high"],
@@ -150,22 +165,26 @@ describe("official model rules", () => {
       thinkingLevel: "medium",
     });
     expect(
-      resolveGeminiImageOptions({ model, ratio: "1:8", resolution: "1k" }),
+      resolveGeminiImageOptions({
+        model,
+        aspectRatio: "1:8",
+        resolution: "1k",
+      }),
     ).toMatchObject({ aspectRatio: "1:8", resolution: "1k" });
     expect(
-      calculateGeminiImageSize({ model, ratio: "1:8", resolution: "1k" }),
+      calculateGeminiImageSize({ model, aspectRatio: "1:8", resolution: "1k" }),
     ).toEqual({ width: 384, height: 3072 });
     expect(
       resolveGeminiImageOptions({
         model,
-        ratio: "1:8",
+        aspectRatio: "1:8",
         resolution: "2k",
         thinkingLevel: "high",
       }),
     ).toMatchObject({ aspectRatio: "1:8", thinkingLevel: "high" });
-    expect(() =>
-      resolveGeminiImageOptions({ model, resolution: "auto" }),
-    ).toThrow("分辨率");
+    expect(
+      resolveGeminiImageOptions({ model, resolution: "auto" }).resolution,
+    ).toBe("auto");
   });
   it("omits unsupported thinking options and leaves newer model budgets to their native defaults", () => {
     expect(getGeminiThinkingConfig("gemini-2.0-flash")).toBeUndefined();

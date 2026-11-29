@@ -1,12 +1,15 @@
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { GoogleGenAI, type HttpOptions, ThinkingLevel } from "@google/genai";
 import {
+  IMAGE_RATIOS,
   calculateGeminiImageSize,
   getGeminiImageCapabilities,
   isGeminiNanoBanana21,
-  IMAGE_RATIOS,
   nearestImageAspectRatio,
   resolveGeminiImageOptions,
 } from "@loomic/shared";
+import { z } from "zod";
+
+import { assertCapabilities } from "../image-capabilities.js";
 
 import type {
   GeneratedImage,
@@ -20,7 +23,7 @@ import { GenerationError, fetchAsBase64 } from "../utils.js";
 // ── Constants ────────────────────────────────────────────────────────────
 
 const PROVIDER_NAME = "google";
-
+const NANO_BANANA_PRO = "gemini-3-pro-image";
 const ICON_GOOGLE =
   "https://tjzk.replicate.delivery/models_organizations_avatar/27e1e3fe-f766-4748-83b3-777bc282d8dd/1342004.png";
 
@@ -34,7 +37,8 @@ const MODEL_MAP: Record<string, string> = {
   "google-official/gemini-2.5-flash-image": "gemini-2.5-flash-image",
   "google-official/gemini-3.1-flash-image-preview":
     "gemini-3.1-flash-image-preview",
-  "google-official/gemini-3-pro-image-preview": "gemini-3-pro-image-preview",
+  // Keep the catalog ID after Google retired the upstream preview.
+  "google-official/gemini-3-pro-image-preview": NANO_BANANA_PRO,
 };
 
 const INTERACTIONS_IMAGE_MIME_TYPES = [
@@ -48,6 +52,18 @@ const INTERACTIONS_IMAGE_MIME_TYPES = [
   "image/heic",
 ] as const;
 
+// GenAI 1.x returns raw JSON but types the retired `outputs` response.
+const interactionStepsSchema = z.object({
+  steps: z.array(
+    z.object({ type: z.string(), content: z.array(z.unknown()).optional() }),
+  ),
+});
+const interactionImageSchema = z.object({
+  type: z.literal("image"),
+  data: z.string().min(1),
+  mime_type: z.string().optional(),
+});
+
 const GOOGLE_IMAGE_MODELS: readonly ModelInfo[] = [
   {
     id: "google-official/gemini-nano-banana-2.1",
@@ -60,7 +76,7 @@ const GOOGLE_IMAGE_MODELS: readonly ModelInfo[] = [
     id: "google-official/gemini-3-pro-image-preview",
     displayName: "Nano Banana Pro",
     description:
-      "Google Gemini 3 Pro image generation & editing preview. Image input: up to 14 images. Up to 4K resolution. Best quality with advanced reasoning.",
+      "Google Gemini 3 Pro image generation & editing. Image input: up to 14 images. Up to 4K resolution. Best quality with advanced reasoning.",
     iconUrl: ICON_GOOGLE,
   },
   {
@@ -107,10 +123,21 @@ export class GoogleImageProvider implements ImageProvider {
 
   constructor(apiKey: string, options: GoogleImageProviderOptions = {}) {
     this.name = options.name ?? PROVIDER_NAME;
-    const modelMap = options.modelMap ?? MODEL_MAP;
+    this.modelMap = options.modelMap ?? MODEL_MAP;
+    this.apiKey = apiKey;
+    const httpOptions: HttpOptions = {
+      apiVersion: "v1beta",
+      timeout: 30 * 60 * 1000,
+      retryOptions: { attempts: 1 },
+      ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
+    };
+    this.client = new GoogleGenAI({ apiKey, httpOptions });
     this.models = (options.models ?? GOOGLE_IMAGE_MODELS).map((model) => {
       const nativeModel =
-        model.capabilityModel ?? modelMap[model.id] ?? model.model ?? model.id;
+        model.capabilityModel ??
+        this.modelMap[model.id] ??
+        model.model ??
+        model.id;
       const capabilities = getGeminiImageCapabilities(nativeModel);
       const regionEdit =
         model.protocol === "gemini" && nativeModel === "nano-banana-2.1";
@@ -131,6 +158,9 @@ export class GoogleImageProvider implements ImageProvider {
             ...(capabilities.supportsImageSize ? ["imageSize"] : []),
             ...(capabilities.thinkingLevels ? ["thinkingLevel"] : []),
           ],
+          ...(this.getApiModel(model.id)
+            ? { providerAspectRatio: "omit" as const }
+            : {}),
           aspectRatios: Object.values(capabilities.ratios),
           inputModes: ["text-to-image", "image-to-image"] as const,
           maxInputImages: capabilities.maxInputImages,
@@ -144,24 +174,16 @@ export class GoogleImageProvider implements ImageProvider {
         },
       };
     });
-    this.modelMap = options.modelMap ?? MODEL_MAP;
-    this.apiKey = apiKey;
-    this.client = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        apiVersion: "v1beta",
-        timeout: 30 * 60 * 1000,
-        retryOptions: { attempts: 1 },
-        ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-      },
-    });
+  }
+
+  private getApiModel(id: string): string | undefined {
+    return this.modelMap[id] ?? (this.name === PROVIDER_NAME ? undefined : id);
   }
 
   generateRegion(params: ImageGenerateParams, region: ImageRegion) {
     return this.generate({
       ...params,
-      ratio: "custom",
-      customRatio: nearestImageAspectRatio(
+      aspectRatio: nearestImageAspectRatio(
         `${region.width}:${region.height}`,
         Object.values(IMAGE_RATIOS),
       ),
@@ -170,6 +192,10 @@ export class GoogleImageProvider implements ImageProvider {
   }
 
   validateParams(params: ImageGenerateParams): void {
+    const caps = this.models.find(
+      (item) => item.id === params.model,
+    )?.imageCapabilities;
+    assertCapabilities(caps, params);
     const model =
       this.models.find((item) => item.id === params.model)?.capabilityModel ??
       this.modelMap[params.model] ??
@@ -185,33 +211,10 @@ export class GoogleImageProvider implements ImageProvider {
           : "Invalid Gemini image options.",
       );
     }
-    if (params.providerOptions && Object.keys(params.providerOptions).length)
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "Gemini images do not accept OpenAI provider options.",
-      );
-    if (params.outputFormat && params.outputFormat !== "png")
-      throw new GenerationError(
-        this.name,
-        "unsupported_format",
-        "This Gemini image route does not support choosing this output format.",
-      );
-    if (
-      (params.inputImages?.length ?? 0) >
-      getGeminiImageCapabilities(model).maxInputImages
-    )
-      throw new GenerationError(
-        this.name,
-        "invalid_input",
-        "此 Gemini 模型最多支持 14 张参考图。",
-      );
   }
 
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
-    const apiModel =
-      this.modelMap[params.model] ??
-      (this.name === PROVIDER_NAME ? undefined : params.model);
+    const apiModel = this.getApiModel(params.model);
     if (!apiModel) {
       throw new GenerationError(
         this.name,
@@ -273,24 +276,38 @@ export class GoogleImageProvider implements ImageProvider {
       }
     }
 
+    const isPro = apiModel === NANO_BANANA_PRO;
     let inlineData: { data?: string; mimeType?: string } | undefined;
     try {
-      if (isGeminiNanoBanana21(ruleModel) && this.name === PROVIDER_NAME) {
-        const interaction = await this.client.interactions.create({
-          model: apiModel,
-          input: interactionInput,
-          response_format: {
-            type: "image",
-            aspect_ratio: aspectRatio,
-            image_size: options.resolution.toUpperCase(),
+      if (
+        this.name === PROVIDER_NAME &&
+        (isGeminiNanoBanana21(ruleModel) || isPro)
+      ) {
+        const interaction = await this.client.interactions.create(
+          {
+            model: apiModel,
+            input: interactionInput,
+            // Keep migrated Pro calls stateless.
+            ...(isPro ? { store: false } : {}),
+            response_format: {
+              type: "image",
+              ...(!params.aspectRatioMode ? { aspect_ratio: aspectRatio } : {}),
+              ...(imageSize ? { image_size: imageSize } : {}),
+            },
+            ...(options.thinkingLevel
+              ? { generation_config: { thinking_level: options.thinkingLevel } }
+              : {}),
           },
-          generation_config: {
-            thinking_level: options.thinkingLevel ?? "medium",
-          },
-        });
-        const image = interaction.outputs?.find(
-          (output) => output.type === "image",
+          { headers: { "Api-Revision": "2026-05-20" } },
         );
+        const { data: response } =
+          interactionStepsSchema.safeParse(interaction);
+        const image = response?.steps
+          .flatMap((step) =>
+            step.type === "model_output" ? (step.content ?? []) : [],
+          )
+          .map((content) => interactionImageSchema.safeParse(content).data)
+          .find((content) => content !== undefined);
         inlineData = image?.data
           ? {
               data: image.data,
@@ -304,7 +321,7 @@ export class GoogleImageProvider implements ImageProvider {
           config: {
             responseModalities: ["IMAGE"],
             imageConfig: {
-              aspectRatio,
+              ...(!params.aspectRatioMode ? { aspectRatio } : {}),
               ...(imageSize ? { imageSize } : {}),
             },
             ...(options.thinkingLevel
@@ -313,7 +330,9 @@ export class GoogleImageProvider implements ImageProvider {
                     thinkingLevel:
                       options.thinkingLevel === "high"
                         ? ThinkingLevel.HIGH
-                        : ThinkingLevel.MINIMAL,
+                        : options.thinkingLevel === "medium"
+                          ? ThinkingLevel.MEDIUM
+                          : ThinkingLevel.MINIMAL,
                   },
                 }
               : {}),

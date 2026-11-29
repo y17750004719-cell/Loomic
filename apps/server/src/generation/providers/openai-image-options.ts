@@ -1,5 +1,4 @@
 import { calculateOpenAIImageSize } from "@loomic/shared";
-import { z } from "zod";
 import type { ImageGenerateParams } from "../types.js";
 import { GenerationError } from "../utils.js";
 
@@ -21,13 +20,3 @@ export function validateOpenAIGifSize(
     );
   }
 }
-
-export const openAIImageOptionsSchema = z
-  .object({
-    size: z
-      .string()
-      .regex(/^(?:auto|[1-9]\d{1,4}x[1-9]\d{1,4})$/)
-      .optional(),
-    inputFidelity: z.enum(["high", "low"]).optional(),
-  })
-  .strict();

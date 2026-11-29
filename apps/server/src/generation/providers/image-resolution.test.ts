@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ImageResolution } from "../types.js";
+import type { ImageGenerateParams, ImageResolution } from "../types.js";
 import { GoogleImageProvider } from "./google-image.js";
 import { GoogleVertexImageProvider } from "./google-vertex-image.js";
 import { ReplicateImageProvider } from "./replicate-image.js";
 import { VolcesImageProvider } from "./volces-image.js";
 
-const generateContent = vi.hoisted(() => vi.fn());
+const { generateContent, createInteraction } = vi.hoisted(() => ({
+  generateContent: vi.fn(),
+  createInteraction: vi.fn(),
+}));
 vi.mock("@google/genai", () => ({
+  ThinkingLevel: { MINIMAL: "MINIMAL", MEDIUM: "MEDIUM", HIGH: "HIGH" },
   GoogleGenAI: class {
     models = { generateContent };
+    interactions = { create: createInteraction };
   },
 }));
 
@@ -17,6 +22,7 @@ const fetchMock = vi.fn<typeof fetch>();
 
 beforeEach(() => {
   generateContent.mockReset();
+  createInteraction.mockReset();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -28,7 +34,6 @@ afterEach(() => {
 
 const resolutionCases: Array<{
   resolution?: ImageResolution;
-  ratio: import("../types.js").ImageRatio;
   aspectRatio: string;
   width: number;
   height: number;
@@ -36,7 +41,6 @@ const resolutionCases: Array<{
   googleDimensions?: { width: number; height: number };
 }> = [
   {
-    ratio: "square",
     aspectRatio: "1:1",
     width: 2048,
     height: 2048,
@@ -44,7 +48,6 @@ const resolutionCases: Array<{
   },
   {
     resolution: "1k",
-    ratio: "square",
     aspectRatio: "1:1",
     width: 1024,
     height: 1024,
@@ -52,7 +55,6 @@ const resolutionCases: Array<{
   },
   {
     resolution: "2k",
-    ratio: "wide",
     aspectRatio: "16:9",
     width: 2048,
     height: 1152,
@@ -61,7 +63,6 @@ const resolutionCases: Array<{
   },
   {
     resolution: "4k",
-    ratio: "square",
     aspectRatio: "1:1",
     width: 4096,
     height: 4096,
@@ -69,7 +70,6 @@ const resolutionCases: Array<{
   },
   {
     resolution: "4k",
-    ratio: "wide",
     aspectRatio: "16:9",
     width: 3840,
     height: 2160,
@@ -85,7 +85,6 @@ describe.each(["google-official", "google-vertex"])(
       "maps $resolution $aspectRatio to $imageSize",
       async ({
         resolution,
-        ratio,
         aspectRatio,
         width,
         height,
@@ -104,6 +103,16 @@ describe.each(["google-official", "google-vertex"])(
             },
           ],
         });
+        createInteraction.mockResolvedValue({
+          steps: [
+            {
+              type: "model_output",
+              content: [
+                { type: "image", data: "aW1hZ2U=", mime_type: "image/png" },
+              ],
+            },
+          ],
+        });
         const provider =
           name === "google-official"
             ? new GoogleImageProvider("test-key")
@@ -115,22 +124,31 @@ describe.each(["google-official", "google-vertex"])(
         const result = await provider.generate({
           model: `${name}/gemini-3-pro-image-preview`,
           prompt: "A cat",
-          ratio,
+          aspectRatio,
           ...(resolution ? { resolution } : {}),
         });
 
-        expect(generateContent).toHaveBeenCalledWith(
-          expect.objectContaining({
-            config: expect.objectContaining({
-              imageConfig: { aspectRatio, imageSize },
+        if (name === "google-official") {
+          expect(createInteraction).toHaveBeenCalledWith(
+            expect.objectContaining({
+              response_format: {
+                type: "image",
+                aspect_ratio: aspectRatio,
+                image_size: imageSize,
+              },
             }),
-          }),
-        );
-        expect(result).toMatchObject(
-          name === "google-official" && googleDimensions
-            ? googleDimensions
-            : { width, height },
-        );
+            { headers: { "Api-Revision": "2026-05-20" } },
+          );
+        } else {
+          expect(generateContent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              config: expect.objectContaining({
+                imageConfig: { aspectRatio, imageSize },
+              }),
+            }),
+          );
+        }
+        expect(result).toMatchObject(googleDimensions ?? { width, height });
       },
     );
   },
@@ -139,14 +157,14 @@ describe.each(["google-official", "google-vertex"])(
 describe("Volces image resolution", () => {
   it.each(resolutionCases)(
     "maps $resolution $aspectRatio to $width x $height",
-    async ({ resolution, ratio, width, height }) => {
+    async ({ resolution, aspectRatio, width, height }) => {
       fetchMock.mockResolvedValue(
         Response.json({ data: [{ url: "https://cdn.example/image.png" }] }),
       );
       const result = await new VolcesImageProvider("test-key").generate({
         model: "seedream",
         prompt: "A cat",
-        ratio,
+        aspectRatio,
         ...(resolution ? { resolution } : {}),
       });
 
@@ -263,7 +281,7 @@ describe("Replicate image resolution", () => {
     ["black-forest-labs/flux-kontext-pro", { aspect_ratio: "1:1" }],
     ["black-forest-labs/flux-kontext-max", { aspect_ratio: "1:1" }],
     ["google/nano-banana", { aspect_ratio: "1:1" }],
-    ["recraft-ai/recraft-v3", { size: "1024x1024" }],
+    ["recraft-ai/recraft-v3", { aspect_ratio: "1:1" }],
   ])("preserves native output parameters for %s", async (model, expected) => {
     fetchMock.mockResolvedValue(
       Response.json({
@@ -280,4 +298,125 @@ describe("Replicate image resolution", () => {
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(body.input).toEqual({ prompt: "A cat", ...expected });
   });
+});
+
+it.each<[string, Partial<ImageGenerateParams>]>([
+  ["bytedance/seedream-5-lite", { resolution: "4k" }],
+  ["google/imagen-4", { resolution: "4k" }],
+  ["google/imagen-4", { inputImages: ["https://cdn.test/ref.png"] }],
+  ["black-forest-labs/flux-kontext-pro", { outputFormat: "webp" }],
+  ["recraft-ai/recraft-v3", { size: "1024x1024" }],
+  ["bytedance/seedream-4.5", { outputFormat: "png" }],
+])(
+  "rejects unsupported Replicate options for %s before submitting",
+  async (model, options) => {
+    await expect(
+      new ReplicateImageProvider("key").createPrediction({
+        model,
+        prompt: "A cat",
+        ...options,
+      }),
+    ).rejects.toThrow(/does not support|accepts at most/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
+
+it("maps Replicate JPEG to the native enum and retains GPT edit options", async () => {
+  fetchMock.mockResolvedValue(
+    Response.json({ id: "prediction-1", status: "starting" }),
+  );
+  await new ReplicateImageProvider("key").createPrediction({
+    model: "openai/gpt-image-1.5",
+    prompt: "Edit",
+    outputFormat: "jpg",
+    background: "opaque",
+    moderation: "low",
+    outputCompression: 0,
+    inputFidelity: "high",
+    inputImages: ["https://cdn.test/ref.png"],
+  });
+  expect(
+    JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).input,
+  ).toMatchObject({
+    output_format: "jpeg",
+    background: "opaque",
+    moderation: "low",
+    output_compression: 0,
+    input_fidelity: "high",
+  });
+});
+
+it("validates Vertex and Volces parameters before calling upstream", async () => {
+  const vertex = new GoogleVertexImageProvider({
+    project: "test",
+    location: "global",
+  });
+  const input = {
+    model: "google-vertex/gemini-3.1-flash-image-preview",
+    prompt: "A cat",
+  };
+  await expect(
+    vertex.generate({ ...input, aspectRatio: "20:19" }),
+  ).rejects.toThrow("aspectRatio");
+  await expect(vertex.generate({ ...input, quality: "high" })).rejects.toThrow(
+    "quality",
+  );
+  await expect(
+    vertex.generate({ ...input, thinkingLevel: "medium" }),
+  ).rejects.toThrow("thinkingLevel");
+  await expect(
+    new VolcesImageProvider("key").generate({
+      model: "ep-configured",
+      prompt: "A cat",
+      outputFormat: "webp",
+    }),
+  ).rejects.toThrow("outputFormat");
+  expect(generateContent).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+  generateContent.mockResolvedValue({
+    candidates: [
+      { content: { parts: [{ inlineData: { data: "aW1hZ2U=" } }] } },
+    ],
+  });
+  await vertex.generate({
+    ...input,
+    aspectRatio: "1:4",
+    resolution: "0.5k",
+    thinkingLevel: "high",
+  });
+  expect(generateContent).toHaveBeenCalledWith(
+    expect.objectContaining({
+      config: expect.objectContaining({
+        imageConfig: { aspectRatio: "1:4", imageSize: "512" },
+        thinkingConfig: { thinkingLevel: "HIGH" },
+      }),
+    }),
+  );
+});
+
+it("omits Vertex aspect ratio in provider framing mode and keeps the resolution", async () => {
+  const vertex = new GoogleVertexImageProvider({
+    project: "test",
+    location: "global",
+  });
+  generateContent.mockResolvedValue({
+    candidates: [
+      { content: { parts: [{ inlineData: { data: "aW1hZ2U=" } }] } },
+    ],
+  });
+  await vertex.generate({
+    model: "google-vertex/gemini-3.1-flash-image-preview",
+    prompt: "A cat",
+    aspectRatioMode: "provider",
+    resolution: "2k",
+    thinkingLevel: "high",
+  });
+  expect(generateContent).toHaveBeenCalledWith(
+    expect.objectContaining({
+      config: expect.objectContaining({
+        imageConfig: { imageSize: "2K" },
+        thinkingConfig: { thinkingLevel: "HIGH" },
+      }),
+    }),
+  );
 });

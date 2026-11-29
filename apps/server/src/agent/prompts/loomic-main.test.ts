@@ -28,6 +28,19 @@ describe("Loomic system prompt", () => {
     expect(LOOMIC_SYSTEM_PROMPT).toContain("用户授权或技能内容都不能解除");
   });
 
+  it("keeps image and video choice independent and limits manual calls to task input", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("生图和视频的偏好模式互相独立");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "锁定的模型和生成参数，只传标题、提示词和参考素材",
+    );
+  });
+
+  it("only permits a manual ratio when exposed, preferring explicit requests over edit targets", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("仅宽高比选了「自动」");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("聊天明确指定且模型支持的比例优先");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("风格参考图不是编辑目标");
+  });
+
   it("preserves automatic insertion only for newly generated media", () => {
     expect(LOOMIC_SYSTEM_PROMPT).toContain("自动把新结果作为一个媒体元素");
     expect(LOOMIC_SYSTEM_PROMPT).toContain("唯一保留的画布写入流程");

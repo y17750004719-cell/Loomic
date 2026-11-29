@@ -1,7 +1,7 @@
 import {
-  getVideoProvider,
-  resolveVideoProviderName,
-} from "../../../generation/providers/registry.js";
+  fromVideoJobPayload,
+  prepareCanonicalVideoRequest,
+} from "../../../generation/video-request-service.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
@@ -107,10 +107,12 @@ registerExecutor(
     const createdBy: string | null = jobRow.created_by ?? null;
     const workspaceId: string = jobRow.workspace_id ?? jobId;
 
-    const model = payload.model ?? "wan-video/wan-2.6";
-    const providerName =
-      (jobRow.vendor_name as string | null) ?? resolveVideoProviderName(model);
-    const provider = getVideoProvider(providerName);
+    const { params, provider, providerName } = prepareCanonicalVideoRequest(
+      fromVideoJobPayload(payload),
+      undefined,
+      (jobRow.vendor_name as string | null) ?? undefined,
+    );
+    const { model } = params;
     const persist = async (fields: Record<string, unknown>) => {
       const { error } = await admin
         .from("background_jobs")
@@ -132,27 +134,6 @@ registerExecutor(
 
     try {
       lap("replicate_call_start");
-      const params = {
-        prompt: payload.prompt,
-        ...(payload.provider_options
-          ? { providerOptions: payload.provider_options }
-          : {}),
-        model,
-        ...(payload.duration != null ? { duration: payload.duration } : {}),
-        ...(payload.resolution
-          ? {
-              resolution: payload.resolution,
-            }
-          : {}),
-        ...(payload.aspect_ratio ? { aspectRatio: payload.aspect_ratio } : {}),
-        ...(payload.input_images?.length
-          ? { inputImages: payload.input_images }
-          : {}),
-        ...(payload.input_video ? { inputVideo: payload.input_video } : {}),
-        ...(payload.enable_audio != null
-          ? { enableAudio: payload.enable_audio }
-          : {}),
-      };
       let generated =
         provider.createPrediction && provider.getPrediction
           ? await resolveAsyncVideo(provider, params, jobRow, persist)

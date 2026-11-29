@@ -534,6 +534,7 @@ export type VideoModelInfo = {
     imageToVideo: boolean;
     videoToVideo: boolean;
     audio: boolean;
+    audioToggle?: boolean;
   };
   limits?: {
     maxDuration: number;

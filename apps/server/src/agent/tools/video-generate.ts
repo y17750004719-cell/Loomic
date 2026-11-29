@@ -1,32 +1,41 @@
 import { tool } from "langchain";
 import { z } from "zod";
 
+import type {
+  CanonicalVideoRequest,
+  MediaGenerationDetails,
+  VideoGenerationPreference,
+} from "@loomic/shared";
 import {
   type AvailableVideoModel,
   getAvailableVideoModels,
-  getVideoProvider,
-  resolveVideoProviderName,
+  isVideoGenerationModel,
 } from "../../generation/providers/registry.js";
-import type { VideoGenerateParams } from "../../generation/types.js";
+import { GenerationError } from "../../generation/utils.js";
 import { generateVideo } from "../../generation/video-generation.js";
+import { prepareCanonicalVideoRequest } from "../../generation/video-request-service.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
+import { getAgentConfigurable } from "../agent-config.js";
+import {
+  formatVideoModelCatalogForAgent,
+  modelCatalogField,
+} from "../media-model-catalog-prompt.js";
+import { resolveVideoRequestWithMetadata } from "../media-preference-merge.js";
 
-const DEFAULT_MODEL = "wan-video/wan-2.6";
+import {
+  type MediaModelSource,
+  mediaDetails,
+  videoGenerationDetails,
+} from "../media-generation-details.js";
+import { manualMediaTaskSchema } from "./manual-media-task-schema.js";
 
 // ── Submit function type ───────────────────────────────────────────────────
 
-export type SubmitVideoJobFn = (input: {
-  prompt: string;
-  model: string;
-  duration?: number;
-  resolution?: string;
-  aspectRatio?: string;
-  inputImages?: string[];
-  inputVideo?: string;
-  enableAudio?: boolean;
-  providerOptions?: Record<string, unknown>;
-  title?: string;
-}) => Promise<{
+export type SubmitVideoJobFn = (
+  input: CanonicalVideoRequest & { title?: string | undefined },
+  modelSource?: MediaModelSource,
+) => Promise<{
+  generationDetails?: MediaGenerationDetails;
   jobId: string;
   canvasNodeId?: string;
   canvasInsertError?: string;
@@ -38,96 +47,104 @@ export type SubmitVideoJobFn = (input: {
   mimeType?: string;
   providerMetadata?: Record<string, unknown>;
   error?: string;
+  pending?: boolean;
 }>;
 
 // ── Dynamic schema builder ─────────────────────────────────────────────────
 
-function buildVideoGenerateSchema(models: AvailableVideoModel[]) {
-  const modelIds = models.map((m) => m.id);
-  const defaultModel = modelIds.includes(DEFAULT_MODEL)
-    ? DEFAULT_MODEL
-    : (modelIds[0] ?? DEFAULT_MODEL);
-
-  const modelDescription = models.length
-    ? `Video model to use. Available:\n${models.map((m) => `- ${m.id}: ${m.description}`).join("\n")}`
-    : "Model identifier (no video providers currently registered)";
-
-  const modelField =
-    modelIds.length >= 1
-      ? z
-          .enum(modelIds as [string, ...string[]])
-          .default(defaultModel as (typeof modelIds)[number])
-          .describe(modelDescription)
-      : z.string().default(DEFAULT_MODEL).describe(modelDescription);
-
-  return z.object({
-    title: z
-      .string()
-      .min(1)
-      .describe(
-        "Short descriptive title for the generated video, used as metadata so the video content is understood without re-analysis (e.g. 'Autumn forest bus scene', '恐龙追逐镜头')",
-      ),
-    prompt: z
-      .string()
-      .describe(
-        "Detailed video generation prompt. Be specific about motion, camera angles, lighting, mood, action, and scene transitions.",
-      ),
-    model: modelField,
-    duration: z
-      .number()
-      .int()
-      .min(1)
-      .max(600)
-      .optional()
-      .describe(
-        "Video duration in seconds. Omit to use the selected model default; omit for automatic-duration models. See model descriptions for allowed durations.",
-      ),
-    resolution: z
-      .string()
-      .optional()
-      .describe(
-        "Output resolution. 720p recommended for balance of quality and speed. 1080p/4k supported by Google Veo official models (8s duration required).",
-      ),
-    aspectRatio: z
-      .string()
-      .optional()
-      .describe(
-        "Video aspect ratio. 16:9 for landscape, 9:16 for portrait/mobile.",
-      ),
-    inputImages: z
-      .array(z.string())
-      .max(50)
-      .optional()
-      .describe(
-        "Reference image URLs for image-to-video. First image used as first frame. Only for models with I2V capability.",
-      ),
-    inputVideo: z
-      .string()
-      .optional()
-      .describe(
-        "Source video URL for video-to-video editing. Only for models advertising reference-video input.",
-      ),
-    providerOptions: z
-      .record(z.string(), z.unknown())
-      .optional()
-      .describe(
-        "Provider-owned fields. Consult the selected model description for the namespace and supported fields; never put model or API credentials here.",
-      ),
-    enableAudio: z
-      .boolean()
-      .optional()
-      .describe(
-        "Generate synchronized audio (dialogue, sound effects, ambient). This option is only sent to models that advertise audio capability.",
-      ),
-  });
+function buildVideoGenerateSchema(
+  manual: boolean,
+  availableModels?: AvailableVideoModel[],
+) {
+  const models = manual
+    ? []
+    : (availableModels ?? getAvailableVideoModels()).filter(
+        isVideoGenerationModel,
+      );
+  const schema = z
+    .object({
+      title: z
+        .string()
+        .min(1)
+        .describe(
+          "Short descriptive title for the generated video, used as metadata so the video content is understood without re-analysis (e.g. 'Autumn forest bus scene', '恐龙追逐镜头')",
+        ),
+      prompt: z
+        .string()
+        .describe(
+          "Detailed video generation prompt. Be specific about motion, camera angles, lighting, mood, action, and scene transitions.",
+        ),
+      duration: z
+        .number()
+        .int()
+        .min(1)
+        .max(600)
+        .optional()
+        .describe(
+          "Video duration in seconds. Omit to use the selected model default; omit for automatic-duration models. See model descriptions for allowed durations.",
+        ),
+      resolution: z
+        .string()
+        .optional()
+        .describe("Output resolution supported by the selected model."),
+      aspectRatio: z
+        .string()
+        .optional()
+        .describe(
+          "Video aspect ratio. 16:9 for landscape, 9:16 for portrait/mobile.",
+        ),
+      inputImages: z
+        .array(z.string())
+        .max(50)
+        .optional()
+        .describe(
+          "Reference image URLs for image-to-video. First image used as first frame. Only for models with I2V capability.",
+        ),
+      inputVideo: z
+        .string()
+        .optional()
+        .describe(
+          "Source video URL for video-to-video editing. Only for models advertising reference-video input.",
+        ),
+      providerOptions: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe(
+          "Provider-owned fields. Consult the selected model description for the namespace and supported fields; never put model or API credentials here.",
+        ),
+      enableAudio: z
+        .boolean()
+        .optional()
+        .describe(
+          "Generate synchronized audio (dialogue, sound effects, ambient). This option is only sent to models that advertise audio capability.",
+        ),
+    })
+    .strict();
+  return manual
+    ? manualMediaTaskSchema(
+        schema.pick({
+          title: true,
+          prompt: true,
+          inputImages: true,
+          inputVideo: true,
+        }),
+        schema,
+      )
+    : schema.extend({
+        model: modelCatalogField(
+          "video",
+          models,
+          formatVideoModelCatalogForAgent(models),
+        ),
+      });
 }
 
 // ── Result type ────────────────────────────────────────────────────────────
 
-// Infer input type from schema — includes the new `title` field
-type VideoGenerateInput = z.infer<ReturnType<typeof buildVideoGenerateSchema>>;
+type VideoGenerateInput = CanonicalVideoRequest & { title: string };
 
 type VideoGenerateResult = {
+  generationDetails?: MediaGenerationDetails;
   summary: string;
   providerMetadata?: Record<string, unknown>;
   title?: string;
@@ -141,6 +158,7 @@ type VideoGenerateResult = {
   height?: number;
   durationSeconds?: number;
   error?: string;
+  errorCode?: string;
   jobId?: string;
   jobType?: "video_generation";
   jobPending?: boolean;
@@ -152,6 +170,7 @@ export async function runVideoGenerate(
   rawInput: VideoGenerateInput,
   submitVideoJob?: SubmitVideoJobFn,
   availableModels = getAvailableVideoModels(),
+  preference?: VideoGenerationPreference,
 ): Promise<VideoGenerateResult> {
   let input = rawInput;
   const t0 = Date.now();
@@ -177,82 +196,69 @@ export async function runVideoGenerate(
     };
   }
 
-  const selectedModel = availableModels.find(
-    (candidate) => candidate.id === input.model,
+  let selection: ReturnType<
+    typeof resolveVideoRequestWithMetadata<VideoGenerateInput>
+  >;
+  try {
+    selection = resolveVideoRequestWithMetadata(
+      input,
+      preference,
+      availableModels,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      summary: message,
+      error: message,
+      ...(preference?.mode === "manual"
+        ? {
+            generationDetails: videoGenerationDetails(
+              mediaDetails(
+                "video",
+                "manual_preference",
+                preference.models[0],
+                input,
+              ),
+              preference.models[0] ?? "",
+              preference,
+            ),
+          }
+        : {}),
+      ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
+    };
+  }
+  const request = selection.request;
+  const baseDetails = mediaDetails(
+    "video",
+    selection.modelSource,
+    request.model,
+    request,
   );
-  if (!selectedModel) {
-    return {
-      summary: `Video generation failed: model ${input.model} is not available`,
-      error: `Video model is not available: ${input.model}`,
-    };
-  }
-
-  if (selectedModel.capabilities && selectedModel.limits)
-    input = {
-      ...input,
-      resolution: input.resolution ?? "720p",
-      aspectRatio: input.aspectRatio ?? "16:9",
-      enableAudio: input.enableAudio ?? true,
-    };
-  if (
-    selectedModel.limits &&
-    !selectedModel.limits.durationMode &&
-    input.duration === undefined
-  )
-    input = { ...input, duration: selectedModel.limits.defaultDuration ?? 5 };
-  if (!selectedModel.capabilities || !selectedModel.limits) {
-    try {
-      getVideoProvider(selectedModel.provider).validateParams?.(
-        toVideoGenerateParams(input),
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        summary: `Video generation failed with model ${input.model}: ${message}`,
-        error: message,
-      };
-    }
-  }
-  const capabilityError = validateCapabilities(input, selectedModel);
-  if (capabilityError) {
-    return {
-      summary: `Video generation failed with model ${input.model}: ${capabilityError}`,
-      error: capabilityError,
-    };
-  }
-
-  const enableAudio = selectedModel.capabilities
-    ? selectedModel.capabilities.audio
-      ? input.enableAudio
-      : undefined
-    : input.enableAudio;
-
+  let generationDetails = videoGenerationDetails(
+    baseDetails,
+    request.model,
+    preference,
+  );
   // Job mode: submit to the local queue and wait for worker
   if (submitVideoJob) {
     try {
-      lap("job_submit", { model: input.model });
-      const jobResult = await submitVideoJob({
-        prompt: input.prompt,
-        model: input.model,
-        ...(input.duration !== undefined ? { duration: input.duration } : {}),
-        ...(input.resolution ? { resolution: input.resolution } : {}),
-        ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
-        ...(input.providerOptions
-          ? { providerOptions: input.providerOptions }
-          : {}),
-        ...(input.inputImages ? { inputImages: input.inputImages } : {}),
-        ...(input.inputVideo ? { inputVideo: input.inputVideo } : {}),
-        ...(enableAudio != null ? { enableAudio } : {}),
-      });
+      lap("job_submit", { model: request.model });
+      const jobResult = await submitVideoJob(request, selection.modelSource);
+      generationDetails = jobResult.generationDetails ?? generationDetails;
 
-      if (jobResult.error) {
+      if (jobResult.pending || jobResult.error) {
         lap("job_failed", { error: jobResult.error });
-        const isTimeout = jobResult.error.includes("timed out");
+        const isTimeout = jobResult.pending === true;
         return {
+          generationDetails,
           summary: isTimeout
             ? "Video is still being generated by the server. It will automatically appear on the canvas once ready — no action needed from the user."
-            : `Video generation failed with model ${input.model}: ${jobResult.error}. Consider trying a different model or simplifying the prompt.`,
-          ...(isTimeout ? { jobPending: true } : { error: jobResult.error }),
+            : `Video generation failed with model ${request.model}: ${jobResult.error}. Ask the user to change models in 设置偏好 if needed.`,
+          ...(isTimeout
+            ? { jobPending: true }
+            : jobResult.error
+              ? { error: jobResult.error }
+              : {}),
           // Expose jobId so frontend can poll for late-arriving results
           // (worker may still succeed after agent poll timeout)
           jobId: jobResult.jobId,
@@ -268,7 +274,8 @@ export async function runVideoGenerate(
       lap("job_complete", { jobId: jobResult.jobId });
 
       const result: VideoGenerateResult = {
-        summary: `Generated ${jobResult.durationSeconds ?? input.duration}s video (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
+        generationDetails,
+        summary: `Generated ${jobResult.durationSeconds ?? request.duration}s video (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${request.model}`,
         jobId: jobResult.jobId,
         ...(jobResult.canvasNodeId
           ? { canvasNodeId: jobResult.canvasNodeId }
@@ -295,33 +302,37 @@ export async function runVideoGenerate(
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       return {
-        summary: `Video generation failed with model ${input.model}: ${message}`,
+        generationDetails,
+        summary: `Video generation failed with model ${request.model}: ${message}`,
         error: message,
+        ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
       };
     }
   }
 
   // Direct mode: call provider directly
   try {
-    lap("direct_generate_start", { model: input.model });
-    const providerName = resolveVideoProviderName(input.model);
-    const result = await generateVideo(providerName, {
-      prompt: input.prompt,
-      model: input.model,
-      ...(input.duration !== undefined ? { duration: input.duration } : {}),
-      ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
-      ...(input.providerOptions
-        ? { providerOptions: input.providerOptions }
-        : {}),
-      ...(input.resolution ? { resolution: input.resolution } : {}),
-      ...(input.inputImages ? { inputImages: input.inputImages } : {}),
-      ...(input.inputVideo ? { inputVideo: input.inputVideo } : {}),
-      ...(enableAudio != null ? { enableAudio } : {}),
-    });
+    lap("direct_generate_start", { model: request.model });
+    const prepared = prepareCanonicalVideoRequest(request, availableModels);
+    generationDetails = {
+      ...videoGenerationDetails(
+        baseDetails,
+        request.model,
+        preference,
+        prepared.params,
+        (availableModels ?? getAvailableVideoModels()).find(
+          ({ id }) => id === request.model,
+        ),
+      ),
+      submission: "unconfirmed",
+    };
+    const result = await generateVideo(prepared.providerName, prepared.params);
+    generationDetails = { ...generationDetails, submission: "submitted" };
     lap("direct_generate_done");
 
     const directResult: VideoGenerateResult = {
-      summary: `Generated ${result.durationSeconds}s video (${result.width}x${result.height}) via ${input.model}`,
+      generationDetails,
+      summary: `Generated ${result.durationSeconds}s video (${result.width}x${result.height}) via ${request.model}`,
       title: input.title,
       prompt: input.prompt,
       videoUrl: result.url,
@@ -334,8 +345,10 @@ export async function runVideoGenerate(
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     return {
+      generationDetails,
       summary: `Video generation failed: ${message}`,
       error: message,
+      ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
     };
   }
 }
@@ -344,106 +357,26 @@ export async function runVideoGenerate(
 
 export function createVideoGenerateTool(deps?: {
   submitVideoJob?: SubmitVideoJobFn;
+  preference?: VideoGenerationPreference | undefined;
   availableModels?: AvailableVideoModel[];
 }) {
-  const models = deps?.availableModels ?? getAvailableVideoModels();
-
-  const modelSummary = models.length
-    ? models.map((m) => `${m.displayName} (${m.id})`).join(", ")
-    : "No video models available";
-
+  const manual = deps?.preference?.mode === "manual";
   return tool(
-    async (input: VideoGenerateInput) => {
-      return await runVideoGenerate(input, deps?.submitVideoJob, models);
+    async (input: VideoGenerateInput, config) => {
+      return await runVideoGenerate(
+        input,
+        deps?.submitVideoJob,
+        deps?.availableModels,
+        deps?.preference ??
+          getAgentConfigurable(config).videoGenerationPreference,
+      );
     },
     {
       name: "generate_video",
-      description: `Generate a video using AI. Available models: ${modelSummary}. Supports text-to-video, image-to-video, and video editing. Returns the generated video URL.`,
-      schema: buildVideoGenerateSchema(models),
+      description: manual
+        ? "Generate a video with the user’s locked media settings. Pass only the task title, prompt, and reference media. To change the model or generation options, direct the user to 设置偏好."
+        : "Choose an available video generation model and compatible parameters for the task, reference images or video, and any duration, resolution, or audio requirements. If no model matches, explain why.",
+      schema: buildVideoGenerateSchema(manual, deps?.availableModels),
     },
   );
-}
-
-function validateCapabilities(
-  input: VideoGenerateInput,
-  model: AvailableVideoModel,
-): string | undefined {
-  if (!model.capabilities || !model.limits) return;
-  if (!input.prompt.trim()) return "A video prompt is required";
-  if (input.inputImages?.length && !model.capabilities.imageToVideo) {
-    return `${model.displayName} does not support image-to-video input`;
-  }
-  if ((input.inputImages?.length ?? 0) > model.limits.maxInputImages) {
-    return `${model.displayName} accepts at most ${model.limits.maxInputImages} input image(s)`;
-  }
-  if (input.inputVideo && !model.capabilities.videoToVideo) {
-    return `${model.displayName} does not support reference-video input`;
-  }
-  if (
-    input.duration !== undefined &&
-    input.duration > model.limits.maxDuration &&
-    !model.limits.durationMode
-  ) {
-    return `${model.displayName} supports at most ${model.limits.maxDuration} seconds`;
-  }
-  if (
-    input.duration !== undefined &&
-    !model.limits.durationMode &&
-    model.limits.allowedDurations &&
-    !model.limits.allowedDurations.includes(input.duration)
-  ) {
-    return `${model.displayName} supports durations: ${model.limits.allowedDurations.join(", ")} seconds`;
-  }
-
-  if (
-    model.limits.allowedResolutions &&
-    input.resolution !== undefined &&
-    !model.limits.allowedResolutions.includes(input.resolution)
-  )
-    return `${model.displayName} supports resolutions: ${model.limits.allowedResolutions.join(", ")}`;
-  if (
-    model.limits.allowedAspectRatios &&
-    input.aspectRatio !== undefined &&
-    !model.limits.allowedAspectRatios.includes(input.aspectRatio)
-  )
-    return `${model.displayName} supports ratios: ${model.limits.allowedAspectRatios.join(", ")}`;
-  const requestedResolution =
-    input.resolution === "4k" ? "2160p" : input.resolution;
-  const resolutionRank = {
-    "360p": -1,
-    "480p": 0,
-    "720p": 1,
-    "1080p": 2,
-    "2160p": 3,
-  } as const;
-  if (
-    (resolutionRank[requestedResolution as keyof typeof resolutionRank] ?? 0) >
-    resolutionRank[model.limits.maxResolution]
-  ) {
-    return `${model.displayName} supports up to ${model.limits.maxResolution}`;
-  }
-
-  return undefined;
-}
-
-function toVideoGenerateParams(input: VideoGenerateInput): VideoGenerateParams {
-  return {
-    model: input.model,
-    prompt: input.prompt,
-    ...(input.duration !== undefined ? { duration: input.duration } : {}),
-    ...(input.resolution !== undefined ? { resolution: input.resolution } : {}),
-    ...(input.aspectRatio !== undefined
-      ? { aspectRatio: input.aspectRatio }
-      : {}),
-    ...(input.inputImages !== undefined
-      ? { inputImages: input.inputImages }
-      : {}),
-    ...(input.inputVideo !== undefined ? { inputVideo: input.inputVideo } : {}),
-    ...(input.providerOptions
-      ? { providerOptions: input.providerOptions }
-      : {}),
-    ...(input.enableAudio !== undefined
-      ? { enableAudio: input.enableAudio }
-      : {}),
-  };
 }

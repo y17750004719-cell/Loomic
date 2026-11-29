@@ -11,14 +11,12 @@ import type {
   ImageGenerateParams,
   ModelInfo,
 } from "../image-types.js";
-import { normalizeLegacyImageOutputOptions } from "../legacy-image-options.js";
 import { readZhenzhenResponse, uploadZhenzhenReference } from "./client.js";
 import { ZhenzhenVideoError as GenerationError } from "./errors.js";
 import type { ZhenzhenImageRequest } from "./image-request-types.js";
 import {
   getZhenzhenImageDimensions,
   validateZhenzhenGifSize,
-  zhenzhenImageOptionsSchema,
   zhenzhenImageRequestSchema,
 } from "./image-schema.js";
 
@@ -80,23 +78,39 @@ export class ZhenzhenImageProvider {
   }
 
   validateParams(initialParams: ImageGenerateParams): void {
-    const normalized = normalizeLegacyImageOutputOptions(
-      initialParams,
-    ) as ImageGenerateParams;
-    const model = this.nativeModel(normalized.model);
+    const model = this.nativeModel(initialParams.model);
     const capabilities = getZhenzhenImageCapabilities(model);
     if (
-      normalized.outputFormat &&
+      initialParams.aspectRatioMode &&
+      !capabilities.imageCapabilities.providerAspectRatio
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `Provider-selected aspect ratio is not supported for ${model}.`,
+      );
+    if (
+      initialParams.aspectRatioMode &&
+      (initialParams.aspectRatio !== undefined ||
+        initialParams.size !== undefined)
+    )
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "Provider-selected aspect ratio cannot be combined with a fixed aspect ratio or size.",
+      );
+    if (
+      initialParams.outputFormat &&
       !capabilities.imageCapabilities.outputFormats.includes(
-        normalized.outputFormat,
+        initialParams.outputFormat,
       )
     )
       throw new GenerationError(
         this.name,
         "unsupported_format",
-        `${normalized.outputFormat} output is not supported for ${model}.`,
+        `${initialParams.outputFormat} output is not supported for ${model}.`,
       );
-    const params = { ...normalized, ...this.outputOptions(normalized) };
+    const params = { ...initialParams, ...this.outputOptions(initialParams) };
     const outputCount = params.n ?? 1;
     if (
       !Number.isInteger(outputCount) ||
@@ -117,19 +131,6 @@ export class ZhenzhenImageProvider {
         "unsupported_option",
         "SVG and GIF output require n=1.",
       );
-    if (
-      Object.keys(params.providerOptions ?? {}).some(
-        (key) => key !== "zhenzhen",
-      )
-    )
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "ZHENZHEN requires providerOptions.zhenzhen.",
-      );
-    const options = zhenzhenImageOptionsSchema.parse(
-      params.providerOptions?.zhenzhen ?? {},
-    );
     const hasOutputOptions = Boolean(
       params.outputFormat ||
         params.background ||
@@ -204,9 +205,8 @@ export class ZhenzhenImageProvider {
       }
       if (
         model.toLowerCase().includes("lowprice") &&
-        (options.size
-          ? options.size !== "auto"
-          : resolveZhenzhenImageOptions(params).resolution !== "auto")
+        (params.size !== undefined ||
+          resolveZhenzhenImageOptions(params).resolution !== "auto")
       ) {
         throw new GenerationError(
           this.name,
@@ -219,16 +219,23 @@ export class ZhenzhenImageProvider {
   }
 
   private outputOptions(params: ImageGenerateParams) {
-    const normalized = normalizeLegacyImageOutputOptions({
-      ...params,
-      model: `ZHENZHEN/z-image:${this.nativeModel(params.model)}`,
-    }) as ImageGenerateParams;
-    return zhenzhenImageRequestSchema.parse(normalized);
+    const {
+      prompt: _prompt,
+      metadata: _metadata,
+      editMask: _editMask,
+      aspectRatioMode: _aspectRatioMode,
+      ...options
+    } = params;
+    return zhenzhenImageRequestSchema.parse({
+      ...options,
+      model: this.nativeModel(params.model),
+    });
   }
 
   private buildRequest(params: ImageGenerateParams): ZhenzhenImageRequest {
     const model = this.nativeModel(params.model);
     const options = resolveZhenzhenImageOptions(params);
+    const nativeSize = params.aspectRatioMode ? "auto" : params.size;
     const body: ZhenzhenImageRequest = {
       model,
       prompt: params.prompt,
@@ -236,38 +243,22 @@ export class ZhenzhenImageProvider {
       ...(params.inputImages?.length ? { images: params.inputImages } : {}),
     };
     if (/^zhenzhen-image-nb-/i.test(model)) {
-      body.size =
-        (params.providerOptions?.zhenzhen as { size?: string } | undefined)
-          ?.size ?? options.aspectRatio;
+      body.size = nativeSize ?? options.aspectRatio;
       if (options.resolution !== "auto")
         body.metadata = { resolution: options.resolution };
       return body;
     }
     const isGif = params.outputFormat === "gif";
     if (/lowprice/i.test(model) && !isGif) {
-      body.size =
-        (params.providerOptions?.zhenzhen as { size?: string } | undefined)
-          ?.size ?? options.aspectRatio;
+      body.size = nativeSize ?? options.aspectRatio;
       if (options.resolution !== "auto") body.resolution = options.resolution;
+    } else if (nativeSize || options.resolution === "auto") {
+      body.size = nativeSize ?? "auto";
     } else {
       const { width, height } = getZhenzhenImageDimensions(params);
-      const size = (
-        params.providerOptions?.zhenzhen as { size?: string } | undefined
-      )?.size;
-      body.size =
-        size ?? (options.resolution === "auto" ? "auto" : `${width}x${height}`);
-      if (
-        size &&
-        size !== "auto" &&
-        !size.includes("x") &&
-        options.resolution !== "auto"
-      )
-        body.resolution = options.resolution;
+      body.size = `${width}x${height}`;
     }
-    const zhenzhen = zhenzhenImageOptionsSchema.parse(
-      params.providerOptions?.zhenzhen ?? {},
-    );
-    body.quality = options.quality;
+    if (options.quality !== undefined) body.quality = options.quality;
     if (params.n !== undefined) body.n = params.n;
     if (params.outputFormat)
       body.output_format =
@@ -323,7 +314,7 @@ export class ZhenzhenImageProvider {
     // Transparent pixels mark the edit, opaque white preserves the source.
     const rgba = Buffer.alloc(region.selection.length * 4, 255);
     for (let index = 0; index < region.selection.length; index++) {
-      if (region.selection[index]! > 0) rgba[index * 4 + 3] = 0;
+      if ((region.selection[index] ?? 0) > 0) rgba[index * 4 + 3] = 0;
     }
     const mask = await sharp(rgba, {
       raw: { width: region.width, height: region.height, channels: 4 },
@@ -349,10 +340,7 @@ export class ZhenzhenImageProvider {
     mask?: string,
   ): Promise<AsyncImagePrediction> {
     this.validateParams(initialParams);
-    const normalized = normalizeLegacyImageOutputOptions(
-      initialParams,
-    ) as ImageGenerateParams;
-    const params = { ...normalized, ...this.outputOptions(normalized) };
+    const params = { ...initialParams, ...this.outputOptions(initialParams) };
     const body = this.buildRequest(params);
     if (body.images?.length) {
       body.images = await Promise.all(

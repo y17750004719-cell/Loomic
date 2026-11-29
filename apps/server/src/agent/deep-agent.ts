@@ -1,3 +1,4 @@
+import type { AgentMediaPreferences } from "./agent-config.js";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatVertexAI } from "@langchain/google-vertexai";
@@ -64,6 +65,7 @@ export type LoomicAgentFactory = (options: {
   createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
+  mediaPreferences?: AgentMediaPreferences;
   persistImage?: PersistImageFn;
 
   submitImageJob?: SubmitImageJobFn;
@@ -79,6 +81,7 @@ export function createLoomicDeepAgent(options: {
   createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
+  mediaPreferences?: AgentMediaPreferences;
   persistImage?: PersistImageFn;
 
   submitImageJob?: SubmitImageJobFn;
@@ -150,6 +153,7 @@ export function createLoomicDeepAgent(options: {
       ? { submitVideoJob: options.submitVideoJob }
       : {}),
     providerConnections: options.env.providerConnections,
+    mediaPreferences: options.mediaPreferences,
   });
   const route = typeof modelSpec === "string" ? modelSpec : "injected-model";
   const resolved = resolveModelContext(
@@ -194,7 +198,13 @@ export function createLoomicDeepAgent(options: {
         >,
         generalPurposeAgent: false,
         subagents: [
-          { ...createVideoSubAgent(options.submitVideoJob), middleware: [] },
+          {
+            ...createVideoSubAgent(
+              options.submitVideoJob,
+              options.mediaPreferences?.videoGenerationPreference,
+            ),
+            middleware: [],
+          },
           {
             name: "general-purpose",
             description:
@@ -227,12 +237,21 @@ export function createStreamingChatModel(
   specifier: string,
   env: ServerEnv,
 ): BaseLanguageModel {
-  const resolvedSpecifier = resolveAgentModelSpecifier({ ...env, agentModel: specifier });
-  const { outputReserve } = contextBudget(resolveModelContext(resolvedSpecifier, env));
+  const resolvedSpecifier = resolveAgentModelSpecifier({
+    ...env,
+    agentModel: specifier,
+  });
+  const { outputReserve } = contextBudget(
+    resolveModelContext(resolvedSpecifier, env),
+  );
   const colonIdx = resolvedSpecifier.indexOf(":");
   const route = resolvedSpecifier.slice(0, colonIdx);
   const modelName = resolvedSpecifier.slice(colonIdx + 1);
-  const connection = resolveChatConnection(route, modelName, env.providerConnections);
+  const connection = resolveChatConnection(
+    route,
+    modelName,
+    env.providerConnections,
+  );
   if (route.includes("/") && !connection) {
     throw new Error("The selected chat model connection is not configured.");
   }

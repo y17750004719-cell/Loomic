@@ -310,7 +310,11 @@ describe("plugin settings", () => {
         payload: { prompt: "test", model },
       });
       expect(response.statusCode).toBe(400);
-      expect(response.body).toContain("No provider registered");
+      expect(response.body).toContain(
+        url.includes("image-generation")
+          ? "No provider registered"
+          : "Video model is not available",
+      );
     }
     expect(f.createJob).not.toHaveBeenCalled();
     expect(

@@ -5,7 +5,7 @@ export function previewQuality(
   box: Dimensions,
   dpr: number,
   image?: Dimensions,
-  originalLongEdge = Infinity,
+  originalLongEdge = Number.POSITIVE_INFINITY,
 ): PreviewQuality {
   const displayed = image
     ? Math.max(image.width, image.height) *

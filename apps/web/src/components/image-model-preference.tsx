@@ -1,18 +1,11 @@
 "use client";
 
-import { Lock, Zap } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
-import {
-  getProviderModelGroupLabel,
-  groupProviderModels,
-} from "../lib/model-grouping";
-import type { ImageModelInfo } from "../lib/server-api";
-import type { VideoModelInfo } from "../lib/server-api";
-import { fetchVideoModels } from "../lib/server-api";
+import { ImagePreferenceTab } from "./media/image-preference-tab";
+import { VideoPreferenceTab } from "./media/video-preference-tab";
 
 export function ImageModelPreferencePopover({
   open,
@@ -23,37 +16,47 @@ export function ImageModelPreferencePopover({
   onClose: () => void;
   anchorRef: React.RefObject<HTMLElement | null>;
 }) {
-  const { preference, models, setMode, toggleModel } = useImageModelPreference(open);
   const [activeTab, setActiveTab] = useState<"image" | "video">("image");
-  const videoPreference = useVideoModelPreference();
-  const [videoModels, setVideoModels] = useState<VideoModelInfo[]>([]);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const image = useImageModelPreference(
+    open && activeTab === "image",
+    open && activeTab === "image",
+  );
+  const video = useVideoModelPreference(
+    open && activeTab === "video",
+    open && activeTab === "video",
+  );
+  const current = activeTab === "image" ? image : video;
+  const automatic = current.preference.mode === "auto";
+  const popoverRef = useRef<HTMLDialogElement>(null);
   const [pos, setPos] = useState<{
     top: number;
     left: number;
     above: boolean;
+    maxHeight: number;
   } | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    fetchVideoModels()
-      .then((data) => setVideoModels(data.models))
-      .catch(() => {});
-  }, [open]);
 
   // Calculate position — auto-detect direction based on available space
   useLayoutEffect(() => {
     if (!open || !anchorRef.current) return;
-    const rect = anchorRef.current.getBoundingClientRect();
-    const popoverHeight = 400; // approximate max height
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openAbove = spaceBelow < popoverHeight && rect.top > spaceBelow;
 
-    setPos({
-      top: openAbove ? rect.top - 8 : rect.bottom + 8,
-      left: Math.max(8, rect.right - 380),
-      above: openAbove,
-    });
+    const updatePosition = () => {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openAbove = spaceBelow < 400 && rect.top > spaceBelow;
+      setPos({
+        top: openAbove ? rect.top - 8 : rect.bottom + 8,
+        left: Math.min(
+          Math.max(8, rect.right - 380),
+          Math.max(8, window.innerWidth - 388),
+        ),
+        maxHeight: Math.max(80, (openAbove ? rect.top : spaceBelow) - 16),
+        above: openAbove,
+      });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
   }, [open, anchorRef]);
 
   // Close on outside click
@@ -77,133 +80,87 @@ export function ImageModelPreferencePopover({
   useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        anchorRef.current?.focus();
+      }
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [open, onClose]);
+  }, [open, onClose, anchorRef]);
 
-  const currentPreference =
-    activeTab === "image" ? preference : videoPreference.preference;
-  const currentModels = activeTab === "image" ? models : videoModels;
-  const currentSetMode =
-    activeTab === "image" ? setMode : videoPreference.setMode;
-  const currentToggleModel =
-    activeTab === "image" ? toggleModel : videoPreference.toggleModel;
-  const modelGroups = groupProviderModels<ImageModelInfo | VideoModelInfo>(
-    currentModels as readonly (ImageModelInfo | VideoModelInfo)[],
-  );
-
+  useEffect(() => {
+    if (open && pos) popoverRef.current?.focus();
+  }, [open, pos]);
   if (!open || !pos) return null;
 
   return createPortal(
-    <div
+    <dialog
       ref={popoverRef}
+      open
+      aria-label="设置偏好"
       style={{
         top: pos.above ? undefined : pos.top,
         bottom: pos.above ? window.innerHeight - pos.top : undefined,
         left: pos.left,
+        maxHeight: pos.maxHeight,
       }}
-      className="fixed z-[9999] w-[380px] rounded-xl border-[0.5px] border-border bg-card p-1 shadow-card"
+      className="fixed right-auto z-[9999] m-0 flex w-[380px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border-[0.5px] border-border bg-card shadow-card outline-none"
     >
-      <div className="flex flex-col gap-3 py-2">
-        {/* Tab switcher */}
-        <div className="px-3">
-          <div className="flex rounded-lg bg-muted p-0.5">
-            {(["image", "video"] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeTab === tab
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {tab === "image" ? "Image" : "Video"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Header */}
-        <div className="flex flex-col gap-2 px-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-foreground">
-              {activeTab === "image" ? "Image Model" : "Video Model"}
+      <div className="space-y-3 border-b border-border p-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold">设置偏好</h2>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={automatic}
+            onClick={() => current.setMode(automatic ? "manual" : "auto")}
+            disabled={
+              automatic &&
+              current.models.length === 0 &&
+              current.preference.models.length === 0
+            }
+            className="flex items-center gap-2 rounded-md px-1 py-1 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+          >
+            自动
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-5 w-9 items-center rounded-full p-1 transition-colors ${automatic ? "bg-primary" : "bg-muted"}`}
+            >
+              <span
+                className={`size-3 rounded-full shadow-sm transition-transform motion-reduce:transition-none ${automatic ? "translate-x-4 bg-primary-foreground" : "bg-foreground"}`}
+              />
             </span>
-          </div>
-          <span className="text-[11px] text-muted-foreground">
-            {currentPreference.mode === "auto"
-              ? `Agent automatically selects the best model for each ${activeTab} task`
-              : `Agent chooses from your selected models for each ${activeTab} task`}
-          </span>
+          </button>
         </div>
-
-        {/* Model list */}
-        <div className="scrollbar-hidden max-h-[300px] space-y-0.5 overflow-y-auto px-1">
-          {[...modelGroups].map(([key, group]) =>
-            (() => {
-              const firstModel = group[0];
-              if (!firstModel) return null;
-              return (
-                <div key={key} className="pt-2 first:pt-0">
-                  <div className="px-2 pb-1 text-[11px] font-medium tracking-wider text-muted-foreground/60">
-                    {getProviderModelGroupLabel(firstModel)}
-                  </div>
-                  {group.map((m) => {
-                    const selected = currentPreference.models.includes(m.id);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => currentToggleModel(m.id)}
-                        className={`group flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors ${
-                          selected
-                            ? "bg-accent/10 hover:bg-accent/15"
-                            : "hover:bg-muted"
-                        }`}
-                      >
-                        {m.iconUrl && (
-                          <img
-                            src={m.iconUrl}
-                            alt={m.displayName}
-                            className="h-5 w-5 shrink-0 rounded-full object-cover"
-                          />
-                        )}
-                        <div className="flex flex-1 flex-col">
-                          <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                            {m.displayName}
-                          </span>
-                          <span className="flex items-center gap-1.5 text-[11px] leading-tight text-muted-foreground">
-                            {m.description}
-                          </span>
-                        </div>
-                        {selected && (
-                          <svg
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 shrink-0 text-accent-foreground"
-                            viewBox="0 0 14 14"
-                            fill="currentColor"
-                          >
-                            <path
-                              fillRule="evenodd"
-                              d="M12.08 3.087a.583.583 0 0 1 0 .825L5.661 10.33a.583.583 0 0 1-.824 0L1.92 7.412a.583.583 0 0 1 .825-.825L5.25 9.092l6.004-6.005a.583.583 0 0 1 .825 0"
-                              clipRule="evenodd"
-                            />
-                          </svg>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })(),
-          )}
-        </div>
+        <fieldset className="flex rounded-lg bg-muted p-0.5">
+          <legend className="sr-only">媒体类型</legend>
+          {(["image", "video"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              aria-pressed={activeTab === tab}
+              onClick={() => setActiveTab(tab)}
+              className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${activeTab === tab ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {tab === "image" ? "生图偏好" : "视频偏好"}
+            </button>
+          ))}
+        </fieldset>
       </div>
-    </div>,
+      <div className="min-h-0 overflow-y-auto p-3">
+        {automatic && (
+          <p className="mb-3 text-xs text-muted-foreground">
+            由 Agent 按本轮任务和素材选择模型及参数，已保存的手动偏好不会更改。
+          </p>
+        )}
+        {activeTab === "image" ? (
+          <ImagePreferenceTab state={image} disabled={automatic} />
+        ) : (
+          <VideoPreferenceTab state={video} disabled={automatic} />
+        )}
+      </div>
+    </dialog>,
     document.body,
   );
 }

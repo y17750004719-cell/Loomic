@@ -39,7 +39,6 @@ const DEFAULTS: Record<string, RecordData> = {
   chat_messages: {
     content: "",
     content_blocks: null,
-    tool_activities: null,
     deleted_at: null,
     delete_scheduled_at: null,
   },

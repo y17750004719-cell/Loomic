@@ -49,23 +49,16 @@ try {
   const db = new Database(resolve(dataRoot, "loomic.db"), { readonly: true });
   try {
     const status = db.pragma("quick_check", { simple: true });
-    const pending = db
-      .prepare("SELECT 1 FROM database_meta WHERE key='migration_incomplete'")
-      .get();
     console.log(
-      status === "ok" && !pending
-        ? "✓ SQLite 可读，完整性正常"
-        : "✗ SQLite 需要检查或迁移尚未完成",
+      status === "ok" ? "✓ SQLite 可读，完整性正常" : "✗ SQLite 需要检查",
     );
-    if (status !== "ok" || pending) process.exitCode = 1;
+    if (status !== "ok") process.exitCode = 1;
   } finally {
     db.close();
   }
 } catch (error) {
   if (error.code === "ENOENT")
-    console.log(
-      "尚无 SQLite 数据库；已有 JSON 数据请先运行 pnpm migrate:sqlite。",
-    );
+    console.log("尚无 SQLite 数据库，服务首次启动时会初始化。");
   else {
     console.log("✗ SQLite 检查失败：", error.message);
     process.exitCode = 1;

@@ -13,8 +13,18 @@ import {
 } from "lucide-react";
 import React, { useId, useState } from "react";
 
-import type { ImageArtifact, ToolBlock } from "@loomic/shared";
+import {
+  type ImageArtifact,
+  type ToolBlock,
+  mediaGenerationDetailsSchema,
+  publicMediaModel,
+  redactMediaDetailText,
+} from "@loomic/shared";
 import { ChatImage } from "./image-lightbox";
+import {
+  MediaGenerationDetailsView,
+  safeImageToolText,
+} from "./media-generation-details";
 import {
   ImageArtifactCard,
   MediaErrorCard,
@@ -25,7 +35,6 @@ import {
   formatParamName,
   getToolConfig,
   getToolSummary,
-  isHumanReadable,
   isToolFailure,
 } from "./utils";
 
@@ -70,7 +79,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
       : failed
         ? "失败"
         : "已完成";
-  const summary = getToolSummary(block.toolName, block.input);
+
   const input = block.input;
   const output = block.output;
   const hasInput = Boolean(input && Object.keys(input).length);
@@ -81,45 +90,47 @@ export const ToolBlockView = React.memo(function ToolBlockView({
   const isImageTool = block.toolName === "generate_image";
   const isVideoTool = block.toolName === "generate_video";
   const isMediaTool = isImageTool || isVideoTool;
-  const modelName = typeof input?.model === "string" ? input.model : undefined;
-  const aspectRatio =
-    (typeof input?.aspectRatio === "string"
+  const parsedDetails = isMediaTool
+    ? mediaGenerationDetailsSchema.safeParse(output?.generationDetails)
+    : undefined;
+  const details =
+    parsedDetails?.success &&
+    parsedDetails.data.medium === (isVideoTool ? "video" : "image")
+      ? parsedDetails.data
+      : undefined;
+  const rawSummary = getToolSummary(block.toolName, block.input);
+  const summary = isMediaTool ? redactMediaDetailText(rawSummary) : rawSummary;
+  const modelName = details
+    ? (details.modelDisplayName ?? details.model)
+    : publicMediaModel(input?.model);
+  const recordedRatio = details
+    ? details.effective.aspectRatio
+    : typeof input?.aspectRatio === "string"
       ? input.aspectRatio
       : typeof input?.aspect_ratio === "string"
         ? input.aspect_ratio
-        : undefined) ?? (isVideoTool ? "16:9" : "1:1");
-  const legacyImageUrl =
-    typeof output?.imageUrl === "string" && output.imageUrl
-      ? output.imageUrl
-      : undefined;
-  const legacyImageArtifact: ImageArtifact | undefined = legacyImageUrl
-    ? {
-        type: "image",
-        url: legacyImageUrl,
-        assetId:
-          typeof output?.assetId === "string" ? output.assetId : undefined,
-        title: typeof output?.title === "string" ? output.title : undefined,
-        mimeType:
-          typeof output?.mimeType === "string" ? output.mimeType : "image/png",
-        width: typeof output?.width === "number" ? output.width : 1024,
-        height: typeof output?.height === "number" ? output.height : 1024,
-      }
-    : undefined;
-  const imageArtifact =
-    block.artifacts?.find(
-      (artifact): artifact is ImageArtifact => artifact.type === "image",
-    ) ?? (isImageTool ? legacyImageArtifact : undefined);
+        : undefined;
+  const aspectRatio =
+    recordedRatio && (!isImageTool || recordedRatio !== "auto")
+      ? recordedRatio
+      : isVideoTool
+        ? "16:9"
+        : "1:1";
+  const imageArtifact = block.artifacts?.find(
+    (artifact): artifact is ImageArtifact => artifact.type === "image",
+  );
   const mediaError =
     isMediaTool &&
     completed &&
     !imageArtifact &&
     typeof output?.error === "string"
-      ? output.error
+      ? isImageTool
+        ? safeImageToolText(output.error)
+        : redactMediaDetailText(output.error)
       : undefined;
-  const title =
-    block.outputSummary && isHumanReadable(block.outputSummary)
-      ? block.outputSummary
-      : config.label;
+  const statusText = isImageTool
+    ? safeImageToolText(block.outputSummary)
+    : block.outputSummary;
   return (
     <div className="min-w-0 max-w-full space-y-1">
       {showPreview && isMediaTool && !completed && (
@@ -127,14 +138,12 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           isVideoTool={isVideoTool}
           aspectRatio={aspectRatio}
           {...(modelName ? { modelName } : {})}
-          {...(block.output?.jobStatus && block.outputSummary
-            ? { statusText: block.outputSummary }
-            : {})}
+          {...(block.output?.jobStatus && statusText ? { statusText } : {})}
         />
       )}
       {showPreview && isMediaTool && output?.jobStatus === "unconfirmed" && (
         <output className="block px-2 text-xs text-muted-foreground">
-          {block.outputSummary}
+          {statusText}
         </output>
       )}
       {showPreview && mediaError && (
@@ -143,7 +152,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
       {showPreview && isImageTool && completed && imageArtifact ? (
         <ImageArtifactCard
           artifact={imageArtifact}
-          cardTitle={title}
+          cardTitle={statusText ?? config.label}
           {...(modelName ? { modelName } : {})}
           aspectRatio={aspectRatio}
           hasDetails={hasDetails}
@@ -189,42 +198,53 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           aria-label={`${config.label}详情`}
           className="ml-5 max-h-80 min-w-0 space-y-3 overflow-auto border-l border-border py-2 pl-3 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [overflow-wrap:anywhere]"
         >
-          {hasInput && input && (
-            <div>
-              <div className="mb-2 font-medium">输入参数</div>
-              <dl className="space-y-2">
-                {Object.entries(input).map(([key, value]) => (
-                  <div key={key}>
-                    <dt className="text-[11px]">{formatParamName(key)}</dt>
-                    <dd className="mt-0.5 whitespace-pre-wrap">
-                      {typeof value === "string"
-                        ? value
-                        : JSON.stringify(value, null, 2)}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+          {isMediaTool ? (
+            <MediaGenerationDetailsView block={block} details={details} />
+          ) : (
+            <>
+              {hasInput && input && (
+                <div>
+                  <div className="mb-2 font-medium">输入参数</div>
+                  <dl className="space-y-2">
+                    {Object.entries(input).map(([key, value]) => (
+                      <div key={key}>
+                        <dt className="text-[11px]">{formatParamName(key)}</dt>
+                        <dd className="mt-0.5 whitespace-pre-wrap">
+                          {typeof value === "string"
+                            ? value
+                            : JSON.stringify(value, null, 2)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+              {hasOutput && output ? (
+                <ToolOutputRenderer toolName={block.toolName} output={output} />
+              ) : block.outputSummary ? (
+                <pre className="whitespace-pre-wrap rounded-md bg-muted/50 p-3 font-mono text-xs leading-5">
+                  {block.outputSummary}
+                </pre>
+              ) : null}
+            </>
           )}
-          {hasOutput && output ? (
-            <ToolOutputRenderer toolName={block.toolName} output={output} />
-          ) : block.outputSummary ? (
-            <pre className="whitespace-pre-wrap rounded-md bg-muted/50 p-3 font-mono text-xs leading-5">
-              {block.outputSummary}
-            </pre>
-          ) : null}
-          {block.artifacts?.map((artifact) =>
-            artifact.type === "image" ? (
-              <ChatImage
-                key={artifact.url}
-                src={artifact.url}
-                alt={artifact.title ?? "Generated image"}
-                className="max-w-full rounded-lg border border-border"
-                {...(artifact.assetId ? { assetId: artifact.assetId } : {})}
-                {...(accessToken ? { accessToken } : {})}
-              />
-            ) : null,
-          )}
+          {!isImageTool &&
+            block.artifacts?.map((artifact) =>
+              artifact.type === "image" ? (
+                <ChatImage
+                  key={artifact.url}
+                  src={artifact.url}
+                  alt={
+                    isMediaTool && artifact.title
+                      ? redactMediaDetailText(artifact.title)
+                      : (artifact.title ?? "Generated image")
+                  }
+                  className="max-w-full rounded-lg border border-border"
+                  {...(artifact.assetId ? { assetId: artifact.assetId } : {})}
+                  {...(accessToken ? { accessToken } : {})}
+                />
+              ) : null,
+            )}
         </section>
       )}
     </div>

@@ -1,8 +1,11 @@
 import "@testing-library/jest-dom/vitest";
+import { ZhenzhenImageSettings } from "@loomic/addon-zhenzhen/web/image-settings";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelsList } from "../src/components/models-list";
 import {
+  type ImageSettingsValue,
   calculateImageSizeForModel,
   getImageParameterChoices,
   normalizeImageOutputOptionsForModel,
@@ -30,34 +33,27 @@ describe("custom provider rules in settings", () => {
     );
     expect(getImageParameterChoices(alias.id, alias).formats).toContain("svg");
     expect(
-      resolveImageOptionsForModel({ model: alias.id, quality: "max" }, alias)
-        .quality,
-    ).toBe("max");
+      resolveImageOptionsForModel({ model: alias.id, quality: "max" }, alias),
+    ).toMatchObject({ quality: "max" });
     const value = {
       outputFormat: "webp" as const,
       outputCompression: 80,
       moderation: "low" as const,
-      providerOptions: {
-        openai: { size: "1536x864" },
-      },
+      size: "1536x864",
     };
     expect(normalizeImageOutputOptionsForModel(alias, value)).toEqual(value);
     expect(
       normalizeImageOutputOptionsForModel(alias, {
         outputFormat: "webp" as const,
-        providerOptions: {
-          openai: {
-            size: "1536x864",
-            moderation: "low",
-            outputCompression: 80,
-          },
-        },
+        size: "1536x864",
+        moderation: "low",
+        outputCompression: 80,
       }),
     ).toMatchObject({
       outputFormat: "webp",
+      size: "1536x864",
       outputCompression: 80,
       moderation: "low",
-      providerOptions: { openai: { size: "1536x864" } },
     });
     expect(
       calculateImageSizeForModel({ model: alias.id, ...value }, alias),
@@ -90,7 +86,8 @@ describe("custom provider rules in settings", () => {
       imageCapabilities: {
         outputFormats: ["png"],
         qualities: [],
-        resolutions: ["1k", "2k", "4k"],
+        resolutions: ["1k", "2k", "4k", "auto"],
+        defaultResolution: "1k",
         requestFields: ["aspectRatio", "imageSize"],
         inputModes: ["text-to-image", "image-to-image"],
         maxInputImages: 14,
@@ -98,7 +95,7 @@ describe("custom provider rules in settings", () => {
       },
     } as const;
     const choices = getImageParameterChoices(model.id, model);
-    expect(choices.resolutions).toEqual(["1k", "2k", "4k"]);
+    expect(choices.resolutions).toEqual(["1k", "2k", "4k", "auto"]);
     expect(choices.ratios.wide).toBe("16:9");
     expect(choices.qualities).toEqual([]);
   });
@@ -131,7 +128,12 @@ describe("custom provider rules in settings", () => {
     ).toEqual({ quality: "high" });
     expect(
       resolveImageOptionsForModel(
-        { model: model.id, ratio: "wide", resolution: "4k", quality: "high" },
+        {
+          model: model.id,
+          aspectRatio: "16:9",
+          resolution: "auto",
+          quality: "high",
+        },
         model,
       ),
     ).toMatchObject({
@@ -167,9 +169,7 @@ describe("custom provider rules in settings", () => {
     fireEvent.change(screen.getByLabelText("OpenAI 请求尺寸"), {
       target: { value: "1536x864" },
     });
-    expect(onChange).toHaveBeenLastCalledWith({
-      providerOptions: { openai: { size: "1536x864" } },
-    });
+    expect(onChange).toHaveBeenLastCalledWith({ size: "1536x864" });
     fireEvent.change(screen.getByLabelText("OpenAI 内容审核"), {
       target: { value: "low" },
     });
@@ -222,3 +222,73 @@ describe("custom provider rules in settings", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+it.each(["openai", "zhenzhen"] as const)(
+  "edits canonical %s size and clears it",
+  (provider) => {
+    const native =
+      provider === "openai" ? "gpt-image-1.5" : "zhenzhen-image-g-v2.6-flare";
+    const model = {
+      id: provider === "openai" ? native : `ZHENZHEN/z-image:${native}`,
+      model: native,
+      provider,
+      displayName: native,
+      description: "",
+      optionsProvider: provider,
+      supportsOutputFormat: true,
+    };
+    const Settings =
+      provider === "openai" ? OpenAIImageSettings : ZhenzhenImageSettings;
+    const update = vi.fn();
+    function Harness() {
+      const [value, setValue] = useState<ImageSettingsValue>({
+        size: "1024x1024",
+        ...(provider === "openai" ? { inputFidelity: "high" } : {}),
+      });
+      const normalized = normalizeImageOutputOptionsForModel(
+        model,
+        value,
+        "image-to-image",
+      );
+      return (
+        <Settings
+          model={model}
+          value={normalized}
+          {...(provider === "openai"
+            ? { mode: "image-to-image" as const }
+            : {})}
+          onChange={(next) => {
+            update(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    const size = screen.getByLabelText(
+      provider === "openai" ? "OpenAI 请求尺寸" : "ZHENZHEN 指定尺寸",
+    );
+    expect(size).toHaveValue("1024x1024");
+    fireEvent.change(size, { target: { value: "" } });
+    expect(update.mock.lastCall?.[0]).not.toHaveProperty("providerOptions");
+    expect(update.mock.lastCall?.[0].size).toBeUndefined();
+    fireEvent.change(size, { target: { value: "auto" } });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ resolution: "auto" }),
+    );
+    fireEvent.change(size, { target: { value: "3:2" } });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ aspectRatio: "3:2", size: undefined }),
+    );
+    fireEvent.change(size, { target: { value: "1536x1024" } });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ size: "1536x1024" }),
+    );
+    if (provider === "openai") {
+      const fidelity = screen.getByLabelText("参考图保真度");
+      expect(fidelity).toHaveValue("high");
+      fireEvent.change(fidelity, { target: { value: "" } });
+      expect(update.mock.lastCall?.[0].inputFidelity).toBeUndefined();
+    }
+  },
+);

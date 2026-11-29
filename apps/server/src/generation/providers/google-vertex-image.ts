@@ -1,22 +1,19 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
-  IMAGE_RATIOS,
-  nearestImageAspectRatio,
-  resolveImageOptions,
+  calculateGeminiImageSize,
+  getGeminiImageCapabilities,
+  resolveGeminiImageOptions,
 } from "@loomic/shared";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
+import { assertCapabilities } from "../image-capabilities.js";
 import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import {
-  GenerationError,
-  fetchAsBase64,
-  getImageDimensions,
-} from "../utils.js";
+import { GenerationError, fetchAsBase64 } from "../utils.js";
 
 // ── Constants ────────────────────────────────────────────────────────────
 
@@ -78,7 +75,32 @@ export interface GoogleVertexConfig {
 
 export class GoogleVertexImageProvider implements ImageProvider {
   readonly name = PROVIDER_NAME;
-  readonly models = GOOGLE_VERTEX_IMAGE_MODELS;
+  readonly models = GOOGLE_VERTEX_IMAGE_MODELS.map((model) => {
+    const capabilityModel = MODEL_MAP[model.id] ?? model.id;
+    const capabilities = getGeminiImageCapabilities(capabilityModel);
+    return {
+      ...model,
+      capabilityModel,
+      optionsProvider: "gemini" as const,
+      imageCapabilities: {
+        outputFormats: ["png"] as const,
+        qualities: [],
+        resolutions: capabilities.resolutions,
+        defaultResolution: capabilities.defaultResolution,
+        providerAspectRatio: "omit" as const,
+        aspectRatios: Object.values(capabilities.ratios),
+        inputModes: ["text-to-image", "image-to-image"] as const,
+        maxInputImages: capabilities.maxInputImages,
+        maxOutputs: 1,
+        ...(capabilities.thinkingLevels
+          ? {
+              thinkingLevels: capabilities.thinkingLevels,
+              defaultThinkingLevel: capabilities.defaultThinkingLevel,
+            }
+          : {}),
+      },
+    };
+  });
 
   private client: GoogleGenAI;
 
@@ -98,6 +120,25 @@ export class GoogleVertexImageProvider implements ImageProvider {
     });
   }
 
+  validateParams(params: ImageGenerateParams): void {
+    const caps = this.models.find(
+      (item) => item.id === params.model,
+    )?.imageCapabilities;
+    assertCapabilities(caps, params);
+    const model = MODEL_MAP[params.model] ?? params.model;
+    try {
+      resolveGeminiImageOptions({ ...params, model });
+    } catch (error) {
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        error instanceof Error
+          ? error.message
+          : "Invalid Gemini image options.",
+      );
+    }
+  }
+
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
     const apiModel = MODEL_MAP[params.model];
     if (!apiModel) {
@@ -108,15 +149,16 @@ export class GoogleVertexImageProvider implements ImageProvider {
       );
     }
 
-    const options = resolveImageOptions(params);
-    const aspectRatio = nearestImageAspectRatio(
-      options.aspectRatio,
-      Object.values(IMAGE_RATIOS).filter((ratio) => ratio !== "9:21"),
-    );
+    this.validateParams(params);
+    const options = resolveGeminiImageOptions({ ...params, model: apiModel });
+    const { aspectRatio } = options;
     const imageSize =
-      options.resolution === "auto"
+      options.resolution === "auto" ||
+      !getGeminiImageCapabilities(apiModel).supportsImageSize
         ? undefined
-        : options.resolution.toUpperCase();
+        : options.resolution === "0.5k"
+          ? "512"
+          : options.resolution.toUpperCase();
 
     // Build content parts: text prompt + optional input images.
     const parts: Array<
@@ -144,9 +186,19 @@ export class GoogleVertexImageProvider implements ImageProvider {
         config: {
           responseModalities: ["IMAGE"],
           imageConfig: {
-            aspectRatio,
+            ...(!params.aspectRatioMode ? { aspectRatio } : {}),
             ...(imageSize ? { imageSize } : {}),
           },
+          ...(options.thinkingLevel
+            ? {
+                thinkingConfig: {
+                  thinkingLevel:
+                    options.thinkingLevel === "high"
+                      ? ThinkingLevel.HIGH
+                      : ThinkingLevel.MINIMAL,
+                },
+              }
+            : {}),
         },
       });
     } catch (err) {
@@ -194,7 +246,10 @@ export class GoogleVertexImageProvider implements ImageProvider {
 
     const mimeType = inlineData.mimeType ?? "image/png";
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
-    const { width, height } = getImageDimensions(params);
+    const { width, height } = calculateGeminiImageSize({
+      ...params,
+      model: apiModel,
+    });
 
     return { url: dataUri, mimeType, width, height };
   }

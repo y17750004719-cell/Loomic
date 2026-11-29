@@ -142,10 +142,10 @@ it("rolls back failed multi-table changes and replays an interrupted commit", as
   });
 });
 
-it("preserves invalid JSON instead of silently resetting user data", async () => {
+it("ignores retired JSON files and preserves their bytes", async () => {
   const db = await fixture();
   await writeFile(join(db.root, "projects.json"), "{broken");
-  await expect(db.transaction(() => undefined)).rejects.toThrow();
+  await expect(db.transaction(() => undefined)).resolves.toBeUndefined();
   expect(await readFile(join(db.root, "projects.json"), "utf8")).toBe(
     "{broken",
   );

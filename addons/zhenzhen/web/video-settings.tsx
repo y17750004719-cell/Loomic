@@ -1,5 +1,8 @@
 "use client";
+
 import { useEffect, useId, useState } from "react";
+import { isReusableVideoMetadata } from "../server/video-models.js";
+import { ZHENZHEN_VIDEO_METADATA_LABELS as labels } from "./video-labels";
 import { videoProfile } from "./video-options.js";
 export type VideoSettingsValue = {
   duration?: number | undefined;
@@ -37,37 +40,16 @@ const jsonFields = new Set([
   "voiceIds",
   "multi_prompt",
 ]);
-const labels: Record<string, string> = {
-  video_url: "参考视频 URL 列表",
-  audio_url: "参考音频 URL 列表",
-  audio_urls: "参考音频 URL 列表",
-  draft_task_id: "已完成的样片任务 ID",
-  draft_cache: "已完成样片的缓存 ID",
-  generate_audio: "生成声音",
-  return_last_frame: "返回尾帧",
-  draft: "生成 480p 样片",
-  duration: "自动时长（填 -1）",
-  seed: "随机种子",
-  quality: "修复模型",
-  omni_reference_task_type: "参考方式",
-  keepOriginalSound: "保留原声",
-  characterOrientation: "主体朝向",
-  sessionId: "人脸会话 ID",
-  faceId: "人脸 ID",
-  audioId: "音频 ID",
-  script_name: "剧本名称",
-  output_format: "成片格式",
-  frames: "帧数（22+17n）",
-  content: "多模态参考素材",
-  elementIds: "主体 ID 列表",
-  voiceIds: "音色 ID 列表",
-};
 export function ZhenzhenVideoSettings({
   model,
   value,
   onChange,
   onValidityChange,
+  surface = "canvas",
+  disabled = false,
 }: {
+  surface?: "canvas" | "preference";
+  disabled?: boolean;
   model: string;
   value: VideoSettingsValue;
   onChange: (patch: Partial<VideoSettingsValue>) => void;
@@ -108,6 +90,7 @@ export function ZhenzhenVideoSettings({
       ),
     );
   const rules = profile.rules;
+  const canvas = surface === "canvas";
   const operation = rules?.operation ?? "generate";
   const fieldClass =
     "mt-1 w-full rounded border border-border bg-card px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
@@ -120,6 +103,7 @@ export function ZhenzhenVideoSettings({
       {label}
       {rules?.requiredFields?.includes(field) ? " *" : ""}
       <select
+        disabled={disabled}
         aria-label={`ZHENZHEN ${label}`}
         className={fieldClass}
         value={value[field] ?? ""}
@@ -173,10 +157,12 @@ export function ZhenzhenVideoSettings({
       {profile.limits.allowedAspectRatios.length > 0 &&
         operation === "generate" &&
         select("aspectRatio", "宽高比", profile.limits.allowedAspectRatios)}
-      {rules?.maxVideos !== undefined &&
+      {canvas &&
+        rules?.maxVideos !== undefined &&
         rules.maxVideos > 0 &&
         rules.strategy !== "minimax-v2" && (
           <JsonField
+            disabled={disabled}
             key={`${model}:video`}
             label={`参考视频 URL 列表${rules.videoRequired ? " *" : ""}（最多 ${rules.maxVideos}）`}
             value={
@@ -199,16 +185,21 @@ export function ZhenzhenVideoSettings({
             placeholder={'["https://…/source.mp4"]'}
           />
         )}
-      {rules && rules.maxAudios > 0 && rules.strategy !== "minimax-v2" && (
+      {canvas &&
+        rules &&
+        rules.maxAudios > 0 &&
+        rules.strategy !== "minimax-v2" && (
+          <JsonField
+            disabled={disabled}
+            key={`${model}:audios`}
+            label={`参考音频 URL 列表（最多 ${rules.maxAudios}）`}
+            value={metadata.audio_urls ?? metadata.audio_url}
+            onChange={(v) => update("audio_urls", v)}
+          />
+        )}
+      {canvas && rules?.strategy === "minimax-v2" && (
         <JsonField
-          key={`${model}:audios`}
-          label={`参考音频 URL 列表（最多 ${rules.maxAudios}）`}
-          value={metadata.audio_urls ?? metadata.audio_url}
-          onChange={(v) => update("audio_urls", v)}
-        />
-      )}
-      {rules?.strategy === "minimax-v2" && (
-        <JsonField
+          disabled={disabled}
           key={`${model}:content`}
           label="多模态内容（text、图片、视频、音频及角色）"
           value={native.content}
@@ -216,16 +207,18 @@ export function ZhenzhenVideoSettings({
           placeholder={'[{"type":"text","text":"提示词"}]'}
         />
       )}
-      {rules?.strategy === "minimax-v2" && (
+      {canvas && rules?.strategy === "minimax-v2" && (
         <JsonField
+          disabled={disabled}
           key={`${model}:audio`}
           label="声音控制（可选）"
           value={native.audio_control}
           onChange={(v) => setNative("audio_control", v)}
         />
       )}
-      {rules?.strategy === "motion" && (
+      {canvas && rules?.strategy === "motion" && (
         <JsonField
+          disabled={disabled}
           key={`${model}:motion`}
           label="动效内容与模板（可选）"
           value={native.motion}
@@ -233,7 +226,25 @@ export function ZhenzhenVideoSettings({
         />
       )}
       <details>
-        <summary className="cursor-pointer text-xs">更多模型选项</summary>
+        {/* fieldset disables form controls, not the details toggle. */}
+        <summary
+          tabIndex={disabled ? -1 : undefined}
+          aria-disabled={disabled || undefined}
+          className={
+            disabled
+              ? "pointer-events-none cursor-not-allowed text-xs text-muted-foreground"
+              : "cursor-pointer text-xs"
+          }
+          onClick={(event) => {
+            if (disabled) event.preventDefault();
+          }}
+          onKeyDown={(event) => {
+            if (disabled && (event.key === "Enter" || event.key === " "))
+              event.preventDefault();
+          }}
+        >
+          更多模型选项
+        </summary>
         <div className="mt-3 space-y-3">
           {(rules?.metadataFields ?? ["extend_from_task_id"])
             .filter(
@@ -242,6 +253,7 @@ export function ZhenzhenVideoSettings({
                   key,
                 ),
             )
+            .filter((key) => canvas || isReusableVideoMetadata(key))
             .map((key) => {
               const label = labels[key] ?? key;
               const selected = metadata[key];
@@ -250,6 +262,7 @@ export function ZhenzhenVideoSettings({
                   <label key={key} className="block text-xs">
                     {label}
                     <select
+                      disabled={disabled}
                       aria-label={label}
                       className={fieldClass}
                       value={selected === undefined ? "" : String(selected)}
@@ -271,6 +284,7 @@ export function ZhenzhenVideoSettings({
               if (jsonFields.has(key))
                 return (
                   <JsonField
+                    disabled={disabled}
                     key={`${model}:${key}`}
                     label={label}
                     value={selected}
@@ -297,6 +311,7 @@ export function ZhenzhenVideoSettings({
                     : ""}
                   {options ? (
                     <select
+                      disabled={disabled}
                       id={`${uid}-${key}`}
                       value={String(selected ?? "")}
                       className={fieldClass}
@@ -311,6 +326,7 @@ export function ZhenzhenVideoSettings({
                     </select>
                   ) : (
                     <input
+                      disabled={disabled}
                       id={`${uid}-${key}`}
                       className={fieldClass}
                       type={numericFields.has(key) ? "number" : "text"}
@@ -340,11 +356,13 @@ function JsonField({
   value,
   onChange,
   placeholder = "JSON 数组或对象",
+  disabled = false,
 }: {
   label: string;
   value: unknown;
   onChange: (value: unknown) => void;
   placeholder?: string;
+  disabled?: boolean;
 }) {
   const [text, setText] = useState(
     value === undefined ? "" : JSON.stringify(value),
@@ -357,6 +375,7 @@ function JsonField({
     <label className="block text-xs" htmlFor={id}>
       {label}
       <textarea
+        disabled={disabled}
         id={id}
         aria-invalid={!!error}
         aria-describedby={error ? `${id}-error` : undefined}

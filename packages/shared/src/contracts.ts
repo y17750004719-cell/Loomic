@@ -9,6 +9,11 @@ import { imageEraseBindingSchema } from "./image-erase.js";
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
 
+import {
+  imageGenerationPreferenceSchema,
+  videoGenerationPreferenceSchema,
+} from "./media-preferences.js";
+
 export const identifierSchema = z.string().min(1);
 export const timestampSchema = z.string().datetime({ offset: true });
 
@@ -66,16 +71,6 @@ export const messageMentionSchema = z.discriminatedUnion("mentionType", [
   brandKitAssetMentionSchema,
   skillMentionSchema,
 ]);
-
-export const imageGenerationPreferenceSchema = z.object({
-  mode: z.enum(["auto", "manual"]),
-  models: z.array(z.string().min(1)),
-});
-
-export const videoGenerationPreferenceSchema = z.object({
-  mode: z.enum(["auto", "manual"]),
-  models: z.array(z.string().min(1)),
-});
 
 export const runCreateRequestSchema = z.object({
   sessionId: sessionIdSchema,
@@ -140,6 +135,11 @@ export const projectSummarySchema = z.object({
 
 const workflowImageSettings = z.object({
   aspectRatio: z.string().optional(),
+  size: z
+    .string()
+    .regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)
+    .optional(),
+  inputFidelity: z.enum(["high", "low"]).optional(),
   quality: z.string().optional(),
   thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
   resolution: z.string().optional(),
@@ -164,7 +164,6 @@ const workflowImageSettings = z.object({
     })
     .strict()
     .optional(),
-  providerOptions: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const workflowCanvasNodeSchema = z.object({
@@ -558,16 +557,6 @@ export const modelInfoSchema = z.object({
 
 export const chatSessionIdSchema = identifierSchema;
 
-export const chatToolActivitySchema = z.object({
-  toolCallId: z.string().min(1),
-  toolName: z.string().min(1),
-  status: z.enum(["running", "completed"]),
-  input: z.record(z.unknown()).optional(),
-  output: z.record(z.unknown()).optional(),
-  outputSummary: z.string().optional(),
-  artifacts: z.array(toolArtifactSchema).optional(),
-});
-
 export const chatSessionSummarySchema = z.object({
   id: chatSessionIdSchema,
   title: z.string(),
@@ -657,7 +646,6 @@ export const chatMessageSchema = z.object({
   id: identifierSchema,
   role: z.enum(["user", "assistant"]),
   content: z.string(),
-  toolActivities: z.array(chatToolActivitySchema).nullable().optional(),
   contentBlocks: z.array(contentBlockSchema).nullable().optional(),
   createdAt: timestampSchema,
 });
@@ -665,7 +653,6 @@ export const chatMessageSchema = z.object({
 export const chatMessageCreateRequestSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string(),
-  toolActivities: z.array(chatToolActivitySchema).nullable().optional(),
   contentBlocks: z.array(contentBlockSchema).nullable().optional(),
 });
 
@@ -693,19 +680,12 @@ export type ImageBlock = z.infer<typeof imageBlockSchema>;
 export type MessageMention = z.infer<typeof messageMentionSchema>;
 export type MentionBlock = z.infer<typeof mentionBlockSchema>;
 export type ImageAttachment = z.infer<typeof imageAttachmentSchema>;
-export type ImageGenerationPreference = z.infer<
-  typeof imageGenerationPreferenceSchema
->;
-export type VideoGenerationPreference = z.infer<
-  typeof videoGenerationPreferenceSchema
->;
 export type ContentBlock = z.infer<typeof contentBlockSchema>;
 export type ChatSessionSummary = z.infer<typeof chatSessionSummarySchema>;
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export type ChatMessageCreateRequest = z.infer<
   typeof chatMessageCreateRequestSchema
 >;
-export type ChatToolActivity = z.infer<typeof chatToolActivitySchema>;
 export type ProfileUpdateRequest = z.infer<typeof profileUpdateRequestSchema>;
 export type WorkspaceSettings = z.infer<typeof workspaceSettingsSchema>;
 export type ModelInfo = z.infer<typeof modelInfoSchema>;

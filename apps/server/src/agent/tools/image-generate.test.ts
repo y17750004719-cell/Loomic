@@ -1,6 +1,7 @@
+import { convertToOpenAIFunction } from "@langchain/core/utils/function_calling";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { generateImage } from "../../generation/image-generation.js";
+import { generatePreparedImage } from "../../generation/image-generation.js";
 import {
   clearProviders,
   registerImageProvider,
@@ -8,7 +9,8 @@ import {
 import { createImageGenerateTool, runImageGenerate } from "./image-generate.js";
 
 vi.mock("../../generation/image-generation.js", () => ({
-  generateImage: vi.fn(),
+  generatePreparedImage: vi.fn(),
+  assertImageOutputFormatSupported: vi.fn(),
 }));
 
 describe("runImageGenerate direct persistence", () => {
@@ -26,7 +28,7 @@ describe("runImageGenerate direct persistence", () => {
       ],
       generate: vi.fn(),
     });
-    vi.mocked(generateImage).mockResolvedValue({
+    vi.mocked(generatePreparedImage).mockResolvedValue({
       url: "https://provider.example/image.png",
       mimeType: "image/png",
       width: 1024,
@@ -37,14 +39,9 @@ describe("runImageGenerate direct persistence", () => {
       {
         title: "Test image",
         prompt: "A test image",
-        model: "test-image:model",
         outputFormat: "webp",
-        providerOptions: {
-          openai: {
-            background: "transparent",
-            outputCompression: 80,
-          },
-        },
+        background: "transparent",
+        outputCompression: 80,
       },
       async () => ({
         url: "https://signed.example/image.png?token=test",
@@ -59,20 +56,22 @@ describe("runImageGenerate direct persistence", () => {
       width: 1024,
       height: 768,
     });
-    expect(generateImage).toHaveBeenCalledWith(
-      "test-image",
+    expect(generatePreparedImage).toHaveBeenCalledWith(
       expect.objectContaining({
-        quality: "high",
-        outputFormat: "webp",
-        background: "transparent",
-        outputCompression: 80,
+        providerName: "test-image",
+        params: expect.objectContaining({
+          outputFormat: "webp",
+          background: "transparent",
+          outputCompression: 80,
+        }),
       }),
     );
   });
 });
 
 describe("generate_image schema", () => {
-  it("accepts vendor-owned root options through the Agent schema", async () => {
+  afterEach(clearProviders);
+  it("accepts canonical Agent options and rejects provider-owned fields", async () => {
     const model = {
       id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare",
       provider: "ZHENZHEN/z-image",
@@ -81,26 +80,28 @@ describe("generate_image schema", () => {
     };
     const submit = vi.fn(async () => ({ jobId: "job-native", pending: true }));
     const generate = createImageGenerateTool({
-      availableModels: [model],
       submitImageJob: submit,
+    });
+    registerImageProvider({
+      name: model.provider,
+      models: [model],
+      generate: vi.fn(),
     });
     const references = Array(16).fill("https://cdn.test/ref.png");
     await generate.invoke({
       title: "Cat",
       prompt: "A cat",
-      model: model.id,
       quality: "max",
-      ratio: "5:4",
+      aspectRatio: "5:4",
       inputImages: references,
-      providerOptions: { zhenzhen: { size: "1600x1200" } },
     });
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
         quality: "max",
-        ratio: "5:4",
+        aspectRatio: "5:4",
         inputImages: references,
-        providerOptions: { zhenzhen: { size: "1600x1200" } },
       }),
+      expect.any(String),
     );
   });
   it("forwards ZHENZHEN-owned settings through Agent job submission", async () => {
@@ -113,13 +114,16 @@ describe("generate_image schema", () => {
       optionsProvider: "zhenzhen",
     };
     const tool = createImageGenerateTool({
-      availableModels: [model],
       submitImageJob: submit,
+    });
+    registerImageProvider({
+      name: model.provider,
+      models: [model],
+      generate: vi.fn(),
     });
     await tool.invoke({
       title: "Cat",
       prompt: "A cat",
-      model: model.id,
       quality: "max",
       complexity: "low",
       moderation: "auto",
@@ -130,6 +134,7 @@ describe("generate_image schema", () => {
         complexity: "low",
         moderation: "auto",
       }),
+      expect.any(String),
     );
   });
   it.each([undefined, "1k", "auto"] as const)(
@@ -143,27 +148,37 @@ describe("generate_image schema", () => {
         description: "GIF model",
         supportsGifAnimation: true,
       };
+      registerImageProvider({
+        name: model.provider,
+        models: [model],
+        generate: vi.fn(),
+      });
       const tool = createImageGenerateTool({
-        availableModels: [model],
         submitImageJob: submit,
       });
       await tool.invoke({
         title: "Loop",
         prompt: "A cat blinking",
-        model: model.id,
         outputFormat: "gif",
         ...(resolution ? { resolution } : {}),
       });
       expect(submit).toHaveBeenCalledWith(
         expect.objectContaining({
-          resolution: resolution ?? "auto",
-          quality: "high",
+          ...(resolution ? { resolution } : {}),
           outputFormat: "gif",
         }),
+        expect.any(String),
       );
     },
   );
   it("returns a background pending state without reporting a failure", async () => {
+    registerImageProvider({
+      name: "image",
+      models: [
+        { id: "image:model", displayName: "Image", description: "Image" },
+      ],
+      generate: vi.fn(),
+    });
     const result = await runImageGenerate(
       {
         title: "Cat",
@@ -186,8 +201,14 @@ describe("generate_image schema", () => {
     "defaults Agent jobs to high and preserves explicit %s quality",
     async (quality) => {
       const submit = vi.fn(async () => ({ jobId: "job-1" }));
+      registerImageProvider({
+        name: "image",
+        models: [
+          { id: "image:model", displayName: "Image", description: "Image" },
+        ],
+        generate: vi.fn(),
+      });
       const tool = createImageGenerateTool({
-        availableModels: [],
         submitImageJob: submit,
       });
       await tool.invoke({
@@ -196,10 +217,8 @@ describe("generate_image schema", () => {
         ...(quality ? { quality } : {}),
       });
       expect(submit).toHaveBeenCalledWith(
-        expect.objectContaining({
-          quality: quality ?? "high",
-          resolution: "2k",
-        }),
+        expect.objectContaining({ ...(quality ? { quality } : {}) }),
+        expect.any(String),
       );
     },
   );
@@ -210,13 +229,19 @@ describe("generate_image schema", () => {
       width: 1024,
       height: 1024,
     }));
+    registerImageProvider({
+      name: "image",
+      models: [
+        { id: "image:model", displayName: "Image", description: "Image" },
+      ],
+      generate: vi.fn(),
+    });
     await runImageGenerate(
       {
         title: "Cat",
         prompt: "A cat",
         model: "image:model",
-        ratio: "custom",
-        customRatio: "1.5",
+        aspectRatio: "3:2",
         resolution: "1k",
         quality: "high",
         outputFormat: "webp",
@@ -229,8 +254,7 @@ describe("generate_image schema", () => {
     );
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
-        ratio: "custom",
-        customRatio: "1.5",
+        aspectRatio: "3:2",
         resolution: "1k",
         quality: "high",
         outputFormat: "webp",
@@ -238,16 +262,45 @@ describe("generate_image schema", () => {
         outputCompression: 0,
         complexity: "low",
       }),
+      expect.any(String),
     );
   });
 
-  it("does not expose canvas placement controls", () => {
-    const tool = createImageGenerateTool({ availableModels: [] });
-    const shape = (tool.schema as { shape: Record<string, unknown> }).shape;
+  it("declares only task inputs and still rejects invalid manual calls", async () => {
+    const submitImageJob = vi.fn();
+    const tool = createImageGenerateTool({
+      preference: { mode: "manual", models: ["test"] },
+      submitImageJob,
+    });
+    const { parameters } = convertToOpenAIFunction(tool);
+    expect(parameters).toMatchObject({
+      type: "object",
+      required: ["title", "prompt"],
+      additionalProperties: false,
+    });
+    const properties = "properties" in parameters ? parameters.properties : {};
+    expect(Object.keys(properties ?? {}).sort()).toEqual([
+      "inputImages",
+      "prompt",
+      "title",
+    ]);
 
-    expect(shape).not.toHaveProperty("placementX");
-    expect(shape).not.toHaveProperty("placementY");
-    expect(shape).not.toHaveProperty("placementWidth");
-    expect(shape).not.toHaveProperty("placementHeight");
+    for (const input of [
+      { title: "Image", inputImages: [] },
+      { title: "Image", prompt: "" },
+      { title: "Image", prompt: "Test", inputImages: [42] },
+      { title: "Fixture", prompt: "Test", placementX: 0 },
+      { title: "Fixture", prompt: "Test", model: "forged" },
+    ]) {
+      await expect(
+        tool.invoke({
+          type: "tool_call",
+          name: tool.name,
+          id: "invalid-manual-input",
+          args: { ...input, aspectRatio: "1:1" },
+        }),
+      ).rejects.toThrow(/did not match expected schema/);
+    }
+    expect(submitImageJob).not.toHaveBeenCalled();
   });
 });
