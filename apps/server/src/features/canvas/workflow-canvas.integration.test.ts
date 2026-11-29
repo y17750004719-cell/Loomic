@@ -111,6 +111,16 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
           models: ["gpt-image-2.6-flare"],
           enabled: true,
         },
+        {
+          providerId: "openai",
+          connectionId: "test-video",
+          protocol: "openai-video",
+          apiKey: "test-key",
+          baseUrl: "https://video.example.invalid/v1",
+          capabilities: ["video"],
+          models: ["sora-2"],
+          enabled: true,
+        },
       ],
     },
     {},
@@ -256,6 +266,7 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
     const videoRequest = {
       ...request,
       node_id: "video",
+      model: "openai/test-video:sora-2",
       duration: 4,
       resolution: "720p",
       idempotency_key: "workflow-video-run",
@@ -272,6 +283,7 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
     const videoJob = videoQueued.json().job;
     expect(videoJob.payload).toMatchObject({
       node_id: "video",
+      model: "openai/test-video:sora-2",
       duration: 4,
       resolution: "720p",
     });
@@ -337,96 +349,81 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
   }
 }, 30_000);
 
-it("migrates the newest visible legacy source per tool before stripping it on save", async () => {
+it("round-trips canvas overrides, image options and chat content blocks", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-image-actions-"));
   const env = loadServerEnv({ dataRoot: root }, {});
   const app = buildApp({ env });
-  const client = createLocalClient(env);
   const settingsUrl = "/api/workspace/settings";
-  const oldModel = {
-    type: "model",
-    connectionId: "provider/image",
-    modelId: "old",
-  };
-  const currentModel = { ...oldModel, modelId: "current" };
   const cutout = {
     type: "runninghub",
     definitionId: "fixture",
     revision: 1,
     map: { image: "original" },
   };
+  const imageActions = {
+    erase: {
+      type: "model",
+      connectionId: "provider/image",
+      modelId: "workspace",
+    },
+  };
   try {
-    async function seed(
-      name: string,
-      day: number,
-      actions: Record<string, unknown>,
-    ) {
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { name },
-      });
-      expect(created.statusCode).toBe(201);
-      const { project } = created.json();
-      const id = project.primaryCanvas.id;
-      const query = await client
-        .from("canvases")
-        .update({
-          updated_at: `2025-01-0${day}T00:00:00Z`,
-          content: { ...emptyWorkflowContent, actions },
-          ...(name === "deleted" ? { deleted_at: "2025-01-09T00:00:00Z" } : {}),
-        })
-        .eq("id", id);
-      expect(query.error).toBeNull();
-      return `/api/workflow-canvases/${id}`;
-    }
-    await seed("older", 1, { erase: oldModel, repaint: oldModel });
-    const recent = await seed("recent", 2, { cutout, erase: currentModel });
-    await seed("deleted", 3, { erase: oldModel });
-    await seed("invalid", 4, {
-      erase: { type: "model", connectionId: "provider/image" },
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: { name: "Actions" },
     });
-    const foreign = await client
-      .from("workspaces")
-      .insert({
-        name: "Other workspace",
-        owner_user_id: (await app.inject({ url: "/api/viewer" })).json().profile
-          .id,
-      })
-      .select()
-      .single();
-    if (foreign.error) throw foreign.error;
-    const foreignProject = await client
-      .from("projects")
-      .insert({
-        name: "Other project",
-        slug: "other",
-        workspace_id: foreign.data.id,
-      })
-      .select()
-      .single();
-    if (foreignProject.error) throw foreignProject.error;
-    const foreignCanvas = await client.from("canvases").insert({
-      name: "Other canvas",
-      project_id: foreignProject.data.id,
-      canvas_type: "workflow",
-      updated_at: "2025-01-05T00:00:00Z",
-      content: { ...emptyWorkflowContent, actions: { erase: oldModel } },
-    });
-    expect(foreignCanvas.error).toBeNull();
+    expect(created.statusCode).toBe(201);
+    const url = `/api/workflow-canvases/${created.json().project.primaryCanvas.id}`;
+    const actions = {
+      cutout,
+      erase: { ...imageActions.erase, modelId: "canvas" },
+    };
+    const node = {
+      id: "gen",
+      type: "generation",
+      position: { x: 0, y: 0 },
+      data: { size: "1536x1024", inputFidelity: "high" },
+    };
     const saved = await app.inject({
       method: "PUT",
-      url: recent,
-      payload: { content: emptyWorkflowContent },
+      url,
+      payload: { content: { ...emptyWorkflowContent, actions, nodes: [node] } },
     });
     expect(saved.statusCode).toBe(200);
-    expect(
-      (await app.inject({ url: recent })).json().canvas.content.actions,
-    ).toBeUndefined();
-    const imageActions = { cutout, erase: currentModel, repaint: oldModel };
+    expect((await app.inject({ url })).json().canvas.content).toMatchObject({
+      actions,
+      nodes: [node],
+    });
     expect(
       (await app.inject({ url: settingsUrl })).json().settings.imageActions,
-    ).toEqual(imageActions);
+    ).toEqual({});
+    const canvasId = created.json().project.primaryCanvas.id;
+    const session = await app.inject({
+      method: "POST",
+      url: `/api/canvases/${canvasId}/sessions`,
+    });
+    expect(session.statusCode).toBe(201);
+    const messagesUrl = `/api/sessions/${session.json().session.id}/messages`;
+    const contentBlocks = [{ type: "text", text: "Fixture reply" }];
+    for (const payload of [
+      { role: "user", content: "Fixture question" },
+      { role: "assistant", content: "Fixture reply", contentBlocks },
+    ]) {
+      expect(
+        (await app.inject({ method: "POST", url: messagesUrl, payload }))
+          .statusCode,
+      ).toBe(201);
+    }
+    const history = await app.inject({ url: messagesUrl });
+    expect(history.statusCode).toBe(200);
+    expect(history.json().messages).toMatchObject([
+      {
+        role: "user",
+        contentBlocks: [{ type: "text", text: "Fixture question" }],
+      },
+      { role: "assistant", contentBlocks },
+    ]);
     async function update(payload: Record<string, unknown>) {
       const response = await app.inject({
         method: "PUT",
@@ -436,6 +433,7 @@ it("migrates the newest visible legacy source per tool before stripping it on sa
       expect(response.statusCode).toBe(200);
       return response.json().settings;
     }
+    await update({ imageActions });
     expect(await update({ defaultModel: "new-agent" })).toEqual({
       defaultModel: "new-agent",
       imageActions,

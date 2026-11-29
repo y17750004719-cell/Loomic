@@ -27,7 +27,9 @@ function fixture(model = MODEL) {
       model: id,
       prompt: "A red ball bouncing",
       resolution: "auto" as const,
-      quality: "high" as const,
+      ...(model.startsWith("zhenzhen-image-nb-")
+        ? {}
+        : { quality: "high" as const }),
     },
   };
 }
@@ -134,7 +136,7 @@ describe("ZHENZHEN asynchronous images", () => {
       ...params,
       quality: "max",
       inputImages: images,
-      providerOptions: { zhenzhen: { size: "1600x1200" } },
+      size: "1600x1200",
     });
     expect(body(fetchImpl)).toMatchObject({
       size: "1600x1200",
@@ -149,7 +151,8 @@ describe("ZHENZHEN asynchronous images", () => {
     await provider.createPrediction({
       ...params,
       outputFormat: "gif",
-      providerOptions: { zhenzhen: { size: "512x512", frameCount: 4 } },
+      size: "512x512",
+      frameCount: 4,
     });
     expect(body(fetchImpl)).toMatchObject({ size: "512x512", frame_count: 4 });
     fetchImpl.mockClear();
@@ -157,7 +160,8 @@ describe("ZHENZHEN asynchronous images", () => {
       provider.createPrediction({
         ...params,
         outputFormat: "gif",
-        providerOptions: { zhenzhen: { size: "1024x1024", frameCount: 8 } },
+        size: "1024x1024",
+        frameCount: 8,
       }),
     ).rejects.toMatchObject({ code: "invalid_gif_size" });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -168,8 +172,9 @@ describe("ZHENZHEN asynchronous images", () => {
       ...params,
       outputFormat: "gif",
       resolution: "1k",
-      ratio: "wide",
-      providerOptions: { openai: { frameCount: 9, frameDurationMs: 300 } },
+      aspectRatio: "16:9",
+      frameCount: 9,
+      frameDurationMs: 300,
     });
     expect(body(fetchImpl)).toMatchObject({
       model: MODEL,
@@ -189,9 +194,8 @@ describe("ZHENZHEN asynchronous images", () => {
         "data:image/png;base64,aW1hZ2U=",
         "https://cdn.test/ref.png",
       ],
-      providerOptions: {
-        openai: { outputCompression: 80, background: "opaque" },
-      },
+      outputCompression: 80,
+      background: "opaque",
     });
     expect(body(fetchImpl)).toMatchObject({
       size: "2048x2048",
@@ -252,6 +256,21 @@ describe("ZHENZHEN asynchronous images", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("rejects exact pixels for Lowprice GIF even with auto resolution", async () => {
+    const { fetchImpl, provider, params } = fixture(
+      "zhenzhen-image-g-v2.6-lowprice",
+    );
+    await expect(
+      provider.createPrediction({
+        ...params,
+        resolution: "auto",
+        outputFormat: "gif",
+        size: "512x512",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_gif_size" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("rejects model-specific options on other ZHENZHEN model families", async () => {
     const { fetchImpl, provider, params } = fixture(
       "zhenzhen-image-g-v2.6-lowprice",
@@ -274,7 +293,7 @@ describe("ZHENZHEN asynchronous images", () => {
     expect(provider.models[0]?.supportsOutputFormat).toBeUndefined();
     await provider.createPrediction({
       ...params,
-      ratio: "wide",
+      aspectRatio: "16:9",
       resolution: "4k",
       inputImages: ["https://cdn.test/ref.png"],
     });
@@ -295,7 +314,7 @@ describe("ZHENZHEN asynchronous images", () => {
     await provider.createPrediction({
       ...params,
       resolution: "2k",
-      ratio: "wide",
+      aspectRatio: "16:9",
       outputFormat: "png",
     });
     expect(body(fetchImpl)).toMatchObject({

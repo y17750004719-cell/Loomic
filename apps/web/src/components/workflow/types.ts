@@ -41,7 +41,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   lastFrameUrl?: string | undefined;
   uploading?: boolean | undefined;
   outputFormat?: ImageOutputOptions["outputFormat"];
-  providerOptions?: ImageOutputOptions["providerOptions"];
+  providerOptions?: Record<string, unknown> | undefined;
   background?: ImageOutputOptions["background"];
   outputCompression?: ImageOutputOptions["outputCompression"];
   complexity?: ImageOutputOptions["complexity"];
@@ -59,6 +59,8 @@ export type WorkflowNodeData = Record<string, unknown> & {
   quality?: string | undefined;
   thinkingLevel?: "minimal" | "medium" | "high" | undefined;
   resolution?: string | undefined;
+  size?: string | undefined;
+  inputFidelity?: "high" | "low" | undefined;
   outputs?: WorkflowOutput[] | undefined;
   currentOutputId?: string | undefined;
   status?: "idle" | "queued" | "running" | "succeeded" | "failed" | undefined;

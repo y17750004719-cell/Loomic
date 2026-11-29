@@ -1,12 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import { convertToOpenAIFunction } from "@langchain/core/utils/function_calling";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
-import type { AvailableVideoModel } from "../../generation/providers/registry.js";
+import {
+  type AvailableVideoModel,
+  clearProviders,
+  registerVideoProvider,
+} from "../../generation/providers/registry.js";
+import { prepareCanonicalVideoRequest } from "../../generation/video-request-service.js";
 import {
   type SubmitVideoJobFn,
   createVideoGenerateTool,
   runVideoGenerate,
 } from "./video-generate.js";
+
+afterEach(clearProviders);
 
 const metasoModel: AvailableVideoModel = {
   id: "metaso/minimax-h3",
@@ -37,7 +45,6 @@ function input(
     duration: 5,
     resolution: "720p",
     aspectRatio: "16:9",
-    enableAudio: true,
     ...overrides,
   };
 }
@@ -53,18 +60,35 @@ describe("runVideoGenerate capability enforcement", () => {
       mimeType: "video/mp4",
     });
 
+    registerVideoProvider({
+      name: metasoModel.provider,
+      models: [metasoModel],
+      generate: vi.fn(),
+    });
     await runVideoGenerate(input(), submit, [metasoModel]);
+    expect(
+      (
+        await runVideoGenerate(input({ enableAudio: true }), undefined, [
+          metasoModel,
+        ])
+      ).error,
+    ).toContain("does not support audio");
 
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("enableAudio");
   });
 
-  it("rejects unsupported reference video and excess images before job submission", async () => {
-    const submit = vi.fn<SubmitVideoJobFn>();
+  it("rejects unsupported reference video and excess images before calling the provider", async () => {
+    const generate = vi.fn();
+    registerVideoProvider({
+      name: metasoModel.provider,
+      models: [metasoModel],
+      generate,
+    });
 
     const videoResult = await runVideoGenerate(
       input({ inputVideo: "https://cdn.example/source.mp4" }),
-      submit,
+      undefined,
       [metasoModel],
     );
     const imageResult = await runVideoGenerate(
@@ -75,13 +99,13 @@ describe("runVideoGenerate capability enforcement", () => {
           "https://cdn.example/3.png",
         ],
       }),
-      submit,
+      undefined,
       [metasoModel],
     );
 
     expect(videoResult.error).toContain("reference-video");
     expect(imageResult.error).toContain("at most 2");
-    expect(submit).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 });
 
@@ -104,6 +128,11 @@ describe("generate_video schema", () => {
           provider: "ZHENZHEN/z-video",
         },
       ];
+      registerVideoProvider({
+        name: "ZHENZHEN/z-video",
+        models: available,
+        generate: vi.fn(),
+      });
       const tool = createVideoGenerateTool({ availableModels: available });
       const parsed = tool.schema.parse({
         title: "A cat",
@@ -111,10 +140,24 @@ describe("generate_video schema", () => {
       });
       const submit = vi.fn<SubmitVideoJobFn>().mockResolvedValue({
         jobId: "job-video",
+        pending: true,
         error: "Job timed out after 600s",
       });
-      const result = await runVideoGenerate(parsed, submit, available);
-      expect(submit.mock.calls[0]?.[0].duration).toBe(duration);
+      const result = await runVideoGenerate(
+        {
+          ...parsed,
+          ...(profile.capabilities.textToVideo
+            ? {}
+            : { inputImages: ["https://cdn.example/ref.png"] }),
+        },
+        submit,
+        available,
+      );
+      const queued = submit.mock.calls[0]?.[0];
+      if (!queued) throw new Error("Expected a queued video request");
+      expect(
+        prepareCanonicalVideoRequest(queued, available).params.duration,
+      ).toBe(duration);
       expect(result).toMatchObject({
         jobId: "job-video",
         jobType: "video_generation",
@@ -124,13 +167,43 @@ describe("generate_video schema", () => {
     },
   );
 
-  it("does not expose canvas placement controls", () => {
-    const tool = createVideoGenerateTool({ availableModels: [] });
-    const shape = (tool.schema as { shape: Record<string, unknown> }).shape;
+  it("declares only task inputs and still rejects invalid manual calls", async () => {
+    const submitVideoJob = vi.fn();
+    const tool = createVideoGenerateTool({
+      preference: { mode: "manual", models: ["test"] },
+      submitVideoJob,
+    });
+    const { parameters } = convertToOpenAIFunction(tool);
+    expect(parameters).toMatchObject({
+      type: "object",
+      required: ["title", "prompt"],
+      additionalProperties: false,
+    });
+    const properties = "properties" in parameters ? parameters.properties : {};
+    expect(Object.keys(properties ?? {}).sort()).toEqual([
+      "inputImages",
+      "inputVideo",
+      "prompt",
+      "title",
+    ]);
 
-    expect(shape).not.toHaveProperty("placementX");
-    expect(shape).not.toHaveProperty("placementY");
-    expect(shape).not.toHaveProperty("placementWidth");
-    expect(shape).not.toHaveProperty("placementHeight");
+    for (const input of [
+      { title: "Video" },
+      { title: "", prompt: "Test" },
+      { title: "Video", prompt: "Test", inputVideo: 42 },
+      { title: "Video", prompt: "Test", inputImages: Array(51).fill("ref") },
+      { title: "Fixture", prompt: "Test", placementX: 0 },
+      { title: "Fixture", prompt: "Test", model: "forged" },
+    ]) {
+      await expect(
+        tool.invoke({
+          type: "tool_call",
+          name: tool.name,
+          id: "invalid-manual-input",
+          args: { ...input, aspectRatio: "1:1" },
+        }),
+      ).rejects.toThrow(/did not match expected schema/);
+    }
+    expect(submitVideoJob).not.toHaveBeenCalled();
   });
 });

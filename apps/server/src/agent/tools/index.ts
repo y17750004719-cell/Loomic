@@ -1,3 +1,4 @@
+import type { AgentMediaPreferences } from "../agent-config.js";
 import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
 
@@ -54,6 +55,7 @@ export function createMainAgentTools(
   deps: {
     createUserClient: (accessToken: string) => LocalClient;
     imageVision: ImageVision;
+    mediaPreferences?: AgentMediaPreferences | undefined;
     localStorageRoot?: string;
     persistImage?: PersistImageFn;
     submitImageJob?: SubmitImageJobFn;
@@ -67,6 +69,8 @@ export function createMainAgentTools(
     ...deps.imageVision.tools,
     createImageGenerateTool({
       imageVision: deps.imageVision,
+      preference: deps.mediaPreferences?.imageGenerationPreference,
+      mentionedModelIds: deps.mediaPreferences?.mentionedImageModels,
       ...(deps.persistImage ? { persistImage: deps.persistImage } : {}),
       ...(deps.submitImageJob ? { submitImageJob: deps.submitImageJob } : {}),
       ...(deps.localStorageRoot
@@ -74,6 +78,7 @@ export function createMainAgentTools(
         : {}),
     }),
     createVideoGenerateTool({
+      preference: deps.mediaPreferences?.videoGenerationPreference,
       ...(deps.submitVideoJob ? { submitVideoJob: deps.submitVideoJob } : {}),
     }),
     // File persistence and image editing mutate user content and are disabled.

@@ -495,7 +495,6 @@ describe("@loomic/shared contracts", () => {
     expect(result.imageGenerationPreference?.mode).toBe("manual");
     expect(result.imageGenerationPreference?.models).toEqual([
       "google/nano-banana-2",
-      "black-forest-labs/flux-kontext-pro",
     ]);
   });
 

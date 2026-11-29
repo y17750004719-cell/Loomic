@@ -11,10 +11,10 @@ const user: AuthenticatedUser = {
 };
 
 describe("settings service", () => {
-  it("normalizes the legacy default model when reading settings", async () => {
+  it("reads the configured default model and image action settings", async () => {
     const maybeSingle = vi.fn().mockResolvedValue({
       data: {
-        default_model: "change2pro/responses:gpt-6-astra",
+        default_model: "custom:configured",
         image_actions: {},
       },
       error: null,
@@ -29,7 +29,7 @@ describe("settings service", () => {
     await expect(
       service.getWorkspaceSettings(user, "workspace-1"),
     ).resolves.toEqual({
-      defaultModel: "change2pro/responses:gpt-6-sol",
+      defaultModel: "custom:configured",
       imageActions: {},
     });
   });

@@ -36,18 +36,40 @@ async function setup(options: Parameters<typeof registerRunRoutes>[2] = {}) {
 describe("Agent run HTTP routes", () => {
   it("prefers an explicit payload model over the workspace default", async () => {
     const { app, agentRuns } = await setup({
-      auth: { authenticate: vi.fn(async () => ({ id: "user", email: "u", accessToken: "token", userMetadata: {} })) },
-      settingsService: { getWorkspaceSettings: vi.fn(async () => ({ defaultModel: "workspace/model:default", imageActions: {} })) } as never,
-      viewerService: { ensureViewer: vi.fn(async () => ({ workspace: { id: "workspace" } })) } as never,
+      auth: {
+        authenticate: vi.fn(async () => ({
+          id: "user",
+          email: "u",
+          accessToken: "token",
+          userMetadata: {},
+        })),
+      },
+      settingsService: {
+        getWorkspaceSettings: vi.fn(async () => ({
+          defaultModel: "workspace/model:default",
+          imageActions: {},
+        })),
+      } as never,
+      viewerService: {
+        ensureViewer: vi.fn(async () => ({ workspace: { id: "workspace" } })),
+      } as never,
     });
     const response = await app.inject({
       method: "POST",
       url: "/api/agent/runs",
       headers: { authorization: "Bearer token" },
-      payload: { conversationId: "conversation-1", prompt: "hello", sessionId: "session-1", model: "relay/chat:selected" },
+      payload: {
+        conversationId: "conversation-1",
+        prompt: "hello",
+        sessionId: "session-1",
+        model: "relay/chat:selected",
+      },
     });
     expect(response.statusCode).toBe(202);
-    expect(agentRuns.createRun).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ model: "relay/chat:selected" }));
+    expect(agentRuns.createRun).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ model: "relay/chat:selected" }),
+    );
   });
 
   it("validates and accepts a run request", async () => {

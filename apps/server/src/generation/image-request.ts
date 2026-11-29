@@ -13,26 +13,33 @@ import { getImageAddon } from "../addons/registry.js";
 import {
   imageGenerationFields,
   imageOptionsSchema,
-  imageOutputFields,
   imageOutputOptionsSchema,
+  imageOutputFields as sharedImageOutputFields,
 } from "./image-options.js";
 import { getAvailableImageModels } from "./providers/registry.js";
 type ImageRequest = ImageGenerationOptions &
   ImageOutputOptions & {
     model?: string | undefined;
+    aspectRatioMode?: "provider" | undefined;
     inputImages?: string[] | undefined;
   };
 
 // Transport fields describe the tool contract; the selected provider validates values.
+export const imageOutputFields = sharedImageOutputFields;
+
 export const imageRequestFields = {
-  apiVersion: imageGenerationFields.apiVersion,
-  ratio: z
+  aspectRatio: z
     .string()
     .optional()
+    .describe("Canonical W:H aspect ratio, for example 16:9."),
+  size: z
+    .string()
+    .regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)
+    .optional()
     .describe(
-      "Aspect ratio preset or provider-native ratio. Defaults to square; use custom with customRatio. Gemini and ZHENZHEN also accept model-supported native ratios such as 5:4.",
+      "Exact WxH size; available only to canvas/provider-aware callers.",
     ),
-  customRatio: imageGenerationFields.customRatio,
+  inputFidelity: z.enum(["high", "low"]).optional(),
   resolution: z
     .string()
     .optional()
@@ -50,19 +57,15 @@ export const imageRequestFields = {
     .optional()
     .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
   ...imageOutputFields,
-  providerOptions: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe(
-      "Provider-owned options; the selected provider validates its namespace and fields.",
-    ),
 };
 
 export function parseImageRequestOptions(
   input: ImageRequest,
-): ImageGenerationOptions & ImageOutputOptions {
+): ImageGenerationOptions &
+  ImageOutputOptions & { ratio?: string | undefined } {
   const addon = getImageAddon(input.model);
-  if (addon) return addon.parseImageOptions(input);
+  const { aspectRatioMode, ...providerInput } = input;
+  if (addon) return addon.parseImageOptions(providerInput);
   const model = getAvailableImageModels().find(
     (item) => item.id === input.model,
   );
@@ -71,10 +74,6 @@ export function parseImageRequestOptions(
     model: model?.capabilityModel ?? model?.model ?? input.model,
   };
   if (model?.optionsProvider === "gemini") {
-    if (input.providerOptions && Object.keys(input.providerOptions).length)
-      throw new Error(
-        "Gemini image models do not accept OpenAI provider options.",
-      );
     if (input.outputFormat && input.outputFormat !== "png")
       throw new Error(
         "This Gemini generateContent route does not support selecting this output format.",
@@ -88,10 +87,25 @@ export function parseImageRequestOptions(
     model?.optionsProvider === "openai" ||
     getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat
   ) {
-    calculateOpenAIImageSize(ruleInput);
+    const { size } = calculateOpenAIImageSize({
+      ...ruleInput,
+      ...(aspectRatioMode ? { resolution: "auto" } : {}),
+    });
+    const { aspectRatio, ratio, ...options } =
+      resolveOpenAIImageOptions(ruleInput);
     return {
-      ...resolveOpenAIImageOptions(ruleInput),
+      ...options,
+      // An auto size on a native GPT model does not send the inferred ratio.
+      ...(size !== "auto" ||
+      input.outputFormat === "gif" ||
+      !getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat
+        ? { aspectRatio, ratio }
+        : {}),
       ...imageOutputOptionsSchema.parse(input),
+      ...(input.size !== undefined ? { size: input.size } : {}),
+      ...(input.inputFidelity !== undefined
+        ? { inputFidelity: input.inputFidelity }
+        : {}),
     };
   }
   return {

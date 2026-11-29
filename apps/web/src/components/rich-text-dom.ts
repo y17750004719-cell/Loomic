@@ -494,36 +494,9 @@ export function extractMentionFromNode(
   node: HTMLElement,
 ): MessageMention | null {
   try {
-    // Primary: restore from complete JSON data
-    if (node.dataset.mentionData) {
-      const mention = JSON.parse(node.dataset.mentionData) as MessageMention;
-      return mention;
-    }
-
-    // Fallback: reconstruct from individual fields (legacy nodes)
-    const id = node.dataset.mentionId;
-    const mentionType = node.dataset
-      .mentionType as MessageMention["mentionType"];
-    const label =
-      node.querySelector("[data-inline-label]")?.textContent?.trim() ||
-      "Unknown";
-
-    if (!id || !mentionType) {
-      console.warn("Cannot extract mention: missing id or mentionType", node);
-      return null;
-    }
-
-    console.warn(
-      "Reconstructing mention from legacy node (missing mentionData):",
-      id,
-    );
-
-    // Note: fileUrl, skillName, etc. are lost in legacy nodes
-    return {
-      id,
-      mentionType,
-      label,
-    } as MessageMention;
+    return node.dataset.mentionData
+      ? (JSON.parse(node.dataset.mentionData) as MessageMention)
+      : null;
   } catch (error) {
     console.error("Failed to extract mention from node:", error, node);
     return null;

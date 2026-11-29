@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadServerEnv } from "../config/env.js";
 import {
   clearProviders,
+  registerImageProvider,
   registerVideoProvider,
 } from "../generation/providers/registry.js";
 import { createLoomicDeepAgent } from "./deep-agent.js";
@@ -74,7 +75,7 @@ async function runAgent(
   model: ScriptedModel,
   jobs: Pick<
     Parameters<typeof createLoomicDeepAgent>[0],
-    "submitImageJob" | "submitVideoJob"
+    "submitImageJob" | "submitVideoJob" | "mediaPreferences"
   > = {},
   env = loadServerEnv({}, {}),
 ) {
@@ -147,6 +148,17 @@ describe("agent read-only enforcement", () => {
   );
 
   it("keeps project reads, search and image generation working", async () => {
+    registerImageProvider({
+      name: "test",
+      models: [
+        {
+          id: "test-image",
+          displayName: "Test image",
+          description: "Test image",
+        },
+      ],
+      generate: vi.fn(),
+    });
     const submitImageJob = vi.fn().mockResolvedValue({
       jobId: "image-job",
       imageUrl: "https://example.com/new.png",
@@ -176,7 +188,6 @@ describe("agent read-only enforcement", () => {
             args: {
               title: "New image",
               prompt: "A forest",
-              model: "test-image",
             },
           },
         ],
@@ -192,7 +203,10 @@ describe("agent read-only enforcement", () => {
     expect(
       results.find(({ name }) => name === "project_search")?.content,
     ).toContain('"matchCount":1');
-    expect(submitImageJob).toHaveBeenCalledOnce();
+    expect(submitImageJob).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ model: "test-image" }),
+      expect.any(String),
+    );
   });
 
   it("keeps enabled DeepSeek web tools in the read-only model tool list", async () => {
@@ -223,56 +237,112 @@ describe("agent read-only enforcement", () => {
     );
   });
 
-  it("passes the generation job callback into the video subagent", async () => {
-    registerVideoProvider({
-      name: "test",
-      models: [
-        {
-          id: "test-video",
-          displayName: "Test video",
-          description: "Test video",
+  it.each(["auto", "manual"] as const)(
+    "routes a %s video specialist independently of the main image mode",
+    async (mode) => {
+      const mainImageMode = mode === "auto" ? "manual" : "auto";
+      registerImageProvider({
+        name: "image",
+        models: [
+          { id: "image-a", displayName: "A", description: "Image A" },
+          { id: "image-b", displayName: "B", description: "Image B" },
+        ],
+        generate: vi.fn(),
+      });
+      const submitImageJob = vi.fn().mockResolvedValue({
+        jobId: "image-job",
+        imageUrl: "https://example.com/new.png",
+      });
+      registerVideoProvider({
+        name: "test",
+        models: [
+          {
+            id: "test-video",
+            displayName: "Test video",
+            description: "Test video",
+          },
+          {
+            id: "test-video-b",
+            displayName: "Video B",
+            description: "Alternate video model",
+          },
+        ],
+        generate: vi.fn(),
+      });
+      const submitVideoJob = vi.fn().mockResolvedValue({
+        jobId: "video-job",
+        videoUrl: "https://example.com/new.mp4",
+      });
+      const model = new ScriptedModel([
+        new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              name: "generate_image",
+              id: "image-1",
+              args: {
+                title: "Image",
+                prompt: "A forest",
+                ...(mainImageMode === "auto" ? { model: "image-b" } : {}),
+              },
+            },
+          ],
+        }),
+        new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              name: "task",
+              id: "task-video",
+              args: {
+                subagent_type: "video_generate",
+                description: "Generate a new video",
+              },
+            },
+          ],
+        }),
+        new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              name: "generate_video",
+              id: "video-1",
+              args: {
+                title: "New video",
+                prompt: "A forest",
+                ...(mode === "auto" ? { model: "test-video-b" } : {}),
+              },
+            },
+          ],
+        }),
+        new AIMessage("Video created"),
+        new AIMessage("Done"),
+      ]);
+      await runAgent(model, {
+        submitImageJob,
+        submitVideoJob,
+        mediaPreferences: {
+          imageGenerationPreference: {
+            mode: mainImageMode,
+            models: ["image-a"],
+          },
+          videoGenerationPreference: { mode, models: ["test-video"] },
         },
-      ],
-      generate: vi.fn(),
-    });
-    const submitVideoJob = vi.fn().mockResolvedValue({
-      jobId: "video-job",
-      videoUrl: "https://example.com/new.mp4",
-    });
-    const model = new ScriptedModel([
-      new AIMessage({
-        content: "",
-        tool_calls: [
-          {
-            name: "task",
-            id: "task-video",
-            args: {
-              subagent_type: "video_generate",
-              description: "Generate a new video",
-            },
-          },
-        ],
-      }),
-      new AIMessage({
-        content: "",
-        tool_calls: [
-          {
-            name: "generate_video",
-            id: "video-1",
-            args: {
-              title: "New video",
-              prompt: "A forest",
-              model: "test-video",
-            },
-          },
-        ],
-      }),
-      new AIMessage("Video created"),
-      new AIMessage("Done"),
-    ]);
-    await runAgent(model, { submitVideoJob });
-    expect(submitVideoJob).toHaveBeenCalledOnce();
-  });
+      });
+      expect(submitImageJob).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          model: mainImageMode === "auto" ? "image-b" : "image-a",
+        }),
+        expect.any(String),
+      );
+      expect(submitVideoJob).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          model: mode === "auto" ? "test-video-b" : "test-video",
+        }),
+        expect.any(String),
+      );
+    },
+  );
 
   it("hides built-in write/execute tools and rejects forged calls", async () => {
     const model = new ScriptedModel([

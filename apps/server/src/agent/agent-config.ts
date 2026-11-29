@@ -1,7 +1,19 @@
+import {
+  imageGenerationPreferenceSchema,
+  videoGenerationPreferenceSchema,
+  type ImageGenerationPreference,
+  type VideoGenerationPreference,
+} from "@loomic/shared";
 import type { LocalClient } from "../database/user.js";
 
 /** Runtime values passed to agent tools through LangChain's configurable map. */
-export type AgentConfigurable = {
+export type AgentMediaPreferences = {
+  mentionedImageModels?: readonly string[] | undefined;
+  imageGenerationPreference?: ImageGenerationPreference | undefined;
+  videoGenerationPreference?: VideoGenerationPreference | undefined;
+};
+
+export type AgentConfigurable = AgentMediaPreferences & {
   access_token?: string;
   canvas_id?: string;
   session_id?: string;
@@ -53,5 +65,13 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
       accessToken: string,
     ) => LocalClient;
   }
+  const image = imageGenerationPreferenceSchema.safeParse(
+    configurable.imageGenerationPreference,
+  );
+  if (image.success) result.imageGenerationPreference = image.data;
+  const video = videoGenerationPreferenceSchema.safeParse(
+    configurable.videoGenerationPreference,
+  );
+  if (video.success) result.videoGenerationPreference = video.data;
   return result;
 }

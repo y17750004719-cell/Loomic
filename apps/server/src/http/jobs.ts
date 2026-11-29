@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { GenerationError } from "../generation/utils.js";
 import {
-  getVideoAddon,
-  normalizeAddonImageOptions,
-} from "../addons/registry.js";
+  fromVideoJobPayload,
+  prepareCanonicalVideoRequest,
+  toVideoJobPayload,
+} from "../generation/video-request-service.js";
 
 import type { BackgroundJobStatus, BackgroundJobType } from "@loomic/shared";
 import {
@@ -35,14 +37,15 @@ import {
 } from "../features/jobs/job-service.js";
 import type { SettingsService } from "../features/settings/settings-service.js";
 
-import { assertImageOutputFormatSupported } from "../generation/image-generation.js";
+import {
+  prepareCanonicalImageRequest,
+  toImageJobPayload,
+} from "../generation/image-request-service.js";
 import { parseImageRequestOptions } from "../generation/image-request.js";
 import {
   getDefaultImageModelId,
   getImageProvider,
-  getVideoProvider,
   resolveImageProviderName,
-  resolveVideoProviderName,
 } from "../generation/providers/registry.js";
 
 export async function registerJobRoutes(
@@ -207,43 +210,11 @@ export async function registerJobRoutes(
         const user = await options.auth.authenticate(request);
         if (!user) return sendUnauthenticated(reply);
 
-        const payload = createImageJobRequestSchema.parse(
-          normalizeAddonImageOptions(request.body, true),
-        );
+        const payload = createImageJobRequestSchema.parse(request.body);
         const model = payload.model ?? getDefaultImageModelId();
-        let imageOptions: ReturnType<typeof parseImageRequestOptions>;
+        let prepared: ReturnType<typeof prepareCanonicalImageRequest>;
         try {
-          imageOptions = parseImageRequestOptions({
-            model,
-            quality: payload.quality,
-            thinkingLevel: payload.thinking_level,
-            resolution: payload.resolution,
-            inputImages: payload.input_images,
-            ...(payload.aspect_ratio
-              ? { ratio: "custom", customRatio: payload.aspect_ratio }
-              : {}),
-            outputFormat: payload.output_format,
-            n: payload.n,
-            background: payload.background,
-            outputCompression: payload.output_compression,
-            complexity: payload.complexity,
-            moderation: payload.moderation,
-            frameCount: payload.frame_count,
-            frameDurationMs: payload.frame_duration_ms,
-            svg: payload.svg,
-            providerOptions: payload.provider_options,
-          });
-          if (!model)
-            throw new Error("No image generation model is configured.");
-          const provider = getImageProvider(resolveImageProviderName(model));
-          assertImageOutputFormatSupported(provider, {
-            ...imageOptions,
-            model,
-            prompt: payload.prompt,
-            ...(payload.input_images?.length
-              ? { inputImages: payload.input_images }
-              : {}),
-          });
+          prepared = prepareCanonicalImageRequest({ ...payload, model });
         } catch (error) {
           if (isZodError(error)) throw error;
           return reply.code(400).send(
@@ -278,60 +249,27 @@ export async function registerJobRoutes(
             ? { threadId: payload.thread_id }
             : {}),
           jobType: "image_generation",
-          payload: {
-            prompt: payload.prompt,
-            ...(model !== undefined ? { model } : {}),
-            quality: imageOptions.quality,
-            ...(imageOptions.thinkingLevel !== undefined
-              ? { thinking_level: imageOptions.thinkingLevel }
-              : {}),
-            resolution: imageOptions.resolution,
-            ...(payload.aspect_ratio !== undefined
-              ? { aspect_ratio: payload.aspect_ratio }
-              : {}),
-            ...(payload.output_format !== undefined
-              ? { output_format: imageOptions.outputFormat }
-              : {}),
-            ...(imageOptions.n !== undefined ? { n: imageOptions.n } : {}),
-            ...(imageOptions.background !== undefined
-              ? { background: imageOptions.background }
-              : {}),
-            ...(imageOptions.outputCompression !== undefined
-              ? { output_compression: imageOptions.outputCompression }
-              : {}),
-            ...(imageOptions.complexity !== undefined
-              ? { complexity: imageOptions.complexity }
-              : {}),
-            ...(imageOptions.moderation !== undefined
-              ? { moderation: imageOptions.moderation }
-              : {}),
-            ...(imageOptions.frameCount !== undefined
-              ? { frame_count: imageOptions.frameCount }
-              : {}),
-            ...(imageOptions.frameDurationMs !== undefined
-              ? { frame_duration_ms: imageOptions.frameDurationMs }
-              : {}),
-            ...(imageOptions.svg !== undefined
-              ? { svg: imageOptions.svg }
-              : {}),
-            ...(imageOptions.providerOptions !== undefined
-              ? { provider_options: imageOptions.providerOptions }
-              : {}),
-            ...(payload.input_images !== undefined
-              ? { input_images: payload.input_images }
-              : {}),
+          payload: toImageJobPayload(prepared, {
             ...(payload.node_id !== undefined
               ? { node_id: payload.node_id }
               : {}),
-          },
+          }),
         });
 
         return reply.code(201).send(jobResponseSchema.parse({ job }));
       } catch (error) {
         if (isZodError(error)) {
-          return reply
-            .code(400)
-            .send({ issues: error.issues, message: "Invalid request body" });
+          const firstIssue = error.issues[0];
+          return reply.code(400).send({
+            issues: error.issues,
+            message:
+              firstIssue &&
+              typeof firstIssue === "object" &&
+              "message" in firstIssue &&
+              typeof firstIssue.message === "string"
+                ? firstIssue.message
+                : "Invalid request body",
+          });
         }
         return sendJobError(error, reply, "job_create_failed");
       }
@@ -348,51 +286,9 @@ export async function registerJobRoutes(
         if (!user) return sendUnauthenticated(reply);
 
         const payload = createVideoJobRequestSchema.parse(request.body);
-        if (getVideoAddon(payload.model) && payload.model) {
-          try {
-            getVideoProvider(
-              resolveVideoProviderName(payload.model),
-            ).validateParams?.({
-              model: payload.model,
-              prompt: payload.prompt,
-              ...(payload.duration !== undefined
-                ? { duration: payload.duration }
-                : {}),
-              ...(payload.resolution ? { resolution: payload.resolution } : {}),
-              ...(payload.aspect_ratio
-                ? { aspectRatio: payload.aspect_ratio }
-                : {}),
-              ...(payload.input_images
-                ? { inputImages: payload.input_images }
-                : {}),
-              ...(payload.input_video
-                ? { inputVideo: payload.input_video }
-                : {}),
-              ...(payload.provider_options
-                ? { providerOptions: payload.provider_options }
-                : {}),
-              ...(payload.enable_audio !== undefined
-                ? { enableAudio: payload.enable_audio }
-                : {}),
-            });
-          } catch (error) {
-            return reply.code(400).send({
-              error: {
-                code: "invalid_request",
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Invalid provider fields.",
-              },
-            });
-          }
-        } else if (!payload.prompt.trim())
-          return reply.code(400).send({
-            error: {
-              code: "invalid_request",
-              message: "Prompt is required.",
-            },
-          });
+        const prepared = prepareCanonicalVideoRequest(
+          fromVideoJobPayload(payload),
+        );
         const viewer = await options.viewerService.ensureViewer(user);
 
         const job = await options.jobService.createJob(user, {
@@ -413,32 +309,10 @@ export async function registerJobRoutes(
             ? { threadId: payload.thread_id }
             : {}),
           jobType: "video_generation",
-          payload: {
-            ...(payload.node_id ? { node_id: payload.node_id } : {}),
-            prompt: payload.prompt,
-            ...(payload.model !== undefined ? { model: payload.model } : {}),
-            ...(payload.duration !== undefined
-              ? { duration: payload.duration }
-              : {}),
-            ...(payload.resolution !== undefined
-              ? { resolution: payload.resolution }
-              : {}),
-            ...(payload.aspect_ratio !== undefined
-              ? { aspect_ratio: payload.aspect_ratio }
-              : {}),
-            ...(payload.input_images !== undefined
-              ? { input_images: payload.input_images }
-              : {}),
-            ...(payload.input_video !== undefined
-              ? { input_video: payload.input_video }
-              : {}),
-            ...(payload.provider_options
-              ? { provider_options: payload.provider_options }
-              : {}),
-            ...(payload.enable_audio !== undefined
-              ? { enable_audio: payload.enable_audio }
-              : {}),
-          },
+          payload: toVideoJobPayload(
+            prepared,
+            payload.node_id ? { node_id: payload.node_id } : {},
+          ),
         });
 
         return reply.code(201).send(jobResponseSchema.parse({ job }));
@@ -448,6 +322,10 @@ export async function registerJobRoutes(
             .code(400)
             .send({ issues: error.issues, message: "Invalid request body" });
         }
+        if (error instanceof GenerationError)
+          return reply.code(400).send({
+            error: { code: "invalid_request", message: error.message },
+          });
         return sendJobError(error, reply, "job_create_failed");
       }
     },

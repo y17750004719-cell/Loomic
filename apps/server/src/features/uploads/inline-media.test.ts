@@ -6,8 +6,8 @@ import { expect, it } from "vitest";
 import type { RecordData } from "../../database/file-store.js";
 import { externalizeMedia } from "./inline-media.js";
 
-it("repairs only legacy MIME declarations, preserves bytes and rejects mismatches on live writes", async () => {
-  const root = await mkdtemp(join(tmpdir(), "loomic-legacy-mime-"));
+it("preserves matching image bytes and rejects mismatched MIME declarations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-inline-mime-"));
   try {
     const jpeg = await sharp({
       create: { width: 2, height: 2, channels: 3, background: "red" },
@@ -20,38 +20,24 @@ it("repairs only legacy MIME declarations, preserves bytes and rejects mismatche
       externalizeMedia(image, root, assets, "workspace"),
     ).rejects.toThrow(/mismatch/);
     expect(assets).toEqual([]);
-    const repaired = await externalizeMedia(
-      { items: [JSON.stringify({ image })] },
+    const stored = await externalizeMedia(
+      {
+        items: [
+          JSON.stringify({ image: image.replace("image/png", "image/jpeg") }),
+        ],
+      },
       root,
       assets,
       "workspace",
-      "http://localhost:3001",
-      true,
     );
-    expect(JSON.stringify(repaired)).not.toContain("base64");
+    expect(JSON.stringify(stored)).not.toContain("base64");
     expect(assets).toHaveLength(1);
     expect(assets[0]?.mime_type).toBe("image/jpeg");
-    expect(assets[0]?.object_path).toMatch(/\.jpg$/);
     expect(
       await readFile(
         join(root, "project-assets", String(assets[0]?.object_path)),
       ),
     ).toEqual(jpeg);
-    await expect(
-      externalizeMedia(image, root, assets, "workspace"),
-    ).rejects.toThrow(/mismatch/);
-    const bmp = Buffer.alloc(64);
-    bmp.write("BM");
-    await expect(
-      externalizeMedia(
-        `data:image/png;base64,${bmp.toString("base64")}`,
-        root,
-        [],
-        "workspace",
-        undefined,
-        true,
-      ),
-    ).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

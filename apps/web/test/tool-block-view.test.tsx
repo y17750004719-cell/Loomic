@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import type { ToolBlock } from "@loomic/shared";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -32,11 +32,15 @@ describe("compact tool calls", () => {
           toolName: "generate_image",
           input: { prompt: "forest" },
           output: { jobStatus: "unconfirmed", jobPending: false },
-          outputSummary: "暂未确认生成结果，同步已暂停，请刷新画布查看。",
+          outputSummary:
+            "暂未确认生成结果，同步已暂停，请刷新画布查看。https://fixture.invalid/signed-private-url",
         }}
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("暂未确认生成结果");
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      "signed-private-url",
+    );
     expect(
       screen.getByRole("button", { name: "生成图片：forest，结果待确认" }),
     ).toBeInTheDocument();
@@ -219,11 +223,307 @@ describe("compact tool calls", () => {
     );
     expect(screen.getByRole("img", { name: "Forest" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View Forest" }));
+    const panel = screen.getByRole("region", { name: "生成图片详情" });
+    expect(panel.querySelector("img")).toBeNull();
+    expect(screen.getByRole("img", { name: "Forest" })).toBeInTheDocument();
     expect(
-      screen.getByRole("region", { name: "生成图片详情" }),
+      screen.getByRole("button", { name: "Download image" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "生成图片，已完成" }),
     ).toHaveAttribute("aria-expanded", "true");
   });
 });
+
+it("shows safe historical media details and does not infer missing preferences", async () => {
+  localStorage.setItem(
+    "loomic:image-model-preference",
+    JSON.stringify({
+      mode: "manual",
+      models: ["other-global-model"],
+      params: { aspectRatio: "9:16" },
+    }),
+  );
+  const user = userEvent.setup();
+  const legacy: ToolBlock = {
+    ...command,
+    toolName: "generate_image",
+    input: {
+      title: "A title",
+      prompt: "Cloud\nView https://redact.test/p?token=secret-value",
+      inputImages: ["data:image/png;base64,REFERENCE"],
+      quality: "high",
+      apiKey: "secret-value",
+      connectionId: "private-connection",
+    },
+    output: {
+      jobId: "private-job",
+      imageUrl: "https://redact.test/signed",
+      providerMetadata: { secret: "secret-value" },
+    },
+  };
+  const { rerender } = render(<ToolBlockView block={legacy} />);
+  await user.click(screen.getByRole("button"));
+  const panel = screen.getByRole("region");
+  expect(panel).toHaveTextContent("任务输入");
+  expect(panel).toHaveTextContent("参考图：1 张");
+  expect(panel).toHaveTextContent("偏好模式未记录模型未记录");
+  expect(panel).toHaveTextContent("质量高");
+  expect(panel).not.toHaveTextContent(
+    /9:16|other-global-model|token|secret|private-|data:image|https:\/\/|REFERENCE|providerMetadata|jobId/,
+  );
+  rerender(
+    <ToolBlockView
+      block={{
+        ...legacy,
+        output: {
+          ...legacy.output,
+          generationDetails: {
+            version: 1,
+            medium: "image",
+            preferenceMode: "manual",
+            modelSource: "manual_preference",
+            model: "nano",
+            submission: "not_submitted",
+            selected: { outputFormat: "gif" },
+            effective: {},
+            task: { inputImageCount: 1, hasInputVideo: false },
+          },
+        },
+      }}
+    />,
+  );
+  expect(panel).toHaveTextContent("输出格式未提交（偏好选择：GIF）");
+  expect(panel).not.toHaveTextContent("质量高");
+  localStorage.clear();
+});
+
+it.each([
+  {
+    selected: "auto",
+    effective: "1:1",
+    submission: "submitted",
+    label: "1:1（偏好选择：自动）",
+  },
+  {
+    selected: "auto",
+    effective: "16:9",
+    submission: "submitted",
+    label: "16:9（偏好选择：自动）",
+  },
+  { selected: "2:3", effective: "2:3", submission: "submitted", label: "2:3" },
+  {
+    selected: "auto",
+    effective: "auto",
+    submission: "queued",
+    label: "自动 · 供应商最终值未知",
+  },
+  {
+    selected: undefined,
+    effective: "auto",
+    submission: "submitted",
+    label: "自动 · 供应商最终值未知",
+  },
+  {
+    selected: "auto",
+    effective: undefined,
+    submission: "not_submitted",
+    label: "未提交（偏好选择：自动）",
+  },
+  {
+    selected: "auto",
+    effective: undefined,
+    submission: "submitted",
+    label: "不适用或未生效（偏好选择：自动）",
+  },
+])(
+  "renders the historical ratio $label independently of current preferences",
+  async ({ selected, effective, submission, label }) => {
+    const key = "loomic:image-model-preference";
+    const savedBlock: ToolBlock = {
+      ...imageBlock,
+      input: { title: "Study", prompt: "Keep the original framing" },
+      output: {
+        generationDetails: {
+          version: 1,
+          medium: "image",
+          preferenceMode: selected ? "manual" : "auto",
+          modelSource: selected ? "manual_preference" : "agent_auto",
+          model: "image-model",
+          submission,
+          ...(selected ? { selected: { aspectRatio: selected } } : {}),
+          effective: effective ? { aspectRatio: effective } : {},
+          task: { inputImageCount: 1, hasInputVideo: false },
+        },
+      },
+    };
+    const user = userEvent.setup();
+    for (const aspectRatio of ["auto", "9:16"]) {
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          mode: "manual",
+          models: ["image-model"],
+          params: { aspectRatio },
+        }),
+      );
+      const view = render(
+        <ToolBlockView block={JSON.parse(JSON.stringify(savedBlock))} />,
+      );
+      await user.click(screen.getByRole("button"));
+      const panel = screen.getByRole("region");
+      expect(panel).toHaveTextContent(`宽高比${label}`);
+      if (selected === effective)
+        expect(panel).not.toHaveTextContent("偏好选择：");
+      expect(panel).not.toHaveTextContent("9:16");
+      view.unmount();
+    }
+    localStorage.removeItem(key);
+  },
+);
+
+const imageBlock: ToolBlock = {
+  type: "tool",
+  toolCallId: "image-details",
+  toolName: "generate_image",
+  status: "completed",
+};
+const longPrompt = `First line\n${"Fine brushwork. ".repeat(600)}\nLast line.`;
+
+it.each(["flat", "legacy-json", "legacy-object"])(
+  "shows the complete %s image prompt, task inputs and safe output",
+  async (shape) => {
+    const input = {
+      title: "[Study] River painting\nEvening edition",
+      prompt: longPrompt,
+      inputImages: ["asset:private-ref"],
+      quality: "high",
+      apiKey: "private-key",
+    };
+    render(
+      <ToolBlockView
+        showPreview={false}
+        block={{
+          ...imageBlock,
+          input:
+            shape === "flat"
+              ? input
+              : {
+                  input:
+                    shape === "legacy-json" ? JSON.stringify(input) : input,
+                },
+          outputSummary: "Image ready.",
+          output: {
+            summary: "Image ready.",
+            canvasInsertError: "Canvas unavailable: canvas:private-node",
+            width: 800,
+            height: 1200,
+            assetId: "private-asset",
+            providerMetadata: { secret: "private-meta" },
+          },
+        }}
+      />,
+    );
+    await userEvent.setup().click(screen.getByRole("button"));
+    const panel = screen.getByRole("region");
+    expect(within(panel).getByText(/First line/).textContent).toBe(longPrompt);
+    expect(within(panel).getByText(/River painting/).textContent).toBe(
+      input.title,
+    );
+    expect(panel).toHaveTextContent("参考图：1 张");
+    expect(panel).toHaveTextContent("质量高");
+    expect(within(panel).getAllByText("Image ready.")).toHaveLength(1);
+    expect(panel).toHaveTextContent("Canvas unavailable: [已隐藏]");
+    expect(panel).toHaveTextContent("800 × 1200");
+    expect(panel).not.toHaveTextContent(/private-|providerMetadata/);
+  },
+);
+
+it.each([
+  {
+    status: "running" as const,
+    output: { jobStatus: "running" },
+    label: "运行中",
+  },
+  {
+    status: "completed" as const,
+    output: { error: "Image failed: Bearer synthetic-credential" },
+    label: "失败",
+  },
+])(
+  "keeps readable image details while $label",
+  async ({ status, output, label }) => {
+    render(
+      <ToolBlockView
+        block={{
+          ...imageBlock,
+          status,
+          input: { title: "Synthetic task", prompt: "Paint the river." },
+          output,
+          outputSummary:
+            "Processing image: https://fixture.invalid/signed-private-url",
+        }}
+      />,
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: new RegExp(label) }));
+    const panel = screen.getByRole("region");
+    expect(panel).toHaveTextContent("Paint the river.");
+    expect(panel).toHaveTextContent("Processing image: [已隐藏]");
+    if (status === "completed")
+      expect(panel).toHaveTextContent("Image failed: [已隐藏]");
+    expect(document.body).not.toHaveTextContent(
+      /signed-private-url|synthetic-credential/,
+    );
+  },
+);
+
+it("uses a saved title without inventing an absent prompt or showing raw output", async () => {
+  render(
+    <ToolBlockView
+      block={{
+        ...imageBlock,
+        input: { input: "{invalid JSON" },
+        output: { title: "Recovered title", prompt: "not-a-recorded-prompt" },
+        outputSummary: '{"providerMetadata":"private-raw-output"}',
+      }}
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole("button"));
+  const panel = screen.getByRole("region");
+  expect(panel).toHaveTextContent("Recovered title");
+  expect(panel).not.toHaveTextContent(
+    /invalid JSON|recorded-prompt|private-raw-output|输出结果/,
+  );
+});
+
+it.each(["view_images", "generate_video"])(
+  "keeps the inner image preview for %s",
+  async (toolName) => {
+    render(
+      <ToolBlockView
+        block={{
+          ...imageBlock,
+          toolName,
+          artifacts: [
+            {
+              type: "image",
+              url: "/fixture.png",
+              mimeType: "image/png",
+              width: 2,
+              height: 3,
+              title: "Other tool image",
+            },
+          ],
+        }}
+      />,
+    );
+    await userEvent.setup().click(screen.getByRole("button"));
+    expect(
+      within(screen.getByRole("region")).getByRole("button", {
+        name: "Other tool image",
+      }),
+    ).toBeInTheDocument();
+  },
+);

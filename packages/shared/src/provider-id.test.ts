@@ -39,9 +39,8 @@ describe("custom provider IDs", () => {
     expect(validateCustomProviderId(id)).not.toBeNull(),
   );
 
-  it("allows a pre-existing legacy conn provider but rejects new ones", () => {
+  it("rejects the reserved connection ID prefix", () => {
     expect(validateCustomProviderId("conn-1234")).not.toBeNull();
-    expect(validateCustomProviderId("conn-1234", [], true)).toBeNull();
   });
 
   it("leaves plugin provider IDs to the dynamic reserved list", () => {

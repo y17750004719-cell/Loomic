@@ -1,21 +1,31 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { normalizeLegacyImageOutputOptions } from "@loomic/shared";
-import {
-  getImageAddon,
-  getVideoAddon,
-  normalizeAddonImageOptions,
-} from "../addons/registry.js";
+import type {
+  ImageGenerationPreference,
+  VideoGenerationPreference,
+} from "@loomic/shared";
 import type { AuthenticatedUser, LocalClient } from "../database/user.js";
+import { getAvailableVideoModels } from "../generation/providers/registry.js";
+import {
+  prepareCanonicalVideoRequest,
+  toVideoJobPayload,
+} from "../generation/video-request-service.js";
+import {
+  imageGenerationDetails,
+  mediaDetails,
+  videoGenerationDetails,
+} from "./media-generation-details.js";
+import {
+  resolveImageRequestWithMetadata,
+  resolveVideoRequestWithMetadata,
+} from "./media-preference-merge.js";
 
 import type { JobService } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
-import { assertImageOutputFormatSupported } from "../generation/image-generation.js";
 import {
-  getImageProvider,
-  resolveImageProviderName,
-  resolveVideoProviderName,
-} from "../generation/providers/registry.js";
+  prepareCanonicalImageRequest,
+  toImageJobPayload,
+} from "../generation/image-request-service.js";
 import { downloadImageBuffer } from "../generation/utils.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import type {
@@ -26,6 +36,9 @@ import type { SubmitVideoJobFn } from "./tools/video-generate.js";
 
 export type MediaRun = {
   runId: string;
+  imageGenerationPreference?: ImageGenerationPreference | undefined;
+  mentionedImageModels?: readonly string[] | undefined;
+  videoGenerationPreference?: VideoGenerationPreference | undefined;
   signal: AbortSignal;
   accessToken?: string;
   userId?: string;
@@ -81,14 +94,8 @@ export function createMediaTaskAdapterFactory(options: {
       const sessionId = run.sessionId;
       const runId = run.runId;
 
-      submitImageJob = async (input) => {
+      submitImageJob = async (input, modelSource) => {
         run.signal.throwIfAborted();
-        if (input.outputFormat === "gif") {
-          assertImageOutputFormatSupported(
-            getImageProvider(resolveImageProviderName(input.model)),
-            input,
-          );
-        }
         const jobT0 = Date.now();
         const jobLap = (label: string, extra?: Record<string, unknown>) => {
           structuredLogger.info("agent_image_job_step", {
@@ -120,43 +127,39 @@ export function createMediaTaskAdapterFactory(options: {
 
         const workspaceId = ws.id;
 
-        const normalizedInput = normalizeLegacyImageOutputOptions(
-          normalizeAddonImageOptions(input),
-        ) as typeof input;
-        const { title: _title, ...generationInput } = normalizedInput;
+        const preference = run.imageGenerationPreference;
+        const selection = resolveImageRequestWithMetadata(
+          input,
+          preference,
+          run.mentionedImageModels,
+        );
+        const prepared = prepareCanonicalImageRequest(selection.request);
+        const generationDetails = {
+          ...imageGenerationDetails(
+            mediaDetails(
+              "image",
+              modelSource ?? selection.modelSource,
+              prepared.model,
+              input,
+            ),
+            preference,
+            prepared,
+          ),
+          submission: "queued" as const,
+        };
+        const generationInput = toImageJobPayload(prepared);
         const idempotencyKey = `${runId}:${createHash("sha256").update(JSON.stringify(generationInput)).digest("hex")}`;
 
         run.signal.throwIfAborted();
-        if (getImageAddon(input.model)) resolveImageProviderName(input.model);
         const job = await jobSvc.createJob(user, {
           idempotencyKey,
           workspaceId,
           ...(canvasId ? { canvasId } : {}),
           ...(sessionId ? { sessionId } : {}),
           jobType: "image_generation",
-          payload: {
-            prompt: normalizedInput.prompt,
-            title: normalizedInput.title,
-            model: normalizedInput.model,
-            ...(normalizedInput.inputImages
-              ? { input_images: normalizedInput.inputImages }
-              : {}),
-            quality: normalizedInput.quality,
-            ratio: normalizedInput.ratio,
-            resolution: normalizedInput.resolution,
-            custom_ratio: normalizedInput.customRatio,
-            api_version: normalizedInput.apiVersion,
-            output_format: normalizedInput.outputFormat,
-            n: normalizedInput.n,
-            background: normalizedInput.background,
-            output_compression: normalizedInput.outputCompression,
-            complexity: normalizedInput.complexity,
-            moderation: normalizedInput.moderation,
-            frame_count: normalizedInput.frameCount,
-            frame_duration_ms: normalizedInput.frameDurationMs,
-            svg: normalizedInput.svg,
-            provider_options: normalizedInput.providerOptions,
-          },
+          payload: toImageJobPayload(prepared, {
+            ...(input.title ? { title: input.title } : {}),
+          }),
         });
         jobLap("job_created", {
           jobId: job.id,
@@ -178,8 +181,18 @@ export function createMediaTaskAdapterFactory(options: {
             throw new Error("Run was canceled");
           }
 
-          const current = await jobSvc.getJobAdmin(job.id);
+          const current = await jobSvc
+            .getJobAdmin(job.id)
+            .catch(() => undefined);
           run.signal.throwIfAborted();
+          // The job may still finish even if chat loses access to its status.
+          if (!current) {
+            jobLap("job_poll_done", {
+              pollCount,
+              status: "status_unavailable",
+            });
+            return { jobId: job.id, generationDetails, pending: true };
+          }
 
           if (current.status === "succeeded" && current.result) {
             const result = current.result as {
@@ -195,6 +208,7 @@ export function createMediaTaskAdapterFactory(options: {
             jobLap("job_poll_done", { pollCount, status: "succeeded" });
 
             return {
+              generationDetails,
               jobId: job.id,
               ...(result.canvas_node_id
                 ? { canvasNodeId: result.canvas_node_id }
@@ -216,6 +230,7 @@ export function createMediaTaskAdapterFactory(options: {
           ) {
             jobLap("job_poll_done", { pollCount, status: current.status });
             return {
+              generationDetails,
               jobId: job.id,
               error: current.error_message ?? `Job ${current.status}`,
             };
@@ -232,6 +247,7 @@ export function createMediaTaskAdapterFactory(options: {
               status: "failed_max_retries",
             });
             return {
+              generationDetails,
               jobId: job.id,
               error: current.error_message ?? "Job failed after max retries",
             };
@@ -240,12 +256,13 @@ export function createMediaTaskAdapterFactory(options: {
 
         jobLap("job_poll_done", { pollCount, status: "background" });
         return {
+          generationDetails,
           jobId: job.id,
           pending: true,
         };
       };
 
-      submitVideoJob = async (input) => {
+      submitVideoJob = async (input, modelSource) => {
         run.signal.throwIfAborted();
         const jobT0 = Date.now();
         const jobLap = (label: string, extra?: Record<string, unknown>) => {
@@ -276,28 +293,41 @@ export function createMediaTaskAdapterFactory(options: {
         const workspaceId = ws.id;
 
         run.signal.throwIfAborted();
-        if (getVideoAddon(input.model)) resolveVideoProviderName(input.model);
+        const preference = run.videoGenerationPreference;
+        const models = getAvailableVideoModels();
+        const selection = resolveVideoRequestWithMetadata(
+          input,
+          preference,
+          models,
+        );
+        const prepared = prepareCanonicalVideoRequest(
+          selection.request,
+          models,
+        );
+        const generationDetails = {
+          ...videoGenerationDetails(
+            mediaDetails(
+              "video",
+              modelSource ?? selection.modelSource,
+              prepared.params.model,
+              prepared.params,
+            ),
+            prepared.params.model,
+            preference,
+            prepared.params,
+            models.find(({ id }) => id === prepared.params.model),
+          ),
+          submission: "queued" as const,
+        };
         const job = await jobSvc.createJob(user, {
           workspaceId,
           ...(canvasId ? { canvasId } : {}),
           ...(sessionId ? { sessionId } : {}),
           jobType: "video_generation",
-          payload: {
-            prompt: input.prompt,
-            model: input.model,
-            ...(input.title ? { title: input.title } : {}),
-            ...(input.duration != null ? { duration: input.duration } : {}),
-            ...(input.resolution ? { resolution: input.resolution } : {}),
-            ...(input.aspectRatio ? { aspect_ratio: input.aspectRatio } : {}),
-            ...(input.inputImages ? { input_images: input.inputImages } : {}),
-            ...(input.inputVideo ? { input_video: input.inputVideo } : {}),
-            ...(input.providerOptions
-              ? { provider_options: input.providerOptions }
-              : {}),
-            ...(input.enableAudio != null
-              ? { enable_audio: input.enableAudio }
-              : {}),
-          },
+          payload: toVideoJobPayload(
+            prepared,
+            input.title ? { title: input.title } : {},
+          ),
         });
         jobLap("job_created", {
           jobId: job.id,
@@ -321,8 +351,18 @@ export function createMediaTaskAdapterFactory(options: {
             throw new Error("Run was canceled");
           }
 
-          const current = await jobSvc.getJobAdmin(job.id);
+          const current = await jobSvc
+            .getJobAdmin(job.id)
+            .catch(() => undefined);
           run.signal.throwIfAborted();
+          // The job may still finish even if chat loses access to its status.
+          if (!current) {
+            jobLap("job_poll_done", {
+              pollCount,
+              status: "status_unavailable",
+            });
+            return { jobId: job.id, generationDetails, pending: true };
+          }
 
           if (current.status === "succeeded" && current.result) {
             const result = current.result as {
@@ -342,6 +382,7 @@ export function createMediaTaskAdapterFactory(options: {
               options.onCanvasSync?.(canvasId, runId);
 
             return {
+              generationDetails,
               jobId: job.id,
               ...(result.asset_id ? { assetId: result.asset_id } : {}),
               ...(result.canvas_node_id
@@ -369,6 +410,7 @@ export function createMediaTaskAdapterFactory(options: {
           ) {
             jobLap("job_poll_done", { pollCount, status: current.status });
             return {
+              generationDetails,
               jobId: job.id,
               error: current.error_message ?? `Job ${current.status}`,
             };
@@ -383,6 +425,7 @@ export function createMediaTaskAdapterFactory(options: {
               status: "failed_max_retries",
             });
             return {
+              generationDetails,
               jobId: job.id,
               error: current.error_message ?? "Job failed after max retries",
             };
@@ -391,7 +434,9 @@ export function createMediaTaskAdapterFactory(options: {
 
         jobLap("job_poll_done", { pollCount, status: "timeout" });
         return {
+          generationDetails,
           jobId: job.id,
+          pending: true,
           error: `Job timed out after ${MAX_WAIT / 1000}s`,
         };
       };

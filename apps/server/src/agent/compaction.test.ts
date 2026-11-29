@@ -45,7 +45,7 @@ class RecordingModel extends FakeListChatModel {
 afterEach(() => vi.unstubAllEnvs());
 
 function setup() {
-  vi.stubEnv("LOOMIC_AUTO_COMPACT_LIMIT", "30000");
+  vi.stubEnv("LOOMIC_USER_CONTEXT_LIMIT", "36000");
   vi.stubEnv("LOOMIC_FALLBACK_BUFFER", "1000");
   vi.stubEnv("LOOMIC_RETAINED_MESSAGE_BUDGET", "2000");
   vi.stubEnv("LOOMIC_MAX_RETAINED_AGENT_TOKENS", "1000");

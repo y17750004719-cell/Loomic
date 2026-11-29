@@ -1,9 +1,8 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { GROUPS } from "./tables.js";
 
-const migrationRoots = new Set<string>();
 const connections = new Map<string, Database.Database>();
 export const TABLES = Object.values(GROUPS).flat();
 const columns = [
@@ -48,33 +47,12 @@ export function sqlTable(name: string) {
   if (!TABLES.includes(name)) throw new Error(`Unknown table: ${name}`);
   return `"${name}"`;
 }
-export function getSqlite(root: string, migration = false): Database.Database {
+export function getSqlite(root: string): Database.Database {
   const location = resolve(root);
-  if (migration) migrationRoots.add(location);
   const cached = connections.get(location);
-  if (cached?.open) {
-    if (
-      !migrationRoots.has(location) &&
-      cached
-        .prepare("SELECT 1 FROM database_meta WHERE key='migration_incomplete'")
-        .get()
-    )
-      throw new Error("Data maintenance in progress; stop API/Worker");
-    return cached;
-  }
+  if (cached?.open) return cached;
   mkdirSync(location, { recursive: true, mode: 0o700 });
   const path = join(location, "loomic.db");
-  // Never silently start an empty database over an existing JSON installation.
-  if (
-    !migration &&
-    !existsSync(path) &&
-    Object.keys(GROUPS).some((name) =>
-      existsSync(join(location, `${name}.json`)),
-    )
-  )
-    throw new Error(
-      "Legacy JSON data requires migration. Stop API/Worker and run pnpm migrate:sqlite.",
-    );
   const db = new Database(path, { timeout: 5000 });
   chmodSync(path, 0o600);
   db.pragma("journal_mode = WAL");
@@ -132,26 +110,6 @@ export function getSqlite(root: string, migration = false): Database.Database {
       ON background_jobs(canvas_id, json_extract(data, '$.payload.node_id'), job_type, created_at DESC)`);
     db.prepare("INSERT OR IGNORE INTO schema_migrations VALUES (2)").run();
   }).immediate();
-  const legacy = Object.keys(GROUPS).some((name) =>
-    existsSync(join(location, `${name}.json`)),
-  );
-  if (
-    !migration &&
-    (db
-      .prepare(
-        "SELECT value FROM database_meta WHERE key='migration_incomplete'",
-      )
-      .get() ||
-      (legacy &&
-        !db
-          .prepare("SELECT value FROM database_meta WHERE key='json_migrated'")
-          .get()))
-  ) {
-    db.close();
-    throw new Error(
-      "Legacy JSON migration is required or incomplete; run pnpm migrate:sqlite while stopped",
-    );
-  }
   connections.set(location, db);
   return db;
 }
@@ -160,7 +118,6 @@ export function closeSqlite(root?: string) {
     if (!root || path === resolve(root)) {
       if (db.open) db.close();
       connections.delete(path);
-      migrationRoots.delete(path);
     }
 }
 export function recordKey(row: Record<string, unknown>) {

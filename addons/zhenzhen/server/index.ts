@@ -1,12 +1,8 @@
 import type { AddonConnection } from "@loomic/addon-sdk";
 import { zhenzhenPlugin } from "../addon.js";
-import { isZhenzhenImageModel } from "../image-options.js";
 import { ZHENZHEN_CONFIG } from "../config.js";
+import { isZhenzhenImageModel } from "../image-options.js";
 import type { ImageGenerateParams } from "../image-types.js";
-import {
-  normalizeLegacyImageJobOptions,
-  normalizeLegacyImageOutputOptions,
-} from "../legacy-image-options.js";
 import { createZhenzhenChatModel } from "./chat-adapter.js";
 import { ZhenzhenImageProvider } from "./image-adapter.js";
 import {
@@ -23,8 +19,6 @@ import { getZhenzhenVideoModel } from "./video-models.js";
 import { ZhenzhenVideoProvider } from "./video-provider.js";
 export const zhenzhenServerPlugin = {
   ...zhenzhenPlugin,
-  normalizeImageOptions: normalizeLegacyImageOutputOptions,
-  normalizeImageJobOptions: normalizeLegacyImageJobOptions,
   initializeConnections: initializeZhenzhenConnections,
   synchronizeKeys: synchronizeZhenzhenKeys,
   isValidSettingsPatch,
@@ -80,7 +74,12 @@ export const zhenzhenServerPlugin = {
   createChatModel: createZhenzhenChatModel,
   ownsImage: isZhenzhenImageModel,
   ownsVideo(model: unknown) {
-    return typeof model === "string" && model.startsWith("ZHENZHEN/z-video:");
+    if (typeof model !== "string") return false;
+    const connection = /^([^/:]+)\/z-video:(.+)$/.exec(model);
+    return (
+      model.startsWith("ZHENZHEN/z-video:") ||
+      Boolean(connection?.[2] && getZhenzhenVideoModel(connection[2]))
+    );
   },
   parseImageOptions(input: unknown) {
     return zhenzhenImageRequestSchema.parse(input);

@@ -1,4 +1,8 @@
-import type { WorkflowCanvasContent, WorkflowCanvasNode } from "@loomic/shared";
+import {
+  IMAGE_RATIOS,
+  type WorkflowCanvasContent,
+  type WorkflowCanvasNode,
+} from "@loomic/shared";
 import type {
   ImageBackground,
   ImageComplexity,
@@ -68,9 +72,13 @@ export function createGeneratedWorkflowNode(
       ? payload.custom_ratio
       : typeof payload.aspect_ratio === "string"
         ? payload.aspect_ratio
-        : typeof payload.ratio === "string" && payload.ratio.includes(":")
-          ? payload.ratio
-          : `${result.width}:${result.height}`;
+        : typeof payload.aspectRatio === "string"
+          ? payload.aspectRatio
+          : typeof payload.ratio === "string" && payload.ratio.includes(":")
+            ? payload.ratio
+            : typeof payload.ratio === "string" && payload.ratio in IMAGE_RATIOS
+              ? IMAGE_RATIOS[payload.ratio as keyof typeof IMAGE_RATIOS]
+              : `${result.width}:${result.height}`;
   const scale = 400 / Math.max(result.width, result.height);
   const rightmost = content.nodes.reduce<WorkflowCanvasNode | undefined>(
     (right, node) =>
@@ -128,6 +136,17 @@ export function createGeneratedWorkflowNode(
         typeof payload.quality === "string" ? payload.quality : undefined,
       resolution:
         typeof payload.resolution === "string" ? payload.resolution : undefined,
+      size: typeof payload.size === "string" ? payload.size : undefined,
+      inputFidelity:
+        payload.input_fidelity === "high" || payload.input_fidelity === "low"
+          ? payload.input_fidelity
+          : undefined,
+      thinkingLevel:
+        payload.thinking_level === "minimal" ||
+        payload.thinking_level === "medium" ||
+        payload.thinking_level === "high"
+          ? payload.thinking_level
+          : undefined,
       duration:
         typeof payload.duration === "number" ? payload.duration : undefined,
       enableAudio:

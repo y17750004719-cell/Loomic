@@ -27,6 +27,7 @@
     "./web/settings-host": "./web/settings-host.ts",
     "./server/settings": "./server/settings.ts",
     "./web/video-options": "./web/video-options.ts",
+    "./web/video-labels": "./web/video-labels.ts",
     "./web/video-settings": "./web/video-settings.tsx"
   },
   "scripts": {

@@ -110,7 +110,10 @@ export function useChatSidebarSend({
     async (
       text: string,
       attachmentsOverride?: ReadyAttachment[],
-      imageGenerationPreferenceOverride?: ImageGenerationPreference,
+      mediaPreferenceOverride?: {
+        image?: ImageGenerationPreference | undefined;
+        video?: VideoGenerationPreference | undefined;
+      },
       mentionsOverride?: MessageMention[],
       queuedMessage?: QueuedMessage,
       retry?: SendFailure,
@@ -123,11 +126,12 @@ export function useChatSidebarSend({
       if (queuedMessage)
         messageQueue?.updateStatus(queuedMessage.id, "sending");
 
-      const currentImageGenerationPreference =
-        imageGenerationPreferenceOverride ??
-        activeImageGenerationPreferenceRef.current;
-      const currentVideoGenerationPreference =
-        activeVideoGenerationPreferenceRef.current;
+      const currentImageGenerationPreference = mediaPreferenceOverride
+        ? mediaPreferenceOverride.image
+        : activeImageGenerationPreferenceRef.current;
+      const currentVideoGenerationPreference = mediaPreferenceOverride
+        ? mediaPreferenceOverride.video
+        : activeVideoGenerationPreferenceRef.current;
       const inlineBlocks =
         queuedMessage?.contentBlocks ??
         (attachmentsOverride !== undefined || mentionsOverride !== undefined

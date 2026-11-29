@@ -21,7 +21,12 @@ import type { CanvasSelectedElement } from "../src/lib/canvas-transform";
 
 import { ToastProvider } from "../src/components/toast";
 import { useChatSessions } from "../src/hooks/use-chat-sessions";
-import { INITIAL_AGENT_MODEL_KEY, INITIAL_ATTACHMENTS_KEY, INITIAL_IMAGE_GENERATION_PREFERENCE_KEY } from "../src/hooks/use-create-project";
+import {
+  INITIAL_AGENT_MODEL_KEY,
+  INITIAL_ATTACHMENTS_KEY,
+  INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+  INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
+} from "../src/hooks/use-create-project";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
 
 const {
@@ -31,6 +36,7 @@ const {
   fetchSessionsMock,
   fetchModelsMock,
   fetchImageModelsMock,
+  fetchVideoModelsMock,
   fetchBrandKitMock,
   fetchWorkspaceSkillsMock,
   saveMessageMock,
@@ -44,6 +50,9 @@ const {
   fetchSessionsMock: vi.fn(),
   fetchModelsMock: vi.fn(),
   fetchImageModelsMock: vi.fn(),
+  fetchVideoModelsMock: vi.fn(async () => ({
+    models: [] as Array<{ id: string }>,
+  })),
   fetchBrandKitMock: vi.fn(),
   fetchWorkspaceSkillsMock: vi.fn(),
   saveMessageMock: vi.fn(),
@@ -60,6 +69,7 @@ vi.mock("../src/lib/server-api", () => ({
   fetchSessionStats: vi.fn(async () => undefined),
   fetchModels: fetchModelsMock,
   fetchImageModels: fetchImageModelsMock,
+  fetchVideoModels: fetchVideoModelsMock,
   fetchBrandKit: fetchBrandKitMock,
   fetchWorkspaceSkills: fetchWorkspaceSkillsMock,
   saveMessage: saveMessageMock,
@@ -213,6 +223,27 @@ describe("ChatSidebar", () => {
     localStorage.clear();
   });
 
+  const snapshot = {
+    version: 1,
+    medium: "image",
+    preferenceMode: "manual",
+    modelSource: "manual_preference",
+    model: "fixture-image",
+    submission: "queued",
+    selected: { aspectRatio: "2:3" },
+    effective: { aspectRatio: "2:3" },
+    task: { inputImageCount: 0, hasInputVideo: false },
+  };
+
+  async function expectLockedSnapshot() {
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /^生成图片：image 1/ }));
+    const details = screen.getByRole("region", { name: "生成图片详情" });
+    expect(details).toHaveTextContent("手动偏好");
+    expect(details).toHaveTextContent("2:3");
+  }
+
   async function renderTimedOutJobs(
     count = 1,
     onImageGenerated?: (artifact: ImageArtifact) => Promise<void>,
@@ -277,6 +308,7 @@ describe("ChatSidebar", () => {
           toolName: "generate_image",
           outputSummary: "Job timed out",
           output: {
+            generationDetails: snapshot,
             jobId: `job-${n}`,
             jobType: "image_generation",
             error: "Job timed out after 240s",
@@ -344,6 +376,7 @@ describe("ChatSidebar", () => {
       screen.queryByText("后台任务已恢复，正在继续同步结果..."),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText("图片生成中")).not.toBeInTheDocument();
+    await expectLockedSnapshot();
   });
 
   it("updates the recovered tool only after image insertion succeeds", async () => {
@@ -376,6 +409,7 @@ describe("ChatSidebar", () => {
     expect(
       screen.getByRole("img", { name: "Generated image" }),
     ).toBeInTheDocument();
+    await expectLockedSnapshot();
   });
 
   it("aggregates concurrent failures and still notifies when no matching tool exists", async () => {
@@ -862,84 +896,342 @@ describe("ChatSidebar", () => {
     expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
   });
 
-  it.each([false, true])("omits stale model routes before either catalog resolves (initial: %s)", async (initial) => {
-    fetchModelsMock.mockImplementation(() => new Promise(() => {}));
-    fetchImageModelsMock.mockImplementation(() => new Promise(() => {}));
-    const oldAgent = "change2pro/responses:gpt-6.1-sol";
-    const oldImage = JSON.stringify({ mode: "manual", models: ["change2pro/image-openai:gpt-image-2.6-flare"] });
-    localStorage.setItem("loomic:agent-model", oldAgent);
-    localStorage.setItem("loomic:image-model-preference", oldImage);
-    if (initial) {
-      sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, oldAgent);
-      sessionStorage.setItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY, oldImage);
-    }
+  it.each([false, true])(
+    "keeps a saved media route pending validation and honors explicit defaults (initial: %s)",
+    async (initial) => {
+      fetchModelsMock.mockImplementation(() => new Promise(() => {}));
+      fetchImageModelsMock.mockImplementation(() => new Promise(() => {}));
+      const oldAgent = "change2pro/responses:gpt-6.1-sol";
+      const oldImage = JSON.stringify({
+        mode: "manual",
+        models: ["change2pro/image-openai:gpt-image-2.6-flare"],
+      });
+      localStorage.setItem("loomic:agent-model", oldAgent);
+      localStorage.setItem("loomic:image-model-preference", oldImage);
+      if (initial) {
+        sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, oldAgent);
+        sessionStorage.setItem(
+          INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+          oldImage,
+        );
+      }
+      render(
+        <ToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            {...(initial ? { initialPrompt: "hello loom" } : {})}
+            {...(initial ? { initialCatalogTimeoutMs: 20 } : {})}
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+          />
+        </ToastProvider>,
+      );
+      if (!initial) {
+        const input = await screen.findByRole("textbox");
+        await userEvent.type(input, "hello loom{Enter}");
+      }
+      if (initial) {
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          "模型目录加载超时",
+        );
+        expect(mockWs.startRun).not.toHaveBeenCalled();
+        expect(sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY)).toBe(oldAgent);
+        expect(
+          sessionStorage.getItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY),
+        ).toBe(oldImage);
+        await userEvent.click(
+          screen.getByRole("button", { name: "按默认模型发送" }),
+        );
+      }
+      await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
+      const payload = vi.mocked(mockWs.startRun).mock.calls[0]?.[0];
+      expect(payload).toHaveProperty("prompt", "hello loom");
+      expect(payload).not.toHaveProperty("model");
+      if (initial)
+        expect(payload).not.toHaveProperty("imageGenerationPreference");
+      else
+        expect(payload).toHaveProperty(
+          "imageGenerationPreference",
+          JSON.parse(oldImage),
+        );
+      expect(localStorage.getItem("loomic:agent-model")).toBe(oldAgent);
+    },
+  );
+
+  it.each(["帮我润色文案", "画一只猫"])(
+    "sends %s with an unavailable video preference after the catalog loads",
+    async (prompt) => {
+      const user = userEvent.setup();
+      const image = { mode: "manual", models: ["image-ready"] };
+      const video = { mode: "manual", models: ["video-gone"] };
+      const videoKey = "loomic:video-model-preference";
+      localStorage.setItem(
+        "loomic:image-model-preference",
+        JSON.stringify(image),
+      );
+      localStorage.setItem(videoKey, JSON.stringify(video));
+      fetchImageModelsMock.mockResolvedValueOnce({
+        models: [{ id: "image-ready" }],
+      });
+      render(
+        <ToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+          />
+        </ToastProvider>,
+      );
+      const settings = screen.getByRole("button", { name: "设置偏好" });
+      await user.click(settings);
+      await user.click(screen.getByRole("button", { name: "视频偏好" }));
+      expect(
+        await screen.findByText(/video-gone 已不可用/),
+      ).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await user.type(screen.getByRole("textbox"), `${prompt}{Enter}`);
+      await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+      expect(mockWs.startRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt,
+          imageGenerationPreference: image,
+          videoGenerationPreference: video,
+        }),
+        expect.any(Function),
+      );
+      expect(localStorage.getItem(videoKey)).toBe(JSON.stringify(video));
+    },
+  );
+
+  it("auto-sends the homepage prompt despite retired historical Auto models", async () => {
+    const auto = JSON.stringify({
+      mode: "auto",
+      models: ["retired"],
+      params: { resolution: "2k" },
+    });
+    localStorage.setItem("loomic:image-model-preference", auto);
+    sessionStorage.setItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY, auto);
+    sessionStorage.setItem(
+      INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
+      JSON.stringify({ mode: "auto", models: ["retired-video"] }),
+    );
     render(
       <ToastProvider>
-        <ChatSidebar accessToken="token" canvasId="canvas-1"
-          {...(initial ? { initialPrompt: "hello loom" } : {})}
-          {...(initial ? { initialCatalogTimeoutMs: 20 } : {})}
-          open onToggle={() => {}} ws={mockWs} />
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          initialPrompt="画一只猫"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
       </ToastProvider>,
     );
-    if (!initial) {
-      const input = await screen.findByRole("textbox");
-      await userEvent.type(input, "hello loom{Enter}");
-    }
-    if (initial) {
-      expect(await screen.findByRole("alert")).toHaveTextContent("模型目录加载超时");
-      expect(mockWs.startRun).not.toHaveBeenCalled();
-      expect(sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY)).toBe(oldAgent);
-      expect(sessionStorage.getItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY)).toBe(oldImage);
-      await userEvent.click(screen.getByRole("button", { name: "按默认模型发送" }));
-    }
-    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    expect(
+      screen.queryByRole("button", { name: "按默认模型发送" }),
+    ).not.toBeInTheDocument();
     const payload = vi.mocked(mockWs.startRun).mock.calls[0]?.[0];
-    expect(payload).toHaveProperty("prompt", "hello loom");
-    expect(payload).not.toHaveProperty("model");
+    expect(payload).toHaveProperty("prompt", "画一只猫");
     expect(payload).not.toHaveProperty("imageGenerationPreference");
-    expect(localStorage.getItem("loomic:agent-model")).toBe(oldAgent);
+    expect(payload).not.toHaveProperty("videoGenerationPreference");
+    expect(localStorage.getItem("loomic:image-model-preference")).toBe(auto);
   });
 
-  it("waits for slow catalogs and sends the explicit homepage model and attachments once", async () => {
+  it("keeps the homepage prompt pending until the user confirms a default for unavailable media", async () => {
+    const video = JSON.stringify({ mode: "manual", models: ["video-gone"] });
+    sessionStorage.setItem(INITIAL_VIDEO_GENERATION_PREFERENCE_KEY, video);
+    render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          initialPrompt="画一只猫"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      </ToastProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "所选模型当前不可用",
+    );
+    expect(mockWs.startRun).not.toHaveBeenCalled();
+    expect(
+      sessionStorage.getItem(INITIAL_VIDEO_GENERATION_PREFERENCE_KEY),
+    ).toBe(video);
+    await userEvent.click(
+      screen.getByRole("button", { name: "按默认模型发送" }),
+    );
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    const payload = vi.mocked(mockWs.startRun).mock.calls[0]?.[0];
+    expect(payload).toHaveProperty("prompt", "画一只猫");
+    expect(payload).not.toHaveProperty("videoGenerationPreference");
+    expect(
+      sessionStorage.getItem(INITIAL_VIDEO_GENERATION_PREFERENCE_KEY),
+    ).toBeNull();
+  });
+
+  it("waits for slow catalogs and sends homepage media preferences and attachments once", async () => {
+    const image = {
+      mode: "manual",
+      models: ["image-home"],
+      params: { aspectRatio: "16:9" },
+    };
+    const video = {
+      mode: "manual",
+      models: ["video-home"],
+      params: { aspectRatio: "9:16", duration: 8 },
+    };
+    sessionStorage.setItem(
+      INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+      JSON.stringify(image),
+    );
+    sessionStorage.setItem(
+      INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
+      JSON.stringify(video),
+    );
+    fetchImageModelsMock.mockResolvedValue({ models: [{ id: "image-home" }] });
+    fetchVideoModelsMock.mockResolvedValueOnce({
+      models: [{ id: "video-home" }],
+    });
     const model = "relay/chat:gpt-6.1-sol";
-    const attachment = { assetId: "home-asset", url: "https://example.test/home.png", mimeType: "image/png", source: "upload", name: "home.png" };
+    const attachment = {
+      assetId: "home-asset",
+      url: "https://example.test/home.png",
+      mimeType: "image/png",
+      source: "upload",
+      name: "home.png",
+    };
     sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, model);
-    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
+    sessionStorage.setItem(
+      INITIAL_ATTACHMENTS_KEY,
+      JSON.stringify([attachment]),
+    );
     fetchModelsMock.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 450));
       return { models: [{ id: model, model: "gpt-6.1-sol" }] };
     });
-    render(<ToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="keep this" open onToggle={() => {}} ws={mockWs} /></ToastProvider>);
+    render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          initialPrompt="keep this"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      </ToastProvider>,
+    );
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(mockWs.startRun).not.toHaveBeenCalled();
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
-    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "keep this", model, attachments: [attachment] }), expect.any(Function));
+    expect(mockWs.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "keep this",
+        imageGenerationPreference: image,
+        videoGenerationPreference: video,
+        model,
+        attachments: [attachment],
+      }),
+      expect.any(Function),
+    );
     expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBeNull();
+    expect(
+      sessionStorage.getItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY),
+    ).toBeNull();
+    expect(
+      sessionStorage.getItem(INITIAL_VIDEO_GENERATION_PREFERENCE_KEY),
+    ).toBeNull();
   });
 
   it("preserves an initial payload after catalog failure and retries the explicit route", async () => {
     const model = "relay/chat:gpt-6.1-sol";
-    const attachment = { assetId: "retry-asset", url: "https://example.test/retry.png", mimeType: "image/png", source: "upload", name: "retry.png" };
+    const attachment = {
+      assetId: "retry-asset",
+      url: "https://example.test/retry.png",
+      mimeType: "image/png",
+      source: "upload",
+      name: "retry.png",
+    };
     sessionStorage.setItem(INITIAL_AGENT_MODEL_KEY, model);
-    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
+    sessionStorage.setItem(
+      INITIAL_ATTACHMENTS_KEY,
+      JSON.stringify([attachment]),
+    );
     fetchModelsMock.mockRejectedValue(new Error("offline"));
-    render(<ToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="retry me" open onToggle={() => {}} ws={mockWs} /></ToastProvider>);
+    render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          initialPrompt="retry me"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      </ToastProvider>,
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent("目录加载失败");
     expect(mockWs.startRun).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY)).toBe(model);
-    expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBe(JSON.stringify([attachment]));
-    fetchModelsMock.mockResolvedValue({ models: [{ id: model, model: "gpt-6.1-sol" }] });
+    expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBe(
+      JSON.stringify([attachment]),
+    );
+    fetchModelsMock.mockResolvedValue({
+      models: [{ id: model, model: "gpt-6.1-sol" }],
+    });
     await userEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
-    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "retry me", model, attachments: [attachment] }), expect.any(Function));
+    expect(mockWs.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "retry me",
+        model,
+        attachments: [attachment],
+      }),
+      expect.any(Function),
+    );
   });
 
   it("does not consume or duplicate an Auto initial payload under StrictMode", async () => {
-    const attachment = { assetId: "strict-asset", url: "https://example.test/strict.png", mimeType: "image/png", source: "upload", name: "strict.png" };
-    sessionStorage.setItem(INITIAL_ATTACHMENTS_KEY, JSON.stringify([attachment]));
-    render(<StrictMode><ToastProvider><ChatSidebar accessToken="token" canvasId="canvas-1" initialPrompt="strict prompt" open onToggle={() => {}} ws={mockWs} /></ToastProvider></StrictMode>);
+    const attachment = {
+      assetId: "strict-asset",
+      url: "https://example.test/strict.png",
+      mimeType: "image/png",
+      source: "upload",
+      name: "strict.png",
+    };
+    sessionStorage.setItem(
+      INITIAL_ATTACHMENTS_KEY,
+      JSON.stringify([attachment]),
+    );
+    render(
+      <StrictMode>
+        <ToastProvider>
+          <ChatSidebar
+            accessToken="token"
+            canvasId="canvas-1"
+            initialPrompt="strict prompt"
+            open
+            onToggle={() => {}}
+            ws={mockWs}
+          />
+        </ToastProvider>
+      </StrictMode>,
+    );
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
-    expect(mockWs.startRun).toHaveBeenCalledWith(expect.objectContaining({ prompt: "strict prompt", attachments: [attachment] }), expect.any(Function));
+    expect(mockWs.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "strict prompt",
+        attachments: [attachment],
+      }),
+      expect.any(Function),
+    );
     expect(sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY)).toBeNull();
   });
 

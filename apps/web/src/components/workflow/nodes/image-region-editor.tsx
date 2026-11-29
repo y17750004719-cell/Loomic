@@ -1,10 +1,10 @@
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
 import { type PointerEvent, useRef, useState } from "react";
@@ -39,7 +39,8 @@ export function ImageRegionEditor({
 
   function point(event: PointerEvent<HTMLDivElement>): Point {
     const box = event.currentTarget.getBoundingClientRect();
-    const img = image.current!;
+    const img = image.current;
+    if (!img) return { x: 0, y: 0 };
     return {
       x: Math.round(
         Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) *

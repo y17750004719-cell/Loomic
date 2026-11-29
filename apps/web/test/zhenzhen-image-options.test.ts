@@ -21,14 +21,10 @@ describe("provider-owned image settings", () => {
     expect(
       normalizeImageOutputOptionsForModel(model, {
         outputFormat: "gif",
-        providerOptions: {
-          zhenzhen: {
-            quality: "max",
-            complexity: "low",
-            outputCompression: 50,
-            frameDurationMs: 3000,
-          },
-        },
+        quality: "max",
+        complexity: "low",
+        outputCompression: 50,
+        frameDurationMs: 3000,
       }),
     ).toEqual({
       outputFormat: "gif",
@@ -47,13 +43,13 @@ describe("provider-owned image settings", () => {
       resolveImageOptionsForModel({
         model: model.id,
         quality: "max",
-        ratio: "5:4",
+        aspectRatio: "5:4",
       }),
     ).toMatchObject({ quality: "max", aspectRatio: "5:4" });
     expect(
       calculateImageSizeForModel({
         model: model.id,
-        providerOptions: { zhenzhen: { size: "1600x1200" } },
+        size: "1600x1200",
       }),
     ).toEqual({ width: 1600, height: 1200 });
     expect(() =>
@@ -62,17 +58,17 @@ describe("provider-owned image settings", () => {
     expect(
       normalizeImageOutputOptionsForModel(
         { ...model, model: "zhenzhen-image-nb-2" },
-        { providerOptions: { zhenzhen: { size: "8:1", quality: "max" } } },
+        { aspectRatio: "8:1", quality: "max" },
       ),
     ).toEqual({
-      quality: "max",
-      providerOptions: { zhenzhen: { size: "8:1" } },
+      aspectRatio: "8:1",
     });
   });
-  it("migrates common fields and keeps provider-only settings scoped", () => {
+  it("keeps canonical options scoped to model capabilities", () => {
     const options = {
       outputFormat: "png" as const,
-      providerOptions: { zhenzhen: { quality: "max", complexity: "medium" } },
+      quality: "max",
+      complexity: "medium" as const,
     };
     expect(
       normalizeImageOutputOptionsForModel(
@@ -95,18 +91,19 @@ describe("provider-owned image settings", () => {
         },
         options,
       ),
-    ).toEqual({ quality: "max" });
+    ).toEqual({});
   });
-  it("migrates saved OpenAI namespace fields through the add-on before normalization", () => {
+  it("keeps canonical exact sizes and quality", () => {
     expect(
       normalizeImageOutputOptionsForModel(model, {
         outputFormat: "png",
-        providerOptions: { openai: { quality: "max", size: "1600x1200" } },
+        quality: "max",
+        size: "1600x1200",
       }),
     ).toEqual({
       outputFormat: "png",
       quality: "max",
-      providerOptions: { zhenzhen: { size: "1600x1200" } },
+      size: "1600x1200",
     });
   });
 });

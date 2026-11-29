@@ -378,9 +378,8 @@ describe("remaining HTTP routes", () => {
         model: TEST_IMAGE_MODEL,
         resolution: "1k",
         output_format: "webp",
-        provider_options: {
-          openai: { background: "opaque", complexity: "low" },
-        },
+        background: "opaque",
+        complexity: "low",
         input_images: [workflowReference],
         node_id: "workflow-node-1",
         idempotency_key: "workflow-run-1",
@@ -402,6 +401,17 @@ describe("remaining HTTP routes", () => {
         }),
       }),
     );
+    registerVideoProvider({
+      name: "test-video",
+      models: [
+        {
+          id: "test-video",
+          displayName: "Video",
+          description: "Fixture video",
+        },
+      ],
+      generate: vi.fn(),
+    });
     const invalidImageJobResponse = await instance.inject({
       method: "POST",
       url: "/api/jobs/image-generation",
@@ -469,12 +479,9 @@ describe("remaining HTTP routes", () => {
       },
     });
     expect(unsupportedRatio.statusCode).toBe(400);
-    expect(unsupportedRatio.json().error.message).toContain("宽高比");
+    expect(unsupportedRatio.json().message).toContain("宽高比");
     expect(jobService.createJob).not.toHaveBeenCalled();
 
-    const provider_options = {
-      openai: { background: "transparent", outputCompression: 80 },
-    };
     const response = await instance.inject({
       method: "POST",
       url: "/api/jobs/image-generation",
@@ -482,7 +489,8 @@ describe("remaining HTTP routes", () => {
         prompt: "sunrise",
         model: TEST_IMAGE_MODEL,
         output_format: "webp",
-        provider_options,
+        background: "transparent",
+        output_compression: 80,
       },
     });
     expect(response.statusCode).toBe(201);
@@ -501,7 +509,9 @@ describe("remaining HTTP routes", () => {
   it("persists Nano Banana 2.1 Gemini defaults and explicit options in image jobs", async () => {
     const instance = app();
     const model = "google-official/gemini-nano-banana-2.1";
-    const jobService = { createJob: vi.fn(async () => job) };
+    const jobService = {
+      createJob: vi.fn(async (_user: unknown, _input: unknown) => job),
+    };
     registerImageProvider(
       new GoogleImageProvider("test-key", {
         name: "google/test",
@@ -562,6 +572,39 @@ describe("remaining HTTP routes", () => {
         }),
       }),
     );
+
+    const automatic = await instance.inject({
+      method: "POST",
+      url: "/api/jobs/image-generation",
+      payload: {
+        prompt: "sunrise",
+        model,
+        aspect_ratio_mode: "provider",
+        resolution: "2k",
+      },
+    });
+    expect(automatic.statusCode).toBe(201);
+    const queued = vi.mocked(jobService.createJob).mock.calls.at(-1)?.[1];
+    expect(queued).toMatchObject({
+      payload: { aspect_ratio_mode: "provider", resolution: "2k" },
+    });
+    expect(queued).not.toHaveProperty("payload.aspect_ratio");
+    expect(queued).not.toHaveProperty("payload.size");
+
+    for (const fixed of [{ aspect_ratio: "2:3" }, { size: "1024x1024" }]) {
+      const conflict = await instance.inject({
+        method: "POST",
+        url: "/api/jobs/image-generation",
+        payload: {
+          prompt: "sunrise",
+          model,
+          aspect_ratio_mode: "provider",
+          ...fixed,
+        },
+      });
+      expect(conflict.statusCode).toBe(400);
+    }
+    expect(jobService.createJob).toHaveBeenCalledTimes(3);
   });
 
   it("rejects unsupported image combinations before creating a job", async () => {

@@ -1,7 +1,6 @@
 import { workflowActionsSchema } from "@loomic/shared";
 import type {
   Json,
-  WorkflowActions,
   WorkspaceSettings,
   WorkspaceSettingsUpdateRequest,
 } from "@loomic/shared";
@@ -9,16 +8,6 @@ import type {
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 
 const FALLBACK_MODEL = "change2pro/responses:gpt-6-sol";
-const LEGACY_DEFAULT_MODEL = "change2pro/responses:gpt-6-astra";
-
-function normalizeDefaultModel(
-  model: string | null | undefined,
-  fallback: string,
-): string {
-  if (!model) return fallback;
-  return model === LEGACY_DEFAULT_MODEL ? fallback : model;
-}
-
 export class SettingsServiceError extends Error {
   readonly statusCode: number;
   readonly code:
@@ -80,43 +69,7 @@ export function createSettingsService(options: {
     if (error) throw readError();
     let row = data;
     if (row?.image_actions == null) {
-      const { data: projects, error: projectError } = await client
-        .from("projects")
-        .select("id")
-        .eq("workspace_id", workspaceId);
-      if (projectError) throw readError();
-      const actions: WorkflowActions = {};
-      if (projects.length) {
-        const { data: canvases, error: canvasError } = await client
-          .from("canvases")
-          .select("content")
-          .in(
-            "project_id",
-            projects.map(({ id }) => id),
-          )
-          .eq("canvas_type", "workflow")
-          .order("updated_at", { ascending: false })
-          .order("id");
-        if (canvasError) throw readError();
-        for (const { content } of canvases) {
-          if (!content || typeof content !== "object" || Array.isArray(content))
-            continue;
-          const legacy = content.actions;
-          if (!legacy || typeof legacy !== "object" || Array.isArray(legacy))
-            continue;
-          actions.cutout ??= workflowActionsSchema.shape.cutout.safeParse(
-            legacy.cutout,
-          ).data;
-          actions.erase ??= workflowActionsSchema.shape.erase.safeParse(
-            legacy.erase,
-          ).data;
-          actions.repaint ??= workflowActionsSchema.shape.repaint.safeParse(
-            legacy.repaint,
-          ).data;
-          if (actions.cutout && actions.erase && actions.repaint) break;
-        }
-      }
-      const image_actions = JSON.parse(JSON.stringify(actions)) as Json;
+      const image_actions: Json = {};
       // Conditional writes keep concurrent reads from replacing an explicit save or clear.
       const written = row
         ? await client
@@ -138,7 +91,7 @@ export function createSettingsService(options: {
       row = current.data;
     }
     return {
-      defaultModel: normalizeDefaultModel(row?.default_model, defaultModel),
+      defaultModel: row?.default_model || defaultModel,
       imageActions: workflowActionsSchema.parse(row?.image_actions ?? {}),
     };
   }
@@ -169,7 +122,7 @@ export function createSettingsService(options: {
         );
       }
       return {
-        defaultModel: normalizeDefaultModel(data.default_model, defaultModel),
+        defaultModel: data.default_model || defaultModel,
         imageActions: workflowActionsSchema.parse(data.image_actions ?? {}),
       };
     },

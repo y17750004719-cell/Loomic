@@ -9,34 +9,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { deserialize } from "node:v8";
-import type { MemorySaver } from "@langchain/langgraph-checkpoint";
 import { CheckpointCodec } from "../../agent/persistence/checkpoint-codec.js";
-import { FileCheckpointer } from "../../agent/persistence/file-checkpointer.js";
-import {
-  REFERENCE_TABLES,
-  synchronizeAssetReferences,
-} from "../../features/uploads/asset-reference-service.js";
-import {
-  externalizeMedia,
-  mediaWorkspace,
-} from "../../features/uploads/inline-media.js";
-import { MediaPersistenceService } from "../../features/uploads/media-persistence-service.js";
 import { isWithinRoot } from "../../lib/path-within.js";
-import {
-  FileDatabase,
-  type FileState,
-  type RecordData,
-  tableRows,
-} from "../file-store.js";
-import { FileDatabase as LegacyDatabase } from "../legacy-file-store.js";
 import { REFERENCES, UNIQUE_KEYS } from "../records.js";
-import {
-  closeSqlite,
-  getSqlite,
-  recordKey,
-  sqlTable,
-} from "../sqlite-connection.js";
+import { closeSqlite, getSqlite, sqlTable } from "../sqlite-connection.js";
 import { GROUPS } from "../tables.js";
 
 async function exists(path: string) {
@@ -145,265 +121,11 @@ export async function restoreData(
   }
   return { restoredFrom: backup, preserved, preservedStorage };
 }
-async function* checkpointFiles(root: string): AsyncGenerator<string> {
-  if (!(await exists(root))) return;
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    const path = join(root, entry.name);
-    if (entry.isSymbolicLink())
-      throw new Error(`Refusing symbolic link in checkpoint tree: ${path}`);
-    if (entry.isDirectory()) yield* checkpointFiles(path);
-    else if (entry.name === "agent-checkpoints.json") yield path;
-  }
-}
-function groupedRows(contents: unknown, group: string): FileState {
-  if (!contents || typeof contents !== "object" || Array.isArray(contents))
-    throw new Error(`Invalid legacy ${group}.json`);
-  const state: FileState = {};
-  for (const table of GROUPS[group] ?? []) {
-    const rows = (contents as FileState)[table] ?? [];
-    if (
-      !Array.isArray(rows) ||
-      rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))
-    )
-      throw new Error(`Invalid legacy table ${table}`);
-    state[table] = rows;
-  }
-  return state;
-}
-
-export async function migrateFromJson(
-  root: string,
-  onProgress = (message: string) => console.log(message),
-  storageRoot = join(root, "storage"),
-  baseUrl = "http://localhost:3001",
-) {
-  const sql = getSqlite(root, true);
-  const completed = sql
-    .prepare("SELECT value FROM database_meta WHERE key='json_migrated'")
-    .get() as { value: string } | undefined;
-  if (completed) {
-    const report = JSON.parse(completed.value);
-    await archiveLegacy(root, report.backup);
-    return { alreadyMigrated: true, ...report };
-  }
-  const previous = sql
-    .prepare("SELECT value FROM database_meta WHERE key='migration_incomplete'")
-    .get() as { value: string } | undefined;
-  if (
-    !previous &&
-    !(
-      await Promise.all(
-        [
-          ...Object.keys(GROUPS).map((name) => join(root, `${name}.json`)),
-          join(root, "agent-threads"),
-        ].map(exists),
-      )
-    ).some(Boolean)
-  ) {
-    const report = await verifySqlite(root, undefined, storageRoot);
-    return {
-      alreadyMigrated: true,
-      backup: null,
-      counts: report.counts,
-      checkpointFiles: report.checkpoints,
-    };
-  }
-  // Publish a durable maintenance marker before copying; new code refuses all writers.
-  sql
-    .prepare(
-      "INSERT OR IGNORE INTO database_meta VALUES ('migration_incomplete',?)",
-    )
-    .run(JSON.stringify({ started_at: new Date().toISOString() }));
-  sql.pragma("wal_checkpoint(TRUNCATE)");
-  let backup = previous
-    ? (JSON.parse(previous.value).backup as string | undefined)
-    : undefined;
-  if (!backup) {
-    backup = await backupData(root, undefined, storageRoot);
-    sql
-      .prepare(
-        "UPDATE database_meta SET value=? WHERE key='migration_incomplete'",
-      )
-      .run(JSON.stringify({ backup }));
-  }
-  onProgress(`Backup preserved: ${backup}`);
-  // Recover an old multi-file journal only in a working copy, leaving the backup immutable.
-  let source = join(backup, "data");
-  if (await exists(join(source, ".transaction.json"))) {
-    const recovered = join(backup, "recovered-json");
-    if (!(await exists(recovered))) {
-      await mkdir(recovered);
-      for (const name of [...Object.keys(GROUPS), ".transaction"])
-        if (await exists(join(source, `${name}.json`)))
-          await cp(
-            join(source, `${name}.json`),
-            join(recovered, `${name}.json`),
-          );
-      await new LegacyDatabase(recovered).transaction(() => undefined);
-    }
-    source = recovered;
-  }
-  const media = new MediaPersistenceService(baseUrl);
-  const db = new FileDatabase(root, storageRoot, (context) =>
-    media.prepare(context),
-  );
-  const state: FileState = {};
-  for (const [group, tables] of Object.entries(GROUPS)) {
-    if (group === "agent-checkpoints") continue;
-    const file = join(source, `${group}.json`);
-    Object.assign(
-      state,
-      (await exists(file))
-        ? groupedRows(JSON.parse(await readFile(file, "utf8")), group)
-        : Object.fromEntries(tables.map((t) => [t, []])),
-    );
-  }
-  const systemAssets = tableRows(state, "asset_objects").filter(
-    (asset) => String(asset.object_path).split("/").at(-1) === ".DS_Store",
-  );
-  if (
-    systemAssets.some((asset) =>
-      tableRows(state, "asset_references").some(
-        (ref) => ref.asset_id === asset.id,
-      ),
-    )
-  )
-    throw new Error("System file unexpectedly has media references");
-  state.asset_objects = tableRows(state, "asset_objects").filter(
-    (asset) => !systemAssets.includes(asset),
-  );
-  for (const asset of systemAssets)
-    sql.prepare("DELETE FROM asset_objects WHERE _key=?").run(recordKey(asset));
-  const assets = tableRows(state, "asset_objects");
-  for (const asset of assets) {
-    const path = resolve(
-      storageRoot,
-      String(asset.bucket),
-      String(asset.object_path),
-    );
-    if (path === resolve(storageRoot) || !isWithinRoot(storageRoot, path))
-      throw new Error("Invalid legacy asset path");
-    if (await exists(path))
-      asset.sha256 = createHash("sha256")
-        .update(await readFile(path))
-        .digest("hex");
-  }
-  const counts: Record<string, number> = {};
-  const put = (table: string, rows: RecordData[]) => {
-    const statement = sql.prepare(
-      `INSERT INTO ${sqlTable(table)}(_key,data) VALUES (?,?) ON CONFLICT(_key) DO UPDATE SET data=excluded.data`,
-    );
-    sql.transaction(() => {
-      for (const row of rows)
-        statement.run(recordKey(row), JSON.stringify(row));
-    })();
-  };
-  for (const [table, rows] of Object.entries(state)) {
-    counts[table] = rows.length;
-    if (table === "asset_objects") continue;
-    for (let index = 0; index < rows.length; index++)
-      rows[index] = await externalizeMedia(
-        rows[index] ?? {},
-        storageRoot,
-        assets,
-        mediaWorkspace(state, rows[index]),
-        baseUrl,
-        true,
-      );
-    put(table, rows);
-    onProgress(`${table}: ${rows.length} records`);
-  }
-  put("asset_objects", assets);
-  await db.transaction((s) => synchronizeAssetReferences(s), REFERENCE_TABLES);
-  const saver = new FileCheckpointer(db, baseUrl);
-  let checkpoints = 0;
-  const importFile = async (file: string) => {
-    const importKey = `checkpoint_import:${file}`;
-    if (sql.prepare("SELECT 1 FROM database_meta WHERE key=?").get(importKey)) {
-      checkpoints++;
-      return;
-    }
-    const group = groupedRows(
-      JSON.parse(await readFile(file, "utf8")),
-      "agent-checkpoints",
-    );
-    for (const row of group.agent_checkpoints ?? []) {
-      if (typeof row.snapshot !== "string")
-        throw new Error(`Invalid legacy checkpoint snapshot: ${file}`);
-      const memory = deserialize(Buffer.from(row.snapshot, "base64")) as Pick<
-        MemorySaver,
-        "storage" | "writes"
-      >;
-      if (!memory.storage || !memory.writes)
-        throw new Error(`Invalid checkpoint payload: ${file}`);
-      await saver.importSnapshot(memory, true);
-    }
-    sql
-      .prepare("INSERT OR REPLACE INTO database_meta VALUES (?,?)")
-      .run(importKey, "complete");
-    checkpoints++;
-    if (checkpoints % 10 === 0)
-      onProgress(`Checkpoints imported: ${checkpoints}`);
-  };
-  if (await exists(join(source, "agent-checkpoints.json")))
-    await importFile(join(source, "agent-checkpoints.json"));
-  for await (const file of checkpointFiles(
-    join(backup, "data", "agent-threads"),
-  ))
-    await importFile(file);
-  // Compare every business record, including message order fields and usage, before activation.
-  for (const [table, rows] of Object.entries(state)) {
-    if (
-      ["asset_objects", "asset_references", "checkpoint_assets"].includes(table)
-    )
-      continue;
-    const get = sql.prepare(`SELECT data FROM ${sqlTable(table)} WHERE _key=?`);
-    for (const row of rows) {
-      const stored = get.get(recordKey(row)) as { data: string } | undefined;
-      if (stored?.data !== JSON.stringify(row))
-        throw new Error(`Migrated record differs: ${table}/${recordKey(row)}`);
-    }
-  }
-  const report = {
-    backup,
-    counts,
-    checkpointFiles: checkpoints,
-    completed_at: new Date().toISOString(),
-  };
-  await verifySqlite(root, counts, storageRoot);
-  sql.transaction(() => {
-    sql
-      .prepare("INSERT INTO database_meta VALUES ('json_migrated',?)")
-      .run(JSON.stringify(report));
-    sql
-      .prepare("DELETE FROM database_meta WHERE key='migration_incomplete'")
-      .run();
-  })();
-  sql.pragma("wal_checkpoint(TRUNCATE)");
-  await writeFile(
-    join(backup, "migration-report.json"),
-    JSON.stringify(report, null, 2),
-    { mode: 0o600 },
-  );
-  await archiveLegacy(root, backup);
-  return { alreadyMigrated: false, ...report };
-}
-
 export async function verifySqlite(
   root: string,
-  expected?: Record<string, number>,
   storageRoot = join(root, "storage"),
 ) {
-  const sql = getSqlite(root, true);
-  if (
-    !expected &&
-    sql
-      .prepare("SELECT 1 FROM database_meta WHERE key='migration_incomplete'")
-      .get()
-  )
-    throw new Error(
-      "Migration incomplete; verification is not an activation step",
-    );
+  const sql = getSqlite(root);
   const integrity = sql.pragma("integrity_check") as {
     integrity_check: string;
   }[];
@@ -416,14 +138,6 @@ export async function verifySqlite(
         count: number;
       }
     ).count;
-    if (
-      expected?.[table] !== undefined &&
-      !["asset_objects", "asset_references", "checkpoint_assets"].includes(
-        table,
-      ) &&
-      counts[table] !== expected[table]
-    )
-      throw new Error(`Record count mismatch: ${table}`);
     if (
       sql
         .prepare(
@@ -501,19 +215,4 @@ export async function verifySqlite(
     checkpoints: snapshots.length,
     verifiedMedia,
   };
-}
-
-async function archiveLegacy(root: string, backup: string) {
-  const archive = join(backup, "legacy-originals");
-  await mkdir(archive, { recursive: true, mode: 0o700 });
-  for (const name of [
-    ...Object.keys(GROUPS).map((name) => `${name}.json`),
-    ".transaction.json",
-    "agent-threads",
-  ]) {
-    if (!(await exists(join(root, name)))) continue;
-    if (await exists(join(archive, name)))
-      throw new Error(`Legacy archive already exists: ${name}`);
-    await rename(join(root, name), join(archive, name));
-  }
 }

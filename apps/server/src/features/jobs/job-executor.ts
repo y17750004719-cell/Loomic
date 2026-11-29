@@ -1,5 +1,5 @@
-import { imageGenerationFailureMode } from "@loomic/shared";
 import type { JobPolicy } from "@loomic/addon-sdk";
+import { imageGenerationFailureMode } from "@loomic/shared";
 import type { BackgroundJobType } from "@loomic/shared";
 
 import type { ServerEnv } from "../../config/env.js";

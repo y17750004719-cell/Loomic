@@ -1,58 +1,35 @@
 import {
   type ImageGenerationOptions,
   calculateImageSize,
-  normalizeLegacyImageOutputOptions,
   resolveImageOptions,
 } from "@loomic/shared";
 import { z } from "zod";
-import {
-  imageProviderOptionsSchema,
-  validateImageProviderOptions,
-} from "./providers/image-options.js";
+import { validateImageProviderOptions } from "./providers/image-options.js";
 export type { ImageOutputOptions } from "@loomic/shared";
 
 export const imageGenerationFields = {
-  apiVersion: z
-    .literal("v2")
-    .optional()
-    .describe("Separates resolution from sampling quality."),
-  ratio: z
-    .enum([
-      "square",
-      "portrait",
-      "landscape",
-      "portrait43",
-      "landscape43",
-      "story",
-      "wide",
-      "ultrawide",
-      "ultratall",
-      "custom",
-    ])
-    .optional()
-    .describe(
-      "Aspect ratio preset. Defaults to square. Use custom with customRatio for another ratio.",
-    ),
+  aspectRatio: z.string().optional(),
+  size: z
+    .string()
+    .regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)
+    .optional(),
+  inputFidelity: z.enum(["high", "low"]).optional(),
   resolution: z
     .enum(["1k", "2k", "4k", "auto"])
     .optional()
     .describe(
-      "Output resolution, independent of quality. Static images default to 2k, except Nano Banana 2.1 which defaults to 1k; GIF animations default to auto. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
+      "Output resolution, independent of quality. Omit to let the selected image model choose its default. For GIF, auto is the usual default. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
     ),
   quality: z
     .enum(["auto", "low", "medium", "high", "xhigh", "max"])
-    .default("high")
+    .optional()
     .describe(
-      "Sampling quality, independent of resolution. Defaults to high. Use another value only when requested. Providers without a sampling control ignore this field.",
+      "Sampling quality, independent of resolution. Only set when explicitly requested and the selected model supports sampling quality.",
     ),
   thinkingLevel: z
     .enum(["minimal", "medium", "high"])
     .optional()
     .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
-  customRatio: z
-    .string()
-    .optional()
-    .describe("Required for ratio=custom, e.g. 16:9 or 1.78."),
 };
 
 export const imageOutputFields = {
@@ -78,14 +55,12 @@ export const imageOutputFields = {
     })
     .strict()
     .optional(),
-  providerOptions: imageProviderOptionsSchema.optional(),
 };
 
 export const validateImageOutputOptions = validateImageProviderOptions;
-export const imageOutputOptionsSchema = z.preprocess(
-  normalizeLegacyImageOutputOptions,
-  z.object(imageOutputFields).superRefine(validateImageOutputOptions),
-);
+export const imageOutputOptionsSchema = z
+  .object(imageOutputFields)
+  .superRefine(validateImageOutputOptions);
 
 export function validateImageOptions(
   options: ImageGenerationOptions,

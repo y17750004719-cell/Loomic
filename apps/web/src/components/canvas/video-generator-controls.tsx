@@ -8,9 +8,11 @@ import {
 import type { VideoModelInfo } from "../../lib/server-api";
 import { useComposerBoundary } from "./composer-boundary";
 import { GenerateButton } from "./generator-composer";
-const ASPECT_RATIOS = ["16:9", "9:16"] as const;
+import { VideoGenerationSettingsForm } from "./video-generation-settings-form";
 export type VideoGeneratorControlsProps = {
   providerSettings?: ReactNode;
+  enableAudio?: boolean | undefined;
+  handleAudioChange?: ((enabled: boolean) => void) | undefined;
   model: string;
   aspectRatio: string;
   duration: number;
@@ -37,6 +39,8 @@ export type VideoGeneratorControlsProps = {
 };
 export function VideoGeneratorControls({
   providerSettings,
+  enableAudio,
+  handleAudioChange,
   model,
   aspectRatio,
   duration,
@@ -117,85 +121,20 @@ export function VideoGeneratorControls({
                 className="z-[110]"
               >
                 <Popover.Popup className="w-[220px] max-w-[min(calc(100vw-24px),var(--available-width))] max-h-[min(350px,var(--available-height))] overflow-auto rounded-xl border-[0.5px] border-border bg-card p-3 shadow-card">
-                  {providerSettings ?? (
-                    <>
-                      <div className="mb-3">
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                          Aspect Ratio
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(
-                            currentModel?.limits?.allowedAspectRatios ??
-                            ASPECT_RATIOS
-                          ).map((r) => (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => handleAspectRatioChange(r)}
-                              className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                                r === aspectRatio
-                                  ? "bg-muted text-foreground"
-                                  : "text-muted-foreground hover:bg-muted/60"
-                              }`}
-                            >
-                              {r}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                          Duration
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(currentModel?.limits?.durationMode === "auto"
-                            ? []
-                            : durationOptions
-                          ).map((d) => (
-                            <button
-                              key={d}
-                              type="button"
-                              onClick={() => handleDurationChange(d)}
-                              className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                                d === duration
-                                  ? "bg-muted text-foreground"
-                                  : "text-muted-foreground hover:bg-muted/60"
-                              }`}
-                            >
-                              {d}s
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="mt-3">
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                          Resolution
-                        </div>
-                        <div className="flex gap-1">
-                          {resolutionOptions.map((value) => {
-                            const providerLabel =
-                              currentModel?.pricing?.rates.find(
-                                (rate) => rate.resolution === value,
-                              )?.displayResolution;
-                            return (
-                              <button
-                                key={value}
-                                type="button"
-                                onClick={() => handleResolutionChange(value)}
-                                className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                                  value === resolution
-                                    ? "bg-muted text-foreground"
-                                    : "text-muted-foreground hover:bg-muted/60"
-                                }`}
-                              >
-                                {providerLabel ?? value}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </>
-                  )}
+                  <VideoGenerationSettingsForm
+                    providerSettings={providerSettings}
+                    aspectRatio={aspectRatio}
+                    duration={duration}
+                    resolution={resolution}
+                    currentModel={currentModel}
+                    durationOptions={durationOptions}
+                    resolutionOptions={resolutionOptions}
+                    handleAspectRatioChange={handleAspectRatioChange}
+                    handleDurationChange={handleDurationChange}
+                    handleResolutionChange={handleResolutionChange}
+                    enableAudio={enableAudio}
+                    handleAudioChange={handleAudioChange}
+                  />
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>

@@ -2,7 +2,6 @@
 
 import type {
   ChatSessionSummary,
-  ImageGenerationPreference,
   MessageMention,
   SessionStats,
 } from "@loomic/shared";
@@ -63,12 +62,7 @@ type ChatSidebarPanelProps = {
   onSelectSession: (sessionId: string) => void;
   onNewChat: () => void;
   onDeleteSession: (sessionId: string) => void;
-  onSend: (
-    text: string,
-    attachments?: ReadyAttachment[],
-    preference?: ImageGenerationPreference,
-    mentions?: MessageMention[],
-  ) => Promise<void>;
+  onSend: (text: string) => Promise<void>;
   onAddFiles: (files: File[]) => ImageAttachmentState[] | undefined;
   onRemoveAttachment: (id: string) => void;
   onRetryAttachment: (id: string) => void;

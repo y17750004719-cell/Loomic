@@ -40,6 +40,12 @@ const imageKey = "loomic:image-model-preference";
 vi.mock("../src/hooks/use-video-model-preference", () => ({
   useVideoModelPreference: () => ({
     preference: { mode: "manual", models: ["video-model"] },
+    activeVideoGenerationPreference: {
+      mode: "manual",
+      models: ["video-model"],
+    },
+    catalogStatus: "ready",
+    validatePreference: (value: unknown) => value,
   }),
 }));
 
@@ -96,6 +102,26 @@ describe("HomePrompt", () => {
     expect(input).toHaveValue("");
   });
 
+  it("hands off Auto without sending its unavailable historical manual model or parameters", async () => {
+    const saved = {
+      mode: "auto",
+      models: ["image-gone"],
+      params: { resolution: "2k" },
+    };
+    localStorage.setItem(imageKey, JSON.stringify(saved));
+    const onSubmit = vi.fn();
+    render(<HomePrompt onSubmit={onSubmit} />);
+    await userEvent.type(
+      screen.getByPlaceholderText("让 Loomic 帮你设计..."),
+      "auto prompt{Enter}",
+    );
+    expect(onSubmit.mock.calls[0]?.slice(2, 4)).toEqual([
+      { mode: "auto", models: [] },
+      { mode: "manual", models: ["video-model"] },
+    ]);
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual(saved);
+  });
+
   it("sends safely before catalogs load and preserves unavailable stored models", async () => {
     type Catalog = { models: Array<{ id: string }> };
     let resolveAgent!: (value: Catalog) => void;
@@ -123,15 +149,24 @@ describe("HomePrompt", () => {
     const input = screen.getByPlaceholderText("让 Loomic 帮你设计...");
     fireEvent.change(input, { target: { value: "immediate" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-    expect(onSubmit.mock.calls[0]?.[2]).toBeUndefined();
-    expect(onSubmit.mock.calls[0]?.[4]).toBe("change2pro/responses:gpt-6.1-sol");
+    expect(onSubmit.mock.calls[0]?.[2]).toEqual({
+      mode: "manual",
+      models: ["change2pro/image-openai:gpt-image-2.6-flare"],
+    });
+    expect(onSubmit.mock.calls[0]?.[4]).toBe(
+      "change2pro/responses:gpt-6.1-sol",
+    );
     expect(localStorage.getItem(agentKey)).toContain("change2pro/responses");
 
     await act(async () => {
       resolveAgent({ models: [{ id: agentModel }] });
       resolveImage({ models: [{ id: imageModel }] });
     });
-    await waitFor(() => expect(localStorage.getItem(agentKey)).toBe("change2pro/responses:gpt-6.1-sol"));
+    await waitFor(() =>
+      expect(localStorage.getItem(agentKey)).toBe(
+        "change2pro/responses:gpt-6.1-sol",
+      ),
+    );
     expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual({
       mode: "manual",
       models: ["change2pro/image-openai:gpt-image-2.6-flare", imageModel],
@@ -140,13 +175,17 @@ describe("HomePrompt", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
     expect(onSubmit.mock.calls[1]?.[2]).toEqual({
       mode: "manual",
-      models: [imageModel],
+      models: ["change2pro/image-openai:gpt-image-2.6-flare"],
     });
-    expect(onSubmit.mock.calls[1]?.[4]).toBe("change2pro/responses:gpt-6.1-sol");
+    expect(onSubmit.mock.calls[1]?.[4]).toBe(
+      "change2pro/responses:gpt-6.1-sol",
+    );
   });
 
   it("retains preferences when one catalog fails and the other is empty", async () => {
-    catalogs.fetchModels.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    catalogs.fetchModels
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"));
     catalogs.fetchImageModels.mockResolvedValueOnce({ models: [] });
     const onSubmit = vi.fn();
     render(<HomePrompt onSubmit={onSubmit} />);
@@ -168,10 +207,15 @@ describe("HomePrompt", () => {
     );
     const { result } = renderHook(() => useImageModelPreference());
     const selected = { mode: "manual" as const, models: ["relay/current:img"] };
-    act(() => result.current.setPreference(selected));
+    act(() => {
+      localStorage.setItem(imageKey, JSON.stringify(selected));
+      window.dispatchEvent(new StorageEvent("storage", { key: imageKey }));
+    });
     await act(async () => resolveRequest({ models: [{ id: imageModel }] }));
     expect(result.current.preference).toEqual(selected);
-    expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual(selected);
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "null")).toEqual(
+      selected,
+    );
   });
 
   it("merges seed image mentions with uploaded attachments and can clear the seed", async () => {

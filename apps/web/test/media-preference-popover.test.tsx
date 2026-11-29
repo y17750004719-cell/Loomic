@@ -1,0 +1,419 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
+import { ZhenzhenVideoSettings } from "@loomic/addon-zhenzhen/web/video-settings";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useRef, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ImageModelPreferencePopover } from "../src/components/image-model-preference";
+import { useImageModelPreference } from "../src/hooks/use-image-model-preference";
+import type { ImageModelInfo } from "../src/lib/server-api";
+import { OpenAIImageSettings } from "../src/providers/openai/image-settings";
+
+const catalogs = vi.hoisted(() => ({
+  fetchImageModels: vi.fn(),
+  fetchVideoModels: vi.fn(),
+  fetchModels: vi.fn(async () => ({ models: [] })),
+}));
+vi.mock("../src/lib/server-api", () => catalogs);
+const imageKey = "loomic:image-model-preference";
+const videoKey = "loomic:video-model-preference";
+const imageA = {
+  id: "image/a",
+  provider: "image",
+  displayName: "Image A",
+  description: "Static image test model",
+  imageCapabilities: {
+    aspectRatios: ["1:1", "16:9"],
+    resolutions: ["1k", "2k"],
+    qualities: ["high"],
+    outputFormats: ["png"],
+    inputModes: ["text-to-image"],
+    maxOutputs: 1,
+  },
+} satisfies ImageModelInfo;
+const imageB = {
+  ...imageA,
+  id: "image/b",
+  displayName: "Image B",
+  imageCapabilities: {
+    ...imageA.imageCapabilities,
+    resolutions: ["1k"],
+    qualities: [],
+  },
+};
+const videoA = {
+  id: "video/a",
+  displayName: "Video A",
+  provider: "video",
+  capabilities: { audio: true },
+  limits: {
+    maxDuration: 8,
+    allowedDurations: [4, 8],
+    defaultDuration: 4,
+    allowedResolutions: ["720p", "1080p"],
+    allowedAspectRatios: ["16:9", "9:16"],
+  },
+};
+const addonProfile = getZhenzhenVideoModel("seedance-2.0-standard-multi");
+const addon = {
+  ...addonProfile,
+  id: "ZHENZHEN/z-video:seedance-2.0-standard-multi",
+  displayName: "Addon Video",
+  provider: "zhenzhen",
+};
+const upscaler = {
+  ...getZhenzhenVideoModel("zhenzhen-upscaler"),
+  id: "ZHENZHEN/z-video:zhenzhen-upscaler",
+  displayName: "Upscaler",
+  provider: "zhenzhen",
+};
+
+function Fixture() {
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" ref={anchorRef} onClick={() => setOpen(!open)}>
+        设置偏好
+      </button>
+      <ImageModelPreferencePopover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={anchorRef}
+      />
+    </>
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  catalogs.fetchImageModels
+    .mockReset()
+    .mockResolvedValue({ models: [imageA, imageB] });
+  catalogs.fetchVideoModels
+    .mockReset()
+    .mockResolvedValue({ models: [videoA, addon, upscaler] });
+});
+afterEach(cleanup);
+
+describe("media preference popover", () => {
+  it("restores manual models, persists compatible choices, and preserves them through Auto", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({ mode: "manual", models: [imageA.id] }),
+    );
+    localStorage.setItem(
+      videoKey,
+      JSON.stringify({ mode: "manual", models: [videoA.id, addon.id] }),
+    );
+    const view = render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("模型")).toHaveValue(imageA.id),
+    );
+    expect(screen.queryByLabelText("宽度")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "清晰度 2K" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "16:9" },
+      ),
+    );
+    await user.selectOptions(screen.getByLabelText("模型"), imageB.id);
+    expect(
+      screen.queryByRole("button", { name: "清晰度 2K" }),
+    ).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "{}")).toEqual({
+      mode: "manual",
+      models: [imageB.id],
+      params: { aspectRatio: "16:9" },
+    });
+    await user.click(screen.getByRole("button", { name: "视频偏好" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("模型")).toHaveValue(videoA.id),
+    );
+    expect(
+      screen.queryByRole("option", { name: "Upscaler" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "8s" }));
+    await user.click(screen.getByRole("checkbox", { name: "生成音频" }));
+    await user.click(screen.getByRole("switch", { name: "自动" }));
+    expect(screen.getByText(/按本轮任务和素材选择模型/)).toBeInTheDocument();
+    expect(screen.getByLabelText("模型")).toBeDisabled();
+    expect(screen.getByLabelText("模型")).toHaveValue(videoA.id);
+    expect(screen.getByRole("button", { name: "8s" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "8s" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "生成音频" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "生成音频" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "恢复该模型默认" }),
+    ).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "生图偏好" }));
+    expect(screen.getByRole("switch")).not.toBeChecked();
+    expect(screen.getByLabelText("模型")).toBeEnabled();
+    view.unmount();
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    await user.click(screen.getByRole("button", { name: "视频偏好" }));
+    await user.click(screen.getByRole("switch", { name: "自动" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("模型")).toHaveValue(videoA.id),
+    );
+    expect(screen.getByRole("button", { name: "8s" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "生成音频" }),
+    ).not.toBeChecked();
+    await user.selectOptions(screen.getByLabelText("模型"), addon.id);
+    expect(screen.queryByText(/参考视频 URL/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/参考音频 URL/)).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "设置偏好" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("persists ratio Auto on reopen, preserves it through the overall mode, and hides unsupported ratios", async () => {
+    const user = userEvent.setup();
+    const noRatio = {
+      ...imageB,
+      imageCapabilities: { ...imageB.imageCapabilities, aspectRatios: [] },
+    };
+    catalogs.fetchImageModels.mockResolvedValue({ models: [imageA, noRatio] });
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({ mode: "manual", models: [imageA.id] }),
+    );
+    const first = render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    const buttons = within(
+      await screen.findByRole("group", { name: "宽高比" }),
+    );
+    const auto = buttons.getByRole("button", { name: "自动" });
+    expect(buttons.getAllByRole("button").at(-1)).toBe(auto);
+    const fixed = buttons.getByRole("button", { name: "16:9" });
+    await user.click(fixed);
+    expect(fixed).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByLabelText("宽度")).not.toBeInTheDocument();
+    expect(screen.queryByText("自定义比例")).not.toBeInTheDocument();
+    await user.click(auto);
+    expect(auto).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "清晰度 2K" }));
+    expect(auto).toHaveAttribute("aria-pressed", "true");
+    expect(
+      JSON.parse(localStorage.getItem(imageKey) ?? "{}").params,
+    ).toMatchObject({ aspectRatio: "auto" });
+    await user.click(screen.getByRole("switch"));
+    expect(auto).toBeDisabled();
+    expect(auto).toHaveAttribute("aria-pressed", "true");
+    first.unmount();
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    expect(
+      within(await screen.findByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "自动" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("switch"));
+    await user.selectOptions(screen.getByLabelText("模型"), noRatio.id);
+    expect(
+      screen.queryByRole("group", { name: "宽高比" }),
+    ).not.toBeInTheDocument();
+    expect(
+      JSON.parse(localStorage.getItem(imageKey) ?? "{}").params,
+    ).not.toHaveProperty("aspectRatio");
+  });
+
+  it("locks native sliders and options and blocks a custom details toggle while canvas copies stay enabled", async () => {
+    const user = userEvent.setup();
+    const openai = {
+      ...imageA,
+      id: "openai/fixture:gpt-image-2",
+      optionsProvider: "openai",
+      supportsOutputFormat: true,
+      imageCapabilities: {
+        ...imageA.imageCapabilities,
+        outputFormats: ["jpg"],
+        supportsOutputCompression: true,
+      },
+    } satisfies ImageModelInfo;
+    catalogs.fetchImageModels.mockResolvedValue({ models: [openai, imageB] });
+    const imageParams = {
+      outputFormat: "jpg",
+      outputCompression: 43,
+    };
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({
+        mode: "manual",
+        models: [openai.id],
+        params: imageParams,
+      }),
+    );
+    localStorage.setItem(
+      videoKey,
+      JSON.stringify({
+        mode: "manual",
+        models: [addon.id],
+        params: { resolution: "720p" },
+      }),
+    );
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    const slider = await screen.findByRole("slider");
+    expect(slider).toHaveValue("43");
+    await user.click(screen.getByRole("switch"));
+    const saved = localStorage.getItem(imageKey);
+    expect(slider).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "恢复该模型默认" }));
+    await user.selectOptions(screen.getByLabelText("模型"), imageB.id);
+    await user.tab();
+    expect(slider).not.toHaveFocus();
+    expect(slider).toHaveValue("43");
+    expect(localStorage.getItem(imageKey)).toBe(saved);
+    expect(screen.getByLabelText("模型")).toHaveValue(openai.id);
+
+    await user.click(screen.getByRole("button", { name: "视频偏好" }));
+    const summary = await screen.findByText("更多模型选项");
+    const details = summary.closest("details");
+    await user.click(summary);
+    expect(details).toHaveAttribute("open");
+    await user.click(screen.getByRole("switch"));
+    expect(summary).toHaveAttribute("tabindex", "-1");
+    expect(summary).toHaveAttribute("aria-disabled", "true");
+    expect(fireEvent.click(summary)).toBe(false);
+    for (const key of ["Enter", " "])
+      expect(fireEvent.keyDown(summary, { key })).toBe(false);
+    expect(details).toHaveAttribute("open");
+    expect(screen.getByLabelText("ZHENZHEN 分辨率")).toBeDisabled();
+    await user.click(screen.getByRole("switch"));
+    expect(screen.getByLabelText("ZHENZHEN 分辨率")).toHaveValue("720p");
+    await user.click(summary);
+    expect(details).not.toHaveAttribute("open");
+    await user.click(screen.getByRole("switch"));
+    await user.keyboard("{Escape}");
+
+    // Canvas forms are independent of both stored settings and the popover's fieldset.
+    const onChange = vi.fn();
+    render(
+      <>
+        <OpenAIImageSettings
+          model={openai}
+          value={{ outputFormat: "jpg", outputCompression: 43 }}
+          onChange={onChange}
+        />
+        <ZhenzhenVideoSettings
+          model={addon.id}
+          value={{}}
+          onChange={onChange}
+        />
+      </>,
+    );
+    expect(screen.getByRole("slider")).toBeEnabled();
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "57" } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ outputCompression: 57 }),
+    );
+    const canvasSummary = screen.getByText("更多模型选项");
+    await user.click(canvasSummary);
+    expect(canvasSummary.closest("details")).toHaveAttribute("open");
+  });
+
+  it("shows an automatic placeholder without a saved model and keeps retry and close enabled", async () => {
+    const user = userEvent.setup();
+    catalogs.fetchImageModels.mockRejectedValueOnce(new Error("offline"));
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    expect(
+      await screen.findByRole("option", { name: "自动按任务选择模型" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("模型")).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "恢复该模型默认" }),
+    ).not.toBeInTheDocument();
+    expect(localStorage.getItem(imageKey)).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("ignores mutations even from callbacks retained before switching to Auto", async () => {
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({
+        mode: "manual",
+        models: [imageA.id],
+        params: { resolution: "2k" },
+      }),
+    );
+    const { result } = renderHook(() => useImageModelPreference(true));
+    await waitFor(() =>
+      expect(result.current.selectedModel?.id).toBe(imageA.id),
+    );
+    const { selectModel, updateParams, resetParams } = result.current;
+    act(() => result.current.setMode("auto"));
+    const saved = localStorage.getItem(imageKey);
+    act(() => {
+      selectModel(imageB.id);
+      updateParams({ resolution: "1k" });
+      resetParams();
+      result.current.resetParams();
+    });
+    expect(localStorage.getItem(imageKey)).toBe(saved);
+    expect(result.current.preference).toMatchObject({
+      mode: "auto",
+      models: [imageA.id],
+      params: { resolution: "2k" },
+    });
+  });
+
+  it("keeps unavailable values through offline retry and enables explicit replacement", async () => {
+    const user = userEvent.setup();
+    const saved = JSON.stringify({
+      mode: "manual",
+      models: ["unavailable"],
+      params: { resolution: "2k" },
+    });
+    localStorage.setItem(imageKey, saved);
+    catalogs.fetchImageModels.mockRejectedValueOnce(new Error("offline"));
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("目录加载失败");
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "unavailable 已不可用",
+    );
+    expect(localStorage.getItem(imageKey)).toBe(saved);
+    await user.selectOptions(screen.getByLabelText("模型"), imageB.id);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "{}")).toEqual({
+      mode: "manual",
+      models: [imageB.id],
+      params: {},
+    });
+  });
+});

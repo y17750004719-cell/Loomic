@@ -9,7 +9,15 @@ import {
   ToolMessage as ToolMessageClass,
 } from "@langchain/core/messages";
 
-import { imageArtifactSchema, videoArtifactSchema } from "@loomic/shared";
+import {
+  imageArtifactSchema,
+  mediaGenerationDetailsSchema,
+  publicMediaModel,
+  readImageGenerationToolInput,
+  readMediaGenerationParams,
+  redactMediaDetailText,
+  videoArtifactSchema,
+} from "@loomic/shared";
 import type { StreamEvent, ToolArtifact } from "@loomic/shared";
 
 import { contextCompactedEventSchema } from "@loomic/shared";
@@ -52,6 +60,7 @@ type AdaptDeepAgentStreamOptions = {
  */
 const SUB_AGENT_PARENT_TOOLS = new Set(["video_generate"]);
 /** Inner tools that may be suppressed when running inside a sub-agent. */
+const MEDIA_TOOLS = new Set(["generate_image", "generate_video"]);
 const INNER_SUB_AGENT_TOOLS = new Set(["generate_video"]);
 
 export async function* adaptDeepAgentStream(
@@ -286,9 +295,13 @@ export async function* adaptDeepAgentStream(
         // Extract tool input arguments for frontend display
         const rawInput = evt.data?.input;
         const toolInput =
-          rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
-            ? (rawInput as Record<string, unknown>)
-            : undefined;
+          toolName === "generate_image"
+            ? readImageGenerationToolInput(rawInput)
+            : rawInput &&
+                typeof rawInput === "object" &&
+                !Array.isArray(rawInput)
+              ? (rawInput as Record<string, unknown>)
+              : undefined;
 
         // Track sub-agent parent tools so we can detect nested inner calls.
         if (SUB_AGENT_PARENT_TOOLS.has(toolName)) {
@@ -300,7 +313,13 @@ export async function* adaptDeepAgentStream(
           timestamp: now(),
           toolCallId,
           toolName,
-          ...(toolInput ? { input: toolInput } : {}),
+          ...(toolInput
+            ? {
+                input: MEDIA_TOOLS.has(toolName)
+                  ? mediaToolInput(toolInput)
+                  : toolInput,
+              }
+            : {}),
           type: "tool.started",
         };
         continue;
@@ -327,10 +346,15 @@ export async function* adaptDeepAgentStream(
         const extractedOutput = extractOutput(
           output,
           (extractedArtifacts?.length ?? 0) > 0,
+          MEDIA_TOOLS.has(toolName),
         );
+        const outputSummary = summarizeOutput(output);
         yield {
           output: extractedOutput,
-          outputSummary: summarizeOutput(output),
+          outputSummary:
+            MEDIA_TOOLS.has(toolName) && outputSummary
+              ? redactMediaDetailText(outputSummary).slice(0, 1000)
+              : outputSummary,
           artifacts: extractedArtifacts,
           runId: options.runId,
           timestamp: now(),
@@ -442,9 +466,48 @@ const ARTIFACT_KEYS = new Set([
 ]);
 const OUTPUT_SIZE_LIMIT = 10240; // 10KB
 
+function mediaToolInput(input: Record<string, unknown>) {
+  const { title, prompt, inputImages, inputVideo, keyframes, model } = input;
+  const {
+    svg,
+    pluginOptions: _pluginOptions,
+    ...params
+  } = readMediaGenerationParams(input);
+  return {
+    ...params,
+    ...(svg ? { svg: { ...svg, model: publicMediaModel(svg.model) } } : {}),
+    ...(typeof title === "string"
+      ? { title: redactMediaDetailText(title) }
+      : {}),
+    ...(typeof prompt === "string"
+      ? { prompt: redactMediaDetailText(prompt) }
+      : {}),
+    ...(publicMediaModel(model) ? { model: publicMediaModel(model) } : {}),
+    inputImageCount:
+      (Array.isArray(inputImages) ? inputImages.length : 0) +
+      (Array.isArray(keyframes) ? keyframes.length : 0),
+    hasInputVideo: typeof inputVideo === "string" && Boolean(inputVideo),
+  };
+}
+
+// Identifiers consumed by polling/artifact reconciliation are never shown in the details panel.
+const mediaToolOutputKeys = new Set([
+  "assetId",
+  "jobId",
+  "canvasNodeId",
+  "jobType",
+  "jobPending",
+  "errorCode",
+  "error",
+  "canvasInsertError",
+  "summary",
+  "title",
+]);
+
 function extractOutput(
   output: unknown,
   hasArtifacts: boolean,
+  mediaTool: boolean,
 ): Record<string, unknown> | undefined {
   let text = "";
   if (ToolMessageClass.isInstance(output)) {
@@ -464,8 +527,21 @@ function extractOutput(
   // Strip artifact keys if artifacts were extracted
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(unwrapped)) {
+    if (mediaTool && !mediaToolOutputKeys.has(key)) continue;
     if (hasArtifacts && ARTIFACT_KEYS.has(key)) continue;
-    result[key] = value;
+    result[key] =
+      mediaTool &&
+      typeof value === "string" &&
+      ["error", "canvasInsertError", "summary", "title"].includes(key)
+        ? redactMediaDetailText(value).slice(0, 1000)
+        : value;
+  }
+
+  if (mediaTool) {
+    const details = mediaGenerationDetailsSchema.safeParse(
+      unwrapped.generationDetails,
+    );
+    if (details.success) result.generationDetails = details.data;
   }
 
   // Skip if empty after stripping

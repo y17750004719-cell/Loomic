@@ -48,6 +48,7 @@ export interface ImageGenerateParams
   prompt: string;
   model: string;
   inputImages?: string[];
+  aspectRatioMode?: "provider" | undefined;
   metadata?: Record<string, unknown>;
   editMask?: Buffer;
 }
@@ -95,14 +96,14 @@ export interface LLMProvider {
 export interface VideoGenerateParams {
   prompt: string;
   model: string;
-  resolution?: string;
-  duration?: number;
-  aspectRatio?: string;
-  inputImages?: string[];
-  inputVideo?: string;
+  resolution?: string | undefined;
+  duration?: number | undefined;
+  aspectRatio?: string | undefined;
+  inputImages?: string[] | undefined;
+  inputVideo?: string | undefined;
   /** Enable audio generation (only supported by some providers). */
-  enableAudio?: boolean;
-  providerOptions?: Record<string, unknown>;
+  enableAudio?: boolean | undefined;
+  providerOptions?: Record<string, unknown> | undefined;
 }
 
 export interface GeneratedVideo {
@@ -164,6 +165,7 @@ export interface VideoModelInfo extends ModelInfo {
     imageToVideo: boolean;
     videoToVideo: boolean;
     audio: boolean;
+    audioToggle?: boolean;
   };
   limits: {
     maxDuration: number;

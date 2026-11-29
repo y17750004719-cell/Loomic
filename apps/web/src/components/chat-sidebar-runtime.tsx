@@ -2,12 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  parseStoredImagePreference,
+  parseStoredVideoPreference,
+} from "@loomic/shared";
 import type {
   ImageArtifact,
   ImageGenerationPreference,
   StreamEvent,
   ToolBlock,
   VideoArtifact,
+  VideoGenerationPreference,
 } from "@loomic/shared";
 import {
   normalizeAgentModelValue,
@@ -23,6 +28,7 @@ import {
   INITIAL_AGENT_MODEL_KEY,
   INITIAL_ATTACHMENTS_KEY,
   INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+  INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
 } from "../hooks/use-create-project";
 import type { ReadyAttachment } from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
@@ -126,26 +132,25 @@ export function ChatSidebar({
   const initialPayloadRef = useRef<{
     attachments: ReadyAttachment[];
     imagePreference?: ImageGenerationPreference;
+    videoPreference?: VideoGenerationPreference;
     agentModel?: string;
   } | null>(null);
   if (initialPayloadRef.current === null) {
     try {
       const attachments = sessionStorage.getItem(INITIAL_ATTACHMENTS_KEY);
-      const imagePreference = sessionStorage.getItem(
-        INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+      const imagePreference = parseStoredImagePreference(
+        sessionStorage.getItem(INITIAL_IMAGE_GENERATION_PREFERENCE_KEY),
+      );
+      const videoPreference = parseStoredVideoPreference(
+        sessionStorage.getItem(INITIAL_VIDEO_GENERATION_PREFERENCE_KEY),
       );
       const agentModel = sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY);
       initialPayloadRef.current = {
         attachments: attachments
           ? (JSON.parse(attachments) as ReadyAttachment[])
           : [],
-        ...(imagePreference
-          ? {
-              imagePreference: JSON.parse(
-                imagePreference,
-              ) as ImageGenerationPreference,
-            }
-          : {}),
+        ...(imagePreference ? { imagePreference } : {}),
+        ...(videoPreference ? { videoPreference } : {}),
         ...(agentModel ? { agentModel } : {}),
       };
     } catch {
@@ -192,7 +197,15 @@ export function ChatSidebar({
   );
   activeImageGenerationPreferenceRef.current = activeImageGenerationPreference;
 
-  const { activeVideoGenerationPreference } = useVideoModelPreference();
+  const {
+    activeVideoGenerationPreference,
+    preference: videoPreference,
+    validatePreference: validateVideoPreference,
+    catalogStatus: videoCatalogStatus,
+    retryCatalog: retryVideoCatalog,
+  } = useVideoModelPreference(Boolean(initialPrompt));
+  const validateVideoPreferenceRef = useRef(validateVideoPreference);
+  validateVideoPreferenceRef.current = validateVideoPreference;
   const activeVideoGenerationPreferenceRef = useRef(
     activeVideoGenerationPreference,
   );
@@ -431,12 +444,14 @@ export function ChatSidebar({
       ? normalizeAgentModelValue(payload.agentModel)
       : selectedAgentModel;
     const explicitImage = payload.imagePreference ?? imagePreference;
+    const explicitVideo = payload.videoPreference ?? videoPreference;
     const needsAgentCatalog = explicitModel !== null;
-    const needsImageCatalog =
-      explicitImage?.mode === "manual" && explicitImage.models.length > 0;
+    const needsImageCatalog = explicitImage?.mode === "manual";
+    const needsVideoCatalog = explicitVideo?.mode === "manual";
     const status = [
       ...(needsAgentCatalog ? [agentCatalogStatus] : []),
       ...(needsImageCatalog ? [imageCatalogStatus] : []),
+      ...(needsVideoCatalog ? [videoCatalogStatus] : []),
     ];
     if (status.includes("error")) {
       setInitialSendIssue("模型目录加载失败，提示词、模型选择与附件已保留。");
@@ -454,9 +469,11 @@ export function ChatSidebar({
       ? validateModelRef.current(explicitModel)
       : null;
     const verifiedImage = validatePreferenceRef.current(explicitImage);
+    const verifiedVideo = validateVideoPreferenceRef.current(explicitVideo);
     if (
       (needsAgentCatalog && !verifiedModel) ||
-      (needsImageCatalog && !verifiedImage)
+      (needsImageCatalog && !verifiedImage) ||
+      (needsVideoCatalog && !verifiedVideo)
     ) {
       setInitialSendIssue("所选模型当前不可用，提示词、模型选择与附件已保留。");
       return;
@@ -469,10 +486,14 @@ export function ChatSidebar({
       for (const key of [
         INITIAL_ATTACHMENTS_KEY,
         INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+        INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
         INITIAL_AGENT_MODEL_KEY,
       ])
         sessionStorage.removeItem(key);
-      void handleSend(initialPrompt, payload.attachments, verifiedImage);
+      void handleSend(initialPrompt, payload.attachments, {
+        image: verifiedImage,
+        video: verifiedVideo,
+      });
     }, 0);
     return () => clearTimeout(timer);
   }, [
@@ -483,9 +504,11 @@ export function ChatSidebar({
     activeSessionIdRef,
     agentCatalogStatus,
     imageCatalogStatus,
+    videoCatalogStatus,
     initialCatalogTimeoutMs,
     selectedAgentModel,
     imagePreference,
+    videoPreference,
     initialCatalogTimedOut,
   ]);
 
@@ -494,7 +517,8 @@ export function ChatSidebar({
     setInitialCatalogTimedOut(false);
     retryAgentCatalog();
     retryImageCatalog();
-  }, [retryAgentCatalog, retryImageCatalog]);
+    retryVideoCatalog();
+  }, [retryAgentCatalog, retryImageCatalog, retryVideoCatalog]);
   const sendInitialWithDefault = useCallback(() => {
     if (
       !initialPrompt ||
@@ -507,15 +531,15 @@ export function ChatSidebar({
     const payload = initialPayloadRef.current;
     initialPromptSent.current = true;
     agentModelRef.current = null;
-    activeImageGenerationPreferenceRef.current = undefined;
     for (const key of [
       INITIAL_ATTACHMENTS_KEY,
       INITIAL_IMAGE_GENERATION_PREFERENCE_KEY,
+      INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
       INITIAL_AGENT_MODEL_KEY,
     ])
       sessionStorage.removeItem(key);
     setInitialSendIssue(null);
-    void handleSend(initialPrompt, payload?.attachments ?? [], undefined);
+    void handleSend(initialPrompt, payload?.attachments ?? [], {});
   }, [activeSessionIdRef, handleSend, initialPrompt, streaming, ws.connected]);
 
   useChatSidebarReconnect({

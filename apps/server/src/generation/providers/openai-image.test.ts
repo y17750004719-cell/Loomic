@@ -33,8 +33,11 @@ describe("OpenAIImageProvider", () => {
       const mask = form.get("mask") as File;
       const [image] = form.getAll("image[]") as File[];
       expect(form.getAll("image[]")).toHaveLength(1);
+      expect(image).toBeDefined();
       expect(mask.type).toBe("image/png");
-      expect(Buffer.from(await image!.arrayBuffer())).toEqual(png);
+      if (!image)
+        return Response.json({ error: "missing image" }, { status: 500 });
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
       const alpha = await sharp(Buffer.from(await mask.arrayBuffer()))
         .extractChannel("alpha")
         .raw()
@@ -81,7 +84,8 @@ describe("OpenAIImageProvider", () => {
         `data:image/png;base64,${png.toString("base64")}`,
         `data:image/png;base64,${jpeg.toString("base64")}`,
       ],
-      providerOptions: { openai: { moderation: "low", inputFidelity: "high" } },
+      moderation: "low",
+      inputFidelity: "high",
     });
     const files = [...(fields?.values() ?? [])].filter(
       (value) => typeof value !== "string",
@@ -115,7 +119,8 @@ describe("OpenAIImageProvider", () => {
       model: "relay/image:premium",
       prompt: "A cat",
       quality: "max",
-      providerOptions: { openai: { size: "1536x864", moderation: "low" } },
+      size: "1536x864",
+      moderation: "low",
       outputFormat: "webp",
     });
     expect(
@@ -150,15 +155,15 @@ describe("OpenAIImageProvider", () => {
     expect(provider.models[0]).toMatchObject({
       optionsProvider: "openai",
       imageCapabilities: {
-        requestFields: ["aspect_ratio", "quality"],
+        requestFields: ["aspect_ratio", "quality", "image_size"],
         maxOutputs: 1,
       },
     });
     await provider.generate({
       model: modelId,
       prompt: "A cat",
-      ratio: "wide",
-      resolution: "4k",
+      aspectRatio: "16:9",
+      resolution: "auto",
       n: 1,
     });
 
@@ -204,7 +209,7 @@ describe("OpenAIImageProvider", () => {
     await provider.generate({
       model: "relay/image:nano-banana",
       prompt: "Make the sky blue",
-      ratio: "portrait",
+      aspectRatio: "2:3",
       quality: "low",
       inputImages: [
         `data:image/png;base64,${png.toString("base64")}`,
@@ -227,6 +232,93 @@ describe("OpenAIImageProvider", () => {
     ).toHaveLength(2);
   });
 
+  const nanoSizes = [
+    ["1k", "1K"],
+    ["2k", "2K"],
+    ["4k", "4K"],
+    ["auto", undefined],
+    [undefined, undefined],
+  ] as const;
+
+  it.each(
+    ["gemini-nano-banana-2.1", "nano-banana-pro"].flatMap((native) =>
+      nanoSizes.map(([resolution, imageSize]) => ({
+        native,
+        resolution,
+        imageSize,
+      })),
+    ),
+  )(
+    "encodes $native resolution $resolution in JSON and multipart",
+    async ({ native, resolution, imageSize }) => {
+      const alias = "relay/image:vendor-nano";
+      const png = await sharp({
+        create: { width: 1, height: 1, channels: 3, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      const source = `data:image/png;base64,${png.toString("base64")}`;
+      fetchMock.mockImplementation(async () =>
+        Response.json({ data: [{ b64_json: png.toString("base64") }] }),
+      );
+      const provider = new OpenAIImageProvider(
+        "fixture",
+        "https://relay.test/v1",
+        {
+          fetch: fetchMock,
+          modelMap: { [alias]: "vendor-nano" },
+          models: [
+            {
+              id: alias,
+              model: "vendor-nano",
+              capabilityModel: native,
+              displayName: "Nano",
+              description: "",
+            },
+          ],
+        },
+      );
+      const options = {
+        prompt: "A cat",
+        aspectRatio: "16:9",
+        quality: "low",
+        ...(resolution ? { resolution } : {}),
+      };
+      await provider.generate({ ...options, model: native });
+      await provider.generate({
+        ...options,
+        model: alias,
+        inputImages: [source],
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [generation, edit] = fetchMock.mock.calls;
+      if (!generation || !edit)
+        throw new Error("Expected both OpenAI Images requests");
+      const json = new Request(...generation);
+      expect(json.url).toBe("https://relay.test/v1/images/generations");
+      const body = await json.json();
+      expect(body).toMatchObject({
+        model: native,
+        aspect_ratio: "16:9",
+        quality: "low",
+      });
+      expect(body).not.toHaveProperty("size");
+      if (imageSize) expect(body).toHaveProperty("image_size", imageSize);
+      else expect(body).not.toHaveProperty("image_size");
+
+      const multipart = new Request(...edit);
+      expect(multipart.url).toBe("https://relay.test/v1/images/edits");
+      const form = await multipart.formData();
+      expect(form.get("model")).toBe("vendor-nano");
+      expect(form.get("aspect_ratio")).toBe("16:9");
+      expect(form.get("quality")).toBe("low");
+      expect(form.get("size")).toBeNull();
+      expect(form.get("image_size")).toBe(imageSize ?? null);
+      expect(form.getAll("image[]")).toHaveLength(1);
+    },
+  );
+
   it("rejects unsupported Nano size and quality options before transport", async () => {
     const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
       fetch: fetchMock,
@@ -236,7 +328,7 @@ describe("OpenAIImageProvider", () => {
       provider.generate({
         model: "relay/image:nano-banana",
         prompt: "A cat",
-        providerOptions: { openai: { size: "1024x1024" } },
+        size: "1024x1024",
       }),
     ).rejects.toThrow("aspect_ratio, not size");
     await expect(
@@ -246,6 +338,13 @@ describe("OpenAIImageProvider", () => {
         quality: "max",
       }),
     ).rejects.toThrow("此模型不支持质量 max");
+    await expect(
+      provider.generate({
+        model: "relay/image:nano-banana",
+        prompt: "A cat",
+        resolution: "2k",
+      }),
+    ).rejects.toThrow("only support resolution auto");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -258,29 +357,16 @@ describe("OpenAIImageProvider", () => {
         model: "gpt-image-2",
         prompt: "edit",
         inputImages: ["data:image/png;base64,aW1hZ2U="],
-        providerOptions: { openai: { inputFidelity: "high" } },
+        inputFidelity: "high",
       }),
     ).rejects.toThrow("input_fidelity");
     await expect(
       provider.generate({
         model: "gpt-image-2",
         prompt: "A cat",
-        providerOptions: { openai: { size: "4096x4096" } },
+        size: "4096x4096",
       }),
     ).rejects.toThrow("3840");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("rejects ZHENZHEN options on a generic OpenAI connection before sending", async () => {
-    await expect(
-      new OpenAIImageProvider("key", "https://example.test/v1", {
-        fetch: fetchMock,
-      }).generate({
-        model: "gpt-image-2.6-flare",
-        prompt: "A cat",
-        providerOptions: { zhenzhen: { size: "1:1" } },
-      }),
-    ).rejects.toThrow("zhenzhen");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -312,7 +398,7 @@ describe("OpenAIImageProvider", () => {
       }).generate({
         model: "gpt-image-2",
         prompt: "A cat",
-        ratio: "wide",
+        aspectRatio: "16:9",
         resolution: "1k",
         quality,
       });
@@ -337,6 +423,23 @@ describe("OpenAIImageProvider", () => {
     expect(
       JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
     ).toMatchObject({ size: "auto", quality: "low" });
+  });
+
+  it("honors an explicit fixed ratio even when native OpenAI resolution is automatic", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.example/image.png" }] }),
+    );
+    await new OpenAIImageProvider("fixture", "https://example.test/v1", {
+      fetch: fetchMock,
+    }).generate({
+      model: "gpt-image-1.5",
+      prompt: "Keep the subject",
+      aspectRatio: "2:3",
+      resolution: "auto",
+    });
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({ size: "1024x1536" });
   });
 
   it("passes independent quality and resolution through the edit route", async () => {
@@ -455,12 +558,9 @@ describe("OpenAIImageProvider", () => {
         model: "relay/image:gpt-image-1.5",
         prompt: "A cat",
         outputFormat: format,
-        providerOptions: {
-          openai:
-            format === "png"
-              ? { background: "transparent" }
-              : { outputCompression: 0 },
-        },
+        ...(format === "png"
+          ? { background: "transparent" as const }
+          : { outputCompression: 0 }),
       });
       const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
       expect(body).toMatchObject({
@@ -507,13 +607,9 @@ describe("OpenAIImageProvider", () => {
       prompt: "Remove the background",
       inputImages: ["data:image/png;base64,aW1hZ2U="],
       outputFormat: "webp",
-      providerOptions: {
-        openai: {
-          background: "transparent",
-          outputCompression: 80,
-          complexity: "medium",
-        },
-      },
+      background: "transparent",
+      outputCompression: 80,
+      complexity: "medium",
     });
     expect(fields?.get("output_format")).toBe("webp");
     expect(fields?.get("background")).toBe("transparent");
@@ -719,7 +815,7 @@ describe("OpenAIImageProvider", () => {
         prompt: "Loop",
         outputFormat: "gif" as const,
         resolution,
-        providerOptions: { openai: { frameCount } },
+        frameCount,
       };
       await expect(provider.generate(params)).rejects.toMatchObject({
         code: "invalid_gif_size",
@@ -740,7 +836,7 @@ describe("OpenAIImageProvider", () => {
       prompt: "Loop",
       outputFormat: "gif",
       resolution: "1k",
-      providerOptions: { openai: { frameCount: 4 } },
+      frameCount: 4,
     });
     expect(
       JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),

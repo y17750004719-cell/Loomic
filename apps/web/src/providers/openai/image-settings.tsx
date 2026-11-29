@@ -2,17 +2,21 @@ import {
   type ImageBackground,
   type ImageComplexity,
   type ImageSvgReasoningEffort,
-  type OpenAIImageOptions,
   getOpenAIImageCapabilities,
 } from "@loomic/shared";
+import { useState } from "react";
 import type { ImageSettingsValue } from "../image-options";
 import type { ImageProviderSettingsProps } from "../image-settings";
 
 export function OpenAIImageSettings({
+  surface,
+  disabled = false,
   model,
   value,
+  mode = "text-to-image",
   onChange,
 }: ImageProviderSettingsProps) {
+  const [sizeDraft, setSizeDraft] = useState<string>();
   if (!model) return null;
   const capabilities = getOpenAIImageCapabilities(
     model.capabilityModel ?? model.model ?? model.id,
@@ -21,7 +25,6 @@ export function OpenAIImageSettings({
     model.imageCapabilities ?? capabilities.imageCapabilities;
   const inputFidelities =
     imageCapabilities.inputFidelities ?? capabilities.inputFidelities;
-  const input = (value.providerOptions?.openai ?? {}) as OpenAIImageOptions;
   const background = value.background ?? "auto";
   const outputCompression = value.outputCompression ?? 100;
   const complexity = value.complexity ?? "high";
@@ -33,27 +36,25 @@ export function OpenAIImageSettings({
       ...value,
       ...patch,
     });
-  const updateOpenAI = (patch: Partial<OpenAIImageOptions>) => {
-    const otherProviderOptions = Object.fromEntries(
-      Object.entries(value.providerOptions ?? {}).filter(
-        ([key]) => key !== "openai",
-      ),
-    );
-    const openai = Object.fromEntries(
-      Object.entries({ ...input, ...patch }).filter(
-        ([, option]) => option !== undefined,
-      ),
-    ) as OpenAIImageOptions;
-    const providerOptions = {
-      ...otherProviderOptions,
-      ...(Object.keys(openai).length ? { openai } : {}),
-    };
-    onChange({
-      ...value,
-      ...(Object.keys(providerOptions).length
-        ? { providerOptions }
-        : { providerOptions: undefined }),
-    });
+  const updateSize = (text: string) => {
+    const size = text.trim().toLowerCase();
+    setSizeDraft(text);
+    if (/^[1-9]\d{1,4}x[1-9]\d{1,4}$/.test(size)) {
+      update({ size });
+    } else if (/^[1-9]\d{0,3}:[1-9]\d{0,3}$/.test(size)) {
+      update({
+        size: undefined,
+        aspectRatio: size,
+        ...(value.resolution === "auto" ? { resolution: undefined } : {}),
+      });
+    } else if (size === "auto") {
+      update({ size: undefined, resolution: "auto" });
+    } else if (size === "") {
+      update({
+        size: undefined,
+        ...(value.resolution === "auto" ? { resolution: undefined } : {}),
+      });
+    }
   };
   const handleBackgroundChange = (background: ImageBackground) =>
     update({
@@ -83,21 +84,30 @@ export function OpenAIImageSettings({
   };
   return (
     <>
-      <label className="mt-5 block text-xs font-medium">
-        请求尺寸
-        <input
-          aria-label="OpenAI 请求尺寸"
-          value={input.size ?? ""}
-          placeholder="跟随尺寸设置；或填写 auto / 1536x1024"
-          onChange={(event) =>
-            updateOpenAI({ size: event.target.value || undefined })
-          }
-          className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 font-mono text-xs"
-        />
-      </label>
+      {surface !== "preference" &&
+        (imageCapabilities.supportsExactSize ||
+          imageCapabilities.supportsCustomSize) && (
+          <label className="mt-5 block text-xs font-medium">
+            请求尺寸
+            <input
+              disabled={disabled}
+              aria-label="OpenAI 请求尺寸"
+              value={
+                sizeDraft ??
+                value.size ??
+                (value.resolution === "auto" ? "auto" : "")
+              }
+              onBlur={() => setSizeDraft(undefined)}
+              placeholder="跟随尺寸设置；或填写 auto / 3:2 / 1536x1024"
+              onChange={(event) => updateSize(event.target.value)}
+              className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 font-mono text-xs"
+            />
+          </label>
+        )}
       <label className="mt-5 block text-xs font-medium">
         内容审核
         <select
+          disabled={disabled}
           aria-label="OpenAI 内容审核"
           value={value.moderation ?? "auto"}
           onChange={(event) =>
@@ -112,14 +122,15 @@ export function OpenAIImageSettings({
           <option value="low">较宽松</option>
         </select>
       </label>
-      {inputFidelities.length > 0 && (
+      {mode === "image-to-image" && inputFidelities.length > 0 && (
         <label className="mt-5 block text-xs font-medium">
           参考图保真度（仅图片编辑）
           <select
+            disabled={disabled}
             aria-label="参考图保真度"
-            value={input.inputFidelity ?? ""}
+            value={value.inputFidelity ?? ""}
             onChange={(event) =>
-              updateOpenAI({
+              update({
                 inputFidelity: event.target.value
                   ? (event.target.value as "high" | "low")
                   : undefined,
@@ -145,17 +156,20 @@ export function OpenAIImageSettings({
               ["transparent", "透明"],
               ["opaque", "不透明"],
             ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={background === value}
-              onClick={() => handleBackgroundChange(value)}
-              className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${background === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-            >
-              {label}
-            </button>
-          ))}
+          )
+            .filter(([value]) => imageCapabilities.backgrounds?.includes(value))
+            .map(([value, label]) => (
+              <button
+                disabled={disabled}
+                key={value}
+                type="button"
+                aria-pressed={background === value}
+                onClick={() => handleBackgroundChange(value)}
+                className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${background === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
         </div>
       </fieldset>
       {(outputFormat === "jpg" || outputFormat === "webp") && (
@@ -165,6 +179,7 @@ export function OpenAIImageSettings({
             <output>{outputCompression}%</output>
           </span>
           <input
+            disabled={disabled}
             aria-label="输出压缩"
             type="range"
             min={0}
@@ -190,6 +205,7 @@ export function OpenAIImageSettings({
               ] as const
             ).map(([value, label]) => (
               <button
+                disabled={disabled}
                 key={value}
                 type="button"
                 aria-pressed={complexity === value}
@@ -210,6 +226,7 @@ export function OpenAIImageSettings({
               <output>{frameCount}</output>
             </span>
             <input
+              disabled={disabled}
               aria-label="GIF 帧数"
               type="range"
               min={2}
@@ -228,6 +245,7 @@ export function OpenAIImageSettings({
               <output>{frameDurationMs} ms</output>
             </span>
             <input
+              disabled={disabled}
               aria-label="GIF 每帧时长"
               type="range"
               min={20}
@@ -247,6 +265,7 @@ export function OpenAIImageSettings({
           <label className="block text-xs font-medium">
             SVG 模型（可选）
             <input
+              disabled={disabled}
               aria-label="SVG 模型"
               value={value.svg?.model ?? ""}
               onChange={(event) =>
@@ -258,6 +277,7 @@ export function OpenAIImageSettings({
           <label className="block text-xs font-medium">
             SVG 推理强度
             <select
+              disabled={disabled}
               aria-label="SVG 推理强度"
               value={value.svg?.reasoning?.effort ?? ""}
               onChange={(event) =>

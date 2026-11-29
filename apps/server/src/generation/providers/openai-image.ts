@@ -1,9 +1,9 @@
 import {
-  type OpenAIImageOptions,
   type OpenAIImagesGenerationsRequest,
+  UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
   calculateOpenAIImageSize,
   getOpenAIImageCapabilities,
-  normalizeLegacyImageOutputOptions,
+  imageModelSupportsAspectRatio,
   resolveOpenAIImageOptions,
 } from "@loomic/shared";
 import { fileTypeFromBuffer } from "file-type";
@@ -20,10 +20,7 @@ import type {
   ModelInfo,
 } from "../types.js";
 import { GenerationError, downloadImageBuffer } from "../utils.js";
-import {
-  openAIImageOptionsSchema,
-  validateOpenAIGifSize,
-} from "./openai-image-options.js";
+import { validateOpenAIGifSize } from "./openai-image-options.js";
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name: string;
@@ -51,6 +48,13 @@ export class OpenAIImageProvider implements ImageProvider {
         model.model ??
         model.id;
       const capabilities = getOpenAIImageCapabilities(capabilityModel);
+      const providerAspectRatio =
+        (model.protocol === "openai-image" || model.protocol === undefined) &&
+        imageModelSupportsAspectRatio(capabilities.imageCapabilities)
+          ? capabilities.supportsAspectRatio
+            ? "aspect-ratio-auto"
+            : "size-auto"
+          : undefined;
       const regionEdit =
         model.protocol === "openai-image" &&
         /^gpt-image-2\.[56]-(flare|sunburst)$/.test(capabilityModel);
@@ -67,17 +71,20 @@ export class OpenAIImageProvider implements ImageProvider {
           ? { supportsGifAnimation: true }
           : {}),
         ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
-        imageCapabilities: regionEdit
-          ? {
-              ...capabilities.imageCapabilities,
-              requestFields: [
-                ...(capabilities.imageCapabilities.requestFields ?? []),
-                "image[]",
-                "mask",
-              ],
-              regionEdit: "mask" as const,
-            }
-          : capabilities.imageCapabilities,
+        imageCapabilities: {
+          ...capabilities.imageCapabilities,
+          ...(regionEdit
+            ? {
+                requestFields: [
+                  ...(capabilities.imageCapabilities.requestFields ?? []),
+                  "image[]",
+                  "mask",
+                ],
+                regionEdit: "mask" as const,
+              }
+            : {}),
+          ...(providerAspectRatio ? { providerAspectRatio } : {}),
+        },
       };
     });
     this.modelMap = options?.modelMap ?? {};
@@ -109,34 +116,24 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   validateParams(initialParams: ImageGenerateParams): void {
-    const normalized = normalizeLegacyImageOutputOptions(
-      initialParams,
-    ) as ImageGenerateParams;
     const params = {
-      ...normalized,
-      ...imageOutputOptionsSchema.parse(normalized),
+      ...initialParams,
+      ...imageOutputOptionsSchema.parse(initialParams),
     };
-    if (
-      Object.keys(params.providerOptions ?? {}).some((key) => key !== "openai")
-    )
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "OpenAI image connections require providerOptions.openai.",
-      );
     const model = this.modelMap[params.model] ?? params.model;
     const ruleModel =
       this.models.find((item) => item.id === params.model)?.capabilityModel ??
       model;
     const capabilities = getOpenAIImageCapabilities(ruleModel);
-    const openai = openAIImageOptionsSchema.parse(
-      params.providerOptions?.openai ?? {},
-    );
-    if (capabilities.supportsAspectRatio && openai.size)
+    const providerAspectRatio = this.models.find(
+      ({ id }) => id === params.model,
+    )?.imageCapabilities?.providerAspectRatio;
+    const inputFidelity = params.inputFidelity;
+    if (params.aspectRatioMode && !providerAspectRatio)
       throw new GenerationError(
         this.name,
         "unsupported_option",
-        "Nano Banana OpenAI requests use aspect_ratio, not size.",
+        UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
       );
     const hasOutputOptions = Boolean(
       params.outputFormat ||
@@ -148,8 +145,7 @@ export class OpenAIImageProvider implements ImageProvider {
         params.moderation ||
         params.frameCount !== undefined ||
         params.frameDurationMs !== undefined ||
-        params.svg ||
-        Object.keys(openai).length,
+        params.svg,
     );
     if (hasOutputOptions && !capabilities.supportsOutputFormat) {
       throw new GenerationError(
@@ -245,9 +241,9 @@ export class OpenAIImageProvider implements ImageProvider {
         );
     }
     if (
-      openai.inputFidelity &&
+      inputFidelity &&
       (!params.inputImages?.length ||
-        !capabilities.inputFidelities.includes(openai.inputFidelity))
+        !capabilities.inputFidelities.includes(inputFidelity))
     )
       throw new GenerationError(
         this.name,
@@ -265,8 +261,15 @@ export class OpenAIImageProvider implements ImageProvider {
         `此模型最多支持 ${capabilities.imageCapabilities.maxInputImages} 张参考图。`,
       );
     try {
-      calculateOpenAIImageSize({ ...params, model: ruleModel });
-      validateOpenAIGifSize({ ...params, model: ruleModel }, this.name);
+      const sizing = {
+        ...params,
+        model: ruleModel,
+        ...(params.aspectRatioMode && providerAspectRatio === "size-auto"
+          ? { resolution: "auto" }
+          : {}),
+      };
+      calculateOpenAIImageSize(sizing);
+      validateOpenAIGifSize(sizing, this.name);
     } catch (error) {
       if (error instanceof GenerationError) throw error;
       throw new GenerationError(
@@ -280,31 +283,39 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   async generate(initialParams: ImageGenerateParams): Promise<GeneratedImage> {
-    const normalized = normalizeLegacyImageOutputOptions(
-      initialParams,
-    ) as ImageGenerateParams;
     const params = {
-      ...normalized,
-      ...imageOutputOptionsSchema.parse(normalized),
+      ...initialParams,
+      ...imageOutputOptionsSchema.parse(initialParams),
     };
     const model = this.modelMap[params.model] ?? params.model;
     const ruleModel =
       this.models.find((item) => item.id === params.model)?.capabilityModel ??
       model;
+    const providerAspectRatio = this.models.find(
+      ({ id }) => id === params.model,
+    )?.imageCapabilities?.providerAspectRatio;
     this.validateParams(params);
     const capabilities = getOpenAIImageCapabilities(ruleModel);
     const options = resolveOpenAIImageOptions({ ...params, model: ruleModel });
     const { width, height, size } = calculateOpenAIImageSize({
       ...params,
       model: ruleModel,
+      ...(params.aspectRatioMode && providerAspectRatio === "size-auto"
+        ? { resolution: "auto" }
+        : {}),
     });
-    const openai = params.providerOptions?.openai as
-      | OpenAIImageOptions
-      | undefined;
-    const nanoRequestOptions =
-      capabilities.imageCapabilities.requestFields?.includes("quality")
-        ? { quality: options.quality }
-        : {};
+    const inputFidelity = params.inputFidelity;
+    const nanoFields = capabilities.imageCapabilities.requestFields;
+    const nanoRequestOptions = {
+      aspect_ratio:
+        params.aspectRatioMode && providerAspectRatio === "aspect-ratio-auto"
+          ? "auto"
+          : options.aspectRatio,
+      ...(nanoFields?.includes("quality") ? { quality: options.quality } : {}),
+      ...(nanoFields?.includes("image_size") && options.resolution !== "auto"
+        ? { image_size: options.resolution.toUpperCase() }
+        : {}),
+    };
     if (params.outputFormat === "gif") {
       structuredLogger.info("openai_gif_generation", {
         provider: this.name,
@@ -352,16 +363,14 @@ export class OpenAIImageProvider implements ImageProvider {
           prompt: params.prompt,
           model,
           ...(capabilities.supportsAspectRatio
-            ? { aspect_ratio: options.aspectRatio, ...nanoRequestOptions }
+            ? nanoRequestOptions
             : {
                 size: size as "1024x1024",
                 quality: options.quality,
               }),
           n: params.n ?? 1,
           ...getOpenAIImageRequestOptions(params, ruleModel),
-          ...(openai?.inputFidelity
-            ? { input_fidelity: openai.inputFidelity }
-            : {}),
+          ...(inputFidelity ? { input_fidelity: inputFidelity } : {}),
         };
         const response = await this.client.images.edit(
           editParams as unknown as Parameters<
@@ -395,7 +404,7 @@ export class OpenAIImageProvider implements ImageProvider {
         model,
         prompt: params.prompt,
         ...(capabilities.supportsAspectRatio
-          ? { aspect_ratio: options.aspectRatio, ...nanoRequestOptions }
+          ? nanoRequestOptions
           : {
               size: size as "1024x1024",
               quality: options.quality,

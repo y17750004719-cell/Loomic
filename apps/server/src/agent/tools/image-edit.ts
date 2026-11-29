@@ -1,15 +1,16 @@
-import type {
-  ImageGenerationOptions,
-  ImageOutputOptions,
+import {
+  type ImageGenerationOptions,
+  type ImageOutputOptions,
+  parseImageRatio,
 } from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 
 import type { LocalClient } from "../../database/user.js";
 import { generateImage } from "../../generation/image-generation.js";
+import { prepareCanonicalImageRequest } from "../../generation/image-request-service.js";
 import {
   imageRequestFields,
-  parseImageRequestOptions,
   validateImageRequestOptions,
 } from "../../generation/image-request.js";
 import {
@@ -78,13 +79,23 @@ function buildImageEditSchema(models: AvailableModel[]) {
           "Optional title for the edited image. If not provided, will use the source image title with ' (edited)' suffix.",
         ),
       model: modelField,
-      ...imageRequestFields,
-      ratio: imageRequestFields.ratio.describe(
-        "Aspect ratio preset; omit to preserve the source image ratio.",
+      aspectRatio: imageRequestFields.aspectRatio.describe(
+        "Target W:H aspect ratio. Omit to preserve the source ratio if supported.",
       ),
+      resolution: imageRequestFields.resolution,
+      quality: imageRequestFields.quality,
+      thinkingLevel: imageRequestFields.thinkingLevel,
+      inputFidelity: imageRequestFields.inputFidelity,
+      background: imageRequestFields.background,
+      outputCompression: imageRequestFields.outputCompression,
+      complexity: imageRequestFields.complexity,
+      moderation: imageRequestFields.moderation,
+      frameCount: imageRequestFields.frameCount,
+      frameDurationMs: imageRequestFields.frameDurationMs,
+      svg: imageRequestFields.svg,
 
       outputFormat: imageRequestFields.outputFormat.describe(
-        "Output image format. Defaults to source image format.",
+        "Output image format. Omit to use the model's default.",
       ),
     })
     .strict()
@@ -226,32 +237,38 @@ export async function runImageEdit(
     initialInput.title ||
     (sourceAsset.title ? `${sourceAsset.title} (edited)` : "Edited image");
 
-  // Edits preserve the source ratio unless the caller selects another ratio.
+  const {
+    sourceAssetId: _assetId,
+    instruction: _instruction,
+    ...options
+  } = initialInput;
+  const sourceRatio =
+    sourceAsset.width && sourceAsset.height
+      ? `${sourceAsset.width}:${sourceAsset.height}`
+      : "1:1";
+  const ratios = getAvailableImageModels().find(
+    ({ id }) => id === initialInput.model,
+  )?.imageCapabilities?.aspectRatios;
+  const aspectRatio =
+    initialInput.aspectRatio ??
+    (ratios
+      ? ratios.find(
+          (ratio) => parseImageRatio(ratio) === parseImageRatio(sourceRatio),
+        )
+      : sourceRatio);
   const requestInput = {
-    ...initialInput,
+    ...options,
+    ...(aspectRatio !== undefined ? { aspectRatio } : {}),
+    prompt: editPrompt,
+    title: editedTitle,
     inputImages: [sourceImageUrl],
-    ...(!initialInput.ratio
-      ? {
-          ratio: "custom",
-          customRatio:
-            sourceAsset.width && sourceAsset.height
-              ? `${sourceAsset.width}:${sourceAsset.height}`
-              : "1:1",
-        }
-      : {}),
   };
 
   // Job mode: submit to the local queue
   if (submitImageJob) {
     try {
       lap("job_submit", { model: initialInput.model });
-      const jobResult = await submitImageJob({
-        prompt: editPrompt,
-        title: editedTitle,
-        model: initialInput.model,
-        ...parseImageRequestOptions(requestInput),
-        inputImages: [sourceImageUrl],
-      });
+      const jobResult = await submitImageJob(requestInput);
 
       if (jobResult.pending) {
         return {
@@ -308,15 +325,10 @@ export async function runImageEdit(
   try {
     lap("direct_edit_start", { model: initialInput.model });
     const providerName = resolveImageProviderName(initialInput.model);
-    const outputOptions = parseImageRequestOptions(requestInput);
-
-    const result = await generateImage(providerName, {
-      prompt: editPrompt,
-      model: initialInput.model,
-      ...outputOptions,
-
-      inputImages: [sourceImageUrl],
+    const prepared = prepareCanonicalImageRequest(requestInput, {
+      providerName,
     });
+    const result = await generateImage(prepared.providerName, prepared.params);
     lap("direct_edit_done", { width: result.width, height: result.height });
 
     let imageUrl = result.url;

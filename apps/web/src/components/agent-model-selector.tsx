@@ -40,7 +40,8 @@ function ProviderLogo({ provider }: { provider: string }) {
 }
 
 export function AgentModelSelector({ compact }: { compact?: boolean } = {}) {
-  const { model, activeModel, models, setModel, defaultModelUnavailable } = useAgentModel();
+  const { model, activeModel, models, setModel, defaultModelUnavailable } =
+    useAgentModel();
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);

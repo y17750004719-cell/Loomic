@@ -1,58 +1,52 @@
+import {
+  IMAGE_ASPECT_RATIO_AUTO,
+  type MediaGenerationDetails,
+  imageModelSupportsAspectRatio,
+} from "@loomic/shared";
 import type {
   ImageGenerationOptions,
+  ImageGenerationPreference,
   ImageOutputOptions,
 } from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
+import {
+  type MediaModelSource,
+  imageGenerationDetails,
+  mediaDetails,
+} from "../media-generation-details.js";
 
 import type { LocalClient } from "../../database/user.js";
-import { generateImage } from "../../generation/image-generation.js";
+import { generatePreparedImage } from "../../generation/image-generation.js";
+import { prepareCanonicalImageRequest } from "../../generation/image-request-service.js";
 import {
+  imageOutputFields,
   imageRequestFields,
-  parseImageRequestOptions,
-  validateImageRequestOptions,
 } from "../../generation/image-request.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
-  resolveImageProviderName,
 } from "../../generation/providers/registry.js";
 import { GenerationError } from "../../generation/utils.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getAgentConfigurable } from "../agent-config.js";
 import type { ImageVision } from "../image-vision.js";
+import {
+  formatImageModelCatalogForAgent,
+  modelCatalogField,
+} from "../media-model-catalog-prompt.js";
+import { resolveImageRequestWithMetadata } from "../media-preference-merge.js";
 import { createAsset } from "./asset-service.js";
+import { manualMediaTaskSchema } from "./manual-media-task-schema.js";
 import { resolveAssetImages } from "./resolve-asset-images.js";
 
-// Keep chat image generation aligned with the direct canvas default. The
-// provider registry may also contain official Google/Replicate models; using
-// the first registered model would silently route a request to the wrong key.
-const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
-
-/**
- * Build the zod schema dynamically from the models available in the registry.
- * Falls back to a plain string field when no providers are registered.
- */
-function buildImageGenerateSchema(models: AvailableModel[]) {
-  const modelIds = models.map((m) => m.id);
-  const defaultModel = modelIds.includes(DEFAULT_MODEL)
-    ? DEFAULT_MODEL
-    : (modelIds[0] ?? DEFAULT_MODEL);
-
-  const modelDescription = models.length
-    ? `Model to use. Available:\n${models.map((m) => `- ${m.id}: ${m.displayName} — ${m.description}${m.supportsGifAnimation ? " (supports animated GIF output)" : ""}${m.optionsProvider ? `; use providerOptions.${m.optionsProvider} for model-specific settings` : ""}`).join("\n")}`
-    : "Model identifier (no providers currently registered)";
-
-  // z.enum needs [string, ...string[]], but we may have 0 models at test time.
-  const modelField =
-    modelIds.length >= 1
-      ? z
-          .enum(modelIds as [string, ...string[]])
-          .default(defaultModel as (typeof modelIds)[number])
-          .describe(modelDescription)
-      : z.string().default(DEFAULT_MODEL).describe(modelDescription);
-
-  return z
+function buildImageGenerateSchema(
+  manual: boolean,
+  availableModels?: readonly AvailableModel[],
+  autoRatioModel?: AvailableModel,
+) {
+  const models = manual ? [] : (availableModels ?? getAvailableImageModels());
+  const schema = z
     .object({
       title: z
         .string()
@@ -61,8 +55,24 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
           "Short descriptive title for the generated image, used as metadata so the image content is understood without re-analysis",
         ),
       prompt: z.string().min(1).describe("Detailed image generation prompt"),
-      model: modelField,
-      ...imageRequestFields,
+      aspectRatio: imageRequestFields.aspectRatio,
+      resolution: imageRequestFields.resolution.describe(
+        "Output resolution supported by the selected model.",
+      ),
+      quality: imageRequestFields.quality.describe(
+        "Sampling quality supported by the selected model.",
+      ),
+      thinkingLevel: imageRequestFields.thinkingLevel.describe(
+        "Thinking level supported by the selected model.",
+      ),
+      inputFidelity: imageRequestFields.inputFidelity,
+      background: imageOutputFields.background,
+      outputCompression: imageOutputFields.outputCompression,
+      complexity: imageOutputFields.complexity,
+      moderation: imageOutputFields.moderation,
+      frameCount: imageOutputFields.frameCount,
+      frameDurationMs: imageOutputFields.frameDurationMs,
+      svg: imageOutputFields.svg,
 
       outputFormat: imageRequestFields.outputFormat
         .optional()
@@ -73,38 +83,46 @@ function buildImageGenerateSchema(models: AvailableModel[]) {
         .array(z.string())
         .optional()
         .describe(
-          "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. GPT Image accepts up to 16 (v2.5 Lowprice: 15), ZHENZHEN Nano Banana and Google models accept up to 14, Flux models accept 1. Imagen 4 and Recraft V3 are text-only.",
+          "Reference images for editing/transformation: imageRef values from list_images/view_images/generate_image, or current input image asset IDs/URLs. Respect the selected model’s input modes and image limit.",
         ),
     })
-    .strict()
-    .superRefine((input, context) => {
-      validateImageRequestOptions(input, context);
-      if (
-        input.outputFormat === "gif" &&
-        !models.some(
-          (model) =>
-            model.id === input.model && model.supportsGifAnimation === true,
-        )
-      ) {
-        context.addIssue({
-          code: "custom",
-          path: ["outputFormat"],
-          message:
-            "Animated GIF output requires a model with GIF animation support.",
-        });
-      }
-    });
+    .strict();
+  if (manual) {
+    const task = schema.pick({ title: true, prompt: true, inputImages: true });
+    const ratios = autoRatioModel?.imageCapabilities?.aspectRatios;
+    return manualMediaTaskSchema(
+      autoRatioModel
+        ? task.extend({
+            aspectRatio: imageRequestFields.aspectRatio.describe(
+              `Optional concrete W:H ratio for the locked model${ratios ? ` (${ratios.join(", ")})` : ""}. Omit to let the provider choose when supported. Never pass "auto".`,
+            ),
+          })
+        : task,
+      schema,
+    );
+  }
+  return schema.extend({
+    size: imageRequestFields.size.describe(
+      "Optional exact WxH pixel size when supported by the selected model. Use size or aspectRatio to specify framing, or omit both to let the provider choose when supported.",
+    ),
+    model: modelCatalogField(
+      "image",
+      models,
+      formatImageModelCatalogForAgent(models),
+    ),
+  });
 }
 
 type ImageGenerateInput = ImageGenerationOptions &
   ImageOutputOptions & {
     title: string;
     prompt: string;
-    model: string;
+    model?: string | undefined;
     inputImages?: string[];
   };
 
 type ImageGenerateResult = {
+  generationDetails?: MediaGenerationDetails;
   summary: string;
   title?: string;
   assetId?: string;
@@ -142,9 +160,12 @@ export type SubmitImageJobFn = (
       prompt: string;
       title: string;
       model: string;
-      inputImages?: string[];
+      aspectRatioMode?: "provider" | undefined;
+      inputImages?: string[] | undefined;
     },
+  modelSource?: MediaModelSource,
 ) => Promise<{
+  generationDetails?: MediaGenerationDetails;
   jobId: string;
 
   canvasNodeId?: string;
@@ -165,10 +186,49 @@ export async function runImageGenerate(
   attachmentMap?: Record<string, string>,
   config?: unknown,
   localStorageRoot?: string,
+  explicitPreference?: ImageGenerationPreference,
+  mentionedModelIds?: readonly string[],
 ): Promise<ImageGenerateResult> {
   const t0 = Date.now();
-  let input = initialInput;
   const configurable = getAgentConfigurable(config);
+  let selection: ReturnType<
+    typeof resolveImageRequestWithMetadata<ImageGenerateInput>
+  >;
+  const preference =
+    explicitPreference ?? configurable.imageGenerationPreference;
+  try {
+    selection = resolveImageRequestWithMetadata(
+      initialInput,
+      preference,
+      mentionedModelIds,
+    );
+  } catch (error) {
+    return {
+      summary: error instanceof Error ? error.message : String(error),
+      error: error instanceof GenerationError ? error.code : "invalid_input",
+      ...(preference?.mode === "manual"
+        ? {
+            generationDetails: imageGenerationDetails(
+              mediaDetails(
+                "image",
+                "manual_preference",
+                preference.models[0],
+                initialInput,
+              ),
+              preference,
+            ),
+          }
+        : {}),
+    };
+  }
+  let input = selection.request;
+  const baseDetails = mediaDetails(
+    "image",
+    selection.modelSource,
+    input.model,
+    input,
+  );
+  let generationDetails = imageGenerationDetails(baseDetails, preference);
   let supabaseClient: LocalClient | undefined;
   if (configurable.createUserClient && configurable.access_token) {
     supabaseClient = configurable.createUserClient(configurable.access_token);
@@ -204,6 +264,7 @@ export async function runImageGenerate(
       return {
         summary: `No valid input images could be resolved. ${errors.length > 0 ? `Errors: ${errors.map((e) => `${e.assetId.slice(0, 8)}: ${e.error}`).join("; ")}` : "Please provide valid image URLs or select images from the canvas."}`,
         error: "missing_input_images",
+        generationDetails,
       };
     }
 
@@ -218,16 +279,20 @@ export async function runImageGenerate(
   if (submitImageJob) {
     try {
       lap("job_submit", { model: input.model });
-      const jobResult = await submitImageJob({
-        prompt: input.prompt,
-        title: input.title,
-        model: input.model,
-        ...parseImageRequestOptions(input),
-        ...(input.inputImages ? { inputImages: input.inputImages } : {}),
-      });
+      const jobResult = await submitImageJob(
+        {
+          // Keep the Agent transport canonical. The queue adapter prepares and
+          // validates this same request before persisting the job payload.
+          ...input,
+          ...(input.inputImages ? { inputImages: input.inputImages } : {}),
+        },
+        selection.modelSource,
+      );
+      generationDetails = jobResult.generationDetails ?? generationDetails;
 
       if (jobResult.pending) {
         return {
+          generationDetails,
           summary:
             "Image generation continues in the background. It will appear on the canvas when ready. Do not resubmit this request; the user can keep chatting.",
           jobId: jobResult.jobId,
@@ -245,6 +310,7 @@ export async function runImageGenerate(
       if (jobResult.error) {
         lap("job_failed", { error: jobResult.error });
         return {
+          generationDetails,
           summary: `Image generation failed with model ${input.model}: ${jobResult.error}. Do not automatically retry; let the user decide whether to try again.`,
           error: jobResult.error,
           // Expose jobId so frontend can poll for late-arriving results
@@ -262,6 +328,7 @@ export async function runImageGenerate(
       lap("job_complete", { jobId: jobResult.jobId });
 
       const result: ImageGenerateResult = {
+        generationDetails,
         summary: `Generated image (${jobResult.width ?? 0}x${jobResult.height ?? 0}) via ${input.model}`,
         title: input.title,
         jobId: jobResult.jobId,
@@ -281,6 +348,7 @@ export async function runImageGenerate(
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       return {
+        generationDetails,
         summary: `Image generation failed with model ${input.model}: ${message}`,
         error: message,
         ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
@@ -291,15 +359,13 @@ export async function runImageGenerate(
   // Direct generation: resolve provider from model ID via registry
   try {
     lap("direct_generate_start", { model: input.model });
-    const providerName = resolveImageProviderName(input.model);
-    const outputOptions = parseImageRequestOptions(input);
-    const result = await generateImage(providerName, {
-      prompt: input.prompt,
-      model: input.model,
-      ...outputOptions,
-
-      ...(input.inputImages?.length ? { inputImages: input.inputImages } : {}),
-    });
+    const prepared = prepareCanonicalImageRequest(input);
+    generationDetails = {
+      ...imageGenerationDetails(baseDetails, preference, prepared),
+      submission: "unconfirmed",
+    };
+    const result = await generatePreparedImage(prepared);
+    generationDetails = { ...generationDetails, submission: "submitted" };
     lap("direct_generate_done", { width: result.width, height: result.height });
 
     let imageUrl = result.url;
@@ -343,6 +409,7 @@ export async function runImageGenerate(
     }
 
     const directResult: ImageGenerateResult = {
+      generationDetails,
       summary: `Generated image (${result.width}x${result.height}) via ${input.model}`,
       title: input.title,
       ...(assetId ? { assetId } : {}),
@@ -355,6 +422,7 @@ export async function runImageGenerate(
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     return {
+      generationDetails,
       summary: `Image generation failed: ${message}`,
       error: message,
       ...(error instanceof GenerationError ? { errorCode: error.code } : {}),
@@ -364,18 +432,23 @@ export async function runImageGenerate(
 
 export function createImageGenerateTool(deps?: {
   imageVision?: ImageVision;
+  preference?: ImageGenerationPreference | undefined;
+  mentionedModelIds?: readonly string[] | undefined;
+  availableModels?: readonly AvailableModel[];
   localStorageRoot?: string;
   persistImage?: PersistImageFn;
   submitImageJob?: SubmitImageJobFn;
-  /** Override for testing — defaults to querying the provider registry. */
-  availableModels?: AvailableModel[];
 }) {
-  const models = deps?.availableModels ?? getAvailableImageModels();
-
-  const modelSummary = models.length
-    ? models.map((m) => `${m.displayName} (${m.id})`).join(", ")
-    : "No models available";
-
+  const manual = deps?.preference?.mode === "manual";
+  const model =
+    manual && deps.preference?.params?.aspectRatio === IMAGE_ASPECT_RATIO_AUTO
+      ? (deps.availableModels ?? getAvailableImageModels()).find(
+          ({ id }) => id === deps.preference?.models[0],
+        )
+      : undefined;
+  const autoRatioModel = imageModelSupportsAspectRatio(model?.imageCapabilities)
+    ? model
+    : undefined;
   return tool(
     async (initialInput: ImageGenerateInput, config) => {
       let input = initialInput;
@@ -394,10 +467,26 @@ export function createImageGenerateTool(deps?: {
             ),
           };
         } catch {
+          const preference =
+            deps?.preference ??
+            getAgentConfigurable(config).imageGenerationPreference;
           return {
             summary:
               "Reference image could not be read. Use list_images to find an accessible image.",
             error: "missing_input_images",
+            ...(preference?.mode === "manual"
+              ? {
+                  generationDetails: imageGenerationDetails(
+                    mediaDetails(
+                      "image",
+                      "manual_preference",
+                      preference.models[0],
+                      initialInput,
+                    ),
+                    preference,
+                  ),
+                }
+              : {}),
           };
         }
       }
@@ -408,6 +497,8 @@ export function createImageGenerateTool(deps?: {
         attachmentMap,
         config,
         deps?.localStorageRoot,
+        deps?.preference,
+        deps?.mentionedModelIds,
       );
       return !result.error &&
         (result.assetId || result.imageUrl) &&
@@ -423,8 +514,14 @@ export function createImageGenerateTool(deps?: {
     },
     {
       name: "generate_image",
-      description: `Generate an image using AI. Available models: ${modelSummary}. Returns the generated image URL.`,
-      schema: buildImageGenerateSchema(models),
+      description: manual
+        ? `Generate an image with the user’s locked media settings. Pass the task title, prompt, and reference images.${autoRatioModel ? " Only aspectRatio is adjustable: honor an explicit supported ratio, otherwise prefer the actual edit target’s ratio (not a style reference), or choose for the composition when generating from text. Omit when unknown or unsupported by the model unless the user explicitly requested an unsupported ratio; in that case explain the limitation." : " No generation parameters are adjustable."} To change locked options, direct the user to 设置偏好.`
+        : "Choose an available image model and compatible parameters for this task and its reference images. Honor a single structured image-model mention; if no model matches the requirements, explain why.",
+      schema: buildImageGenerateSchema(
+        manual,
+        deps?.availableModels,
+        autoRatioModel,
+      ),
     },
   );
 }

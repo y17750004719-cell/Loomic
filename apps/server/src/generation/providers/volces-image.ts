@@ -1,16 +1,28 @@
 import { resolveImageOptions } from "@loomic/shared";
+import type { ImageModelCapabilities } from "@loomic/shared";
+import { assertCapabilities } from "../image-capabilities.js";
 import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
+  ModelInfo,
 } from "../types.js";
 import { GenerationError, getImageDimensions } from "../utils.js";
 
 const DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
 
+const VOLCES_IMAGE_CAPABILITIES: ImageModelCapabilities = {
+  outputFormats: [],
+  qualities: [],
+  resolutions: ["1k", "2k", "4k", "auto"],
+  inputModes: ["text-to-image"],
+  maxInputImages: 0,
+  maxOutputs: 1,
+};
+
 export class VolcesImageProvider implements ImageProvider {
   readonly name = "volces";
-  // TODO: 补充 models 列表后前端 image-models API 才会展示 Volces 模型供用户选择
+  // Ark accepts configured endpoints, not a generic "seedream" model ID.
   readonly models = [] as const;
   private apiKey: string;
   private baseURL: string;
@@ -20,7 +32,12 @@ export class VolcesImageProvider implements ImageProvider {
     this.baseURL = baseURL ?? DEFAULT_BASE_URL;
   }
 
+  validateParams(params: ImageGenerateParams): void {
+    assertCapabilities(VOLCES_IMAGE_CAPABILITIES, params);
+  }
+
   async generate(params: ImageGenerateParams): Promise<GeneratedImage> {
+    this.validateParams(params);
     const { width, height } = getImageDimensions(params);
     const options = resolveImageOptions(params);
 
@@ -28,7 +45,7 @@ export class VolcesImageProvider implements ImageProvider {
       model: params.model,
       prompt: params.prompt,
       ...(options.resolution === "auto" ? {} : { size: `${width}x${height}` }),
-      n: 1,
+      n: params.n ?? 1,
     };
 
     const response = await fetch(`${this.baseURL}/images/generations`, {

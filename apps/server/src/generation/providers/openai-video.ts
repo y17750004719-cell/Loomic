@@ -40,7 +40,9 @@ export class OpenAIVideoProvider implements VideoProvider {
       model,
       displayName: model,
       description: "OpenAI-compatible video model",
-      ...(this.options.providerId ? { providerId: this.options.providerId } : {}),
+      ...(this.options.providerId
+        ? { providerId: this.options.providerId }
+        : {}),
       ...(this.options.connectionId
         ? { connectionId: this.options.connectionId }
         : {}),
@@ -50,10 +52,14 @@ export class OpenAIVideoProvider implements VideoProvider {
         imageToVideo: true,
         videoToVideo: false,
         audio: true,
+        audioToggle: false,
       },
       limits: {
         maxDuration: 12,
         allowedDurations: [4, 8, 12],
+        defaultDuration: 4,
+        allowedResolutions: ["720p"],
+        allowedAspectRatios: ["16:9", "9:16"],
         maxResolution: "720p",
         maxInputImages: 1,
       },

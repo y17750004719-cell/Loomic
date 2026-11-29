@@ -51,7 +51,7 @@ it("returns workflow insertion details from completed edits", async () => {
   );
 });
 
-it("defaults Agent GIF edits to auto size and high quality", async () => {
+it("leaves GIF defaults to the canonical queue adapter", async () => {
   const submit = vi.fn(async () => ({ jobId: "job-1", pending: true }));
   await runImageEdit(
     {
@@ -66,18 +66,15 @@ it("defaults Agent GIF edits to auto size and high quality", async () => {
   );
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
-      resolution: "auto",
-      quality: "high",
       outputFormat: "gif",
-      ratio: "custom",
-      customRatio: "1600:900",
+      aspectRatio: "1600:900",
     }),
   );
 });
 
-it.each([undefined, "portrait"] as const)(
+it.each([undefined, "2:3"] as const)(
   "preserves the source ratio unless overridden by %s",
-  async (ratio) => {
+  async (aspectRatio) => {
     const submit = vi.fn(async () => ({
       jobId: "job-1",
       width: 1024,
@@ -93,7 +90,7 @@ it.each([undefined, "portrait"] as const)(
         background: "transparent",
         outputCompression: 80,
         complexity: "medium",
-        ...(ratio ? { ratio } : {}),
+        ...(aspectRatio ? { aspectRatio } : {}),
       },
       undefined,
       submit,
@@ -102,14 +99,12 @@ it.each([undefined, "portrait"] as const)(
     expect(result.error).toBeUndefined();
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
-        ratio: ratio ?? "custom",
-        ...(ratio ? {} : { customRatio: "1600:900" }),
+        aspectRatio: aspectRatio ?? "1600:900",
         resolution: "1k",
         outputFormat: "webp",
         background: "transparent",
         outputCompression: 80,
         complexity: "medium",
-        quality: "high",
         inputImages: ["https://example.test/source.png"],
       }),
     );
@@ -124,7 +119,8 @@ it("keeps ZHENZHEN editing options and source aspect ratio on its independent pa
       instruction: "Make it blue",
       model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
       quality: "xhigh",
-      providerOptions: { zhenzhen: { size: "1600x1200", complexity: "high" } },
+      complexity: "high",
+      aspectRatio: "4:3",
     },
     undefined,
     submit,
@@ -133,11 +129,9 @@ it("keeps ZHENZHEN editing options and source aspect ratio on its independent pa
   expect(result.error).toBeUndefined();
   expect(submit).toHaveBeenCalledWith(
     expect.objectContaining({
-      ratio: "custom",
-      customRatio: "1600:900",
+      aspectRatio: "4:3",
       quality: "xhigh",
       complexity: "high",
-      providerOptions: { zhenzhen: { size: "1600x1200" } },
       inputImages: ["https://example.test/source.png"],
     }),
   );

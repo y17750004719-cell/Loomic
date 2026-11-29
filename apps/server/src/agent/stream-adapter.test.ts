@@ -1,5 +1,7 @@
 import { AIMessageChunk } from "@langchain/core/messages";
+import { tool } from "langchain";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { adaptDeepAgentStream } from "./stream-adapter.js";
 
@@ -316,12 +318,61 @@ describe("adaptDeepAgentStream", () => {
     ).toHaveLength(1);
   });
 
+  it("keeps the complete image task from a real tool-call event without leaking references", async () => {
+    const input = {
+      title: "Synthetic image",
+      prompt: `${"Detailed brushwork. ".repeat(600)}\nFinal line.`,
+      inputImages: ["asset:private-ref"],
+      secret: "not-for-display",
+    };
+    const fixture = tool(async () => "Generated image.", {
+      name: "generate_image",
+      schema: z.object({ title: z.string(), prompt: z.string() }),
+    });
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: fixture.streamEvents(
+          {
+            type: "tool_call",
+            id: "synthetic",
+            name: fixture.name,
+            args: input,
+          },
+          { version: "v2" },
+        ),
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "tool.started",
+        input: {
+          title: input.title,
+          prompt: input.prompt,
+          inputImageCount: 1,
+          hasInputVideo: false,
+        },
+      }),
+    );
+  });
+
   it("suppresses nested sub-agent artifacts and unwraps Command output", async () => {
     const command = JSON.stringify({
       assetId: "asset-2",
       title: "Nested image",
       url: "https://example.test/nested.png",
     });
+    const generationDetails = {
+      version: 1,
+      medium: "video",
+      preferenceMode: "manual",
+      modelSource: "manual_preference",
+      model: "fixture-video",
+      submission: "queued",
+      selected: { duration: 8 },
+      effective: { duration: 8 },
+      task: { inputImageCount: 1, hasInputVideo: false },
+    };
     const events = await collect(
       adaptDeepAgentStream({
         ...options,
@@ -332,12 +383,26 @@ describe("adaptDeepAgentStream", () => {
             run_id: "parent-1",
           };
           yield {
+            event: "on_tool_start",
+            name: "generate_video",
+            run_id: "inner-1",
+            data: {
+              input: {
+                prompt: "Cloud",
+                inputImages: ["data:image/png;base64,secret"],
+                connectionId: "secret-id",
+              },
+            },
+          };
+          yield {
             event: "on_tool_end",
             name: "generate_video",
             run_id: "inner-1",
             data: {
               output: JSON.stringify({
                 videoUrl: "https://example.test/inner.mp4",
+                generationDetails,
+                providerMetadata: { private: "x".repeat(11000) },
               }),
             },
           };
@@ -361,6 +426,16 @@ describe("adaptDeepAgentStream", () => {
     const completed = events.filter(
       (event) => (event as { type?: string }).type === "tool.completed",
     ) as Array<{ artifacts?: unknown[]; toolCallId: string }>;
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "tool.started",
+        toolCallId: "inner-1",
+        input: { prompt: "Cloud", inputImageCount: 1, hasInputVideo: false },
+      }),
+    );
+    expect(
+      completed.find((event) => event.toolCallId === "inner-1"),
+    ).toHaveProperty("output", { generationDetails });
     expect(
       completed.find((event) => event.toolCallId === "inner-1")?.artifacts,
     ).toBeUndefined();

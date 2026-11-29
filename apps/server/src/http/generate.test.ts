@@ -1,19 +1,21 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const generateImage = vi.hoisted(() => vi.fn());
+const generatePreparedImage = vi.hoisted(() => vi.fn());
 const downloadImageBuffer = vi.hoisted(() => vi.fn());
 const getDefaultImageModelId = vi.hoisted(() => vi.fn(() => "image-model"));
 const resolveImageProviderName = vi.hoisted(() => vi.fn(() => "test-provider"));
 const getImageProvider = vi.hoisted(() => vi.fn(() => ({})));
-const getVideoProvider = vi.hoisted(() => vi.fn());
+const getVideoProvider = vi.hoisted(() =>
+  vi.fn((): Record<string, unknown> => ({})),
+);
 const resolveVideoProviderName = vi.hoisted(() =>
   vi.fn(() => "ZHENZHEN/z-video"),
 );
 const assertImageOutputFormatSupported = vi.hoisted(() => vi.fn());
 
 vi.mock("../generation/image-generation.js", () => ({
-  generateImage,
+  generatePreparedImage,
   assertImageOutputFormatSupported,
 }));
 vi.mock("../generation/utils.js", async (importOriginal) => ({
@@ -26,6 +28,21 @@ vi.mock("../generation/providers/registry.js", () => ({
   resolveImageProviderName,
   getImageProvider,
   getVideoProvider,
+  getAvailableVideoModels: () => [
+    {
+      id: "test-video",
+      provider: "test-video",
+      displayName: "Test",
+      description: "Test",
+    },
+    {
+      id: "ZHENZHEN/z-video:zhenzhen-video-g-omni-1.2-flash-lowprice",
+      provider: "ZHENZHEN/z-video",
+      displayName: "Omni",
+      description: "Omni",
+    },
+  ],
+  getDefaultVideoModelId: () => "test-video",
   resolveVideoProviderName,
 }));
 
@@ -56,6 +73,7 @@ const apps: Array<ReturnType<typeof Fastify>> = [];
 
 afterEach(async () => {
   vi.clearAllMocks();
+  getVideoProvider.mockReset().mockReturnValue({});
   vi.useRealTimers();
   for (const app of apps.splice(0)) await app.close();
 });
@@ -87,13 +105,15 @@ async function createApp(options: Record<string, unknown> = {}) {
 
 describe("generation routes", () => {
   it.each([
-    { aspectRatio: "16:9" },
+    { aspectRatio: "1:0" },
     { quality: "hd" },
     { quality: "standard" },
     { quality: "ultra" },
-    { apiVersion: "v1" },
-    { ratio: "custom", customRatio: "1:0" },
-    { ratio: "custom" },
+    { apiVersion: "v2" },
+    { aspectRatio: "1:0" },
+    { ratio: "wide" },
+    { customRatio: "16:9" },
+    { gifOptions: { frameCount: 6 } },
     { outputFormat: "gif", frameCount: 17 },
     { outputFormat: "png", frameCount: 9 },
     { outputFormat: "png", outputCompression: 50 },
@@ -115,7 +135,7 @@ describe("generation routes", () => {
       payload: { prompt: "A cat", ...parameters },
     });
     expect(response.statusCode).toBe(400);
-    expect(generateImage).not.toHaveBeenCalled();
+    expect(generatePreparedImage).not.toHaveBeenCalled();
   });
 
   it("rejects missing auth and invalid image payloads", async () => {
@@ -144,19 +164,10 @@ describe("generation routes", () => {
 
   it.each([
     { background: "transparent", outputCompression: 0, complexity: "medium" },
-    {
-      providerOptions: {
-        openai: {
-          background: "transparent",
-          outputCompression: 0,
-          complexity: "medium",
-        },
-      },
-    },
   ])(
     "generates and uploads an image with output options %j",
     async (outputOptions) => {
-      generateImage.mockResolvedValue({
+      generatePreparedImage.mockResolvedValue({
         url: "https://source.example/image.png",
         mimeType: "image/png",
         width: 512,
@@ -183,14 +194,16 @@ describe("generation routes", () => {
         assetId: "asset-1",
         mimeType: "image/png",
       });
-      expect(generateImage).toHaveBeenCalledWith(
-        "test-provider",
+      expect(generatePreparedImage).toHaveBeenCalledWith(
         expect.objectContaining({
-          inputImages: ["data:image/png;base64,AQID"],
-          outputFormat: "webp",
-          background: "transparent",
-          outputCompression: 0,
-          complexity: "medium",
+          providerName: "test-provider",
+          params: expect.objectContaining({
+            inputImages: ["data:image/png;base64,AQID"],
+            outputFormat: "webp",
+            background: "transparent",
+            outputCompression: 0,
+            complexity: "medium",
+          }),
         }),
       );
       expect(options.uploadService.uploadFile).toHaveBeenCalled();
@@ -198,7 +211,7 @@ describe("generation routes", () => {
   );
 
   it("passes GIF animation options and stores the result as a GIF asset", async () => {
-    generateImage.mockResolvedValue({
+    generatePreparedImage.mockResolvedValue({
       url: "data:image/gif;base64,R0lGODlhAQABAA==",
       mimeType: "image/gif",
       width: 320,
@@ -221,12 +234,14 @@ describe("generation routes", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ mimeType: "image/gif" });
-    expect(generateImage).toHaveBeenCalledWith(
-      "test-provider",
+    expect(generatePreparedImage).toHaveBeenCalledWith(
       expect.objectContaining({
-        outputFormat: "gif",
-        frameCount: 7,
-        frameDurationMs: 25,
+        providerName: "test-provider",
+        params: expect.objectContaining({
+          outputFormat: "gif",
+          frameCount: 7,
+          frameDurationMs: 25,
+        }),
       }),
     );
     const upload = options.uploadService.uploadFile.mock.calls[0]?.[1] as {
@@ -238,7 +253,7 @@ describe("generation routes", () => {
   });
 
   it("returns a storage failure without generating the image again", async () => {
-    generateImage.mockResolvedValue({
+    generatePreparedImage.mockResolvedValue({
       url: "https://source.example/image.png",
       mimeType: "image/png",
       width: 512,
@@ -262,7 +277,7 @@ describe("generation routes", () => {
         message: "图片存储失败：disk full",
       },
     });
-    expect(generateImage).toHaveBeenCalledTimes(1);
+    expect(generatePreparedImage).toHaveBeenCalledTimes(1);
   });
 
   it("rejects unsafe and malformed reference images before calling providers", async () => {
@@ -283,7 +298,7 @@ describe("generation routes", () => {
         error: { code: "invalid_request", message: expect.any(String) },
       });
     }
-    expect(generateImage).not.toHaveBeenCalled();
+    expect(generatePreparedImage).not.toHaveBeenCalled();
   });
 
   it("accepts canvas image references larger than the default request body limit", async () => {
@@ -300,7 +315,9 @@ describe("generation routes", () => {
   });
 
   it("maps provider and upstream image failures", async () => {
-    generateImage.mockRejectedValueOnce(new Error("No provider registered"));
+    generatePreparedImage.mockRejectedValueOnce(
+      new Error("No provider registered"),
+    );
     const providerApp = await createApp();
     expect(
       (
@@ -312,7 +329,9 @@ describe("generation routes", () => {
       ).statusCode,
     ).toBe(400);
 
-    generateImage.mockRejectedValueOnce(new Error("upstream unavailable"));
+    generatePreparedImage.mockRejectedValueOnce(
+      new Error("upstream unavailable"),
+    );
     const failed = await providerApp.inject({
       method: "POST",
       url: "/api/agent/generate-image",
@@ -322,7 +341,7 @@ describe("generation routes", () => {
   });
 
   it("returns image validation errors as client errors with their code", async () => {
-    generateImage.mockRejectedValueOnce(
+    generatePreparedImage.mockRejectedValueOnce(
       Object.assign(new Error("GIF output is not supported."), {
         code: "unsupported_format",
       }),
@@ -351,7 +370,7 @@ describe("generation routes", () => {
       model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
       quality: "xhigh",
       inputImages: Array(16).fill("data:image/png;base64,AQID"),
-      providerOptions: { zhenzhen: { size: "1600x1200" } },
+      size: "1600x1200",
     };
     const response = await app.inject({
       method: "POST",
@@ -365,10 +384,20 @@ describe("generation routes", () => {
         payload: expect.objectContaining({
           quality: "xhigh",
           input_images: payload.inputImages,
-          provider_options: payload.providerOptions,
+          size: "1600x1200",
         }),
       }),
     );
+    const unknownNestedOption = await app.inject({
+      method: "POST",
+      url: "/api/agent/generate-image",
+      payload: {
+        prompt: "A cat",
+        model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
+        providerOptions: { zhenzhen: { size: "1600x1200", unexpected: true } },
+      },
+    });
+    expect(unknownNestedOption.statusCode).toBe(400);
     for (const invalid of [
       {
         ...payload,
@@ -379,7 +408,7 @@ describe("generation routes", () => {
         model: "custom:gpt-image-2",
         inputImages: Array(17).fill("data:image/png;base64,AQID"),
         quality: "high",
-        providerOptions: undefined,
+        size: undefined,
       },
     ])
       expect(
@@ -465,7 +494,7 @@ describe("generation routes", () => {
       url: "/api/agent/generate-video",
       payload,
     });
-    expect(invalid.statusCode).toBe(502);
+    expect(invalid.statusCode).toBe(400);
     expect(jobService.createJob).toHaveBeenCalledOnce();
   });
 });
@@ -542,7 +571,7 @@ describe("generation input boundary", () => {
   });
 
   it("uses a nonempty upload filename for non-Latin prompts", async () => {
-    generateImage.mockResolvedValue({
+    generatePreparedImage.mockResolvedValue({
       url: "https://cdn.example/image.png",
       mimeType: "image/png",
       width: 512,
@@ -554,7 +583,7 @@ describe("generation input boundary", () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/agent/generate-image",
-      payload: { prompt: "日出🌅" },
+      payload: { prompt: "日出🌅", model: "image-model" },
     });
     expect(response.statusCode).toBe(200);
     expect(options.uploadService.uploadFile.mock.calls[0]?.[1]).toMatchObject({
@@ -563,9 +592,9 @@ describe("generation input boundary", () => {
   });
 });
 
-it.each(["openai", "zhenzhen"])(
-  "queues async canvas images with %s settings without submitting inline",
-  async (scope) => {
+it.each([200, 3000])(
+  "queues async canvas images with canonical %d ms frames without submitting inline",
+  async (frameDurationMs) => {
     const createPrediction = vi.fn();
     getImageProvider.mockReturnValueOnce({
       createPrediction,
@@ -584,12 +613,8 @@ it.each(["openai", "zhenzhen"])(
         outputFormat: "gif",
         resolution: "auto",
         quality: "high",
-        providerOptions: {
-          [scope]: {
-            frameCount: 4,
-            frameDurationMs: scope === "zhenzhen" ? 3000 : 200,
-          },
-        },
+        frameCount: 4,
+        frameDurationMs,
       },
     });
     expect(response.statusCode).toBe(202);
@@ -605,12 +630,12 @@ it.each(["openai", "zhenzhen"])(
           quality: "high",
           output_format: "gif",
           frame_count: 4,
-          frame_duration_ms: scope === "zhenzhen" ? 3000 : 200,
+          frame_duration_ms: frameDurationMs,
         }),
       }),
     );
     expect(createPrediction).not.toHaveBeenCalled();
-    expect(generateImage).not.toHaveBeenCalled();
+    expect(generatePreparedImage).not.toHaveBeenCalled();
   },
 );
 
@@ -626,5 +651,5 @@ it("requires the background job service for asynchronous image providers", async
     payload: { prompt: "A red ball" },
   });
   expect(response.statusCode).toBe(503);
-  expect(generateImage).not.toHaveBeenCalled();
+  expect(generatePreparedImage).not.toHaveBeenCalled();
 });

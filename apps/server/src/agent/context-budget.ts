@@ -42,9 +42,6 @@ export function contextBudget(
     Math.min(
       capacity * config.compactThreshold,
       inputWindow - headroom,
-      config.autoCompactLimit === undefined
-        ? Number.POSITIVE_INFINITY
-        : config.autoCompactLimit - config.fallbackBuffer,
       modelCapacity === undefined
         ? (config.unknownCapacityLimit ?? Number.POSITIVE_INFINITY)
         : Number.POSITIVE_INFINITY,

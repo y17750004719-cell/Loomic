@@ -1,20 +1,16 @@
-import {
-  type OpenAIImageOptions,
-  getOpenAIImageCapabilities,
-} from "@loomic/shared";
+import { getOpenAIImageCapabilities } from "@loomic/shared";
 import type { ImageModelInfo } from "../../lib/server-api";
 import type { ImageSettingsValue } from "../image-options";
 
 export function getOpenAIImageOutputSummary(
   value: ImageSettingsValue,
 ): string | undefined {
-  const input = value.providerOptions?.openai as OpenAIImageOptions | undefined;
   if (value.outputFormat === "gif")
     return `GIF · ${value.frameCount ?? 9} 帧 · ${value.frameDurationMs ?? 200}ms`;
   if (value.outputFormat === "svg")
     return `SVG${value.svg?.model ? ` · ${value.svg.model}` : ""}`;
-  return input?.size
-    ? `${value.outputFormat?.toUpperCase() ?? "图片"} · ${input.size}`
+  return value.size
+    ? `${value.outputFormat?.toUpperCase() ?? "图片"} · ${value.size}`
     : undefined;
 }
 
@@ -33,27 +29,27 @@ export function normalizeOpenAIImageOutputOptions(
       : outputFormat
         ? "png"
         : undefined;
-  const stored = value.providerOptions?.openai;
-  const input = (
-    typeof stored === "object" && stored !== null && !Array.isArray(stored)
-      ? stored
-      : {}
-  ) as OpenAIImageOptions;
-  const openai: OpenAIImageOptions = {};
-  if (input.size) openai.size = input.size;
-  if (
-    input.inputFidelity &&
-    capabilities.inputFidelities?.includes(input.inputFidelity)
-  )
-    openai.inputFidelity = input.inputFidelity;
+  const size =
+    capabilities.supportsExactSize || capabilities.supportsCustomSize
+      ? value.size
+      : undefined;
+  const inputFidelity = value.inputFidelity;
 
   const result: ImageSettingsValue = {
     ...value,
+    size,
+    inputFidelity:
+      inputFidelity && capabilities.inputFidelities?.includes(inputFidelity)
+        ? inputFidelity
+        : undefined,
     ...(format ? { outputFormat: format } : { outputFormat: undefined }),
     background:
-      value.background === "opaque" ||
-      (value.background === "transparent" &&
-        (format === undefined || format === "png" || format === "webp"))
+      value.background &&
+      capabilities.backgrounds?.includes(value.background) &&
+      (value.background !== "transparent" ||
+        format === undefined ||
+        format === "png" ||
+        format === "webp")
         ? value.background
         : undefined,
     outputCompression:
@@ -68,7 +64,8 @@ export function normalizeOpenAIImageOutputOptions(
         ? value.complexity
         : undefined,
     moderation:
-      value.moderation === "auto" || value.moderation === "low"
+      value.moderation &&
+      capabilities.moderationLevels?.includes(value.moderation)
         ? value.moderation
         : undefined,
     frameCount:
@@ -106,14 +103,5 @@ export function normalizeOpenAIImageOutputOptions(
           }
         : undefined,
   };
-  const { openai: _legacyOpenAI, ...otherProviderOptions } =
-    value.providerOptions ?? {};
-  const providerOptions = Object.keys(openai).length
-    ? { ...otherProviderOptions, openai }
-    : otherProviderOptions;
-  const { providerOptions: _oldProviderOptions, ...commonOptions } = result;
-  return {
-    ...commonOptions,
-    ...(Object.keys(providerOptions).length ? { providerOptions } : {}),
-  };
+  return result;
 }

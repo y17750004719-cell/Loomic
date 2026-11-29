@@ -10,7 +10,6 @@ import {
 
 import { getNodeDescriptors } from "../../addons/registry.js";
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
-import type { SettingsService } from "../settings/settings-service.js";
 import { CanvasServiceError } from "./canvas-service-error.js";
 import { recoverWorkflowJobs } from "./workflow-job-recovery.js";
 
@@ -42,7 +41,6 @@ export type WorkflowCanvasService = {
 
 export function createWorkflowCanvasService(options: {
   createUserClient: (accessToken: string) => LocalClient;
-  settingsService: Pick<SettingsService, "getWorkspaceSettings">;
 }): WorkflowCanvasService {
   return {
     async getCanvas(user, canvasId, recoverJobs = false) {
@@ -103,7 +101,7 @@ export function createWorkflowCanvasService(options: {
       const client = options.createUserClient(user.accessToken);
       const { data: canvas, error: canvasError } = await client
         .from("canvases")
-        .select("version, canvas_type, project_id, content")
+        .select("version, canvas_type")
         .eq("id", canvasId)
         .single();
       if (canvasError || !canvas) {
@@ -130,29 +128,6 @@ export function createWorkflowCanvasService(options: {
         );
       }
 
-      const legacy = canvas.content;
-      if (
-        legacy &&
-        typeof legacy === "object" &&
-        !Array.isArray(legacy) &&
-        legacy.actions
-      ) {
-        const { data: project, error } = await client
-          .from("projects")
-          .select("workspace_id")
-          .eq("id", canvas.project_id)
-          .single();
-        if (error || !project)
-          throw new CanvasServiceError(
-            "canvas_save_failed",
-            "Unable to migrate canvas tool sources.",
-            500,
-          );
-        await options.settingsService.getWorkspaceSettings(
-          user,
-          project.workspace_id,
-        );
-      }
       const content = parsed.data;
       const newVersion = currentVersion + 1;
       const { data, error } = await client

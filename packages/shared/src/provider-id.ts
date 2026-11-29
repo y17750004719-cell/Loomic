@@ -26,7 +26,6 @@ export function normalizeProviderEnvKey(value: string) {
 export function validateCustomProviderId(
   value: string,
   additionalReservedIds: readonly string[] = [],
-  allowLegacyConnectionId = false,
 ): string | null {
   const id = value.trim();
   if (
@@ -45,8 +44,7 @@ export function validateCustomProviderId(
   )
     return `Provider ID "${id}" is reserved.`;
 
-  if (/^conn[-_]/i.test(id) && !allowLegacyConnectionId)
-    return "Provider IDs cannot start with conn-.";
+  if (/^conn[-_]/i.test(id)) return "Provider IDs cannot start with conn-.";
 
   return null;
 }

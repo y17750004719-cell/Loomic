@@ -1,6 +1,6 @@
+import { useState } from "react";
 import {
   ZHENZHEN_IMAGE_QUALITIES,
-  type ZhenzhenImageOptions,
   getZhenzhenImageCapabilities,
 } from "../image-options.js";
 import type { ImageSvgReasoningEffort } from "../image-types.js";
@@ -8,11 +8,14 @@ import type { ImageSettingsValue } from "./types.js";
 import type { ImageProviderSettingsProps } from "./types.js";
 
 export function ZhenzhenImageSettings({
+  surface,
+  disabled = false,
   model,
   value,
   quality = "high",
   onChange,
 }: ImageProviderSettingsProps) {
+  const [sizeDraft, setSizeDraft] = useState<string>();
   if (!model) return null;
   const detected = getZhenzhenImageCapabilities(model.model ?? model.id);
   const capabilities = {
@@ -24,26 +27,28 @@ export function ZhenzhenImageSettings({
   const supportsComplexity =
     !!capabilities.imageCapabilities.complexityLevels?.length;
   const svgCapabilities = capabilities.imageCapabilities.svg;
-  const input = (value.providerOptions?.zhenzhen ?? {}) as ZhenzhenImageOptions;
   const format = value.outputFormat;
   const update = (patch: Partial<ImageSettingsValue>) =>
     onChange({ ...value, ...patch });
-  const updateSize = (size: string) => {
-    const otherProviderOptions = Object.fromEntries(
-      Object.entries(value.providerOptions ?? {}).filter(
-        ([key]) => key !== "zhenzhen",
-      ),
-    );
-    const providerOptions = {
-      ...otherProviderOptions,
-      ...(size.trim() ? { zhenzhen: { size: size.trim() } } : {}),
-    };
-    onChange({
-      ...value,
-      ...(Object.keys(providerOptions).length
-        ? { providerOptions }
-        : { providerOptions: undefined }),
-    });
+  const updateSize = (text: string) => {
+    const size = text.trim().toLowerCase();
+    setSizeDraft(text);
+    if (/^[1-9]\d{1,4}x[1-9]\d{1,4}$/.test(size)) {
+      update({ size });
+    } else if (/^[1-9]\d{0,3}:[1-9]\d{0,3}$/.test(size)) {
+      update({
+        size: undefined,
+        aspectRatio: size,
+        ...(value.resolution === "auto" ? { resolution: undefined } : {}),
+      });
+    } else if (size === "auto") {
+      update({ size: undefined, resolution: "auto" });
+    } else if (size === "") {
+      update({
+        size: undefined,
+        ...(value.resolution === "auto" ? { resolution: undefined } : {}),
+      });
+    }
   };
   const choices = [
     {
@@ -88,19 +93,28 @@ export function ZhenzhenImageSettings({
   ];
   return (
     <>
-      <label className="mt-5 block text-xs">
-        <span className="mb-2 block font-medium">指定尺寸（可选）</span>
-        <input
-          aria-label="ZHENZHEN 指定尺寸"
-          placeholder="auto、16:9 或 1024x1024"
-          value={input.size ?? ""}
-          onChange={(event) => updateSize(event.target.value)}
-          className="h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-        />
-        <span className="mt-1 block text-muted-foreground">
-          填写后优先使用此尺寸；选择下方比例或分辨率会清除此值。
-        </span>
-      </label>
+      {surface !== "preference" &&
+        capabilities.imageCapabilities.supportsExactSize && (
+          <label className="mt-5 block text-xs">
+            <span className="mb-2 block font-medium">指定尺寸（可选）</span>
+            <input
+              disabled={disabled}
+              aria-label="ZHENZHEN 指定尺寸"
+              placeholder="auto、16:9 或 1024x1024"
+              value={
+                sizeDraft ??
+                value.size ??
+                (value.resolution === "auto" ? "auto" : "")
+              }
+              onBlur={() => setSizeDraft(undefined)}
+              onChange={(event) => updateSize(event.target.value)}
+              className="h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            />
+            <span className="mt-1 block text-muted-foreground">
+              填写后优先使用此尺寸；选择下方比例或分辨率会清除此值。
+            </span>
+          </label>
+        )}
       {supportsOutputFormat &&
         choices.map(({ field, label, selected, options }) => (
           <fieldset key={field} className="mt-5">
@@ -108,6 +122,7 @@ export function ZhenzhenImageSettings({
             <div className="grid grid-cols-3 gap-2">
               {options.map(([key, text]) => (
                 <button
+                  disabled={disabled}
                   key={key}
                   type="button"
                   aria-pressed={selected === key}
@@ -129,6 +144,7 @@ export function ZhenzhenImageSettings({
             <output>{value.outputCompression ?? 100}%</output>
           </span>
           <input
+            disabled={disabled}
             aria-label="输出压缩"
             type="range"
             min={0}
@@ -150,6 +166,7 @@ export function ZhenzhenImageSettings({
               <output>{value.frameCount ?? 9}</output>
             </span>
             <input
+              disabled={disabled}
               aria-label="GIF 帧数"
               type="range"
               min={2}
@@ -165,6 +182,7 @@ export function ZhenzhenImageSettings({
           <label className="block text-xs">
             <span className="mb-2 block font-medium">每帧时长（ms）</span>
             <input
+              disabled={disabled}
               aria-label="GIF 每帧时长"
               type="number"
               min={20}
@@ -186,6 +204,7 @@ export function ZhenzhenImageSettings({
           <label className="block text-xs font-medium">
             SVG 推理强度
             <select
+              disabled={disabled}
               aria-label="SVG 推理强度"
               value={value.svg?.reasoning?.effort ?? ""}
               onChange={(event) =>

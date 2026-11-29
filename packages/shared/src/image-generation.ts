@@ -43,12 +43,24 @@ export interface ImageModelCapabilities {
   transparentBackground?: boolean | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
+  /** How this model requests provider-selected framing on its wire protocol. */
+  providerAspectRatio?:
+    | "size-auto"
+    | "size-auto-with-resolution"
+    | "aspect-ratio-auto"
+    | "omit";
   inputModes: readonly ImageGenerationMode[];
   maxInputImages?: number | undefined;
   maxOutputs: number;
   thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
   defaultThinkingLevel?: ImageThinkingLevel | undefined;
   supportsCustomSize?: boolean | undefined;
+  supportsExactSize?: boolean | undefined;
+  /** Explicit WxH values accepted by a fixed-size model. */
+  exactSizes?: readonly string[] | undefined;
+  backgrounds?: readonly ImageBackground[] | undefined;
+  supportsOutputCompression?: boolean | undefined;
+  moderationLevels?: readonly ("auto" | "low")[] | undefined;
   complexityLevels?: readonly ImageComplexity[] | undefined;
   inputFidelities?: readonly ("high" | "low")[] | undefined;
   svg?: {
@@ -75,16 +87,15 @@ export type ImageOutputOptions = {
   frameCount?: number | undefined;
   frameDurationMs?: number | undefined;
   svg?: ImageSvgOptions | undefined;
-  providerOptions?: Record<string, unknown> | undefined;
 };
 
 export interface ImageGenerationOptions {
-  apiVersion?: "v2" | undefined;
-  ratio?: string | undefined;
   resolution?: string | undefined;
   quality?: string | undefined;
   thinkingLevel?: ImageThinkingLevel | undefined;
-  customRatio?: string | undefined;
+  aspectRatio?: string | undefined;
+  size?: string | undefined;
+  inputFidelity?: "high" | "low" | undefined;
 }
 
 export const SIZE_MAP = {
@@ -118,12 +129,30 @@ export function parseImageRatio(value: string): number {
 export function resolveImageOptions(
   options: ImageGenerationOptions & Pick<ImageOutputOptions, "outputFormat">,
 ) {
-  const ratio = options.ratio ?? "square";
+  const sizePreset = options.size
+    ? (Object.entries(SIZE_MAP).find(([, sizes]) =>
+        (sizes as readonly string[]).includes(options.size as string),
+      ) as [keyof typeof IMAGE_RATIOS, readonly string[]] | undefined)
+    : undefined;
+  const sizeResolution = sizePreset
+    ? sizePreset[1].indexOf(options.size as string) === 0
+      ? "1k"
+      : sizePreset[1].indexOf(options.size as string) === 1
+        ? "2k"
+        : "4k"
+    : undefined;
+  const aspectRatio =
+    options.aspectRatio ?? IMAGE_RATIOS[sizePreset?.[0] ?? "square"];
+  const ratio =
+    (Object.keys(IMAGE_RATIOS) as (keyof typeof IMAGE_RATIOS)[]).find(
+      (key) =>
+        parseImageRatio(IMAGE_RATIOS[key]) === parseImageRatio(aspectRatio),
+    ) ?? "custom";
   const resolution =
-    options.resolution ?? (options.outputFormat === "gif" ? "auto" : "2k");
+    options.resolution ??
+    sizeResolution ??
+    (options.outputFormat === "gif" ? "auto" : "2k");
   const quality = options.quality ?? "high";
-  if (ratio !== "custom" && !Object.hasOwn(IMAGE_RATIOS, ratio))
-    throw new Error("Unsupported image ratio preset.");
   if (!["1k", "2k", "4k", "auto"].includes(resolution))
     throw new Error("Unsupported image resolution.");
   if (!["auto", "low", "medium", "high"].includes(quality))
@@ -132,13 +161,8 @@ export function resolveImageOptions(
     ratio: ratio as ImageRatio,
     resolution: resolution as ImageResolution,
     quality: quality as ImageQuality,
-    aspectRatio:
-      ratio === "custom"
-        ? (options.customRatio ?? "")
-        : IMAGE_RATIOS[ratio as keyof typeof IMAGE_RATIOS],
-    ...(options.customRatio !== undefined
-      ? { customRatio: options.customRatio }
-      : {}),
+    aspectRatio,
+    customRatio: ratio === "custom" ? aspectRatio : undefined,
   };
 }
 

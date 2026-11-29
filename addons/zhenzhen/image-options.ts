@@ -31,36 +31,56 @@ export function isZhenzhenImageModel(model: unknown): model is string {
 }
 
 type ZhenzhenImageInput = ImageGenerationOptions &
-  ImageOutputOptions & { model?: string };
+  ImageOutputOptions & {
+    model?: string;
+    aspectRatio?: string | undefined;
+    size?: string | undefined;
+  };
 
 export function resolveZhenzhenImageOptions(input: ZhenzhenImageInput) {
-  const options = input.providerOptions?.zhenzhen as
-    | ZhenzhenImageOptions
-    | undefined;
-  const ratio = input.ratio ?? "square";
-  const aspectRatio =
-    options?.size && /^\d+x\d+$/.test(options.size)
-      ? options.size.replace("x", ":")
-      : options?.size === "auto"
-        ? "1:1"
-        : options?.size
-          ? options.size
-          : ratio === "custom"
-            ? (input.customRatio ?? "")
-            : (ZHENZHEN_IMAGE_RATIOS[ratio] ?? ratio);
-  const resolution =
-    input.resolution ??
-    (input.outputFormat === "gif"
-      ? "auto"
-      : getZhenzhenImageCapabilities(input.model ?? "").resolutions.includes(
-            "2k",
-          )
-        ? "2k"
-        : "1k");
-  const quality = input.quality ?? "high";
+  const nativeSize = input.size;
+  const aspectRatio = nativeSize
+    ? nativeSize.replace("x", ":")
+    : (input.aspectRatio ?? "1:1");
+  const ratio =
+    Object.entries(ZHENZHEN_IMAGE_RATIOS).find(
+      ([, value]) => value === aspectRatio,
+    )?.[0] ?? "custom";
+  const nativeModel = input.model?.split(":").at(-1)?.toLowerCase() ?? "";
+  if (
+    (/^zhenzhen-image-nb-/.test(nativeModel) ||
+      (nativeModel.includes("lowprice") && input.outputFormat !== "gif")) &&
+    !/^[1-9]\d*:[1-9]\d*$/.test(aspectRatio)
+  )
+    throw new Error("This ZHENZHEN model requires an integer W:H ratio.");
+  // Official still-image GPT routes encode the requested ratio as pixels.
+  const fixedStillSize =
+    input.aspectRatio &&
+    !nativeSize &&
+    input.outputFormat !== "gif" &&
+    /^zhenzhen-image-g-v2\.[56]-(flare|sunburst)$/.test(nativeModel) &&
+    input.resolution === "auto";
+  const resolution = fixedStillSize
+    ? "1k"
+    : (input.resolution ??
+      (input.outputFormat === "gif"
+        ? "auto"
+        : getZhenzhenImageCapabilities(input.model ?? "").resolutions.includes(
+              "2k",
+            )
+          ? "2k"
+          : "1k"));
+  const quality = /^zhenzhen-image-nb-/i.test(nativeModel)
+    ? input.quality
+    : (input.quality ?? "high");
   if (!["0.5k", "1k", "2k", "4k", "auto"].includes(resolution))
     throw new Error("ZHENZHEN resolution must be 0.5k, 1k, 2k, 4k or auto.");
-  if (!ZHENZHEN_IMAGE_QUALITIES.some(([key]) => key === quality))
+  if (
+    quality !== undefined &&
+    !getZhenzhenImageCapabilities(
+      nativeModel,
+    ).imageCapabilities.qualities.includes(quality)
+  )
     throw new Error("Unsupported ZHENZHEN image quality.");
   if (!/^\d+(?:\.\d+)?(?::\d+(?:\.\d+)?)?$/.test(aspectRatio))
     throw new Error("ZHENZHEN 宽高比格式应为 16:9 或 1.78。");
@@ -72,9 +92,6 @@ export function resolveZhenzhenImageOptions(input: ZhenzhenImageInput) {
     aspectRatio,
     resolution,
     quality,
-    ...(input.customRatio !== undefined
-      ? { customRatio: input.customRatio }
-      : {}),
   };
 }
 
@@ -102,11 +119,9 @@ export const ZHENZHEN_IMAGE_OUTPUT_FORMATS = [
 /** ZHENZHEN owns these preview sizes and API bounds, independently of generic presets. */
 export function calculateZhenzhenImageSize(input: ZhenzhenImageInput) {
   const options = resolveZhenzhenImageOptions(input);
-  const native = input.providerOptions?.zhenzhen as
-    | ZhenzhenImageOptions
-    | undefined;
-  if (native?.size && /^\d+x\d+$/.test(native.size)) {
-    const [width = 0, height = 0] = native.size.split("x").map(Number);
+  const nativeSize = input.size;
+  if (nativeSize && /^\d+x\d+$/.test(nativeSize)) {
+    const [width = 0, height = 0] = nativeSize.split("x").map(Number);
     if (
       Math.min(width, height) < 16 ||
       width % 16 ||
@@ -119,12 +134,12 @@ export function calculateZhenzhenImageSize(input: ZhenzhenImageInput) {
       );
     return { width, height };
   }
-  if (options.resolution === "auto" || native?.size === "auto")
+  if (options.resolution === "auto" || nativeSize === "auto")
     return {
       width: input.outputFormat === "gif" ? 512 : 1024,
       height: input.outputFormat === "gif" ? 512 : 1024,
     };
-  const preset = !native?.size
+  const preset = !nativeSize
     ? ZHENZHEN_PIXEL_PRESETS[options.ratio]
     : undefined;
   if (preset && options.resolution !== "0.5k") {
@@ -177,7 +192,11 @@ export function getZhenzhenImageCapabilities(model: string) {
   const is26 = /^zhenzhen-image-g-v2\.6-(flare|sunburst|lowprice)$/.test(id);
   const isOfficial = /^zhenzhen-image-g-v2\.[56]-(flare|sunburst)$/.test(id);
   const supportsOutputFormat = is26 || isOfficial;
-  const supportsComplexity = is26 && isOfficial;
+  const supportsComplexity = /^zhenzhen-image-g-v2\.6-(flare|sunburst)$/.test(
+    id,
+  );
+  const supportsExactSize = is26 || isOfficial;
+  const isNanoBanana = /^zhenzhen-image-nb-/i.test(id);
   const maxInputImages = /^zhenzhen-image-nb-/i.test(id)
     ? 14
     : id === "zhenzhen-image-g-v2.5-lowprice"
@@ -189,11 +208,22 @@ export function getZhenzhenImageCapabilities(model: string) {
       : id === "zhenzhen-image-nb-2"
         ? ["0.5k", "1k", "2k", "4k", "auto"]
         : ["1k", "2k", "4k", "auto"];
+  const isImageG = id.startsWith("zhenzhen-image-g-");
+  const hasIndependentAutoResolution =
+    (isImageG && id.endsWith("-lowprice")) ||
+    /^zhenzhen-image-nb-(2\.1(?:-lowprice)?|pro-lowprice|flash)$/.test(id);
   const imageCapabilities: ImageModelCapabilities = {
+    ...(hasIndependentAutoResolution
+      ? { providerAspectRatio: "size-auto-with-resolution" as const }
+      : isImageG
+        ? { providerAspectRatio: "size-auto" as const }
+        : {}),
     outputFormats: supportsOutputFormat
       ? ["png", "jpg", "webp", ...(is26 ? (["gif", "svg"] as const) : [])]
       : [],
-    qualities: ["auto", "low", "medium", "high", "xhigh", "max"],
+    qualities: isNanoBanana
+      ? []
+      : ["auto", "low", "medium", "high", "xhigh", "max"],
     resolutions,
     inputModes:
       maxInputImages > 1
@@ -201,7 +231,17 @@ export function getZhenzhenImageCapabilities(model: string) {
         : ["text-to-image"],
     maxInputImages,
     maxOutputs: 1,
-    ...(supportsOutputFormat ? { transparentBackground: true } : {}),
+    ...(supportsExactSize
+      ? { supportsExactSize: true, supportsCustomSize: true }
+      : {}),
+    ...(supportsOutputFormat
+      ? {
+          transparentBackground: true,
+          backgrounds: ["auto", "opaque", "transparent"],
+          supportsOutputCompression: true,
+          moderationLevels: ["auto", "low"],
+        }
+      : {}),
     ...(is26
       ? {
           requestFields: [
@@ -263,39 +303,3 @@ export function getZhenzhenImageCapabilities(model: string) {
 }
 
 /** Migrate only this built-in connection; custom OpenAI connections keep their rules. */
-export function normalizeLegacyZhenzhenImageOptions(
-  value: unknown,
-  snakeCase = false,
-): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return value;
-  const input = value as Record<string, unknown>;
-  if (
-    typeof input.model !== "string" ||
-    !input.model.startsWith("ZHENZHEN/z-image:")
-  )
-    return value;
-  const key = snakeCase ? "provider_options" : "providerOptions";
-  const providers = input[key];
-  if (
-    typeof providers !== "object" ||
-    providers === null ||
-    Array.isArray(providers)
-  )
-    return value;
-  const { openai, zhenzhen, ...other } = providers as Record<string, unknown>;
-  if (openai === undefined) return value;
-  if (typeof openai !== "object" || openai === null || Array.isArray(openai))
-    return value;
-  if (
-    zhenzhen !== undefined &&
-    (typeof zhenzhen !== "object" ||
-      zhenzhen === null ||
-      Array.isArray(zhenzhen))
-  )
-    return value;
-  return {
-    ...input,
-    [key]: { ...other, zhenzhen: { ...openai, ...zhenzhen } },
-  };
-}

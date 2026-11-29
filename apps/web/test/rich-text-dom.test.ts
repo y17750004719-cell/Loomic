@@ -99,7 +99,7 @@ describe("rich-text-dom", () => {
       expect(extracted).toEqual(original);
     });
 
-    it("should handle legacy nodes without mentionData", () => {
+    it("ignores incomplete mentions without mentionData", () => {
       const node = document.createElement("span");
       node.dataset.inlineNode = "mention";
       node.dataset.mentionId = "legacy-1";
@@ -112,10 +112,7 @@ describe("rich-text-dom", () => {
 
       const extracted = extractMentionFromNode(node);
 
-      expect(extracted).toBeTruthy();
-      expect(extracted?.id).toBe("legacy-1");
-      expect(extracted?.mentionType).toBe("skill");
-      expect(extracted?.label).toBe("Legacy Skill");
+      expect(extracted).toBeNull();
     });
 
     it("should return null for invalid nodes", () => {

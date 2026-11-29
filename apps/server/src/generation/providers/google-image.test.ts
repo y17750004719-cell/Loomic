@@ -45,7 +45,7 @@ describe("GoogleImageProvider", () => {
       },
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0]!;
+    const [url, init] = fetchMock.mock.calls.at(0) ?? [];
     expect(String(url)).toContain(
       "/v1beta/models/nano-banana-2.1:generateContent",
     );
@@ -84,7 +84,7 @@ describe("GoogleImageProvider", () => {
       imageCapabilities: {
         outputFormats: ["png"],
         qualities: [],
-        resolutions: ["1k", "2k", "4k"],
+        resolutions: ["1k", "2k", "4k", "auto"],
         defaultResolution: "1k",
         requestFields: ["aspectRatio", "imageSize", "thinkingLevel"],
         inputModes: ["text-to-image", "image-to-image"],
@@ -96,6 +96,7 @@ describe("GoogleImageProvider", () => {
     });
     expect(provider.models[1]).toMatchObject({
       imageCapabilities: {
+        resolutions: ["0.5k", "1k", "2k", "4k", "auto"],
         requestFields: ["aspectRatio", "imageSize", "thinkingLevel"],
         thinkingLevels: ["minimal", "high"],
         defaultThinkingLevel: "minimal",
@@ -103,103 +104,174 @@ describe("GoogleImageProvider", () => {
     });
   });
 
-  it("sends Nano Banana 2.1 through Gemini Interactions with native fields", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({
-        id: "interaction-1",
-        status: "completed",
-        created: "2026-11-15T00:00:00Z",
-        updated: "2026-11-15T00:00:01Z",
-        outputs: [
-          {
-            type: "image",
-            data: "aW1hZ2U=",
-            mime_type: "image/png",
-          },
-        ],
-      }),
-    );
+  const nanoSizes = [
+    ["1k", "1K"],
+    ["2k", "2K"],
+    ["4k", "4K"],
+    ["auto", undefined],
+    [undefined, undefined],
+  ] as const;
+  const nanoModels = [
+    {
+      native: "gemini-nano-banana-2.1",
+      wireModel: "gemini-nano-banana-2.1",
+      capabilityModel: "nano-banana-2.1",
+      defaultSize: "1K",
+      thinkingLevel: "medium",
+    },
+    {
+      native: "gemini-3-pro-image-preview",
+      wireModel: "gemini-3-pro-image",
+      capabilityModel: "nano-banana-pro",
+      defaultSize: "2K",
+      thinkingLevel: undefined,
+    },
+  ] as const;
+  const nanoCases = nanoModels.flatMap((model) =>
+    nanoSizes.map(([resolution, imageSize]) => ({
+      ...model,
+      resolution,
+      imageSize: resolution === undefined ? model.defaultSize : imageSize,
+    })),
+  );
 
-    const result = await new GoogleImageProvider("key").generate({
-      model: "google-official/gemini-nano-banana-2.1",
-      prompt: "A paper-cut landscape",
-      ratio: "landscape",
-      resolution: "4k",
-      thinkingLevel: "high",
-    });
-
-    const call = fetchMock.mock.calls[0];
-    if (!call) throw new Error("Expected an interaction request");
-    const [url, init] = call;
-    const body = await new Request(url, init).json();
-    expect(String(url)).toContain("/v1beta/interactions");
-    expect(body).toMatchObject({
-      model: "gemini-nano-banana-2.1",
-      input: [{ type: "text", text: "A paper-cut landscape" }],
-      response_format: {
-        type: "image",
-        aspect_ratio: "3:2",
-        image_size: "4K",
-      },
-      generation_config: { thinking_level: "high" },
-    });
-    expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
-  });
-
-  it("uses the standard Gemini route for a configured relay Nano model", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({
-        candidates: [
-          {
-            content: {
-              parts: [
-                { inlineData: { mimeType: "image/png", data: "aW1hZ2U=" } },
+  it.each(nanoCases)(
+    "sends $native resolution $resolution through Gemini Interactions",
+    async ({ native, wireModel, resolution, imageSize, thinkingLevel }) => {
+      fetchMock.mockResolvedValue(
+        Response.json({
+          id: "interaction-1",
+          status: "completed",
+          created: "2026-11-15T00:00:00Z",
+          updated: "2026-11-15T00:00:01Z",
+          steps: [
+            {
+              type: "model_output",
+              content: [
+                { type: "text", text: "Here is the image." },
+                { type: "image", data: "aW1hZ2U=", mime_type: "image/png" },
               ],
             },
+          ],
+        }),
+      );
+
+      const provider = new GoogleImageProvider("key");
+      const id = `google-official/${native}`;
+      expect(provider.models.find((model) => model.id === id)).toMatchObject({
+        optionsProvider: "gemini",
+        imageCapabilities: {
+          resolutions: ["1k", "2k", "4k", "auto"],
+          requestFields: expect.arrayContaining(["imageSize"]),
+        },
+      });
+      const result = await provider.generate({
+        model: id,
+        prompt: "A paper-cut landscape",
+        aspectRatio: "3:2",
+        ...(resolution ? { resolution } : {}),
+        ...(thinkingLevel ? { thinkingLevel } : {}),
+      });
+
+      const call = fetchMock.mock.calls[0];
+      if (!call) throw new Error("Expected an interaction request");
+      const [url, init] = call;
+      const request = new Request(url, init);
+      const body = await request.json();
+      expect(request.headers.get("Api-Revision")).toBe("2026-05-20");
+      expect(String(url)).toContain("/v1beta/interactions");
+      expect(body).toMatchObject({
+        model: wireModel,
+        input: [{ type: "text", text: "A paper-cut landscape" }],
+        response_format: {
+          type: "image",
+          aspect_ratio: "3:2",
+        },
+      });
+      if (thinkingLevel)
+        expect(body).toHaveProperty(
+          "generation_config.thinking_level",
+          thinkingLevel,
+        );
+      else {
+        expect(body).not.toHaveProperty("generation_config");
+        expect(body).toHaveProperty("store", false);
+      }
+      if (imageSize)
+        expect(body).toHaveProperty("response_format.image_size", imageSize);
+      else expect(body).not.toHaveProperty("response_format.image_size");
+      expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
+    },
+  );
+
+  it.each(nanoCases)(
+    "sends $capabilityModel resolution $resolution through Gemini generateContent",
+    async ({ capabilityModel, resolution, imageSize, thinkingLevel }) => {
+      fetchMock.mockResolvedValue(
+        Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { inlineData: { mimeType: "image/png", data: "aW1hZ2U=" } },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+
+      const provider = new GoogleImageProvider("key", {
+        name: "change2pro/image-gemini",
+        baseUrl: "https://relay.test",
+        models: [
+          {
+            id: "change2pro/image-gemini:vendor-nano",
+            model: "vendor-nano",
+            capabilityModel,
+            displayName: capabilityModel,
+            description: "",
           },
         ],
-      }),
-    );
-
-    const result = await new GoogleImageProvider("key", {
-      name: "change2pro/image-gemini",
-      baseUrl: "https://api.change2pro.com",
-      models: [
-        {
-          id: "change2pro/image-gemini:nano-banana-2.1",
-          model: "nano-banana-2.1",
-          displayName: "Nano Banana 2.1",
-          description: "",
+        modelMap: {
+          "change2pro/image-gemini:vendor-nano": "vendor-nano",
         },
-      ],
-      modelMap: {
-        "change2pro/image-gemini:nano-banana-2.1": "nano-banana-2.1",
-      },
-    }).generate({
-      model: "change2pro/image-gemini:nano-banana-2.1",
-      prompt: "A paper-cut landscape",
-      ratio: "landscape",
-      resolution: "4k",
-      thinkingLevel: "high",
-    });
+      });
+      const result = await provider.generate({
+        model: "change2pro/image-gemini:vendor-nano",
+        prompt: "A paper-cut landscape",
+        aspectRatio: "3:2",
+        ...(resolution ? { resolution } : {}),
+        ...(thinkingLevel ? { thinkingLevel } : {}),
+      });
 
-    const call = fetchMock.mock.calls[0];
-    if (!call) throw new Error("Expected a Gemini generateContent request");
-    const [url, init] = call;
-    const body = await new Request(url, init).json();
-    expect(String(url)).toContain(
-      "/v1beta/models/nano-banana-2.1:generateContent",
-    );
-    expect(String(url)).not.toContain("/interactions");
-    expect(body).toMatchObject({
-      contents: [{ role: "user" }],
-      generationConfig: {
-        responseModalities: ["IMAGE"],
-        imageConfig: { aspectRatio: "3:2", imageSize: "4K" },
-      },
-    });
-    expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
-  });
+      const call = fetchMock.mock.calls[0];
+      if (!call) throw new Error("Expected a Gemini generateContent request");
+      const [url, init] = call;
+      const body = await new Request(url, init).json();
+      expect(String(url)).toContain(
+        "/v1beta/models/vendor-nano:generateContent",
+      );
+      expect(String(url)).not.toContain("/interactions");
+      expect(body).toMatchObject({
+        contents: [{ role: "user" }],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+          imageConfig: { aspectRatio: "3:2" },
+        },
+      });
+      if (thinkingLevel)
+        expect(body).toHaveProperty(
+          "generationConfig.thinkingConfig.thinkingLevel",
+          "MEDIUM",
+        );
+      else expect(body).not.toHaveProperty("generationConfig.thinkingConfig");
+      const sizePath = "generationConfig.imageConfig.imageSize";
+      if (imageSize) expect(body).toHaveProperty(sizePath, imageSize);
+      else expect(body).not.toHaveProperty(sizePath);
+      expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
+    },
+  );
 
   it("rejects unsupported image MIME types on Gemini Interactions", async () => {
     await expect(
@@ -233,7 +305,7 @@ describe("GoogleImageProvider", () => {
     }).generate({
       model: "alias",
       prompt: "A banner",
-      ratio: "1:8",
+      aspectRatio: "1:8",
       resolution: "0.5k",
       thinkingLevel: "high",
     });
@@ -272,7 +344,11 @@ describe("GoogleImageProvider", () => {
       models: [],
       modelMap: { alias: "gemini-2.5-flash-image" },
     });
-    await provider.generate({ model: "alias", prompt: "A cat", ratio: "wide" });
+    await provider.generate({
+      model: "alias",
+      prompt: "A cat",
+      aspectRatio: "16:9",
+    });
     const call = fetchMock.mock.calls[0];
     if (!call) throw new Error("Expected a generation request");
     const [url, init] = call;
@@ -287,8 +363,7 @@ describe("GoogleImageProvider", () => {
       provider.generate({
         model: "alias",
         prompt: "A cat",
-        ratio: "custom",
-        customRatio: "9:21",
+        aspectRatio: "9:21",
       }),
     ).rejects.toThrow("不支持比例");
     expect(fetchMock).toHaveBeenCalledTimes(1);

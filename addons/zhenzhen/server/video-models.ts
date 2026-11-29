@@ -166,3 +166,38 @@ export const ZHENZHEN_VIDEO_MODEL_IDS = [
     ["", "-fast"].map((suffix) => `minimax-h3-ow-${mode}${suffix}`),
   ),
 ];
+
+// Keep input media and one-use task references outside saved provider options.
+export function isReusableVideoMetadata(key: string): boolean {
+  return [
+    "mode",
+    "fps",
+    "generate_audio",
+    "return_last_frame",
+    "draft",
+    "seed",
+    "watermark",
+    "prompt_extend",
+    "prompt_optimizer",
+    "safety_tolerance",
+    "output_format",
+    "frames",
+  ].includes(key);
+}
+
+export function sanitizeReusableVideoMetadata(
+  model: string,
+  value: unknown,
+): Record<string, unknown> {
+  const fields = getZhenzhenVideoModel(model)?.rules?.metadataFields;
+  if (!fields || !value || typeof value !== "object" || Array.isArray(value))
+    return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([key, item]) =>
+        fields.includes(key) &&
+        isReusableVideoMetadata(key) &&
+        ["string", "number", "boolean"].includes(typeof item),
+    ),
+  );
+}

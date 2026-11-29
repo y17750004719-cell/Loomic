@@ -7,6 +7,12 @@ import {
 import { getAddonNode } from "@/providers/addon-nodes";
 import { getVideoAddon } from "@/providers/addons";
 import { normalizeWorkflowImageSettings } from "@/providers/image-options";
+import {
+  IMAGE_ASPECT_RATIO_AUTO,
+  UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
+  imageModelSupportsAspectRatio,
+  resolveImageAspectRatioSubmission,
+} from "@loomic/shared";
 import { useCallback, useRef } from "react";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
@@ -179,6 +185,19 @@ export function useNodeExecution(
               node.data,
               references.length ? "image-to-image" : "text-to-image",
             );
+        const providerFraming =
+          imageSettings.aspectRatio === IMAGE_ASPECT_RATIO_AUTO;
+        if (
+          providerFraming &&
+          !imageModel?.imageCapabilities?.providerAspectRatio
+        )
+          throw new Error(UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO);
+        const aspectRatio = resolveImageAspectRatioSubmission({
+          selected: imageSettings.aspectRatio,
+          supportsAspectRatio: imageModelSupportsAspectRatio(
+            imageModel?.imageCapabilities,
+          ),
+        });
         const { job } = isVideo
           ? await createVideoGenerationJob(accessToken, {
               ...common,
@@ -226,8 +245,17 @@ export function useNodeExecution(
           : await createImageGenerationJob(accessToken, {
               ...common,
               ...(imageModelId ? { model: imageModelId } : {}),
-              aspect_ratio: imageSettings.aspectRatio ?? "1:1",
-              resolution: imageSettings.resolution ?? "2k",
+              ...(providerFraming ? { aspect_ratio_mode: "provider" } : {}),
+              ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
+              ...(imageSettings.resolution
+                ? { resolution: imageSettings.resolution }
+                : {}),
+              ...(!providerFraming && imageSettings.size
+                ? { size: imageSettings.size }
+                : {}),
+              ...(imageSettings.inputFidelity
+                ? { input_fidelity: imageSettings.inputFidelity }
+                : {}),
               quality: imageSettings.quality,
               thinking_level: imageSettings.thinkingLevel,
               output_format: imageSettings.outputFormat,
@@ -238,7 +266,6 @@ export function useNodeExecution(
               frame_count: imageSettings.frameCount,
               frame_duration_ms: imageSettings.frameDurationMs,
               svg: imageSettings.svg,
-              provider_options: imageSettings.providerOptions,
             });
         updateNodeData(nodeId, {
           status: job.status === "queued" ? "queued" : "running",

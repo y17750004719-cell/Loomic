@@ -446,13 +446,10 @@ export function createRuntimeProviderConfigStore(
             normalizeProviderEnvKey(item.providerId) ===
             normalizeProviderEnvKey(providerId ?? ""),
         );
-        const existingLegacyGroup =
-          /^conn-[0-9a-f-]+$/i.test(providerId ?? "") && exactGroup.length > 0;
         const newProvider = input.newProvider ?? exactGroup.length === 0;
         const invalidId = validateCustomProviderId(
           providerId ?? "",
           getBuiltinProviders().map((item) => item.providerId),
-          existingLegacyGroup,
         );
         if (invalidId)
           throw new Error(`Invalid provider settings: ${invalidId}`);

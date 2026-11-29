@@ -186,7 +186,7 @@ data/
 
 首次启动自动创建用户/工作区并安装仓库内置技能，后续启动保留已有编辑和禁用状态。API 与 Worker 使用 SQLite WAL；查询通过索引、字段投影与分页读取，写入保留业务校验和画布版本冲突检查。队列通过原子事务领取租约，文件移动有可恢复日志。
 
-**备份前先停止 Web、API 和 Worker，再复制整个 `data/` 目录**，恢复时也先停止服务。此目录包含密钥、聊天和媒体，已被 Git 忽略，请妥善保管。不要在服务运行时手工编辑数据库或只恢复一个有关联的文件。旧安装先运行 `pnpm migrate:sqlite`；操作步骤、验收与回退见 [SQLite 存储说明](docs/architecture/sqlite-storage.md)。
+**备份前先停止 Web、API 和 Worker，再复制整个 `data/` 目录**，恢复时也先停止服务。此目录包含密钥、聊天和媒体，已被 Git 忽略，请妥善保管。不要在服务运行时手工编辑数据库或只恢复一个有关联的文件。操作步骤、验收与回退见 [SQLite 存储说明](docs/architecture/sqlite-storage.md)。
 
 开发版不再提供旧 Supabase/Storage 数据导入，也不依赖 PostgreSQL。SQLite 的本地备份、恢复、校验和 JSON 文件迁移命令继续保留。
 

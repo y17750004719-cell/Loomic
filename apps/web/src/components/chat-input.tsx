@@ -88,8 +88,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const [inlineBlockCount, setInlineBlockCount] = useState(0);
     const richTextInputRef = useRef<RichTextInputHandle>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
-    const { preference } = useImageModelPreference();
-    const { preference: videoPreference } = useVideoModelPreference();
+    const { preference } = useImageModelPreference(false, false);
+    const { preference: videoPreference } = useVideoModelPreference(
+      false,
+      false,
+    );
     const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
     const modelBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -352,7 +355,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   ref={modelBtnRef}
                   type="button"
                   onClick={() => setModelPopoverOpen((prev) => !prev)}
-                  title="Image model"
+                  title="设置偏好"
+                  aria-label="设置偏好"
+                  aria-haspopup="dialog"
+                  aria-expanded={modelPopoverOpen}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border-[0.5px] transition-colors ${
                     preference.mode === "manual" ||
                     videoPreference.mode === "manual"

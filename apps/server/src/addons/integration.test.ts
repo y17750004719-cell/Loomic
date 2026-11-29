@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type SubmitVideoJobFn,
+  createVideoGenerateTool,
   runVideoGenerate,
 } from "../agent/tools/video-generate.js";
 import { loadServerEnv } from "../config/env.js";
@@ -9,6 +10,7 @@ import {
   clearProviders,
   getAvailableVideoModels,
 } from "../generation/providers/registry.js";
+import { prepareCanonicalVideoRequest } from "../generation/video-request-service.js";
 
 afterEach(clearProviders);
 const native = "seedance-2.5-standard-draft-to-video";
@@ -35,7 +37,7 @@ function register(enabled = true) {
   );
 }
 describe("configured add-on models through the host registry", () => {
-  it("exposes new video protocols as opaque details and submits without generic defaults", async () => {
+  it("preserves canvas video operations without exposing them to the Agent", async () => {
     register();
     const models = getAvailableVideoModels();
     expect(models).toHaveLength(3);
@@ -48,23 +50,37 @@ describe("configured add-on models through the host registry", () => {
     const providerOptions = {
       zhenzhen: { metadata: { draft_task_id: "draft" } },
     };
+    expect(
+      prepareCanonicalVideoRequest({ model, prompt: "", providerOptions })
+        .params,
+    ).toEqual({ model, prompt: "", providerOptions });
+    expect(() =>
+      prepareCanonicalVideoRequest({
+        model,
+        prompt: "",
+        providerOptions: { zhenzhen: { metadata: {} } },
+      }),
+    ).toThrow(/draft_task_id/);
     const result = await runVideoGenerate(
       { model, title: "Final", prompt: "", providerOptions },
       submit,
     );
-    expect(result.error).toBeUndefined();
-    expect(result.providerMetadata).toEqual({ taskId: "final-task" });
-    expect(submit).toHaveBeenCalledWith({ model, prompt: "", providerOptions });
-    await runVideoGenerate(
-      {
-        model,
-        title: "Invalid",
-        prompt: "",
-        providerOptions: { zhenzhen: { metadata: {} } },
-      },
-      submit,
-    );
-    expect(submit).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      errorCode: "model_not_found",
+      summary: expect.stringContaining(model),
+    });
+    const tool = createVideoGenerateTool({ submitVideoJob: submit });
+    expect(
+      tool.schema.safeParse({ model, title: "Final", prompt: "" }).success,
+    ).toBe(false);
+    expect(
+      tool.schema.safeParse({
+        model: "ZHENZHEN/z-video:MiniMax-H3",
+        title: "Generate",
+        prompt: "Animate a city",
+      }).success,
+    ).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
   });
   it("keeps a disabled add-on out of the model registry", () => {
     register(false);

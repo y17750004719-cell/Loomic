@@ -88,6 +88,7 @@ const REPLICATE_VIDEO_MODELS: readonly VideoModelInfo[] = [
       imageToVideo: false,
       videoToVideo: true,
       audio: true,
+      audioToggle: false,
     },
     limits: {
       maxDuration: 10,
@@ -145,6 +146,7 @@ const REPLICATE_VIDEO_MODELS: readonly VideoModelInfo[] = [
       imageToVideo: true,
       videoToVideo: false,
       audio: true,
+      audioToggle: false,
     },
     limits: {
       maxDuration: 12,
@@ -164,6 +166,7 @@ const REPLICATE_VIDEO_MODELS: readonly VideoModelInfo[] = [
       imageToVideo: true,
       videoToVideo: false,
       audio: true,
+      audioToggle: false,
     },
     limits: {
       maxDuration: 12,
@@ -276,7 +279,7 @@ function buildModelInput(
       input.aspect_ratio = aspectRatio;
       const firstImage = params.inputImages?.[0];
       if (hasImage && firstImage) input.image_url = firstImage;
-      if (params.enableAudio !== false) input.audio = true;
+      input.audio = params.enableAudio ?? true;
       break;
     }
 
@@ -298,7 +301,7 @@ function buildModelInput(
       input.aspect_ratio = aspectRatio;
       const firstImage = params.inputImages?.[0];
       if (hasImage && firstImage) input.image = firstImage;
-      if (params.enableAudio !== false) input.audio = true;
+      input.audio = params.enableAudio ?? true;
       break;
     }
 
@@ -309,7 +312,7 @@ function buildModelInput(
       if (params.resolution) input.resolution = params.resolution;
       const firstImage = params.inputImages?.[0];
       if (hasImage && firstImage) input.image = firstImage;
-      if (params.enableAudio !== false) input.enable_audio = true;
+      input.enable_audio = params.enableAudio ?? true;
       break;
     }
 
@@ -326,7 +329,7 @@ function buildModelInput(
     case "google/veo-3": {
       input.duration = duration;
       input.aspect_ratio = aspectRatio;
-      if (params.enableAudio !== false) input.generate_audio = true;
+      input.generate_audio = params.enableAudio ?? true;
       break;
     }
 
@@ -336,7 +339,7 @@ function buildModelInput(
       input.aspect_ratio = aspectRatio;
       const firstImage = params.inputImages?.[0];
       if (hasImage && firstImage) input.image = firstImage;
-      if (params.enableAudio !== false) input.generate_audio = true;
+      input.generate_audio = params.enableAudio ?? true;
       break;
     }
 

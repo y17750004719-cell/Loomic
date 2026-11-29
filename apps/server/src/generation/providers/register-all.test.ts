@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
+import { formatImageModelCatalogForAgent } from "../../agent/media-model-catalog-prompt.js";
 import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
@@ -14,11 +15,17 @@ import { getExecutor } from "../../features/jobs/job-executor.js";
 import { createJobService } from "../../features/jobs/job-service.js";
 import "../../features/jobs/executors/image-generation.js";
 import { emptyWorkflowContent } from "../../features/canvas/workflow-canvas-service.js";
+import { registerImageModelRoutes } from "../../http/image-models.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
 import { createLocalClient } from "../../local-client.js";
 import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { createFileQueue } from "../../queue/file-queue.js";
+import {
+  fromImageJobPayload,
+  prepareCanonicalImageRequest,
+  toImageJobPayload,
+} from "../image-request-service.js";
 import { registerAllProviders } from "./register-all.js";
 import {
   clearProviders,
@@ -340,14 +347,13 @@ describe("registerAllProviders OpenAI connections", () => {
         .png()
         .toBuffer();
       const provider = getImageProvider(binding.connectionId);
-      const generate = vi
-        .spyOn(provider, "generate")
-        .mockResolvedValue({
-          url: `data:image/png;base64,${png.toString("base64")}`,
-          mimeType: "image/png",
-          width: 2,
-          height: 1,
-        });
+      const validate = vi.spyOn(provider, "validateParams");
+      const generate = vi.spyOn(provider, "generate").mockResolvedValue({
+        url: `data:image/png;base64,${png.toString("base64")}`,
+        mimeType: "image/png",
+        width: 2,
+        height: 1,
+      });
       const run = getExecutor("image_generation");
       if (!run) throw new Error("Missing image generation executor");
       await jobService.markRunning(queued.id);
@@ -360,6 +366,7 @@ describe("registerAllProviders OpenAI connections", () => {
         msgId: 1,
         renewVt: async () => {},
       });
+      expect(validate).not.toHaveBeenCalled();
       expect(generate).toHaveBeenCalledWith(
         expect.objectContaining({
           background: "transparent",
@@ -566,6 +573,109 @@ describe("registerAllProviders OpenAI connections", () => {
       },
     ]);
   });
+
+  it.each([
+    ["gemini-nano-banana-2.1", "1k"],
+    ["nano-banana-pro", "2k"],
+  ] as const)(
+    "publishes %s resolution tiers for both protocols and preserves canonical requests",
+    async (native, geminiDefault) => {
+      const alias = "vendor-nano";
+      const connection = {
+        providerId: "relay",
+        apiKey: "fixture",
+        baseUrl: "https://relay.test/v1",
+        capabilities: ["image" as const],
+        enabled: true,
+        modelRules: {
+          [alias]: { baseModel: native, category: "image" as const },
+        },
+      };
+      registerAllProviders(
+        loadServerEnv(
+          {
+            providerConnections: [
+              {
+                ...connection,
+                connectionId: "images",
+                protocol: "openai-image",
+                models: [native, alias, "nano-banana-2"],
+              },
+              {
+                ...connection,
+                connectionId: "gemini",
+                protocol: "gemini",
+                models: [alias],
+              },
+            ],
+          },
+          {},
+        ),
+      );
+      const app = Fastify();
+      await app.register(registerImageModelRoutes);
+      try {
+        const response = await app.inject("/api/image-models");
+        expect(response.statusCode).toBe(200);
+        const { models } = response.json<{
+          models: ReturnType<typeof getAvailableImageModels>;
+        }>();
+        for (const [
+          route,
+          wireModel,
+          protocol,
+          defaultResolution,
+          sizeField,
+        ] of [
+          ["images", native, "openai-image", "auto", "image_size"],
+          ["images", alias, "openai-image", "auto", "image_size"],
+          ["gemini", alias, "gemini", geminiDefault, "imageSize"],
+        ] as const) {
+          const id = `relay/${route}:${wireModel}`;
+          const model = models.find((item) => item.id === id);
+          expect(model).toMatchObject({
+            model: wireModel,
+            protocol,
+            ...(wireModel === alias ? { capabilityModel: native } : {}),
+            imageCapabilities: {
+              resolutions: ["1k", "2k", "4k", "auto"],
+              ...(protocol === "openai-image" || geminiDefault === "1k"
+                ? { defaultResolution }
+                : {}),
+              requestFields: expect.arrayContaining([sizeField]),
+            },
+          });
+          for (const resolution of [undefined, "auto", "2k"]) {
+            const input = {
+              model: id,
+              prompt: "A cat",
+              ...(resolution ? { resolution } : {}),
+            };
+            const prepared = prepareCanonicalImageRequest(input);
+            expect(prepared.params).toMatchObject({
+              model: id,
+              resolution: resolution ?? defaultResolution,
+            });
+            expect(
+              fromImageJobPayload(toImageJobPayload(prepared)).params,
+            ).toEqual(prepared.params);
+          }
+        }
+        expect(
+          models.find(({ id }) => id === "relay/images:nano-banana-2")
+            ?.imageCapabilities?.resolutions,
+        ).toEqual(["auto"]);
+        const catalog = formatImageModelCatalogForAgent(
+          getAvailableImageModels(),
+        ).split("\n");
+        expect(
+          catalog.filter((line) => line.includes("resolutions=1k/2k/4k/auto")),
+        ).toHaveLength(3);
+      } finally {
+        await app.close();
+      }
+    },
+  );
 
   it("marks GPT Image 2.6 GIF support by model ID for official and relay connections", () => {
     registerAllProviders(

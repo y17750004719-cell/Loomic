@@ -202,7 +202,24 @@ const GOOGLE_VERTEX_VIDEO_MODELS: readonly VideoModelInfo[] = [
       maxInputImages: 1,
     },
   },
-];
+].map((model): VideoModelInfo => {
+  const caps = MODEL_CAPABILITIES[model.id.split("/")[1] ?? ""];
+  return {
+    ...model,
+    limits: {
+      ...model.limits,
+      maxResolution: model.limits
+        .maxResolution as VideoModelInfo["limits"]["maxResolution"],
+      ...(caps
+        ? {
+            defaultDuration: caps.defaultDuration,
+            allowedAspectRatios: caps.allowedAspectRatios,
+            allowedResolutions: caps.allowedResolutions,
+          }
+        : {}),
+    },
+  };
+});
 
 /** Maximum polling time in milliseconds (5 minutes). */
 const MAX_POLL_DURATION_MS = 300_000;
@@ -340,6 +357,9 @@ export class GoogleVertexVideoProvider implements VideoProvider {
           durationSeconds,
           resolution,
           numberOfVideos: 1,
+          ...(caps.supportsAudio && params.enableAudio !== undefined
+            ? { generateAudio: params.enableAudio }
+            : {}),
         },
       });
     } catch (err) {

@@ -3,7 +3,7 @@ import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-model
 import { workflowCanvasContentSchema } from "@loomic/shared";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canvas, getApi, show } from "./workflow-canvas.fixtures";
 
 const api = getApi();
@@ -193,14 +193,23 @@ describe("workflow generation parameters", () => {
     await user.click(settings.getByRole("button", { name: "中" }));
     await user.click(settings.getByRole("button", { name: "WebP" }));
     await user.click(settings.getByRole("button", { name: "清晰度 2K" }));
-    await user.click(settings.getByRole("button", { name: "16:9" }));
+    await user.click(
+      within(settings.getByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "16:9" },
+      ),
+    );
     expect(settings.getByRole("button", { name: "清晰度 2K" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     await user.click(settings.getByText("自定义比例"));
-    fireEvent.change(settings.getByRole("textbox", { name: "自定义宽高比" }), {
-      target: { value: "21:9" },
+    const custom = settings.getByRole("textbox", { name: "自定义宽高比" });
+    fireEvent.change(custom, { target: { value: "17:0" } });
+    expect(settings.getByRole("alert")).toHaveTextContent("宽高比");
+    expect(custom).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(custom, {
+      target: { value: "17:10" },
     });
     await user.click(settings.getByRole("button", { name: "清晰度 1K" }));
     await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
@@ -213,7 +222,7 @@ describe("workflow generation parameters", () => {
       prompt: "a blue penguin",
       quality: "medium",
       outputFormat: "webp",
-      aspectRatio: "21:9",
+      aspectRatio: "17:10",
       resolution: "1k",
     });
     expect(
@@ -222,6 +231,265 @@ describe("workflow generation parameters", () => {
       width: 400,
       height: 400,
     });
+  });
+
+  it.each([
+    ["2:3", ["square"]],
+    ["auto", []],
+    ["auto", ["wide"]],
+    ["auto", ["wide", "square"]],
+  ] as const)(
+    "runs canvas ratio %s with ordinary references %j",
+    async (ratio, references) => {
+      const user = userEvent.setup();
+      const sources = {
+        square:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGM4AQAAygDJmcpdfgAAAABJRU5ErkJggg==",
+        wide: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAAAAAAeQfPuAAAAD0lEQVR4nGM4gQYYBokAAKDIcIGJzF8gAAAAAElFTkSuQmCC",
+      };
+      const detail = canvas();
+      detail.content.nodes = detail.content.nodes.slice(0, 1);
+      detail.content.edges = [];
+      const node = detail.content.nodes[0];
+      if (!node) throw new Error("Image generator missing");
+      node.data.model = "gemini-auto";
+      node.data.resolution = "2k";
+      const imageModels = [
+        {
+          id: "gemini-auto",
+          displayName: "Gemini Auto",
+          description: "",
+          provider: "test",
+          imageCapabilities: {
+            providerAspectRatio: "omit" as const,
+            outputFormats: [],
+            resolutions: ["1k", "2k"],
+            qualities: [],
+            inputModes: ["text-to-image", "image-to-image"] as const,
+            maxOutputs: 1,
+          },
+        },
+      ];
+      api.createImageGenerationJob.mockRejectedValueOnce(
+        new Error("offline job stub"),
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          const label = url.endsWith("/wide") ? "wide" : "square";
+          return {
+            ok: true,
+            blob: async () =>
+              new Blob(
+                [
+                  Uint8Array.from(atob(sources[label]), (byte) =>
+                    byte.charCodeAt(0),
+                  ),
+                ],
+                { type: "image/png" },
+              ),
+          };
+        }),
+      );
+      const { container } = show(detail, [], { imageModels });
+      const composer = container.querySelector<HTMLElement>(
+        '[data-generator-composer="image"]',
+      );
+      const upload =
+        composer?.querySelector<HTMLInputElement>('input[type="file"]');
+      if (!composer || !upload) throw new Error("Image composer missing");
+      for (const label of references) {
+        api.uploadFile.mockResolvedValueOnce({ asset: { id: label } });
+        const bytes = Uint8Array.from(atob(sources[label]), (byte) =>
+          byte.charCodeAt(0),
+        );
+        fireEvent.click(
+          within(composer).getByRole("button", { name: "上传参考图" }),
+        );
+        fireEvent.click(screen.getByRole("menuitem", { name: "上传图片" }));
+        await user.upload(
+          upload,
+          new File([bytes], `${label}.png`, { type: "image/png" }),
+        );
+        await waitFor(() =>
+          expect(
+            within(composer).getByRole("button", { name: "生成图片" }),
+          ).toBeEnabled(),
+        );
+      }
+      const trigger = within(composer).getByRole("button", {
+        name: "图像设置",
+      });
+      await user.click(trigger);
+      const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+      const buttons = within(settings.getByRole("group", { name: "宽高比" }));
+      expect(
+        buttons.getAllByRole("button").map((button) => button.textContent),
+      ).toEqual(["1:1", "3:2", "2:3", "4:3", "3:4", "9:16", "16:9", "自动"]);
+      const choice = buttons.getByRole("button", {
+        name: ratio === "auto" ? "自动" : ratio,
+      });
+      await user.click(choice);
+      expect(choice).toHaveAttribute("aria-pressed", "true");
+      if (ratio === "auto") {
+        expect(settings.getByLabelText("宽度")).toHaveValue("auto");
+        expect(settings.getByLabelText("高度")).toHaveValue("auto");
+      }
+      expect(settings.queryByRole("alert")).not.toBeInTheDocument();
+      await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+      if (ratio === "auto") expect(trigger).toHaveTextContent("自动");
+      await user.click(
+        within(composer).getByRole("button", { name: "生成图片" }),
+      );
+      await waitFor(() =>
+        expect(api.createImageGenerationJob).toHaveBeenCalledOnce(),
+      );
+      const payload = api.createImageGenerationJob.mock.calls[0]?.[1];
+      expect(payload).toHaveProperty("prompt", "draw a penguin");
+      if (references.length) {
+        expect(payload.input_images).toEqual(
+          references.map((label) => `data:image/png;base64,${sources[label]}`),
+        );
+      } else expect(payload).not.toHaveProperty("input_images");
+      expect(payload).toHaveProperty("resolution", "2k");
+      if (ratio === "auto") {
+        expect(payload).toHaveProperty("aspect_ratio_mode", "provider");
+        expect(payload).not.toHaveProperty("aspect_ratio");
+        expect(payload).not.toHaveProperty("size");
+      } else {
+        expect(payload).toHaveProperty("aspect_ratio", ratio);
+        expect(payload).not.toHaveProperty("aspect_ratio_mode");
+      }
+      expect(
+        api.saveWorkflowCanvas.mock.calls.at(-1)?.[2].nodes[0].data.aspectRatio,
+      ).toBe(ratio);
+      await screen.findByRole("alert");
+    },
+  );
+
+  it("restores canvas Auto across model switching and saved document reload", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const supported = {
+      id: "ratio",
+      displayName: "Ratio Model",
+      description: "",
+      provider: "test",
+      imageCapabilities: {
+        providerAspectRatio: "omit" as const,
+        outputFormats: [],
+        resolutions: ["1k"],
+        qualities: [],
+        inputModes: ["text-to-image"] as const,
+        maxOutputs: 1,
+      },
+    };
+    const unsupported = {
+      ...supported,
+      id: "no-ratio",
+      displayName: "No Ratio Model",
+      imageCapabilities: {
+        aspectRatios: [],
+        outputFormats: [],
+        resolutions: ["1k"],
+        qualities: [],
+        inputModes: ["text-to-image"] as const,
+        maxOutputs: 1,
+      },
+    };
+    const generator = detail.content.nodes[0];
+    if (!generator) throw new Error("Image generator missing");
+    generator.data.model = supported.id;
+    const imageModels = [supported, unsupported];
+    const view = show(detail, [], { imageModels });
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: "图像设置" }));
+      return within(screen.getByRole("dialog", { name: "图像设置" }));
+    };
+    const switchTo = async (label: string) => {
+      await user.click(screen.getByRole("button", { name: "选择图像模型" }));
+      await user.click(await screen.findByRole("menuitem", { name: label }));
+    };
+    const settings = await open();
+    await user.click(
+      within(settings.getByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "自动" },
+      ),
+    );
+    await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+    await switchTo(unsupported.displayName);
+    const unsupportedSettings = await open();
+    expect(
+      unsupportedSettings.queryByRole("group", { name: "宽高比" }),
+    ).not.toBeInTheDocument();
+    expect(
+      unsupportedSettings.queryByText("自定义比例"),
+    ).not.toBeInTheDocument();
+    await user.click(
+      unsupportedSettings.getByRole("button", { name: "关闭图像设置" }),
+    );
+    await switchTo(supported.displayName);
+    fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+    await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());
+    const content = workflowCanvasContentSchema.parse(
+      JSON.parse(JSON.stringify(api.saveWorkflowCanvas.mock.calls.at(-1)?.[2])),
+    );
+    expect(content.nodes[0]?.data.aspectRatio).toBe("auto");
+    expect(
+      content.nodes[0]?.data.imageSettingsByModel?.[unsupported.id]
+        ?.aspectRatio,
+    ).toBeUndefined();
+    view.unmount();
+    show({ ...detail, content, version: 2 }, [], { imageModels });
+    expect(
+      within((await open()).getByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "自动" },
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("disables canvas Auto for a fixed-only interface without silently submitting a stale Auto choice", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const node = detail.content.nodes[0];
+    if (!node) throw new Error("Image generator missing");
+    node.data.model = "fixed-fixture";
+    node.data.aspectRatio = "auto";
+    show(detail, [], {
+      imageModels: [
+        {
+          id: "fixed-fixture",
+          displayName: "Fixed",
+          description: "",
+          provider: "test",
+        },
+      ],
+    });
+    const generate = screen.getByRole("button", { name: "生成图片" });
+    expect(generate).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "图像设置" }));
+    const dialog = within(screen.getByRole("dialog", { name: "图像设置" }));
+    expect(
+      within(dialog.getByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "自动" },
+      ),
+    ).toBeDisabled();
+    expect(
+      dialog.getByText(
+        "当前模型接口不支持供应商自动宽高比，请选择固定宽高比。",
+      ),
+    ).toBeVisible();
+    expect(api.createImageGenerationJob).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog.getByRole("group", { name: "宽高比" })).getByRole(
+        "button",
+        { name: "2:3" },
+      ),
+    );
+    expect(generate).toBeEnabled();
   });
 
   it("isolates settings by complete model ID after reopening and submits only Gemini options", async () => {

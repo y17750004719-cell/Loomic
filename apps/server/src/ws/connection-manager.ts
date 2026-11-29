@@ -120,20 +120,6 @@ export class ConnectionManager {
     return this.connections.get(connectionId);
   }
 
-  /**
-   * Get ANY open WebSocket for a user (backward compat).
-   * Picks the first connection whose socket is still open.
-   */
-  getByUser(userId: string): WebSocket | undefined {
-    const ids = this.userIndex.get(userId);
-    if (!ids) return undefined;
-    for (const cid of ids) {
-      const entry = this.connections.get(cid);
-      if (entry && entry.ws.readyState === 1) return entry.ws;
-    }
-    return undefined;
-  }
-
   // ---------------------------------------------------------------------------
   // Broadcasting (StreamEvent)
   // ---------------------------------------------------------------------------
@@ -178,14 +164,6 @@ export class ConnectionManager {
     }
   }
 
-  /**
-   * Backward-compatible push: send a StreamEvent to ANY connection for a user.
-   * Delegates to pushToUser (broadcasts to all).
-   */
-  push(userId: string, event: StreamEvent): void {
-    this.pushToUser(userId, event);
-  }
-
   // ---------------------------------------------------------------------------
   // Direct messaging
   // ---------------------------------------------------------------------------
@@ -218,13 +196,6 @@ export class ConnectionManager {
     return delivered;
   }
 
-  /**
-   * Backward-compatible send: delegates to sendToUser.
-   */
-  send(userId: string, message: Record<string, unknown>): boolean {
-    return this.sendToUser(userId, message);
-  }
-
   // ---------------------------------------------------------------------------
   // RPC (unchanged semantics, keyed by UUID)
   // ---------------------------------------------------------------------------
@@ -238,13 +209,7 @@ export class ConnectionManager {
     params: Record<string, unknown>,
     timeout = 10_000,
   ): Promise<T> {
-    // First try connectionId as a direct lookup
-    let ws = this.connections.get(connectionId)?.ws;
-
-    // Fallback: treat connectionId as userId for backward compatibility.
-    if (!ws) {
-      ws = this.getByUser(connectionId);
-    }
+    const ws = this.connections.get(connectionId)?.ws;
 
     if (!ws || ws.readyState !== 1) {
       throw new Error(`Connection ${connectionId} not available`);

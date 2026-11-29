@@ -174,19 +174,26 @@ describe("generateImage resolution", () => {
   });
 
   it.each([
-    { providerOptions: { openai: { background: "transparent" } } },
+    { background: "transparent" },
     {
       outputFormat: "webp",
-      providerOptions: { openai: { outputCompression: 80 } },
+      outputCompression: 80,
     },
-    { providerOptions: { openai: { complexity: "low" } } },
+    { complexity: "low" },
   ] as const)(
     "rejects unsupported OpenAI-only options before calling a provider: %j",
     async (options) => {
       const generate = vi.fn();
       registerImageProvider({
         name: "test",
-        models: [{ id: "test-model", displayName: "Test", description: "" }],
+        models: [
+          {
+            id: "test-model",
+            displayName: "Test",
+            description: "",
+            optionsProvider: "openai",
+          },
+        ],
         generate,
       });
       await expect(

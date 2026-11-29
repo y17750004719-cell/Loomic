@@ -17,23 +17,16 @@ export type AgentModelSelection = {
 
 type AgentModel = string | null; // null = auto (workspace default)
 
-const LEGACY_AGENT_MODEL = "change2pro/responses:gpt-6-astra";
-const CURRENT_AGENT_MODEL = "change2pro/responses:gpt-6-sol";
-
-/** Normalize a model value restored from browser/session storage. */
+/** Read a model value restored from browser/session storage. */
 export function normalizeAgentModelValue(raw: string): string | null {
   try {
-    const parsed = JSON.parse(raw) as Partial<AgentModelSelection>;
-    const storedModel =
-      typeof parsed.model === "string"
-        ? toModelId(parsed as AgentModelSelection)
-        : raw;
-    return isRetiredSelection(parsed, storedModel)
-      ? null
-      : migrateModelId(storedModel);
+    const parsed = JSON.parse(raw) as Partial<AgentModelSelection> | null;
+    if (typeof parsed?.model === "string")
+      return toModelId(parsed as AgentModelSelection);
   } catch {
-    return isRetiredModel(raw) ? null : migrateModelId(raw);
+    // Other session callers also pass the model ID directly.
   }
+  return raw || null;
 }
 
 // Listeners for cross-component reactivity
@@ -65,21 +58,6 @@ function getSnapshot(): AgentModel {
   }
 }
 
-function isRetiredModel(model: string): boolean {
-  return model === "openai" || model.startsWith("openai:");
-}
-
-function isRetiredSelection(
-  selection: Partial<AgentModelSelection>,
-  model: string,
-): boolean {
-  return (
-    (!selection.connectionId &&
-      selection.providerId?.toLowerCase() === "openai") ||
-    isRetiredModel(model)
-  );
-}
-
 function getServerSnapshot(): AgentModel {
   return null;
 }
@@ -92,26 +70,6 @@ function subscribe(callback: () => void): () => void {
 export function useAgentModel() {
   const { session } = useAuth();
   const model = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-
-  // Persist the one-time migration after hydration, while keeping the render
-  // path side-effect free.
-  useEffect(() => {
-    if (model !== CURRENT_AGENT_MODEL) return;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const migrated = normalizeAgentModelValue(raw);
-      if (migrated && migrated !== raw) {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify(selectionFromModelId(migrated)),
-        );
-        cachedRaw = localStorage.getItem(STORAGE_KEY);
-      }
-    } catch {
-      // Ignore unavailable or malformed browser storage.
-    }
-  }, [model]);
 
   const setModel = useCallback((next: AgentModel | AgentModelSelection) => {
     if (next) {
@@ -181,12 +139,6 @@ function modelInCatalog(
   if (value.includes(":")) return null;
   const matches = models.filter((entry) => entry.model === value);
   return matches.length === 1 ? (matches[0]?.id ?? null) : null;
-}
-
-function migrateModelId(model: string): string {
-  if (model === LEGACY_AGENT_MODEL) return CURRENT_AGENT_MODEL;
-  if (model === "gpt-6-astra") return "gpt-6-sol";
-  return model;
 }
 
 function selectionFromModelId(model: string): AgentModelSelection {

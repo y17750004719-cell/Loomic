@@ -1,8 +1,6 @@
-import {
-  IMAGE_RATIOS,
-  nearestImageAspectRatio,
-  resolveImageOptions,
-} from "@loomic/shared";
+import { resolveImageOptions } from "@loomic/shared";
+import type { ImageModelCapabilities } from "@loomic/shared";
+import { assertCapabilities } from "../image-capabilities.js";
 import type {
   AsyncImagePrediction,
   GeneratedImage,
@@ -50,7 +48,7 @@ const TEXT_ONLY_MODELS = new Set([
 ]);
 
 /**
- * Recraft uses `size` (e.g. "1024x1024") instead of `aspect_ratio`.
+ * Recraft uses a fixed pixel tier for each native aspect ratio.
  */
 const RECRAFT_MODELS = new Set(["recraft-ai/recraft-v3"]);
 
@@ -61,6 +59,53 @@ const ICON_BFL =
   "https://tjzk.replicate.delivery/models_organizations_avatar/01ed70be-0d47-4a4a-85fb-32c02cdd4ab5/bfl.png";
 const ICON_BYTEDANCE = "https://github.com/bytedance.png";
 const ICON_RECRAFT = "https://github.com/recraft-ai.png";
+
+const COMMON_RATIOS = [
+  "1:1",
+  "2:3",
+  "3:2",
+  "3:4",
+  "4:3",
+  "9:16",
+  "16:9",
+  "21:9",
+];
+const NANO_RATIOS = [...COMMON_RATIOS, "4:5", "5:4"];
+const FLUX_RATIOS = [...NANO_RATIOS, "9:21", "2:1", "1:2"];
+const MODEL_ASPECT_RATIOS: Record<string, readonly string[]> = {
+  "google/nano-banana-pro": NANO_RATIOS,
+  "google/nano-banana-2": [...NANO_RATIOS, "1:4", "4:1", "1:8", "8:1"],
+  "google/nano-banana": NANO_RATIOS,
+  "google/imagen-4": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+  "openai/gpt-image-1.5": ["1:1", "3:2", "2:3"],
+  "black-forest-labs/flux-kontext-pro": FLUX_RATIOS,
+  "black-forest-labs/flux-kontext-max": FLUX_RATIOS,
+  "bytedance/seedream-5-lite": COMMON_RATIOS,
+  "bytedance/seedream-4.5": [...NANO_RATIOS, "9:21"],
+  "bytedance/seedream-4": COMMON_RATIOS,
+  "recraft-ai/recraft-v3": [
+    ...NANO_RATIOS.filter((ratio) => ratio !== "21:9"),
+    "1:2",
+    "2:1",
+    "7:5",
+    "5:7",
+    "3:5",
+    "5:3",
+  ],
+};
+
+const MODEL_OUTPUT_FORMATS: Record<
+  string,
+  Readonly<Partial<Record<"png" | "jpg" | "webp", string>>>
+> = {
+  "google/nano-banana-pro": { png: "png", jpg: "jpg" },
+  "google/nano-banana-2": { png: "png", jpg: "jpg" },
+  "google/nano-banana": { png: "png", jpg: "jpg" },
+  "openai/gpt-image-1.5": { png: "png", jpg: "jpeg", webp: "webp" },
+  "black-forest-labs/flux-kontext-pro": { png: "png", jpg: "jpg" },
+  "black-forest-labs/flux-kontext-max": { png: "png", jpg: "jpg" },
+  "bytedance/seedream-5-lite": { png: "png", jpg: "jpeg" },
+};
 
 const REPLICATE_IMAGE_MODELS: readonly ModelInfo[] = [
   // Google
@@ -173,17 +218,13 @@ const RESOLUTION_MAP: ResolutionMap = {
   "google/imagen-4": {
     "1k": { param: "image_size", value: "1K" },
     "2k": { param: "image_size", value: "2K" },
-    "4k": { param: "image_size", value: "2K" }, // max 2K, cap silently
   },
-  // ByteDance Seedream 5 Lite: uses `size`, max 3K
+  // Seedream 5 Lite also offers 3K, which has no canonical resolution tier.
   "bytedance/seedream-5-lite": {
-    "1k": { param: "size", value: "2K" },
     "2k": { param: "size", value: "2K" },
-    "4k": { param: "size", value: "3K" },
   },
   // ByteDance Seedream 4.5: uses `size`, max 4K
   "bytedance/seedream-4.5": {
-    "1k": { param: "size", value: "2K" },
     "2k": { param: "size", value: "2K" },
     "4k": { param: "size", value: "4K" },
   },
@@ -204,56 +245,96 @@ function applyResolution(
   if (entry) input[entry.param] = entry.value;
 }
 
-// ── Aspect ratio normalization ────────────────────────────────────────────
-
-/**
- * Models with restricted aspect_ratio support.
- * Models NOT listed here accept all ratios the tool exposes.
- */
-const MODEL_ASPECT_RATIOS: Record<string, string[]> = {
-  "openai/gpt-image-1.5": ["1:1", "3:2", "2:3"],
-  "openai/gpt-image-1": ["1:1", "3:2", "2:3"],
-};
-
-function normalizeAspectRatio(model: string, ratio: string): string {
-  return nearestImageAspectRatio(
-    ratio,
-    MODEL_ASPECT_RATIOS[model] ?? Object.values(IMAGE_RATIOS),
-  );
-}
-
-// ── Output format translation ────────────────────────────────────────────
-
-/** Models that don't accept output_format */
-const NO_OUTPUT_FORMAT_MODELS = new Set([
-  "bytedance/seedream-4.5",
+// These model schemas document an optional aspect_ratio and provider defaults.
+const REPLICATE_PROVIDER_RATIO_MODELS = new Set([
+  "google/imagen-4",
+  "google/nano-banana-pro",
+  "google/nano-banana-2",
+  "google/nano-banana",
+  "openai/gpt-image-1.5",
+  "black-forest-labs/flux-kontext-pro",
+  "black-forest-labs/flux-kontext-max",
   "bytedance/seedream-4",
-  "recraft-ai/recraft-v3",
+  "bytedance/seedream-4.5",
+  "bytedance/seedream-5-lite",
 ]);
 
-function applyOutputFormat(
-  input: Record<string, unknown>,
-  model: string,
-  format: string | undefined,
-): void {
-  if (!format || NO_OUTPUT_FORMAT_MODELS.has(model)) return;
-  input.output_format = format;
-}
+const REPLICATE_IMAGE_CAPABILITIES: Record<string, ImageModelCapabilities> =
+  Object.fromEntries(
+    REPLICATE_IMAGE_MODELS.map((model) => {
+      const textOnly = TEXT_ONLY_MODELS.has(model.id);
+      const singleInput = SINGLE_IMAGE_INPUT_MODELS.has(model.id);
+      const openAi = INPUT_IMAGES_MODELS.has(model.id);
+      return [
+        model.id,
+        {
+          outputFormats: Object.keys(MODEL_OUTPUT_FORMATS[model.id] ?? {}),
+          qualities: openAi ? (["auto", "low", "medium", "high"] as const) : [],
+          resolutions: Object.keys(RESOLUTION_MAP[model.id] ?? {}),
+          aspectRatios: MODEL_ASPECT_RATIOS[model.id],
+          ...(REPLICATE_PROVIDER_RATIO_MODELS.has(model.id)
+            ? { providerAspectRatio: "omit" as const }
+            : {}),
+          inputModes: textOnly
+            ? (["text-to-image"] as const)
+            : (["text-to-image", "image-to-image"] as const),
+          ...(textOnly || singleInput || openAi
+            ? { maxInputImages: textOnly ? 0 : singleInput ? 1 : 16 }
+            : { maxInputImages: 14 }),
+          maxOutputs: 1,
+          ...(openAi
+            ? {
+                backgrounds: ["auto", "opaque", "transparent"],
+                transparentBackground: true,
+                supportsOutputCompression: true,
+                moderationLevels: ["auto", "low"],
+                inputFidelities: ["low", "high"],
+              }
+            : {}),
+        },
+      ];
+    }),
+  ) as Record<string, ImageModelCapabilities>;
 
 // ── Provider implementation ──────────────────────────────────────────────
 
 export class ReplicateImageProvider implements ImageProvider {
   readonly name = "replicate";
-  readonly models = REPLICATE_IMAGE_MODELS;
+  readonly models = REPLICATE_IMAGE_MODELS.map((model) => ({
+    ...model,
+    ...(REPLICATE_IMAGE_CAPABILITIES[model.id]
+      ? { imageCapabilities: REPLICATE_IMAGE_CAPABILITIES[model.id] }
+      : {}),
+    supportsOutputFormat: Boolean(
+      REPLICATE_IMAGE_CAPABILITIES[model.id]?.outputFormats.length,
+    ),
+  }));
   private apiToken: string;
 
   constructor(apiToken: string) {
     this.apiToken = apiToken;
   }
 
+  validateParams(params: ImageGenerateParams): void {
+    const capabilities = REPLICATE_IMAGE_CAPABILITIES[params.model];
+    if (!capabilities)
+      throw new GenerationError(
+        "replicate",
+        "model_not_found",
+        `Unknown Replicate image model: ${params.model}`,
+      );
+    assertCapabilities(capabilities, {
+      ...params,
+      aspectRatio: params.aspectRatioMode
+        ? undefined
+        : resolveImageOptions(params).aspectRatio,
+    });
+  }
+
   private buildInput(params: ImageGenerateParams) {
+    this.validateParams(params);
     const options = resolveImageOptions(params);
-    const aspectRatio = normalizeAspectRatio(params.model, options.aspectRatio);
+    const { aspectRatio } = options;
     const { width, height } = RECRAFT_MODELS.has(params.model)
       ? aspectRatioToDimensions(aspectRatio, 1024)
       : getImageDimensions(params);
@@ -262,14 +343,8 @@ export class ReplicateImageProvider implements ImageProvider {
       prompt: params.prompt,
     };
 
-    // Aspect ratio / size — Recraft uses pixel `size`, others use `aspect_ratio`
-    if (RECRAFT_MODELS.has(params.model)) {
-      input.size = `${width}x${height}`;
-    } else {
-      input.aspect_ratio = aspectRatio;
-    }
+    if (!params.aspectRatioMode) input.aspect_ratio = aspectRatio;
 
-    // Image input — parameter name varies by model
     if (params.inputImages?.length && !TEXT_ONLY_MODELS.has(params.model)) {
       if (SINGLE_IMAGE_INPUT_MODELS.has(params.model)) {
         input.input_image = params.inputImages[0];
@@ -282,8 +357,23 @@ export class ReplicateImageProvider implements ImageProvider {
 
     // Semantic params → model-specific translation
     applyResolution(input, params.model, options.resolution);
-    if (INPUT_IMAGES_MODELS.has(params.model)) input.quality = options.quality;
-    applyOutputFormat(input, params.model, params.outputFormat);
+    if (INPUT_IMAGES_MODELS.has(params.model)) {
+      input.quality = options.quality;
+      if (params.background !== undefined) input.background = params.background;
+      if (params.moderation !== undefined) input.moderation = params.moderation;
+      if (params.outputCompression !== undefined)
+        input.output_compression = params.outputCompression;
+      if (params.inputFidelity !== undefined)
+        input.input_fidelity = params.inputFidelity;
+    }
+    const formats = MODEL_OUTPUT_FORMATS[params.model];
+    if (
+      formats &&
+      params.outputFormat &&
+      params.outputFormat !== "gif" &&
+      params.outputFormat !== "svg"
+    )
+      input.output_format = formats[params.outputFormat];
 
     const mimeType =
       params.outputFormat === "jpg"

@@ -1,10 +1,10 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchJob } from "@/lib/server-api";
-import { imageActionAdapters } from "@/providers/addons";
 import {
   getAddonNodeByJobType,
   getNodeDescriptor,
 } from "@/providers/addon-nodes";
+import { imageActionAdapters } from "@/providers/addons";
 import { type BackgroundJob, isJobTerminal } from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
 import type { WorkflowOutput } from "../types";
@@ -50,6 +50,7 @@ export function useJobPolling(
         const output = actionAdapter.result(job);
         const settled = { ...action };
         delete settled[actionAdapter.idempotencyField];
+        // biome-ignore lint/performance/noDelete: settled actions must not retain execution metadata
         delete settled.source;
         updateNodeData(nodeId, {
           jobId: undefined,

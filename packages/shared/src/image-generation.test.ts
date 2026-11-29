@@ -61,7 +61,7 @@ describe("image size contract", () => {
     });
     for (const quality of ["auto", "low", "medium", "high"] as const) {
       const options = resolveImageOptions({
-        ratio: "wide",
+        aspectRatio: "16:9",
         resolution: "1k",
         quality,
       });
@@ -100,9 +100,9 @@ describe("image size contract", () => {
     expect(() => calculateImageSize("custom", "1k", "100:1")).toThrow("64px");
   });
   it("resolves custom and automatic sizes", () => {
-    expect(
-      resolveImageOptions({ ratio: "custom", customRatio: "1.78" }).aspectRatio,
-    ).toBe("1.78");
+    expect(resolveImageOptions({ aspectRatio: "1.78" }).aspectRatio).toBe(
+      "1.78",
+    );
     expect(calculateImageSize("square", "auto")).toEqual({
       width: 1024,
       height: 1024,

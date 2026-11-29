@@ -5,7 +5,6 @@ import { loadServerEnv } from "../src/config/env.js";
 import { clearProjectData } from "../src/database/maintenance/clear-projects.js";
 import {
   backupData,
-  migrateFromJson,
   restoreData,
   verifySqlite,
 } from "../src/database/maintenance/migration.js";
@@ -24,15 +23,7 @@ const release = await lockfile.lock(`${root}.maintenance`, {
 });
 try {
   let result: unknown;
-  if (command === "migrate")
-    result = await migrateFromJson(
-      root,
-      undefined,
-      storageRoot,
-      `http://localhost:${port}`,
-    );
-  else if (command === "verify")
-    result = await verifySqlite(root, undefined, storageRoot);
+  if (command === "verify") result = await verifySqlite(root, storageRoot);
   else if (command === "backup")
     result = { backup: await backupData(root, undefined, storageRoot) };
   else if (command === "clear-projects")
@@ -41,7 +32,7 @@ try {
     result = await restoreData(root, resolve(process.argv[3]), storageRoot);
   else
     throw new Error(
-      "Usage: sqlite-maintenance.ts migrate|verify|backup|clear-projects|restore <backup-directory>",
+      "Usage: sqlite-maintenance.ts verify|backup|clear-projects|restore <backup-directory>",
     );
   console.log(JSON.stringify(result, null, 2));
 } finally {

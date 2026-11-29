@@ -1,18 +1,12 @@
-import {
-  normalizeLegacyImageJobOptions,
-  storedImageToolRequestSchema,
-} from "@loomic/shared";
-import type { ImageOutputFormat } from "@loomic/shared";
+import { storedImageToolRequestSchema } from "@loomic/shared";
 import sharp from "sharp";
-import { normalizeAddonImageOptions } from "../../../addons/registry.js";
 import { regionEditInstruction } from "../../../agent/erase-instruction.js";
 import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 
 import { getImageAddon } from "../../../addons/registry.js";
-import { assertImageOutputFormatSupported } from "../../../generation/image-generation.js";
-import { parseImageRequestOptions } from "../../../generation/image-request.js";
+import { fromImageJobPayload } from "../../../generation/image-request-service.js";
 import {
   getDefaultImageModelId,
   getImageProvider,
@@ -124,31 +118,17 @@ registerExecutor(
       });
     lap("db_fetch");
 
-    const payload = normalizeLegacyImageJobOptions(
-      normalizeAddonImageOptions(jobRow.payload ?? {}, true),
-    ) as {
-      prompt: string;
+    const rawPayload = jobRow.payload;
+    const payload = (
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? { ...rawPayload }
+        : {}
+    ) as Record<string, unknown> & {
+      prompt?: string;
       model?: string;
       title?: string;
       node_id?: string;
       input_images?: string[];
-      quality?: string;
-      thinking_level?: "minimal" | "medium" | "high";
-      ratio?: string;
-      resolution?: string;
-      custom_ratio?: string;
-      aspect_ratio?: string;
-      api_version?: "v2";
-      output_format?: ImageOutputFormat;
-      n?: number;
-      background?: "auto" | "opaque" | "transparent";
-      output_compression?: number;
-      complexity?: "low" | "medium" | "high";
-      moderation?: "auto" | "low";
-      frame_count?: number;
-      frame_duration_ms?: number;
-      svg?: ImageGenerateParams["svg"];
-      provider_options?: Record<string, unknown>;
     };
     if (payload.input_images?.length) {
       payload.input_images = await restoreJobMedia(
@@ -180,10 +160,12 @@ registerExecutor(
 
     const createdBy: string | null = jobRow.created_by ?? null;
     const workspaceId: string = jobRow.workspace_id ?? jobId;
-    const model =
-      payload.model ??
-      getDefaultImageModelId() ??
-      "black-forest-labs/flux-kontext-pro";
+    const model = payload.model ?? getDefaultImageModelId();
+    if (!model)
+      throw new ImageJobError(
+        "model_not_found",
+        "No image generation model is configured.",
+      );
     const providerName =
       (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
     const editProvider = edit
@@ -199,35 +181,17 @@ registerExecutor(
         `${editLabel}任务的模型连接不匹配。`,
       );
     }
-    const provider = editProvider?.provider ?? getImageProvider(providerName);
-    const params: ImageGenerateParams = {
-      prompt: payload.prompt ?? "",
-      model,
-      ...parseImageRequestOptions({
-        model,
-        outputFormat: payload.output_format,
-        n: payload.n,
-        background: payload.background,
-        thinkingLevel: payload.thinking_level,
-        outputCompression: payload.output_compression,
-        complexity: payload.complexity,
-        moderation: payload.moderation,
-        frameCount: payload.frame_count,
-        frameDurationMs: payload.frame_duration_ms,
-        svg: payload.svg,
-        providerOptions: payload.provider_options,
-        quality: payload.quality,
-        ratio: payload.ratio ?? (payload.aspect_ratio ? "custom" : undefined),
-        resolution: payload.resolution,
-        customRatio: payload.custom_ratio ?? payload.aspect_ratio,
-        apiVersion: payload.api_version,
-        inputImages: payload.input_images,
-      }),
-      ...(payload.input_images?.length
-        ? { inputImages: payload.input_images }
-        : {}),
-    };
-    if (!edit) assertImageOutputFormatSupported(provider, params);
+    const prepared = editProvider
+      ? {
+          provider: editProvider.provider,
+          params: { model, prompt: "" } satisfies ImageGenerateParams,
+        }
+      : fromImageJobPayload({ ...payload, model }, { providerName });
+    const {
+      provider,
+      params,
+    }: { provider: typeof prepared.provider; params: ImageGenerateParams } =
+      prepared;
 
     const heartbeatTimer = setInterval(() => {
       void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);

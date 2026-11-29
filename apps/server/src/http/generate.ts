@@ -1,15 +1,15 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { getVideoAddon } from "../addons/registry.js";
 import {
-  getImageAddon,
-  getVideoAddon,
-  normalizeAddonImageOptions,
-} from "../addons/registry.js";
+  prepareCanonicalVideoRequest,
+  toVideoJobPayload,
+} from "../generation/video-request-service.js";
 
 import {
   applicationErrorCodeSchema,
   applicationErrorResponseSchema,
-  normalizeLegacyImageOutputOptions,
+  canonicalImageRequestSchema,
   unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
@@ -23,19 +23,15 @@ import { JobServiceError } from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
 import {
   assertImageOutputFormatSupported,
-  generateImage,
+  generatePreparedImage,
 } from "../generation/image-generation.js";
 import {
-  imageRequestFields,
-  parseImageRequestOptions,
-  validateImageRequestOptions,
-} from "../generation/image-request.js";
+  prepareCanonicalImageRequest,
+  toImageJobPayload,
+} from "../generation/image-request-service.js";
 import {
   getDefaultImageModelId,
-  getImageProvider,
-  getVideoProvider,
   resolveImageProviderName,
-  resolveVideoProviderName,
 } from "../generation/providers/registry.js";
 import { GenerationError, downloadImageBuffer } from "../generation/utils.js";
 
@@ -54,32 +50,14 @@ const imageDataUrlSchema = z
     return (base64.length * 3) / 4 - padding <= 10 * 1024 * 1024;
   }, "Image exceeds 10MB");
 
-const generateImageRequestSchema = z.preprocess(
-  (value) =>
-    normalizeLegacyImageOutputOptions(normalizeAddonImageOptions(value)),
-  z
-    .object({
-      prompt: z.string().min(1),
-      model: z.string().optional(),
-      connectionId: z.string().min(1).optional(),
-      ...imageRequestFields,
-      inputImages: z.array(imageDataUrlSchema).optional(),
-    })
-    .strict()
-    .superRefine((payload, context) => {
-      validateImageRequestOptions(payload, context);
-      if (
-        !getImageAddon(payload.model) &&
-        (payload.inputImages?.length ?? 0) > 16
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["inputImages"],
-          message:
-            "At most 16 reference images are allowed; the selected model may allow fewer.",
-        });
-    }),
-);
+const generateImageRequestSchema = z
+  .object({
+    prompt: z.string().min(1),
+    model: z.string().optional(),
+    connectionId: z.string().min(1).optional(),
+    inputImages: z.array(imageDataUrlSchema).max(16).optional(),
+  })
+  .loose();
 
 const imageClientErrorCodes = new Set([
   "invalid_input",
@@ -101,6 +79,7 @@ const generateVideoRequestSchema = z
     duration: z.number().int().min(1).max(600).optional(),
     resolution: z.string().optional(),
     aspectRatio: z.string().optional(),
+    enableAudio: z.boolean().optional(),
     providerOptions: z.record(z.string(), z.unknown()).optional(),
     inputImages: z.array(z.string()).max(50).optional(),
     inputVideo: z.string().url().optional(),
@@ -177,7 +156,8 @@ export async function registerGenerateRoutes(
         );
       }
 
-      let payload: z.infer<typeof generateImageRequestSchema>;
+      let payload: z.infer<typeof generateImageRequestSchema> &
+        z.infer<typeof canonicalImageRequestSchema>;
       try {
         const body =
           typeof request.body === "object" &&
@@ -185,13 +165,19 @@ export async function registerGenerateRoutes(
           !Array.isArray(request.body)
             ? (request.body as Record<string, unknown>)
             : {};
-        payload = generateImageRequestSchema.parse({
-          ...body,
-          model:
-            body.model ??
-            getDefaultImageModelId() ??
-            "black-forest-labs/flux-kontext-pro",
-        });
+        const input = generateImageRequestSchema.parse(body);
+        const {
+          prompt,
+          connectionId,
+          model = getDefaultImageModelId(),
+          ...rawOptions
+        } = input;
+        payload = {
+          prompt,
+          model,
+          connectionId,
+          ...canonicalImageRequestSchema.parse(rawOptions),
+        };
       } catch (error) {
         return reply.code(400).send(
           applicationErrorResponseSchema.parse({
@@ -206,31 +192,25 @@ export async function registerGenerateRoutes(
         );
       }
 
-      const model =
-        payload.model ??
-        getDefaultImageModelId() ??
-        "black-forest-labs/flux-kontext-pro";
+      const model = payload.model ?? getDefaultImageModelId();
+      if (!model)
+        return reply.code(400).send({
+          error: {
+            code: "model_not_found",
+            message: "No image generation model is configured.",
+          },
+        });
 
       try {
         await options.viewerService.ensureViewer(user);
 
-        const providerName = resolveImageProviderName(
-          model,
-          payload.connectionId,
+        const { connectionId, ...requestOptions } = payload;
+        const providerName = resolveImageProviderName(model, connectionId);
+        const prepared = prepareCanonicalImageRequest(
+          { ...requestOptions, model },
+          { providerName },
         );
-        const params = {
-          prompt: payload.prompt,
-          ...parseImageRequestOptions({ ...payload, model }),
-          model,
-          ...(payload.outputFormat
-            ? { outputFormat: payload.outputFormat }
-            : {}),
-          ...(payload.providerOptions
-            ? { providerOptions: payload.providerOptions }
-            : {}),
-          ...(payload.inputImages ? { inputImages: payload.inputImages } : {}),
-        };
-        const provider = getImageProvider(providerName);
+        const provider = prepared.provider;
         if (provider.createPrediction && provider.getPrediction) {
           if (!options.jobService) {
             return reply.code(503).send({
@@ -240,37 +220,15 @@ export async function registerGenerateRoutes(
               },
             });
           }
-          assertImageOutputFormatSupported(provider, params);
           const viewer = await options.viewerService.ensureViewer(user);
           const job = await options.jobService.createJob(user, {
             workspaceId: viewer.workspace.id,
             jobType: "image_generation",
-            payload: {
-              prompt: params.prompt,
-              model: params.model,
-              quality: params.quality,
-              ratio: params.ratio,
-              resolution: params.resolution,
-              custom_ratio: params.customRatio,
-              api_version: params.apiVersion,
-              output_format: params.outputFormat,
-              n: params.n,
-              background: params.background,
-              output_compression: params.outputCompression,
-              complexity: params.complexity,
-              moderation: params.moderation,
-              frame_count: params.frameCount,
-              frame_duration_ms: params.frameDurationMs,
-              svg: params.svg,
-              provider_options: params.providerOptions,
-              ...(params.inputImages?.length
-                ? { input_images: params.inputImages }
-                : {}),
-            },
+            payload: toImageJobPayload(prepared),
           });
           return reply.code(202).send({ jobId: job.id });
         }
-        const result = await generateImage(providerName, params);
+        const result = await generatePreparedImage(prepared);
 
         // Download and persist through the configured upload service.
         const { signedUrl, assetId } = await downloadAndUpload(
@@ -307,16 +265,20 @@ export async function registerGenerateRoutes(
           );
         }
 
+        const invalidRequest = error instanceof z.ZodError;
         const statusCode =
-          errorCode.success && imageClientErrorCodes.has(errorCode.data)
+          invalidRequest ||
+          (errorCode.success && imageClientErrorCodes.has(errorCode.data))
             ? 400
             : 502;
         return reply.code(statusCode).send(
           applicationErrorResponseSchema.parse({
             error: {
-              code: errorCode.success
-                ? errorCode.data
-                : "provider_generation_failed",
+              code: invalidRequest
+                ? "invalid_request"
+                : errorCode.success
+                  ? errorCode.data
+                  : "provider_generation_failed",
               message,
             },
           }),
@@ -368,61 +330,19 @@ export async function registerGenerateRoutes(
         );
       }
 
-      const model = payload.model ?? "google-official/veo-3.1-generate-preview";
-
       try {
-        const provider = getVideoAddon(model)
-          ? getVideoProvider(resolveVideoProviderName(model))
-          : undefined;
-        provider?.validateParams?.({
-          model,
-          prompt: payload.prompt,
-          ...(payload.providerOptions
-            ? { providerOptions: payload.providerOptions }
-            : {}),
-          ...(payload.duration != null ? { duration: payload.duration } : {}),
-          ...(payload.resolution ? { resolution: payload.resolution } : {}),
-          ...(payload.aspectRatio ? { aspectRatio: payload.aspectRatio } : {}),
-          inputImages: [
-            ...(payload.inputImages ?? []),
-            ...(payload.keyframes ?? []).map((keyframe) => keyframe.image),
-          ],
-          ...(payload.inputVideo ? { inputVideo: payload.inputVideo } : {}),
-        });
+        const prepared = prepareCanonicalVideoRequest(payload);
         const viewer = await options.viewerService.ensureViewer(user);
-        const workspaceId = viewer.workspace.id;
-
-        // ── Create job ──
         const job = await options.jobService.createJob(user, {
-          workspaceId,
+          workspaceId: viewer.workspace.id,
           jobType: "video_generation",
-          payload: {
-            prompt: payload.prompt,
-            ...(payload.providerOptions
-              ? { provider_options: payload.providerOptions }
-              : {}),
-            model,
-            ...(payload.duration != null ? { duration: payload.duration } : {}),
-            ...(payload.resolution ? { resolution: payload.resolution } : {}),
-            ...(payload.aspectRatio
-              ? { aspect_ratio: payload.aspectRatio }
-              : {}),
-            ...(payload.inputImages?.length || payload.keyframes?.length
-              ? {
-                  input_images: [
-                    ...(payload.inputImages ?? []),
-                    ...(payload.keyframes ?? [])
-                      .slice()
-                      .sort((a, b) => a.frame - b.frame)
-                      .map((keyframe) => keyframe.image),
-                  ],
-                }
-              : {}),
-            ...(payload.inputVideo ? { input_video: payload.inputVideo } : {}),
-          },
+          payload: toVideoJobPayload(prepared),
         });
 
-        if (provider?.createPrediction) {
+        if (
+          getVideoAddon(prepared.params.model) &&
+          prepared.provider.createPrediction
+        ) {
           return reply.code(202).send({ jobId: job.id });
         }
 
