@@ -37,6 +37,7 @@ import {
   SkillCommandPicker,
 } from "./skill-command-picker";
 import { useToast } from "./toast";
+import { useConfirmDialog } from "./ui/confirm-dialog";
 
 type ChatSidebarPanelProps = {
   messageQueue: MessageQueueAPI;
@@ -114,6 +115,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
   } = props;
   const messagesEndRef = React.useRef<HTMLDivElement>(null);
   const [showQueuePanel, setShowQueuePanel] = React.useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const { toast } = useToast();
   const { model } = useAgentModel();
   const contextStatus = useContextStatus(messages, model);
@@ -124,33 +126,54 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     setShowQueuePanel(false);
   }, [activeSessionId]);
   const confirmQueueClear = React.useCallback(() => {
-    if (
-      !messageQueue.isEmpty &&
-      !window.confirm(
-        `You have ${messageQueue.length} queued message${messageQueue.length === 1 ? "" : "s"}. Clear queue and switch chats?`,
-      )
-    )
-      return false;
-    queueRecovery.clear();
-    setShowQueuePanel(false);
-    return true;
-  }, [messageQueue, queueRecovery]);
+    const clear = () => {
+      queueRecovery.clear();
+      setShowQueuePanel(false);
+    };
+    if (messageQueue.isEmpty) {
+      clear();
+      return true;
+    }
+    return confirm({
+      title: "清空待发送队列",
+      description: `当前还有 ${messageQueue.length} 条待发送消息，切换或关闭会话将清空这些消息，是否继续？`,
+      confirmLabel: "清空并继续",
+      destructive: true,
+    }).then((confirmed) => {
+      if (confirmed) clear();
+      return confirmed;
+    });
+  }, [confirm, messageQueue, queueRecovery]);
+  const withQueueConfirmation = React.useCallback(
+    (action: () => void) => {
+      const confirmed = confirmQueueClear();
+      if (typeof confirmed === "boolean") {
+        if (confirmed) action();
+      } else {
+        void confirmed.then((proceed) => {
+          if (proceed) action();
+        });
+      }
+    },
+    [confirmQueueClear],
+  );
   const selectSession = React.useCallback(
     (sessionId: string) => {
-      if (sessionId !== activeSessionId && confirmQueueClear())
-        onSelectSession(sessionId);
+      if (sessionId !== activeSessionId)
+        withQueueConfirmation(() => onSelectSession(sessionId));
     },
-    [activeSessionId, confirmQueueClear, onSelectSession],
+    [activeSessionId, onSelectSession, withQueueConfirmation],
   );
-  const newChat = React.useCallback(() => {
-    if (confirmQueueClear()) onNewChat();
-  }, [confirmQueueClear, onNewChat]);
+  const newChat = React.useCallback(
+    () => withQueueConfirmation(onNewChat),
+    [onNewChat, withQueueConfirmation],
+  );
   const deleteSession = React.useCallback(
     (sessionId: string) => {
-      if (sessionId !== activeSessionId || confirmQueueClear())
-        onDeleteSession(sessionId);
+      if (sessionId !== activeSessionId) onDeleteSession(sessionId);
+      else withQueueConfirmation(() => onDeleteSession(sessionId));
     },
-    [activeSessionId, confirmQueueClear, onDeleteSession],
+    [activeSessionId, onDeleteSession, withQueueConfirmation],
   );
   const handleEditQueueMessage = React.useCallback(
     (id: string) => {
@@ -172,6 +195,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
 
   return (
     <>
+      {confirmDialog}
       <div className="flex min-h-[48px] items-center justify-between pl-4 pr-2">
         <div className="flex min-w-0 items-center gap-1">
           <h2 className="shrink-0 text-sm font-semibold text-foreground">

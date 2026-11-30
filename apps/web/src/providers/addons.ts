@@ -1,6 +1,10 @@
 import { ModelPicker } from "@/components/model-picker";
 import { ModelsList } from "@/components/models-list";
 import { Button } from "@/components/ui/button";
+import {
+  type ConfirmDialogOptions,
+  useConfirmDialog,
+} from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { getServerBaseUrl } from "@/lib/env";
 import {
@@ -10,7 +14,7 @@ import {
   fetchModelsFromTemporaryConnection,
 } from "@/lib/provider-settings-api";
 import { useCallback } from "react";
-import { type ComponentType, createElement } from "react";
+import { type ComponentType, Fragment, createElement } from "react";
 import { discoveredProviderAddons } from "./generated-addons";
 
 const settingsHost = {
@@ -28,6 +32,7 @@ type SettingsProps = {
 };
 type AddonRequestSettingsProps = SettingsProps & {
   request: <T>(path: string, body?: unknown) => Promise<T>;
+  confirm: (options: ConfirmDialogOptions) => Promise<boolean>;
 };
 type HostedSettingsProps = SettingsProps & { host: typeof settingsHost };
 function useAddonRequest(addonId: string, token: string | undefined) {
@@ -66,12 +71,15 @@ function discoverSettings() {
         ...addon,
         SettingsForm: function AddonRequestSettings(props: SettingsProps) {
           const request = useAddonRequest(addon.manifest.id, props.token);
+          const { confirm, dialog } = useConfirmDialog();
           const Form =
             addon.SettingsForm as unknown as ComponentType<AddonRequestSettingsProps>;
-          return createElement(Form, {
-            ...props,
-            request,
-          });
+          return createElement(
+            Fragment,
+            null,
+            dialog,
+            createElement(Form, { ...props, request, confirm }),
+          );
         },
       };
     }

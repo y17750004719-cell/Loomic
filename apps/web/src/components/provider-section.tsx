@@ -4,6 +4,7 @@ import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useAuth } from "@/lib/auth-context";
 import {
   type ProviderSettingsConnection,
@@ -41,6 +42,7 @@ const emptyForm: ProviderFormData = {
 };
 
 export function ProviderSection() {
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const { session } = useAuth();
   const token = session?.access_token;
   const [connections, setConnections] = useState<ProviderSettingsConnection[]>(
@@ -57,6 +59,8 @@ export function ProviderSection() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const savingConnection = useRef(false);
+  const deletingConnection = useRef(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -264,9 +268,20 @@ export function ProviderSection() {
   }
 
   async function removeConnection(connectionId: string) {
-    if (!token || !window.confirm(`Delete "${connectionId}"?`)) return;
-    setError(null);
+    if (!token || deletingConnection.current) return;
+    deletingConnection.current = true;
     try {
+      if (
+        !(await confirm({
+          title: "删除供应商连接",
+          description: `确定删除「${connectionId}」吗？删除后该连接的本地配置将被移除。`,
+          confirmLabel: "删除",
+          destructive: true,
+        }))
+      )
+        return;
+      setDeleting(true);
+      setError(null);
       const result = await deleteProviderConnection(token, connectionId);
       setConnections(result.providers);
       const stillSelected = result.providers.some(
@@ -290,11 +305,15 @@ export function ProviderSection() {
           ? deleteError.message
           : "Failed to delete provider connection.",
       );
+    } finally {
+      deletingConnection.current = false;
+      setDeleting(false);
     }
   }
 
   return (
     <div className="flex flex-col gap-6 md:flex-row">
+      {confirmDialog}
       <aside className="w-full shrink-0 md:w-56">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold">Providers</h2>
@@ -408,6 +427,7 @@ export function ProviderSection() {
             }
             onEdit={startEdit}
             onDelete={removeConnection}
+            deleting={deleting}
           />
         ) : !loading && viewMode === "list" ? (
           <EmptyPanel onAdd={() => startCreate()} />
@@ -449,11 +469,13 @@ function ConnectionList({
   onAdd,
   onEdit,
   onDelete,
+  deleting,
 }: {
   connections: ProviderSettingsConnection[];
   onAdd: () => void;
   onEdit: (connection: ProviderSettingsConnection) => void;
   onDelete: (connectionId: string) => void;
+  deleting: boolean;
 }) {
   return (
     <section>
@@ -519,6 +541,7 @@ function ConnectionList({
                 type="button"
                 size="sm"
                 variant="destructive"
+                disabled={deleting}
                 onClick={() => onDelete(connection.connectionId)}
               >
                 <Trash2 aria-hidden="true" />
