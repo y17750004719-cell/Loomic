@@ -20,6 +20,7 @@ import type { ServerEnv } from "../config/env.js";
 import type { LocalClient } from "../database/user.js";
 import type { AgentRunMetadataService } from "../features/agent-runs/agent-run-service.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
+import { detectImageMimeType } from "../lib/file-validation.js";
 import {
   classifyRunError,
   sanitizeErrorForClient,
@@ -491,11 +492,14 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               mimeType: string;
               base64: string;
             }> = [];
+            const resolvedMimeTypes = new Map<string, string>();
             await Promise.all(
               attachments.map(async (a) => {
                 try {
                   let b64: string;
-                  let mime: string;
+                  let declaredMime = normalizeImageMimeType(a.mimeType);
+                  let detectedMime: string | null;
+                  let responseMime: string | null = null;
 
                   // Handle data URIs directly (canvas-ref images) — no fetch needed
                   const dataUriMatch = a.url.match(
@@ -506,18 +510,35 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     if (!matchedMime || !matchedData) {
                       throw new Error("Invalid image data URI");
                     }
-                    mime = matchedMime;
+                    const bytes = Buffer.from(matchedData, "base64");
+                    detectedMime = await detectImageMimeType(bytes);
+                    declaredMime =
+                      normalizeImageMimeType(matchedMime) ?? declaredMime;
                     b64 = matchedData;
                   } else {
                     const res = await fetch(a.url);
                     if (!res.ok)
                       throw new Error("Image attachment could not be loaded");
                     const buf = Buffer.from(await res.arrayBuffer());
-                    mime =
-                      a.mimeType ||
-                      res.headers.get("content-type") ||
-                      "image/png";
+                    detectedMime = await detectImageMimeType(buf);
+                    responseMime = normalizeImageMimeType(
+                      res.headers.get("content-type"),
+                    );
                     b64 = buf.toString("base64");
+                  }
+
+                  const mime =
+                    detectedMime ?? responseMime ?? declaredMime ?? "image/png";
+                  if (
+                    declaredMime &&
+                    detectedMime &&
+                    detectedMime !== declaredMime
+                  ) {
+                    structuredLogger.warn("agent_attachment_mime_corrected", {
+                      assetId: a.assetId,
+                      declaredMimeType: declaredMime,
+                      detectedMimeType: detectedMime,
+                    });
                   }
 
                   downloaded.push({
@@ -525,6 +546,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     mimeType: mime,
                     base64: b64,
                   });
+                  resolvedMimeTypes.set(a.assetId, mime);
                   return null;
                 } catch (error) {
                   structuredLogger.warn("agent_attachment_load_failed", {
@@ -543,7 +565,12 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             // only, so they never enter the graph checkpoint.
             const { text: enrichedPrompt } = buildUserMessage(
               run.prompt,
-              attachments,
+              attachments.map((attachment) => ({
+                ...attachment,
+                mimeType:
+                  resolvedMimeTypes.get(attachment.assetId) ??
+                  attachment.mimeType,
+              })),
               run.mentions,
             );
 
@@ -704,6 +731,13 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       }
     },
   };
+}
+
+function normalizeImageMimeType(
+  value: string | null | undefined,
+): string | null {
+  const mime = value?.split(";", 1)[0]?.trim().toLowerCase();
+  return mime && /^image\/[a-z0-9.+-]+$/.test(mime) ? mime : null;
 }
 
 function isTerminalEvent(event: StreamEvent) {

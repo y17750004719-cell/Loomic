@@ -178,6 +178,7 @@ export const workflowCanvasNodeSchema = z.object({
       origin: z.literal("agent").optional(),
       assetId: identifierSchema.optional(),
       fileName: z.string().optional(),
+      mimeType: z.string().min(1).max(128).optional(),
       prompt: z.string().optional(),
       model: z.string().optional(),
       ...workflowImageSettings.shape,

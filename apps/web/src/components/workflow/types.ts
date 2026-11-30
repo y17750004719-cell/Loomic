@@ -52,6 +52,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   assetId?: string | undefined;
   imageUrl?: string | undefined;
   fileName?: string | undefined;
+  mimeType?: string | undefined;
   prompt?: string | undefined;
   model?: string | undefined;
   imageSettingsByModel?: Record<string, WorkflowImageSettings> | undefined;

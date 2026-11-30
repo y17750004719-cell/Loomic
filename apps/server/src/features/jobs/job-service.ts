@@ -4,6 +4,7 @@ import type {
   BackgroundJobType,
   Json,
 } from "@loomic/shared";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { getExecutorRegistration } from "./job-executor.js";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
@@ -144,6 +145,30 @@ export function createJobService(options: {
           409,
         );
       if (error || !job) {
+        const errorMessage =
+          error && typeof error === "object" && "message" in error
+            ? String(error.message)
+            : "RPC returned no job row";
+        structuredLogger.error("job_create_failed", {
+          jobType: input.jobType,
+          canvasId: input.canvasId,
+          code:
+            error && typeof error === "object" && "code" in error
+              ? error.code
+              : undefined,
+          message: errorMessage,
+        });
+        if (
+          /File type mismatch:|File type validation failed for|File is not a valid SVG|Could not detect file type|Invalid inline image encoding|MIME type .* is not allowed/.test(
+            errorMessage,
+          )
+        ) {
+          throw new JobServiceError(
+            "job_create_failed",
+            "上传文件类型校验失败，请重新上传正确格式的文件。",
+            400,
+          );
+        }
         throw new JobServiceError(
           "job_create_failed",
           "Failed to create job record.",

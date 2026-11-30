@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { closeSqlite } from "../../database/sqlite-connection.js";
 import type { AuthenticatedUser } from "../../database/user.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { createJobService } from "./job-service.js";
 
 const user: AuthenticatedUser = {
@@ -155,5 +156,72 @@ describe("job service atomic creation", () => {
     ).rejects.toMatchObject({ code: "job_create_failed", statusCode: 500 });
     expect(operation).toHaveBeenCalledTimes(1);
     expect(queueClient.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["Could not detect file type", "Invalid inline image encoding"])(
+    "treats %s as a malformed upload",
+    async (message) => {
+      const { service } = setup({ data: null, error: { message } });
+      await expect(
+        service.createJob(user, {
+          workspaceId: "workspace-1",
+          jobType: "image_generation",
+          payload: {},
+        }),
+      ).rejects.toMatchObject({ statusCode: 400, code: "job_create_failed" });
+    },
+  );
+
+  it("logs create failures, exposes file validation errors, and hides unknown details", async () => {
+    const log = vi
+      .spyOn(structuredLogger, "error")
+      .mockImplementation(() => {});
+    try {
+      const invalidFile = setup({
+        data: null,
+        error: {
+          code: "P0001",
+          message:
+            "File type mismatch: declared image/png, detected image/jpeg",
+        },
+      });
+      await expect(
+        invalidFile.service.createJob(user, {
+          workspaceId: "workspace-1",
+          canvasId: "canvas-1",
+          jobType: "image_generation",
+          payload: {},
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        message: "上传文件类型校验失败，请重新上传正确格式的文件。",
+      });
+      expect(log).toHaveBeenCalledWith(
+        "job_create_failed",
+        expect.objectContaining({
+          jobType: "image_generation",
+          canvasId: "canvas-1",
+          code: "P0001",
+          message: expect.stringContaining("File type mismatch"),
+        }),
+      );
+
+      const unknown = setup({
+        data: null,
+        error: { message: "private database detail" },
+      });
+      await expect(
+        unknown.service.createJob(user, {
+          workspaceId: "workspace-1",
+          jobType: "image_generation",
+          payload: {},
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 500,
+        message: "Failed to create job record.",
+      });
+    } finally {
+      log.mockRestore();
+    }
   });
 });

@@ -129,6 +129,7 @@ export function createGeneratedWorkflowNode(
       label: String(payload.title ?? (video ? "视频生成" : "图片生成")),
       origin: "agent",
       ...(!video ? { assetId: result.asset_id } : {}),
+      ...(!video ? { mimeType: result.mime_type } : {}),
       prompt: String(payload.prompt ?? ""),
       model: typeof payload.model === "string" ? payload.model : undefined,
       aspectRatio: ratio,

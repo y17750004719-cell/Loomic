@@ -37,6 +37,24 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("preserves image MIME metadata on workflow canvas nodes", () => {
+    const content = workflowCanvasContentSchema.parse({
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        {
+          id: "jpeg",
+          type: "image-input",
+          position: { x: 0, y: 0 },
+          data: { assetId: "asset-jpeg", mimeType: "image/jpeg" },
+        },
+      ],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    });
+    expect(content.nodes[0]?.data.mimeType).toBe("image/jpeg");
+  });
+
   it("normalizes canvas tool overrides and resolves them over workspace defaults", () => {
     const global = {
       erase: { type: "model", connectionId: "global", modelId: "erase" },

@@ -4,6 +4,7 @@ import type { RunCreateRequest } from "@loomic/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadServerEnv } from "../config/env.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 import type { LoomicAgent } from "./deep-agent.js";
 import {
   buildAttachmentDataMap,
@@ -365,6 +366,129 @@ describe("agent runtime", () => {
     expect(JSON.stringify(streamEvents.mock.calls[0]?.[0])).toContain(
       "asset-1",
     );
+  });
+
+  it.each([
+    { source: "data URI", mime: "IMAGE/PNG", corrected: true },
+    { source: "HTTP response", mime: "image/png", corrected: true },
+    { source: "data URI", mime: "IMAGE/JPEG", corrected: false },
+    {
+      source: "HTTP response",
+      mime: "IMAGE/JPEG; charset=binary",
+      corrected: false,
+    },
+    {
+      source: "HTTP response",
+      mime: "application/octet-stream",
+      corrected: false,
+    },
+  ])(
+    "uses detected JPEG MIME for $source attachments declared as $mime",
+    async ({ source, mime, corrected }) => {
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(jpeg, {
+          headers: { "content-type": "image/png; charset=utf-8" },
+        }),
+      );
+      const warn = vi
+        .spyOn(structuredLogger, "warn")
+        .mockImplementation(() => {});
+      try {
+        const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+          (async function* () {})(),
+        );
+        const { service } = createService(streamEvents);
+        const attachmentUrl =
+          source === "data URI"
+            ? `data:${mime};base64,${jpeg.toString("base64")}`
+            : "https://images.example/reference.jpg";
+        const { runId } = service.createRun({
+          ...baseInput,
+          attachments: [
+            {
+              assetId: "jpeg-asset",
+              mimeType: source === "data URI" ? "image/png" : mime,
+              url: attachmentUrl,
+            },
+          ],
+        });
+
+        await collect(service.streamRun(runId));
+        expect(streamEvents.mock.calls[0]?.[0]).toMatchObject({
+          messages: [
+            expect.objectContaining({
+              content: expect.stringContaining('mime_type="image/jpeg"'),
+            }),
+          ],
+        });
+        expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({
+          configurable: {
+            user_attachment_map: {
+              "jpeg-asset": `data:image/jpeg;base64,${jpeg.toString("base64")}`,
+            },
+          },
+        });
+        if (source === "data URI") expect(fetchMock).not.toHaveBeenCalled();
+        else expect(fetchMock).toHaveBeenCalledOnce();
+        expect(
+          warn.mock.calls.filter(
+            ([event]) => event === "agent_attachment_mime_corrected",
+          ),
+        ).toEqual(
+          corrected
+            ? [
+                [
+                  "agent_attachment_mime_corrected",
+                  {
+                    assetId: "jpeg-asset",
+                    declaredMimeType: "image/png",
+                    detectedMimeType: "image/jpeg",
+                  },
+                ],
+              ]
+            : [],
+        );
+      } finally {
+        warn.mockRestore();
+        fetchMock.mockRestore();
+      }
+    },
+  );
+
+  it("normalizes HTTP Content-Type before using the client MIME fallback", async () => {
+    const bytes = Buffer.from("unrecognized image payload");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(bytes, {
+        headers: { "content-type": "image/jpeg; charset=utf-8" },
+      }),
+    );
+    try {
+      const streamEvents = vi.fn((_input: unknown, _options: unknown) =>
+        (async function* () {})(),
+      );
+      const { service } = createService(streamEvents);
+      const { runId } = service.createRun({
+        ...baseInput,
+        attachments: [
+          {
+            assetId: "header-mime",
+            mimeType: "image/png",
+            url: "https://images.example/unknown",
+          },
+        ],
+      });
+      await collect(service.streamRun(runId));
+      expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({
+        configurable: {
+          user_attachment_map: {
+            "header-mime": `data:image/jpeg;base64,${bytes.toString("base64")}`,
+          },
+        },
+      });
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it("keeps remote attachment fallback URLs request-only when the server cannot download them", async () => {
