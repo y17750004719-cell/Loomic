@@ -268,6 +268,20 @@ it("parses exact application IDs and rejects untrusted or mismatched links", () 
   );
 });
 
+it("imports the RunningHub API documentation URL as an AI app", () => {
+  const id = "2051722999090434050";
+  const path = `/call-api/api-detail/${id}`;
+  expect(workflowId(path, "app")).toBe(id);
+  const relative = `${path}?apiType=4&from=copy`;
+  for (const link of [relative, `https://www.runninghub.cn${relative}`]) {
+    expect(workflowId(link, "app")).toBe(id);
+    expect(() => workflowId(link, "workflow")).toThrow(
+      "这是 AI 应用链接，请使用「导入 AI 应用」。",
+    );
+  }
+  expect(() => workflowId(`https://example.test${path}`, "app")).toThrow();
+});
+
 it("updates application fields and defaults by signature while ignoring display-only changes", () => {
   const inspect = (input: unknown) => inspectApp("1937084629516193794", input);
   const initial = inspect(exampleApp);
@@ -337,6 +351,73 @@ it("imports H3image COMBO ratios and preserves legacy LIST defaults", () => {
     defaultValue: "2",
     options: [{ value: "2", label: "Wide" }],
   });
+  expect(
+    inspect({
+      ...h3imageRatioField,
+      fieldValue: undefined,
+      fieldData: [
+        { name: "Legacy label", description: "New label", index: 2 },
+        { name: "  Narrow  ", description: "", index: 1 },
+        { description: "  Fallback  ", index: 0 },
+      ],
+    }).fields[0],
+  ).toMatchObject({
+    options: [
+      { value: "2", label: "Legacy label" },
+      { value: "1", label: "Narrow" },
+      { value: "0", label: "Fallback" },
+    ],
+  });
+});
+
+it("imports RunningHub SWITCH fields using descriptions and fastIndex order", () => {
+  const items = [
+    {
+      name: "value6",
+      index: 6,
+      description: "8k像素",
+      fastIndex: 1,
+      descriptionEn: "8k pixels",
+    },
+    { name: "value2", index: 2, description: "2k像素 ", fastIndex: 2 },
+    { name: " value1 ", index: 1, description: "", fastIndex: 2 },
+    { name: " ", index: "0", description: "", fastIndex: null },
+  ];
+  const inspect = (fieldValue: string, choices = items) =>
+    inspectApp("2051722999090434050", {
+      webappName: "SeedVR2.5 图片快速高清放大",
+      nodeInfoList: [
+        {
+          nodeId: "1",
+          fieldName: "easy anythingIndexSwitch",
+          fieldType: "SWITCH",
+          fieldValue,
+          description: "像素选择",
+          fieldData: JSON.stringify(choices),
+        },
+      ],
+    });
+  const preview = inspect("2");
+
+  expect(preview.unsupportedFields).toEqual([]);
+  expect(preview.fields).toMatchObject([
+    {
+      fieldName: "easy anythingIndexSwitch",
+      kind: "select",
+      defaultValue: "2",
+      options: [
+        { value: "0", label: "0" },
+        { value: "6", label: "8k像素" },
+        { value: "2", label: "2k像素" },
+        { value: "1", label: "value1" },
+      ],
+    },
+  ]);
+  expect(inspect("0").fields[0]?.defaultValue).toBe("0");
+  expect(inspect("42").unsupportedFields).toHaveLength(1);
+  expect(
+    inspect("2", [...items, ...items.slice(0, 1)]).unsupportedFields,
+  ).toHaveLength(1);
 });
 
 it.each([

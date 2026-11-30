@@ -84,17 +84,28 @@ export function workflowId(input: string, type: SourceType = "workflow") {
   const workflow = official
     ? path.match(/^\/(?:run\/)?workflow\/(\d{1,30})\/?$/)
     : path.match(/^\/run\/workflow\/(\d{1,30})\/?$/);
+  const apiDetail = path.match(
+    /^\/call-api\/api-detail\/(\d{1,30})\/?(?:\?([^#]*))?(?:#.*)?$/,
+  );
   if (type === "app") {
     if (workflow?.[1])
       throw new Error("这是 AI 工作流链接，请使用「导入 AI 工作流」。");
-    const match = path.match(/^\/(?:run\/ai-app|ai-detail)\/(\d{1,30})\/?$/);
-    if (!match?.[1])
+    const id =
+      apiDetail?.[1] ??
+      path.match(/^\/(?:run\/ai-app|ai-detail)\/(\d{1,30})\/?$/)?.[1];
+    if (!id)
       throw new Error(
-        "请输入 AI 应用 ID 或 RunningHub 的 /ai-detail/、/run/ai-app/ 链接。",
+        "请输入 AI 应用 ID 或 RunningHub 的 /ai-detail/、/run/ai-app/、/call-api/api-detail/ 链接。",
       );
-    return match[1];
+    return id;
   }
-  if (/^\/(?:run\/ai-app|ai-detail)(?:\/|$)/.test(path))
+  if (
+    /^\/(?:run\/ai-app|ai-detail)(?:\/|$)/.test(path) ||
+    (apiDetail &&
+      (official ? url.searchParams : new URLSearchParams(apiDetail[2])).get(
+        "apiType",
+      ) === "4")
+  )
     throw new Error("这是 AI 应用链接，请使用「导入 AI 应用」。");
   if (!workflow?.[1])
     throw new Error("请输入原生工作流 ID 或 RunningHub 的 /workflow/ 链接。");
