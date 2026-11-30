@@ -16,14 +16,14 @@ export function WorkflowCards({
   loading,
   busy,
   read,
-  archive,
+  remove,
 }: {
   definitions: Definition[];
   configured: boolean;
   loading: boolean;
   busy: boolean;
   read: (source: string, type?: SourceType) => Promise<boolean>;
-  archive: (definition: Definition) => void;
+  remove: (definition: Definition) => void;
 }) {
   const [importType, setImportType] = useState<SourceType>();
   const [source, setSource] = useState("");
@@ -138,16 +138,26 @@ export function WorkflowCards({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {definition.archived ? (
-                    <button
-                      type="button"
-                      className={buttonClass}
-                      disabled={busy || !configured}
-                      onClick={() =>
-                        void read(remoteId(definition), definition.sourceType)
-                      }
-                    >
-                      重新导入
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className={buttonClass}
+                        disabled={busy || !configured}
+                        onClick={() =>
+                          void read(remoteId(definition), definition.sourceType)
+                        }
+                      >
+                        重新导入
+                      </button>
+                      <button
+                        type="button"
+                        className={buttonClass}
+                        disabled={busy}
+                        onClick={() => remove(definition)}
+                      >
+                        删除
+                      </button>
+                    </>
                   ) : (
                     <>
                       <button
@@ -174,9 +184,9 @@ export function WorkflowCards({
                         type="button"
                         className={buttonClass}
                         disabled={busy}
-                        onClick={() => archive(definition)}
+                        onClick={() => remove(definition)}
                       >
-                        归档
+                        删除
                       </button>
                     </>
                   )}
