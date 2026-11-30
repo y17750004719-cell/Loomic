@@ -364,6 +364,80 @@ describe("ProviderSection", () => {
     expect(fetchAvailableModels).not.toHaveBeenCalled();
   });
 
+  it("requires confirmation before deleting a provider connection", async () => {
+    const user = userEvent.setup();
+    deleteProviderConnection.mockResolvedValue({
+      providers: [],
+    });
+    render(<ProviderSection />);
+    await screen.findByRole("heading", { name: "Connections" });
+    const connection = screen
+      .getByRole("heading", { name: "chat-responses" })
+      .closest("article");
+    expect(connection).not.toBeNull();
+    await user.click(
+      within(connection as HTMLElement).getByRole("button", { name: "Delete" }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("删除供应商连接");
+    expect(dialog).toHaveTextContent(
+      "确定删除「chat-responses」吗？删除后该连接的本地配置将被移除。",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(deleteProviderConnection).not.toHaveBeenCalled();
+
+    await user.click(
+      within(connection as HTMLElement).getByRole("button", { name: "Delete" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "删除" }),
+    );
+    await waitFor(() =>
+      expect(deleteProviderConnection).toHaveBeenCalledWith(
+        expect.any(String),
+        "chat-responses",
+      ),
+    );
+  });
+
+  it("blocks repeated deletes while a connection is being removed and allows retry on failure", async () => {
+    const user = userEvent.setup();
+    let rejectDelete: (error: Error) => void = () => {};
+    deleteProviderConnection.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectDelete = reject;
+      }),
+    );
+    render(<ProviderSection />);
+    const remove = (id: string) => {
+      const article = screen
+        .getByRole("heading", { name: id })
+        .closest("article");
+      if (!article) throw new Error(`Missing connection ${id}`);
+      return within(article).getByRole("button", { name: "Delete" });
+    };
+    await screen.findByRole("heading", { name: "Connections" });
+    const trigger = remove("chat-responses");
+    const other = remove("image-openai");
+    await user.click(trigger);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "删除" }),
+    );
+    expect(trigger).toBeDisabled();
+    expect(other).toBeDisabled();
+    await user.dblClick(trigger);
+    await user.click(other);
+    expect(deleteProviderConnection).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await act(async () => rejectDelete(new Error("Delete failed")));
+    expect(screen.getByText("Delete failed")).toBeVisible();
+    expect(trigger).toBeEnabled();
+    await user.click(trigger);
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+
   it.each([
     {
       name: "DeepSeek",

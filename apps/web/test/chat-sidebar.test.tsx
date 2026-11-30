@@ -9,6 +9,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useState } from "react";
@@ -620,7 +621,6 @@ describe("ChatSidebar", () => {
   it.each([false, true])(
     "confirms queued messages before switching chats (clear: %s)",
     async (clear) => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(clear);
       renderSelection();
       const input = await screen.findByRole("textbox");
       await waitFor(() =>
@@ -633,8 +633,13 @@ describe("ChatSidebar", () => {
       }
       expect(screen.getByText("1 message queued")).toBeInTheDocument();
       fireEvent.click(screen.getByTitle("New Chat"));
-      expect(confirm).toHaveBeenCalledWith(
-        expect.stringContaining("1 queued message"),
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("清空待发送队列");
+      expect(dialog).toHaveTextContent("当前还有 1 条待发送消息");
+      await userEvent.setup().click(
+        within(dialog).getByRole("button", {
+          name: clear ? "清空并继续" : "取消",
+        }),
       );
       if (clear) {
         await waitFor(() => expect(createSessionMock).toHaveBeenCalled());
