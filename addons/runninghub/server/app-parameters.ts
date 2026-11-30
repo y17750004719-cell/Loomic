@@ -36,6 +36,12 @@ const constraintsSchema = fieldSchema
 const listItem = z.object({
   index: z.union([z.string().min(1).max(1000), z.int()]),
   name: z.string().trim().min(1).max(160).optional(),
+  description: z.string().nullish().catch(undefined),
+});
+const switchItem = listItem.extend({
+  name: z.string().nullish(),
+  description: z.string().nullish(),
+  fastIndex: z.number().finite().nullish(),
 });
 
 const comboList = z.tuple([
@@ -53,6 +59,7 @@ function parseField(raw: unknown): Field {
     IMAGE: "image",
     STRING: "text",
     LIST: "select",
+    SWITCH: "select",
     INT: "number",
     FLOAT: "number",
     NUMBER: "number",
@@ -79,7 +86,7 @@ function parseField(raw: unknown): Field {
   let defaultValue = f.fieldValue;
   if (kind === "select") {
     let options: { value: string; label: string }[];
-    if (Array.isArray(data) && data[0] === "COMBO") {
+    if (f.fieldType === "LIST" && Array.isArray(data) && data[0] === "COMBO") {
       const [, settings] = comboList.parse(data);
       options = settings.options.map((value) => ({ value, label: value }));
       defaultValue ??= settings.default;
@@ -88,13 +95,34 @@ function parseField(raw: unknown): Field {
         .array(z.object({}).catchall(z.unknown()))
         .max(257)
         .parse(data);
-      options = items
-        .filter((item) => !("default" in item && !("index" in item)))
-        .map((item) => {
-          const option = listItem.parse(item);
-          const value = String(option.index);
-          return { value, label: option.name ?? value };
+      const choices = items.filter(
+        (item) => !("default" in item && !("index" in item)),
+      );
+      if (f.fieldType === "SWITCH") {
+        options = choices
+          .map((item) => {
+            const { index, name, description, fastIndex } =
+              switchItem.parse(item);
+            const value = String(index);
+            const order = fastIndex ?? Number(index);
+            return {
+              value,
+              label:
+                (description?.trim() || name?.trim())?.slice(0, 160) || value,
+              order: Number.isFinite(order) ? order : Number.POSITIVE_INFINITY,
+            };
+          })
+          .sort((a, b) => a.order - b.order);
+      } else {
+        options = choices.map((item) => {
+          const { index, name, description } = listItem.parse(item);
+          const value = String(index);
+          return {
+            value,
+            label: name || description?.trim().slice(0, 160) || value,
+          };
         });
+      }
       defaultValue ??= items.find((item) => "default" in item)?.default;
     }
     if (
