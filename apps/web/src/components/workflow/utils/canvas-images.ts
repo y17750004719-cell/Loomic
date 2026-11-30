@@ -3,11 +3,25 @@ import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
 import type { Edge } from "@xyflow/react";
 import type { WorkflowNode } from "../types";
 
+const mimeTypeByExtension: Record<string, string> = {
+  avif: "image/avif",
+  gif: "image/gif",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+  svg: "image/svg+xml",
+  webp: "image/webp",
+};
+
 export function getWorkflowImageItems(
   nodes: WorkflowNode[],
 ): CanvasImageItem[] {
   const items: CanvasImageItem[] = [];
   for (const node of nodes) {
+    const fileName = node.data.fileName;
+    const extension = fileName?.includes(".")
+      ? fileName.split(".").at(-1)?.toLowerCase()
+      : undefined;
     const outputs =
       node.type === "image-input" && node.data.assetId
         ? [
@@ -15,9 +29,14 @@ export function getWorkflowImageItems(
               id: node.id,
               assetId: node.data.assetId,
               mimeType:
+                node.data.mimeType ??
                 node.data.outputs?.find(
                   (output) => output.assetId === node.data.assetId,
-                )?.mimeType ?? "image/png",
+                )?.mimeType ??
+                (extension && Object.hasOwn(mimeTypeByExtension, extension)
+                  ? mimeTypeByExtension[extension]
+                  : undefined) ??
+                "image/png",
             },
           ]
         : node.data.outputs

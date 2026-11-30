@@ -131,11 +131,38 @@ describe("workflow image uploads and references", () => {
     });
   });
 
+  it.each([
+    { type: "image/jpeg", expected: "image/jpeg" },
+    { type: "image/invalid type", expected: undefined },
+  ])(
+    "replaces old MIME using the valid upload or browser type ($type)",
+    async ({ type, expected }) => {
+      const detail = inputCanvas();
+      assert(detail.content.nodes[0]);
+      detail.content.nodes[0].data = {
+        label: "素材",
+        assetId: "old-png",
+        mimeType: "image/png",
+      };
+      api.uploadFile.mockResolvedValue({
+        asset: { id: "replacement", mimeType: "application/octet-stream" },
+      });
+      const view = show(detail);
+      upload(view.container, new File(["image"], "replacement", { type }));
+      await screen.findByRole("img", { name: "replacement" });
+      const data = (await save()).nodes[0].data;
+      expect(data.assetId).toBe("replacement");
+      expect(data.mimeType).toBe(expected);
+    },
+  );
+
   it("creates and connects a persistent reference node when uploading from the image composer", async () => {
     const detail = canvas();
     detail.content.nodes = detail.content.nodes.slice(0, 1);
     detail.content.edges = [];
-    api.uploadFile.mockResolvedValue({ asset: { id: "reference" } });
+    api.uploadFile.mockResolvedValue({
+      asset: { id: "reference", mimeType: "image/jpeg; charset=binary" },
+    });
     show(detail);
     const composer = document.querySelector(
       '[data-generator-composer="image"]',
@@ -152,13 +179,14 @@ describe("workflow image uploads and references", () => {
     expect(chooseFile).toHaveBeenCalledOnce();
     upload(
       composer,
-      new File(["image"], "reference.png", { type: "image/png" }),
+      new File(["image"], "reference.jpg", { type: "image/png" }),
     );
     await waitFor(() => expect(flow.props.nodes).toHaveLength(2));
     const stored = await save();
     expect(stored.nodes[1].data).toMatchObject({
       assetId: "reference",
-      fileName: "reference.png",
+      fileName: "reference.jpg",
+      mimeType: "image/jpeg",
     });
     expect(stored.edges).toMatchObject([
       { source: stored.nodes[1].id, target: "generator" },

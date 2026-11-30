@@ -13,6 +13,11 @@ import {
 
 export const MAX_WORKFLOW_IMAGE_FILE_SIZE = 10 * 1024 * 1024;
 
+function normalizeImageMimeType(value: string | null | undefined) {
+  const mime = value?.split(";", 1)[0]?.trim().toLowerCase();
+  return mime && /^image\/[a-z0-9.+-]+$/.test(mime) ? mime : undefined;
+}
+
 export function useWorkflowUpload(
   {
     accessToken,
@@ -65,6 +70,9 @@ export function useWorkflowUpload(
           canvas.id,
         );
         if (!nodesRef.current.some((item) => item.id === nodeId)) return;
+        const mimeType =
+          normalizeImageMimeType(uploaded.asset.mimeType) ??
+          normalizeImageMimeType(file.type);
         if (typeof slot === "string") {
           updateNodeData(
             nodeId,
@@ -94,6 +102,7 @@ export function useWorkflowUpload(
               label: "图片素材",
               assetId: uploaded.asset.id,
               fileName: file.name,
+              ...(mimeType ? { mimeType } : {}),
             },
           };
           const nextNodes = [...nodesRef.current, input];
@@ -129,6 +138,7 @@ export function useWorkflowUpload(
             imageUrl: undefined,
             aspectRatio: undefined,
             fileName: file.name,
+            mimeType,
             status: "idle",
             error: undefined,
           });

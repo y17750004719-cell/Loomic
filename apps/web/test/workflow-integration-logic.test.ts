@@ -55,6 +55,38 @@ const agent = (): WorkflowNode => ({
 });
 
 describe("workflow editing while generation completes", () => {
+  it("uses persisted image MIME, then extension, before its legacy fallback", () => {
+    const image = (data: Partial<WorkflowNode["data"]>): WorkflowNode => ({
+      id: "input",
+      type: "image-input",
+      position: { x: 0, y: 0 },
+      data: {
+        ...data,
+        label: "image",
+        assetId: "asset",
+      } as WorkflowNode["data"],
+    });
+    expect(
+      getWorkflowImageItems([image({ mimeType: "image/jpeg" })])[0],
+    ).toMatchObject({ mimeType: "image/jpeg" });
+    expect(
+      getWorkflowImageItems([image({ fileName: "old.webp" })])[0],
+    ).toMatchObject({ mimeType: "image/webp" });
+    expect(
+      getWorkflowImageItems([image({ fileName: "shape.svg" })])[0],
+    ).toMatchObject({
+      mimeType: "image/svg+xml",
+    });
+    expect(
+      getWorkflowImageItems([image({ fileName: "jpg" })])[0],
+    ).toMatchObject({
+      mimeType: "image/png",
+    });
+    expect(getWorkflowImageItems([image({})])[0]).toMatchObject({
+      mimeType: "image/png",
+    });
+  });
+
   it.skipIf(!hasRunningHub)(
     "ignores add-on runtime fields in undo history and resets pending fields on duplicates",
     () => {

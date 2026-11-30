@@ -23,6 +23,58 @@ const ALLOWED_MIME_TYPES = new Set<string>([
   ...ALLOWED_VIDEO_TYPES,
 ]);
 
+function hasSvgRoot(buffer: Buffer): boolean {
+  const prefix = buffer.toString("utf8", 0, 512);
+  return /^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<svg(?=[\s>/])/.test(
+    prefix,
+  );
+}
+
+export async function detectImageMimeType(
+  buffer: Buffer,
+): Promise<string | null> {
+  try {
+    const { fileTypeFromBuffer } = await import("file-type");
+    const detected = await fileTypeFromBuffer(buffer);
+    if (
+      detected &&
+      ALLOWED_IMAGE_TYPES.some(
+        (mime) => mime !== "image/svg+xml" && mime === detected.mime,
+      )
+    )
+      return detected.mime;
+  } catch {
+    // The local signatures below cover the image formats accepted here.
+  }
+
+  if (
+    buffer.length >= 8 &&
+    buffer
+      .subarray(0, 8)
+      .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  )
+    return "image/png";
+  if (
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  )
+    return "image/jpeg";
+  if (/^GIF8[79]a/.test(buffer.toString("ascii", 0, 6))) return "image/gif";
+  if (
+    buffer.toString("ascii", 0, 4) === "RIFF" &&
+    buffer.toString("ascii", 8, 12) === "WEBP"
+  )
+    return "image/webp";
+  if (
+    buffer.toString("ascii", 4, 8) === "ftyp" &&
+    /^(?:avif|avis)$/.test(buffer.toString("ascii", 8, 12))
+  )
+    return "image/avif";
+  return hasSvgRoot(buffer) ? "image/svg+xml" : null;
+}
+
 export class FileValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -95,8 +147,7 @@ export async function validateFileType(
 
   // SVG 特殊处理
   if (declaredMimeType === "image/svg+xml") {
-    const content = buffer.toString("utf8", 0, Math.min(buffer.length, 512));
-    if (!content.trim().startsWith("<svg") && !content.includes("<svg")) {
+    if (!hasSvgRoot(buffer)) {
       throw new FileValidationError("File is not a valid SVG");
     }
     return;

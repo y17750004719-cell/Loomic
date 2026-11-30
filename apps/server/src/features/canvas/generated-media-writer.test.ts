@@ -135,6 +135,7 @@ it("atomically appends concurrent image/video results once and exposes real imag
           height: 400,
           data: {
             assetId: image.asset_id,
+            mimeType: "image/png",
             aspectRatio: "1:1",
             origin: "agent",
             status: "succeeded",
