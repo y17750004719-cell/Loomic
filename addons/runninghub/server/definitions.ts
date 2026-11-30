@@ -214,4 +214,32 @@ export function registerDefinitionRoutes(
       throw conflict("定义已更改。");
     return { ok: true };
   });
+  api.post("/delete", async (req) => {
+    const { id, revision } = z
+      .object({ id: z.string().uuid(), revision: z.number().int().positive() })
+      .parse(req.body);
+    const database = db();
+    database
+      .transaction(() => {
+        if (
+          !database
+            .prepare(
+              "SELECT 1 FROM rh_definitions WHERE workspace=? AND id=? AND revision=?",
+            )
+            .get(options.workspaceId, id, revision)
+        )
+          throw conflict("定义已更改。");
+        database.prepare("DELETE FROM rh_revisions WHERE id=?").run(id);
+        if (
+          !database
+            .prepare(
+              "DELETE FROM rh_definitions WHERE workspace=? AND id=? AND revision=?",
+            )
+            .run(options.workspaceId, id, revision).changes
+        )
+          throw conflict("定义已更改。");
+      })
+      .immediate();
+    return { ok: true };
+  });
 }

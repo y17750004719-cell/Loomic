@@ -914,11 +914,77 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           .statusCode,
       ).toBe(409);
       expect((await post("run", body)).json().job.id).toBe(job.id);
+      const database = getSqlite(root);
       expect(
-        (
-          await app.inject(`/api/runninghub/definitions/${companion.id}/1`)
-        ).json().archived,
-      ).toBe(false);
+        (await post("delete", { id: companion.id, revision: 2 })).statusCode,
+      ).toBe(409);
+      database
+        .prepare("UPDATE rh_definitions SET workspace=? WHERE id=?")
+        .run("another-workspace", companion.id);
+      expect(
+        (await post("delete", { id: companion.id, revision: 1 })).statusCode,
+      ).toBe(409);
+      database
+        .prepare("UPDATE rh_definitions SET workspace=? WHERE id=?")
+        .run(project.workspace.id, companion.id);
+      expect(
+        (await post("delete", { id: companion.id, revision: 1 })).statusCode,
+      ).toBe(200);
+      expect(
+        database
+          .prepare("SELECT count(*) AS count FROM rh_revisions WHERE id=?")
+          .get(companion.id),
+      ).toEqual({ count: 0 });
+      expect(
+        (await app.inject(`/api/runninghub/definitions/${companion.id}/1`))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (await post("delete", { id: def.id, revision: 1 })).statusCode,
+      ).toBe(409);
+      expect(
+        (await post("delete", { id: def.id, revision: 2 })).statusCode,
+      ).toBe(200);
+      expect(
+        database
+          .prepare("SELECT count(*) AS count FROM rh_definitions WHERE id=?")
+          .get(def.id),
+      ).toEqual({ count: 0 });
+      expect(
+        database
+          .prepare("SELECT count(*) AS count FROM rh_revisions WHERE id=?")
+          .get(def.id),
+      ).toEqual({ count: 0 });
+      expect(
+        (await app.inject("/api/runninghub/definitions")).json().definitions,
+      ).toEqual([]);
+      expect(
+        (await app.inject(`/api/runninghub/definitions/${def.id}/1`))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (await post("run", { ...body, idempotency_key: randomUUID() }))
+          .statusCode,
+      ).toBe(409);
+      const currentPreview = (
+        await post("preview", {
+          source,
+          ...(isApp ? { sourceType } : {}),
+        })
+      ).json<Preview>();
+      const restored = (
+        await post("definitions", {
+          ...currentPreview,
+          name: "重新导入",
+          revision: 0,
+        })
+      ).json<Definition>();
+      expect(restored).toMatchObject({ revision: 1, archived: false });
+      expect(restored.id).not.toBe(def.id);
+      expect(
+        (await app.inject(`/api/runninghub/definitions/${companion.id}/1`))
+          .statusCode,
+      ).toBe(404);
     } finally {
       vi.unstubAllGlobals();
       await app.close();

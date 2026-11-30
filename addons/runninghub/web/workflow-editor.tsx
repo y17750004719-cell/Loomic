@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Field,
   type Preview,
@@ -9,6 +9,7 @@ import {
   remoteId,
   sourceLabel,
 } from "../workflow.js";
+import { keepTabInDialog } from "./confirm-dialog.js";
 import { FieldControl, inputClass } from "./field-control.js";
 import { WorkflowGraph } from "./workflow-graph.js";
 
@@ -40,6 +41,8 @@ export function WorkflowEditor({
   draft,
   update,
   busy,
+  confirmOpen,
+  returnFocus,
   error,
   conflict,
   refresh,
@@ -49,13 +52,15 @@ export function WorkflowEditor({
   draft: WorkflowDraft;
   update: (patch: Partial<Pick<WorkflowDraft, "name" | "fields">>) => void;
   busy: "reading" | "saving" | undefined;
+  confirmOpen: boolean;
+  returnFocus: RefObject<HTMLElement | null>;
   error: string;
   conflict: boolean;
   refresh: () => void;
   save: () => void;
   close: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [node, setNode] = useState<string>();
@@ -65,9 +70,20 @@ export function WorkflowEditor({
   const typeLabel = sourceLabel(preview.sourceType);
   const FieldHeading = isApp ? "div" : "label";
   useEffect(() => {
-    dialog.current?.showModal();
+    const trigger = returnFocus.current;
     setOpen(true);
-  }, []);
+    return () => {
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [returnFocus]);
+  useEffect(() => {
+    if (
+      !busy &&
+      !confirmOpen &&
+      !dialog.current?.contains(document.activeElement)
+    )
+      dialog.current?.focus();
+  }, [busy, confirmOpen]);
   const nodeTitles = useMemo(
     () => new Map(preview.nodes.map(({ id, title }) => [id, title])),
     [preview.nodes],
@@ -217,16 +233,32 @@ export function WorkflowEditor({
   ];
 
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="rh-editor-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
-      }}
-      className="fixed inset-0 m-auto h-[min(94dvh,960px)] max-h-none w-[min(97vw,1320px)] max-w-none overflow-hidden rounded-xl border border-border bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/55"
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55"
+      inert={confirmOpen}
     >
-      <div className="flex h-full flex-col">
+      {/* biome-ignore lint/a11y/useSemanticElements: The editor must stay below the confirmation overlay, outside the native top layer. */}
+      <div
+        role="dialog"
+        ref={dialog}
+        aria-modal="true"
+        aria-labelledby="rh-editor-title"
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Escape" &&
+            !event.defaultPrevented &&
+            !busy &&
+            !confirmOpen
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }
+          keepTabInDialog(event);
+        }}
+        className="flex h-[min(94dvh,960px)] w-[min(97vw,1320px)] flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl"
+      >
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
           <h3
             id="rh-editor-title"
@@ -440,6 +472,6 @@ export function WorkflowEditor({
           </div>
         </div>
       </div>
-    </dialog>
+    </div>
   );
 }

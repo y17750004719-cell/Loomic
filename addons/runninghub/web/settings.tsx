@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { connection } from "../addon.js";
 import {
   type Definition,
@@ -11,6 +11,7 @@ import {
   sourceLabel,
   workflowId,
 } from "../workflow.js";
+import { type ConfirmOptions, useFallbackConfirm } from "./confirm-dialog.js";
 import { inputClass } from "./field-control.js";
 import { WorkflowCards } from "./workflow-cards.js";
 import { mapWorkflowFields } from "./workflow-draft.js";
@@ -37,11 +38,34 @@ type Props = {
     }[],
   ) => Promise<void>;
   request: WorkflowApi;
+  confirm?: (options: ConfirmOptions) => Promise<boolean>;
 };
 
 type Catalog = { definitions: Definition[] };
 
-export function SettingsForm({ connections, onSave, request }: Props) {
+export function SettingsForm({
+  connections,
+  onSave,
+  request,
+  confirm: hostConfirm,
+}: Props) {
+  const fallback = useFallbackConfirm();
+  const confirming = useRef(false);
+  const [hostConfirmOpen, setHostConfirmOpen] = useState(false);
+  const confirmOpen = hostConfirm ? hostConfirmOpen : !!fallback.dialog;
+  const editorTrigger = useRef<HTMLElement | null>(null);
+
+  async function askConfirm(options: ConfirmOptions) {
+    if (confirming.current) return false;
+    confirming.current = true;
+    if (hostConfirm) setHostConfirmOpen(true);
+    try {
+      return await (hostConfirm ?? fallback.confirm)(options);
+    } finally {
+      confirming.current = false;
+      if (hostConfirm) setHostConfirmOpen(false);
+    }
+  }
   const c = connections[0];
   const [key, setKey] = useState("");
   const [definitions, setDefinitions] = useState<Definition[]>([]);
@@ -105,6 +129,12 @@ export function SettingsForm({ connections, onSave, request }: Props) {
     type?: SourceType,
     previous?: WorkflowDraft,
   ) {
+    if (!previous) {
+      editorTrigger.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    }
     return action("reading", async () => {
       const id = workflowId(source, type);
       const [preview, catalog] = await Promise.all([
@@ -122,7 +152,13 @@ export function SettingsForm({ connections, onSave, request }: Props) {
       if (
         newerDefinition &&
         previous.dirty &&
-        !window.confirm("有更新的保存版本。载入它会丢弃本次修改，确定继续？")
+        !(await askConfirm({
+          title: "载入最新保存版本",
+          description:
+            "检测到更新的保存版本，载入后会丢弃本次未保存修改，确定继续吗？",
+          confirmLabel: "继续载入",
+          destructive: true,
+        }))
       )
         return;
       const base = newerDefinition ? saved : (previous ?? saved);
@@ -151,8 +187,16 @@ export function SettingsForm({ connections, onSave, request }: Props) {
     });
   }
 
-  function closeEditor() {
-    if (draft?.dirty && !window.confirm("关闭后本次修改不会保存。确定关闭？"))
+  async function closeEditor() {
+    if (
+      draft?.dirty &&
+      !(await askConfirm({
+        title: "放弃未保存修改",
+        description: "关闭后本次修改不会保存，确定关闭吗？",
+        confirmLabel: "放弃并关闭",
+        destructive: true,
+      }))
+    )
       return;
     setDraft(undefined);
     setConflict(false);
@@ -161,64 +205,26 @@ export function SettingsForm({ connections, onSave, request }: Props) {
 
   return (
     <div className="space-y-5">
-      <fieldset disabled={!!busy || !!draft} className="space-y-3">
-        <legend className="text-lg font-semibold">RunningHub</legend>
-        <label className="block max-w-lg text-sm font-medium">
-          API Key
-          <input
-            type="password"
-            autoComplete="off"
-            className={`${inputClass} mt-1`}
-            placeholder={c?.keyPreview || "输入 API Key"}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={!key && !c?.hasKey}
-            onClick={() =>
-              void action(
-                "saving",
-                async () => {
-                  await onSave([
-                    {
-                      connectionId: connection.connectionId,
-                      baseUrl: connection.baseUrl,
-                      enabled: true,
-                      ...(key ? { apiKey: key } : {}),
-                    },
-                  ]);
-                  setKey("");
-                },
-                "连接已保存。",
-              )
-            }
-          >
-            保存并启用
-          </button>
-          <button
-            type="button"
-            className={buttonClass}
-            disabled={!c?.enabled}
-            onClick={() =>
-              void action(
-                "reading",
-                async () => {
-                  await request("test", {});
-                },
-                "连接正常。",
-              )
-            }
-          >
-            测试连接
-          </button>
-          {c?.hasKey && (
+      {fallback.dialog}
+      <div className="space-y-5" inert={!!draft || confirmOpen}>
+        <fieldset disabled={!!busy || !!draft} className="space-y-3">
+          <legend className="text-lg font-semibold">RunningHub</legend>
+          <label className="block max-w-lg text-sm font-medium">
+            API Key
+            <input
+              type="password"
+              autoComplete="off"
+              className={`${inputClass} mt-1`}
+              placeholder={c?.keyPreview || "输入 API Key"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className={buttonClass}
+              disabled={!key && !c?.hasKey}
               onClick={() =>
                 void action(
                   "saving",
@@ -227,67 +233,109 @@ export function SettingsForm({ connections, onSave, request }: Props) {
                       {
                         connectionId: connection.connectionId,
                         baseUrl: connection.baseUrl,
-                        enabled: false,
-                        clearApiKey: true,
+                        enabled: true,
+                        ...(key ? { apiKey: key } : {}),
                       },
                     ]);
                     setKey("");
                   },
-                  "已清除凭证。",
+                  "连接已保存。",
                 )
               }
             >
-              清除凭证
+              保存并启用
             </button>
-          )}
-        </div>
-      </fieldset>
-      <WorkflowCards
-        definitions={definitions}
-        configured={!!(c?.enabled && c.hasKey)}
-        loading={loading}
-        busy={!!busy || !!draft}
-        read={inspect}
-        archive={(definition) => {
-          if (
-            !window.confirm(
-              `归档「${definition.name}」？画布上的节点将无法继续运行它。`,
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={!c?.enabled}
+              onClick={() =>
+                void action(
+                  "reading",
+                  async () => {
+                    await request("test", {});
+                  },
+                  "连接正常。",
+                )
+              }
+            >
+              测试连接
+            </button>
+            {c?.hasKey && (
+              <button
+                type="button"
+                className={buttonClass}
+                onClick={() =>
+                  void action(
+                    "saving",
+                    async () => {
+                      await onSave([
+                        {
+                          connectionId: connection.connectionId,
+                          baseUrl: connection.baseUrl,
+                          enabled: false,
+                          clearApiKey: true,
+                        },
+                      ]);
+                      setKey("");
+                    },
+                    "已清除凭证。",
+                  )
+                }
+              >
+                清除凭证
+              </button>
+            )}
+          </div>
+        </fieldset>
+        <WorkflowCards
+          definitions={definitions}
+          configured={!!(c?.enabled && c.hasKey)}
+          loading={loading}
+          busy={!!busy || !!draft}
+          read={inspect}
+          remove={async (definition) => {
+            if (
+              !(await askConfirm({
+                title: `删除${sourceLabel(definition.sourceType)}`,
+                description: `确定删除「${definition.name}」吗？画布上引用它的节点和工具来源绑定将无法继续运行它。`,
+                confirmLabel: "删除",
+                destructive: true,
+              }))
             )
-          )
-            return;
-          void action(
-            "saving",
-            async () => {
-              await request("archive", {
-                id: definition.id,
-                revision: definition.revision,
-              });
-              setDefinitions((items) =>
-                items.map((item) =>
-                  item.id === definition.id
-                    ? { ...item, archived: true }
-                    : item,
-                ),
-              );
-            },
-            `${sourceLabel(definition.sourceType)}已归档。`,
-          );
-        }}
-      />
-      {!draft && error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {status && (
-        <output className="block text-sm text-muted-foreground">
-          {status}
-        </output>
-      )}
+              return;
+            void action(
+              "saving",
+              async () => {
+                await request("delete", {
+                  id: definition.id,
+                  revision: definition.revision,
+                });
+                setDefinitions((items) =>
+                  items.filter((item) => item.id !== definition.id),
+                );
+              },
+              `${sourceLabel(definition.sourceType)}已删除。`,
+            );
+          }}
+        />
+        {!draft && error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {status && (
+          <output className="block text-sm text-muted-foreground">
+            {status}
+          </output>
+        )}
+      </div>
       {draft && (
         <WorkflowEditor
           draft={draft}
           busy={busy}
+          confirmOpen={confirmOpen}
+          returnFocus={editorTrigger}
           error={error}
           conflict={conflict}
           update={(patch) => setDraft({ ...draft, ...patch, dirty: true })}
