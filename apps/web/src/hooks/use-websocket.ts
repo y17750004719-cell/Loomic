@@ -32,21 +32,9 @@ export type WebSocketHandle = {
 export function useWebSocket(getToken: () => string | null): WebSocketHandle {
   const wsRef = useRef<WebSocket | null>(null);
   const connectionIdRef = useRef(
-    (() => {
-      if (typeof sessionStorage !== "undefined") {
-        const stored = sessionStorage.getItem("ws_connection_id");
-        if (stored) return stored;
-        const id =
-          typeof crypto !== "undefined" && crypto.randomUUID
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        sessionStorage.setItem("ws_connection_id", id);
-        return id;
-      }
-      return typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    })(),
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
   );
   const [connected, setConnected] = useState(false);
   const reconnectAttempt = useRef(0);

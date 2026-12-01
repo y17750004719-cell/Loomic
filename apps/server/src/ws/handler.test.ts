@@ -35,6 +35,121 @@ afterEach(async () => {
 });
 
 describe("Agent WebSocket stream", () => {
+  it("keeps replacement sockets registered and routes acknowledgements per tab", async () => {
+    const connectionManager = new ConnectionManager();
+    const agentRuns = {
+      createRun: vi.fn(() => ({ runId: "run-ack", status: "accepted" })),
+      streamRun: async function* () {},
+    };
+    const server = Fastify();
+    servers.push(server);
+    await server.register(websocket);
+    await registerWsRoute(server, {
+      agentRuns: agentRuns as never,
+      auth: createLocalRequestAuthenticator(),
+      connectionManager,
+    });
+    await server.listen({ host: "127.0.0.1", port: 0 });
+    const address = server.server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Test server did not bind a TCP port");
+    const url = `ws://127.0.0.1:${address.port}/api/ws`;
+    const connect = (id: string) => {
+      const socket = new WebSocket(`${url}?connectionId=${id}`);
+      sockets.push(socket);
+      return new Promise<WebSocket>((resolve, reject) => {
+        socket.once("open", () => resolve(socket));
+        socket.once("error", reject);
+      });
+    };
+    const oldSocket = await connect("shared-id");
+    const newSocket = await connect("shared-id");
+    const otherTab = await connect("other-id");
+    await vi.waitFor(() => {
+      expect(connectionManager.get("shared-id")).toBeDefined();
+      expect(connectionManager.get("other-id")).toBeDefined();
+    });
+    const replacement = connectionManager.get("shared-id");
+    oldSocket.close();
+    await vi.waitFor(() => expect(oldSocket.readyState).toBe(WebSocket.CLOSED));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connectionManager.get("shared-id")).toBe(replacement);
+
+    connectionManager.bindCanvas("shared-id", "canvas-a");
+    connectionManager.bindCanvas("other-id", "canvas-b");
+    connectionManager.pushToCanvas("canvas-a", {
+      runId: "run-a",
+      timestamp: "2026-10-18T00:00:00.000Z",
+      type: "run.completed",
+    });
+    connectionManager.pushToCanvas("canvas-b", {
+      runId: "run-b",
+      timestamp: "2026-10-18T00:00:00.000Z",
+      type: "run.completed",
+    });
+    const messages = (socket: WebSocket) =>
+      new Promise<Record<string, unknown>[]>((resolve, reject) => {
+        const received: Record<string, unknown>[] = [];
+        const timeout = setTimeout(
+          () => reject(new Error("Timed out waiting for ACK")),
+          2000,
+        );
+        socket.on("message", (raw) => {
+          const message = JSON.parse(raw.toString()) as Record<string, unknown>;
+          received.push(message);
+          if (message.type === "command.ack") {
+            clearTimeout(timeout);
+            resolve(received);
+          }
+        });
+      });
+    const newMessages = messages(newSocket);
+    const otherMessages = messages(otherTab);
+    newSocket.send(
+      JSON.stringify({
+        type: "command",
+        action: "agent.run",
+        payload: {
+          conversationId: "canvas-a",
+          prompt: "hello",
+          sessionId: "session-a",
+        },
+      }),
+    );
+    otherTab.send(
+      JSON.stringify({
+        type: "command",
+        action: "agent.run",
+        payload: {
+          conversationId: "canvas-b",
+          prompt: "hello",
+          sessionId: "session-b",
+        },
+      }),
+    );
+    const [receivedNew, receivedOther] = await Promise.all([
+      newMessages,
+      otherMessages,
+    ]);
+    expect(receivedNew).toContainEqual(
+      expect.objectContaining({
+        action: "agent.run",
+        type: "command.ack",
+      }),
+    );
+    expect(
+      receivedNew.some(
+        (message) => (message.event as { runId?: string })?.runId === "run-b",
+      ),
+    ).toBe(false);
+    expect(
+      receivedOther.some(
+        (message) => (message.event as { runId?: string })?.runId === "run-a",
+      ),
+    ).toBe(false);
+    expect(agentRuns.createRun).toHaveBeenCalledTimes(2);
+  });
+
   it("accepts a run without a token, streams events and persists the reply with compaction notices", async () => {
     const status = {
       route: "gateway/chat:model",
