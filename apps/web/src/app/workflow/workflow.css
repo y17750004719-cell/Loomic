@@ -45,7 +45,6 @@
 }
 
 .workflow-flow .workflow-handle {
-  --workflow-handle-scale: 0.65;
   min-width: 0;
   min-height: 0;
   width: 0;
@@ -56,7 +55,7 @@
   opacity: 0;
   visibility: hidden;
   transform: translateY(-50%);
-  transition: opacity 160ms ease, visibility 160ms;
+  transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1), visibility 280ms;
 }
 
 .workflow-flow .workflow-handle.react-flow__handle-left {
@@ -120,13 +119,12 @@
   background-size: calc(12px / var(--workflow-zoom, 1)) calc(1.5px / var(--workflow-zoom, 1)), calc(1.5px / var(--workflow-zoom, 1)) calc(12px / var(--workflow-zoom, 1));
   background-repeat: no-repeat;
   pointer-events: none;
-  transform: translateY(-50%) translateX(var(--workflow-handle-x, var(--workflow-handle-enter-x))) scale(var(--workflow-handle-scale));
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translateY(-50%) translateX(var(--workflow-handle-x, var(--workflow-handle-enter-x)));
+  transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .workflow-flow .react-flow__node:is(:hover, :focus-visible) .workflow-handle.connectable,
 .workflow-flow:has(.react-flow__connection, .react-flow__handle.clickconnecting) .workflow-handle.connectable {
-  --workflow-handle-scale: 1;
   --workflow-handle-x: 0px;
   opacity: 1;
   visibility: visible;
@@ -134,7 +132,6 @@
 
 @media (hover: none) {
   .workflow-flow .workflow-handle.connectable {
-    --workflow-handle-scale: 1;
     --workflow-handle-x: 0px;
     opacity: 1;
     visibility: visible;
