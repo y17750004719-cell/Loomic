@@ -37,6 +37,21 @@ describe("ConnectionManager", () => {
     expect(manager.sendTo("missing", {})).toBe(false);
   });
 
+  it("does not remove a replacement connection when the old socket closes", () => {
+    const manager = new ConnectionManager();
+    const oldSocket = socket();
+    const newSocket = socket();
+    manager.register("same-id", "u1", oldSocket);
+    manager.bindCanvas("same-id", "old-canvas");
+    manager.register("same-id", "u1", newSocket);
+
+    expect(manager.remove("same-id", oldSocket)).toBe(false);
+    expect(manager.get("same-id")).toBe(newSocket);
+    expect(manager.getEntry("same-id")?.canvasId).toBeNull();
+    expect(manager.remove("same-id", newSocket)).toBe(true);
+    expect(manager.get("same-id")).toBeUndefined();
+  });
+
   it("resolves and rejects RPCs and clears indexes on removal", async () => {
     const manager = new ConnectionManager();
     const ws = socket();

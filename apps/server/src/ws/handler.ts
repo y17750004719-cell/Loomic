@@ -281,13 +281,13 @@ async function authenticateAndBind(
   socket.on("close", () => {
     log.info("disconnected", { userId: authenticatedUser.id, connectionId });
     clearInterval(pingInterval);
-    connectionManager.remove(connectionId);
+    connectionManager.remove(connectionId, socket);
   });
 
   socket.on("error", () => {
     log.error("socket_error", { userId: authenticatedUser.id, connectionId });
     clearInterval(pingInterval);
-    connectionManager.remove(connectionId);
+    connectionManager.remove(connectionId, socket);
   });
 }
 

@@ -178,4 +178,34 @@ describe("useWebSocket", () => {
     expect(FakeWebSocket.instances).toHaveLength(0);
     api.unmount();
   });
+
+  it("uses an independent connection id per hook instance and keeps it on reconnect", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    sessionStorage.setItem("ws_connection_id", "stale-shared-id");
+    const first = renderHook(() => useWebSocket(() => "token"));
+    const firstSocket = FakeWebSocket.instances[0];
+    if (!firstSocket) throw new Error("First WebSocket was not created");
+    const second = renderHook(() => useWebSocket(() => "token"));
+    const secondSocket = FakeWebSocket.instances[1];
+    if (!secondSocket) throw new Error("Second WebSocket was not created");
+
+    const connectionId = (url: string) =>
+      new URL(url).searchParams.get("connectionId");
+    expect(connectionId(firstSocket.url)).not.toBe("stale-shared-id");
+    expect(connectionId(firstSocket.url)).not.toBe(
+      connectionId(secondSocket.url),
+    );
+
+    act(() => firstSocket.onclose?.({ code: 1006 }));
+    act(() => vi.advanceTimersByTime(1000));
+    const reconnectedSocket = FakeWebSocket.instances[2];
+    if (!reconnectedSocket)
+      throw new Error("Reconnect WebSocket was not created");
+    expect(connectionId(reconnectedSocket.url)).toBe(
+      connectionId(firstSocket.url),
+    );
+    first.unmount();
+    second.unmount();
+  });
 });

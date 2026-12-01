@@ -57,11 +57,12 @@ export class ConnectionManager {
   }
 
   /** Remove a connection from all indexes. */
-  remove(connectionId: string): void {
+  remove(connectionId: string, ws?: WebSocket): boolean {
     const entry = this.connections.get(connectionId);
-    if (!entry) return;
+    if (!entry || (ws && entry.ws !== ws)) return false;
     this.removeFromIndexes(connectionId, entry);
     this.connections.delete(connectionId);
+    return true;
   }
 
   /**
