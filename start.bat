@@ -42,6 +42,7 @@ for /f "tokens=1" %%v in ('pnpm --version') do set PNPM_VERSION=%%v
 echo     已安装: %PNPM_VERSION%
 
 cd /d "%~dp0"
+if not defined LOOMIC_NO_WATCH set "LOOMIC_NO_WATCH=1"
 if not exist "data\storage\project-assets" mkdir "data\storage\project-assets"
 echo     数据保存在项目 data/ 目录
 

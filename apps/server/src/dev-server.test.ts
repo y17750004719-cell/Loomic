@@ -31,11 +31,13 @@ it.each([undefined, "2", "3"])(
       ...process,
       argv: ["node", "dev-server.mjs", ...(count ? [count] : [])],
       on: vi.fn(),
+      once: vi.fn(),
       exitCode: undefined,
     };
     vi.stubGlobal("process", taskProcess);
     const launcher = "../../../scripts/dev-server.mjs";
-    await import(launcher);
+    const { main } = await import(launcher);
+    main();
     const calls = spawn.mock.calls;
     expect(calls).toHaveLength(count ? Number(count) : 2);
     if (count) {
