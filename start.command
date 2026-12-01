@@ -12,6 +12,7 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR" || exit 1
+export LOOMIC_NO_WATCH="${LOOMIC_NO_WATCH:-1}"
 
 # Finder-launched .command files may not inherit the user's interactive shell
 # PATH. Resolve pnpm directly, with Corepack as the fallback for projects that
@@ -169,6 +170,9 @@ is_dev_process() {
   [[ "$command" == *"next dev"* ]] ||
     [[ "$command" == *"node --watch"* ]] ||
     [[ "$command" == *"sh -c node --watch"* ]] ||
+    [[ "$command" == *"dev-server.mjs"* ]] ||
+    [[ "$command" == *"--import tsx src/server.ts"* ]] ||
+    [[ "$command" == *"--import tsx src/worker.ts"* ]] ||
     [[ "$command" == *"turbo run dev"* ]] ||
     [[ "$command" == *"pnpm.mjs run dev"* ]] ||
     [[ "$command" == *"pnpm run dev"* ]]
