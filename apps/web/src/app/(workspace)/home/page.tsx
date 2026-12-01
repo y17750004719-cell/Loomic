@@ -35,7 +35,7 @@ import {
 } from "@/lib/home-example-seeds";
 import { fetchProjects } from "@/lib/server-api";
 import { formatDate } from "@/lib/utils";
-import { Trash2, Workflow } from "lucide-react";
+import { RefreshCw, Trash2, Workflow } from "lucide-react";
 
 /** Maximum number of recent projects shown on the home page. */
 const RECENT_PROJECTS_LIMIT = 4;
@@ -86,6 +86,7 @@ export default function HomePage() {
     useDeleteProject({ onDeleted: handleDeleted });
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
   const [homeDiscoveryCategories, setHomeDiscoveryCategories] = useState(
     homeDiscoverySeedCategories.map((category) => ({
       ...category,
@@ -131,6 +132,7 @@ export default function HomePage() {
   const routerRef = useRef(router);
   routerRef.current = router;
   const hasInitialized = useRef(false);
+  const projectsRequestId = useRef(0);
 
   const getToken = useCallback(() => accessTokenRef.current, []);
 
@@ -140,23 +142,34 @@ export default function HomePage() {
   const loadProjects = useCallback(async () => {
     const token = getToken();
     if (!token) return;
+    const requestId = ++projectsRequestId.current;
     setProjectsLoading(true);
+    setProjectsError(null);
     try {
       const data = await fetchProjects(token);
-      setProjects(data.projects.slice(0, RECENT_PROJECTS_LIMIT));
+      if (requestId === projectsRequestId.current)
+        setProjects(data.projects.slice(0, RECENT_PROJECTS_LIMIT));
     } catch (err) {
-      // Silently fail — the section just stays empty.
       console.warn("[home] failed to load recent projects", err);
+      if (requestId === projectsRequestId.current)
+        setProjectsError("最近项目加载失败，请检查本地服务状态后重试。");
     } finally {
-      setProjectsLoading(false);
+      if (requestId === projectsRequestId.current) setProjectsLoading(false);
     }
   }, [getToken]);
 
   useEffect(() => {
-    if (hasInitialized.current) return;
+    if (!session?.access_token || hasInitialized.current) return;
     hasInitialized.current = true;
-    loadProjects();
-  }, [loadProjects]);
+    void loadProjects();
+  }, [loadProjects, session?.access_token]);
+
+  useEffect(
+    () => () => {
+      projectsRequestId.current += 1;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!session) {
@@ -307,6 +320,15 @@ export default function HomePage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
+              onClick={() => void loadProjects()}
+              disabled={projectsLoading}
+              aria-label="刷新最近项目"
+              className="inline-flex size-9 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               onClick={() => void createNewProject()}
               disabled={creating}
               className="inline-flex min-h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
@@ -336,6 +358,22 @@ export default function HomePage() {
             </Link>
           </div>
         </motion.div>
+
+        {projectsError && !projectsLoading && (
+          <div
+            role="alert"
+            className="mb-3 flex flex-wrap items-center gap-3 text-sm text-destructive"
+          >
+            <span>{projectsError}</span>
+            <button
+              type="button"
+              onClick={() => void loadProjects()}
+              className="font-medium underline underline-offset-4"
+            >
+              重试
+            </button>
+          </div>
+        )}
 
         {projectsLoading ? (
           <HomeProjectsSkeleton />
