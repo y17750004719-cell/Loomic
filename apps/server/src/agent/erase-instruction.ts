@@ -24,7 +24,9 @@ export async function regionEditInstruction(
   const intent =
     operation === "erase"
       ? "Identify the object to remove and describe what should replace it using the surrounding scene."
-      : "Infer whether the note requests a correction, a replacement, or both. For a correction, preserve the subject's identity, main shape, pose and other traits unless the user requests a change. For a replacement, describe the new subject in the selected region, matching perspective and lighting. With no note, infer a suitable repaint from the original and its surroundings.";
+      : operation === "expand"
+        ? "Inspect the clean image for composition, perspective, lighting, colors and textures. Outpaint only the magenta border, seamlessly extending the scene across the original edges. Use any user description to guide the new content in that border and keep the original unmarked region unchanged."
+        : "Infer whether the note requests a correction, a replacement, or both. For a correction, preserve the subject's identity, main shape, pose and other traits unless the user requests a change. For a replacement, describe the new subject in the selected region, matching perspective and lighting. With no note, infer a suitable repaint from the original and its surroundings.";
   const answer: AIMessage = await model.invoke(
     [
       new SystemMessage(

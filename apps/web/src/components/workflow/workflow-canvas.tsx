@@ -12,10 +12,7 @@ import {
   getNodeDescriptor,
   useDiscoveredCanvasContexts,
 } from "@/providers/addon-nodes";
-import {
-  connectedWorkflowImages,
-  resolveEffectiveWorkflowActions,
-} from "@loomic/shared";
+import { connectedWorkflowImages } from "@loomic/shared";
 import {
   type Edge,
   ReactFlow,
@@ -66,7 +63,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     accessToken,
     imageModels,
     videoModels = [],
-    imageActions: globalActions,
+    imageActions: actions,
     refreshImageActions,
     openImageTools,
   } = props;
@@ -124,19 +121,9 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   );
   useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
-  const {
-    persistNow,
-    syncRemote,
-    flush,
-    saveError,
-    saveState,
-    actions: canvasActions,
-    saveActions: setCanvasActions,
-  } = useWorkflowPersistence(props, graph, history.acceptExternal);
-  const actions = useMemo(
-    () => resolveEffectiveWorkflowActions(globalActions, canvasActions),
-    [globalActions, canvasActions],
-  );
+  const { persistNow, syncRemote, flush, saveError, saveState } =
+    useWorkflowPersistence(props, graph, history.acceptExternal);
+
   const { selectOutput } = useWorkflowMedia(graph);
   const { uploadImage, uploadAsset, appendImage } = useWorkflowUpload(
     props,
@@ -388,9 +375,6 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       persistNow,
       syncRemote,
       actions,
-      globalActions,
-      canvasActions,
-      setCanvasActions,
       refreshImageActions,
       openImageTools,
       runImageAction,
@@ -424,9 +408,6 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       persistNow,
       syncRemote,
       actions,
-      globalActions,
-      canvasActions,
-      setCanvasActions,
       refreshImageActions,
       openImageTools,
       runImageAction,

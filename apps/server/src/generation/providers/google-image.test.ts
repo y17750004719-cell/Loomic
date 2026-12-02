@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
 import { GoogleImageProvider } from "./google-image.js";
 
 describe("GoogleImageProvider", () => {
@@ -12,49 +13,71 @@ describe("GoogleImageProvider", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("sends the clean image before the marked image to the bound Gemini model", async () => {
-    const id = "change2pro/image-gemini:nano-banana-2.1";
-    fetchMock.mockResolvedValue(
-      Response.json({
-        candidates: [
-          {
-            content: {
-              parts: [
-                { inlineData: { data: "aW1hZ2U=", mimeType: "image/png" } },
-              ],
+  it.each([
+    ["nano-banana-2.1", "4:1", "4K"],
+    ["gemini-3.1-flash-image-preview", "4:1", "4K"],
+    ["gemini-3-pro-image-preview", "21:9", "4K"],
+    ["gemini-2.5-flash-image", "21:9", undefined],
+  ])(
+    "sends two references with model-specific sizing for %s",
+    async (model, aspectRatio, imageSize) => {
+      const id = `change2pro/image-gemini:${model}`;
+      fetchMock.mockResolvedValue(
+        Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { inlineData: { data: "aW1hZ2U=", mimeType: "image/png" } },
+                ],
+              },
             },
+          ],
+        }),
+      );
+      const provider = new GoogleImageProvider("fixture", {
+        name: "change2pro/image-gemini",
+        baseUrl: "https://relay.test",
+        models: [
+          {
+            id,
+            model,
+            protocol: "gemini",
+            displayName: model,
+            description: "",
           },
         ],
-      }),
-    );
-    await new GoogleImageProvider("fixture", {
-      name: "change2pro/image-gemini",
-      baseUrl: "https://relay.test",
-      models: [
-        { id, model: "nano-banana-2.1", displayName: "Nano", description: "" },
-      ],
-      modelMap: { [id]: "nano-banana-2.1" },
-    }).generateRegion(
-      { model: id, prompt: "Remove the circle" },
-      {
-        width: 2,
-        height: 2,
-        original: "data:image/png;base64,Y2xlYW4=",
-        marked: "data:image/png;base64,bWFya2Vk",
-        selection: Buffer.alloc(4),
-      },
-    );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls.at(0) ?? [];
-    expect(String(url)).toContain(
-      "/v1beta/models/nano-banana-2.1:generateContent",
-    );
-    expect(JSON.parse(String(init?.body)).contents[0].parts).toEqual([
-      { text: "Remove the circle" },
-      { inlineData: { data: "Y2xlYW4=", mimeType: "image/png" } },
-      { inlineData: { data: "bWFya2Vk", mimeType: "image/png" } },
-    ]);
-  });
+        modelMap: { [id]: model },
+      });
+      const caps = provider.models[0]?.imageCapabilities;
+      expect(caps?.inputModes).toContain("image-to-image");
+      expect(caps?.requestFields).toContain("contents");
+      await provider.generate(
+        await buildRegionEditGenerateParams(
+          { model: id, prompt: "Remove the circle" },
+          {
+            width: 2560,
+            height: 640,
+            original: "data:image/png;base64,Y2xlYW4=",
+            marked: "data:image/png;base64,bWFya2Vk",
+            selection: Buffer.alloc(4),
+          },
+          caps,
+        ),
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls.at(0) ?? [];
+      expect(String(url)).toContain(`/v1beta/models/${model}:generateContent`);
+      const body = JSON.parse(String(init?.body));
+      expect(body.generationConfig.imageConfig.aspectRatio).toBe(aspectRatio);
+      expect(body.generationConfig.imageConfig.imageSize).toBe(imageSize);
+      expect(body.contents[0].parts).toEqual([
+        { text: "Remove the circle" },
+        { inlineData: { data: "Y2xlYW4=", mimeType: "image/png" } },
+        { inlineData: { data: "bWFya2Vk", mimeType: "image/png" } },
+      ]);
+    },
+  );
 
   it("publishes native Gemini image capabilities for configured models", () => {
     const provider = new GoogleImageProvider("key", {

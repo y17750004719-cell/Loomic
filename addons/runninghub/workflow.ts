@@ -1,4 +1,5 @@
 import type { ImageActionKind } from "@loomic/addon-sdk";
+import { MAX_IMAGE_EXPAND_DIMENSION } from "@loomic/addon-sdk/image-size";
 import { z } from "zod";
 export const scalar = z.union([
   z.string().max(100000),
@@ -146,12 +147,17 @@ export function validateFieldValue(f: Field, value: Field["defaultValue"]) {
   if (isMedia(f) && !z.string().uuid().safeParse(value).success)
     throw new Error(`${f.label}需要 Loomic 图片素材。`);
 }
-export function validateValues(fields: Field[], values: Values) {
+export function validateValues(
+  fields: Field[],
+  values: Values,
+  preparedSlots?: ReadonlySet<string>,
+) {
   for (const key of Object.keys(values))
     if (!fields.some((f) => f.slotId === key))
       throw new Error("包含未知输入。");
   for (const f of fields)
-    validateFieldValue(f, values[f.slotId] ?? f.defaultValue);
+    if (!preparedSlots?.has(f.slotId))
+      validateFieldValue(f, values[f.slotId] ?? f.defaultValue);
 }
 export function isMedia(f: Pick<Field, "kind">) {
   return f.kind === "image" || f.kind === "image-url";
@@ -172,6 +178,19 @@ export const imageActionSourceSchema = z.object({
 });
 export type RunningHubSource = z.infer<typeof imageActionSourceSchema>;
 
+const expandSide = z.number().int().min(0).max(MAX_IMAGE_EXPAND_DIMENSION);
+export const expandPaddingSchema = z
+  .strictObject({
+    left: expandSide,
+    top: expandSide,
+    right: expandSide,
+    bottom: expandSide,
+  })
+  .refine(({ left, top, right, bottom }) => left + top + right + bottom > 0);
+
+export const DEFAULT_EXPAND_PROMPT =
+  "Seamlessly extend the image into the expanded border, matching the original scene, lighting, perspective, colors, and style while keeping the original region unchanged.";
+
 export function mappedActionInputs(
   action: ImageActionKind,
   rawSource: unknown,
@@ -186,7 +205,8 @@ export function mappedActionInputs(
     !definition ||
     definition.archived ||
     definition.id !== source.definitionId ||
-    definition.revision !== source.revision
+    definition.revision !== source.revision ||
+    (source.variant && source.variant !== (definition.sourceType ?? "workflow"))
   )
     throw new Error("来源已失效，请重新选择并绑定。");
   const { map } = source;
@@ -201,12 +221,12 @@ export function mappedActionInputs(
       !imageField(map.mask) ||
       map.mask === map.image ||
       (action === "erase" && !map.maskFormat) ||
-      !mask)
+      (action !== "expand" && !mask))
   )
     throw new Error(
-      action === "repaint"
-        ? "请选择独立的蒙版图像字段。"
-        : "请选择独立的蒙版图像字段和蒙版格式。",
+      action === "erase"
+        ? "请选择独立的蒙版图像字段和蒙版格式。"
+        : "请选择独立的蒙版图像字段。",
     );
   const params = map.params ?? {};
   if (
@@ -219,18 +239,24 @@ export function mappedActionInputs(
   )
     throw new Error("参数字段已变更，请重新绑定。");
   const values = { ...params, [map.image]: image };
-  if (action !== "cutout" && map.mask && mask) values[map.mask] = mask;
-  if (action === "repaint") {
+  if (action !== "cutout" && action !== "expand" && map.mask && mask)
+    values[map.mask] = mask;
+  if (action === "repaint" || (action === "expand" && map.prompt)) {
     if (
       !map.prompt ||
       !definition.fields.some(
         (field) => field.slotId === map.prompt && field.kind === "text",
       )
     )
-      throw new Error("请选择重绘描述字段。");
-    if (!note?.trim()) throw new Error("请输入重绘描述。");
-    values[map.prompt] = note.trim();
+      throw new Error("请选择有效的描述字段。");
+    if (action === "repaint" && !note?.trim())
+      throw new Error("请输入重绘描述。");
+    values[map.prompt] = note?.trim() || DEFAULT_EXPAND_PROMPT;
   }
-  validateValues(definition.fields, values);
+  validateValues(
+    definition.fields,
+    values,
+    action === "expand" && map.mask ? new Set([map.mask]) : undefined,
+  );
   return values;
 }

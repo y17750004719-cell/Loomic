@@ -25,6 +25,29 @@ describe("OpenAI image contracts", () => {
   });
 
   it.each([
+    ["gpt-image-2.5-flare", true, true],
+    ["gpt-image-2.6-sunburst-2026-11-14", true, true],
+    ["gpt-image-2", false, true],
+    ["gpt-image-1.5", false, false],
+    ["gpt-image-2.5", false, false],
+    ["zhenzhen-image-g-v2.6-flare", false, false],
+  ])(
+    "declares objective size and mask capabilities for %s",
+    (model, mask, custom) => {
+      const caps = getOpenAIImageCapabilities(model).imageCapabilities;
+      expect(caps.supportsEditMask).toBe(mask || undefined);
+      if (custom) expect(caps.customSize).toBeDefined();
+      else expect(caps.customSize).toBeUndefined();
+      if (!custom)
+        expect(caps.exactSizes).toEqual([
+          "1024x1024",
+          "1536x1024",
+          "1024x1536",
+        ]);
+    },
+  );
+
+  it.each([
     "nano-banana",
     "nano-banana-pro",
     "relay/images:nano-banana-2",
@@ -51,6 +74,9 @@ describe("OpenAI image contracts", () => {
       maxOutputs: 1,
     });
     expect(capabilities.supportsQuality).toBe(true);
+    expect(capabilities.imageCapabilities.aspectRatios?.length).toBeGreaterThan(
+      0,
+    );
   });
 
   it.each([

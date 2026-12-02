@@ -33,13 +33,17 @@ export function useJobPolling(
             adapter.jobType === job.job_type &&
             (!action.source || action.source.type === adapter.sourceType),
         );
-      if (action && !actionAdapter) {
+      const modelAction =
+        action?.kind === "expand" &&
+        job.job_type === "image_generation" &&
+        (!action.source || action.source.type === "model");
+      if (action && !actionAdapter && !modelAction) {
         updateNodeData(nodeId, {
           error: "图片工具来源不可用，请重新启用后恢复任务。",
         });
         return;
       }
-      if (action && actionAdapter) {
+      if (action) {
         if (!isJobTerminal(job)) {
           updateNodeData(nodeId, {
             status: job.status === "running" ? "running" : "queued",
@@ -47,11 +51,23 @@ export function useJobPolling(
           });
           return;
         }
-        const output = actionAdapter.result(job);
-        const settled = { ...action };
-        delete settled[actionAdapter.idempotencyField];
-        // biome-ignore lint/performance/noDelete: settled actions must not retain execution metadata
-        delete settled.source;
+        const result = job.result;
+        const output =
+          modelAction &&
+          job.status === "succeeded" &&
+          typeof result?.asset_id === "string" &&
+          typeof result.width === "number" &&
+          result.width > 0 &&
+          typeof result.height === "number" &&
+          result.height > 0
+            ? {
+                assetId: result.asset_id,
+                width: result.width,
+                height: result.height,
+              }
+            : actionAdapter?.result(job);
+        const { source: _source, requestId: _requestId, ...settled } = action;
+        if (actionAdapter) delete settled[actionAdapter.idempotencyField];
         updateNodeData(nodeId, {
           jobId: undefined,
           imageAction: settled,

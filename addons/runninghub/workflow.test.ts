@@ -10,7 +10,12 @@ import { inspectApp } from "./server/app-parameters.js";
 
 import { inspectGraph, overrides } from "./server/client.js";
 import { mapWorkflowFields } from "./web/workflow-draft.js";
-import { workflowId } from "./workflow.js";
+import {
+  DEFAULT_EXPAND_PROMPT,
+  fieldSchema,
+  mappedActionInputs,
+  workflowId,
+} from "./workflow.js";
 
 it("retains compatible mappings and identifies fields that changed on refresh", () => {
   const clip = { class_type: "CLIPTextEncode" };
@@ -444,3 +449,80 @@ it.each([
     expect.stringContaining("aspect_ratio"),
   ]);
 });
+
+it.each(["workflow", "app"] as const)(
+  "maps %s expand inputs without a client mask and fills the optional prompt",
+  (variant) => {
+    const fields = fieldSchema.array().parse([
+      {
+        slotId: "original",
+        nodeId: "1",
+        fieldName: "image",
+        classType: "LoadImage",
+        kind: "image",
+        label: "原图",
+        required: true,
+      },
+      {
+        slotId: "mask",
+        nodeId: "2",
+        fieldName: "image",
+        classType: "LoadImageMask",
+        kind: "image",
+        label: "蒙版",
+        required: true,
+      },
+      {
+        slotId: "prompt",
+        nodeId: "3",
+        fieldName: "text",
+        classType: "CLIPTextEncode",
+        kind: "text",
+        label: "提示词",
+        required: true,
+      },
+    ]);
+    const id = "00000000-0000-4000-8000-000000000001";
+    const definition = {
+      id,
+      name: "Outpaint",
+      workflowId: "123",
+      sourceType: variant,
+      revision: 1,
+      archived: false,
+      signature: "test",
+      fields,
+    };
+    const source = {
+      type: "runninghub",
+      variant,
+      definitionId: id,
+      revision: 1,
+      map: { image: "original", mask: "mask", prompt: "prompt" },
+    };
+    expect(
+      mappedActionInputs("expand", source, definition, id, undefined, "  "),
+    ).toEqual({ original: id, prompt: DEFAULT_EXPAND_PROMPT });
+    expect(
+      mappedActionInputs("expand", source, definition, id, undefined, " 水面 "),
+    ).toEqual({ original: id, prompt: "水面" });
+    expect(
+      mappedActionInputs(
+        "expand",
+        { ...source, map: { image: "original", mask: "mask" } },
+        { ...definition, fields: fields.slice(0, 2) },
+        id,
+      ),
+    ).toEqual({ original: id });
+    for (const slot of ["original", "prompt", "unknown"]) {
+      expect(() =>
+        mappedActionInputs(
+          "expand",
+          { ...source, map: { ...source.map, mask: slot } },
+          definition,
+          id,
+        ),
+      ).toThrow("独立的蒙版");
+    }
+  },
+);

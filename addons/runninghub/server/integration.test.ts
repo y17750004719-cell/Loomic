@@ -3,11 +3,16 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Definition, Preview } from "@loomic/addon-runninghub/workflow";
+import {
+  DEFAULT_EXPAND_PROMPT,
+  type Definition,
+  type Preview,
+} from "@loomic/addon-runninghub/workflow";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
 import { providerAddons } from "../../../apps/server/src/addons/registry.js";
 import { buildApp } from "../../../apps/server/src/app.js";
+import { LOCAL_USER_ID } from "../../../apps/server/src/config/constants.js";
 import { loadServerEnv } from "../../../apps/server/src/config/env.js";
 import { createRuntimeProviderConfigStore } from "../../../apps/server/src/config/runtime-provider-config.js";
 import {
@@ -315,6 +320,8 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           bucket: "project-assets",
           object_path: "fixture/a.png",
           mime_type: "image/png",
+          byte_size: png.length,
+          created_by: LOCAL_USER_ID,
         })
         .select()
         .single();
@@ -684,8 +691,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           url: "/api/workspace/settings",
           payload: { imageActions },
         });
-      // Keep the canvas override on `binding` while the workspace default points
-      // elsewhere; the saved canvas binding must win at runtime.
+      // The saved legacy canvas source has no effect on submissions.
       expect(
         (
           await saveSources({
@@ -706,6 +712,8 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       expect(
         (await post("run", { ...actionBody, inputs: values })).statusCode,
       ).toBe(409);
+      expect((await post("run", actionBody)).statusCode).toBe(409);
+      expect((await saveSources(content.actions)).statusCode).toBe(200);
       const db = client.database.sqlite;
       const jobCount = () =>
         db.prepare("SELECT count(*) AS count FROM background_jobs").get();
@@ -831,7 +839,10 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
         note: "换成蓝色",
         source: repaintBinding,
       };
-      content.actions.repaint = repaintBinding;
+      expect(
+        (await saveSources({ ...content.actions, repaint: repaintBinding }))
+          .statusCode,
+      ).toBe(200);
       content.nodes.push({
         ...resultNode,
         id: "repaint-result",
@@ -877,6 +888,139 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       await service.markSucceeded(repaintJob.id, repaintResult);
       expect(repaintResult.outputs).toHaveLength(1);
       expect(repaintUploads).toEqual([png, repaintMask]);
+      repaintUploads.length = 0;
+      const expandBinding = { ...repaintBinding, variant: sourceType };
+      expect((await saveSources({ expand: expandBinding })).statusCode).toBe(
+        200,
+      );
+      const expand = { left: 1, top: 2, right: 3, bottom: 1 };
+      const expandAction = {
+        kind: "expand",
+        imageAssetId: asset,
+        sourceNodeId: "expand-preview",
+        expand,
+        runKey: randomUUID(),
+        source: expandBinding,
+      };
+      const expandNode = {
+        ...resultNode,
+        id: "expand-result",
+        data: { ...resultNode.data, imageAction: expandAction },
+      };
+      content.nodes.push(
+        {
+          id: "expand-preview",
+          type: "image-preview",
+          position: { x: 150, y: 0 },
+          data: { label: "扩图原图预览" },
+        },
+        expandNode,
+      );
+      content.edges.push({
+        id: "expand-preview-edge",
+        source: "input",
+        target: "expand-preview",
+      });
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const expandBody = {
+        ...repaintBody,
+        node_id: expandNode.id,
+        image_action: "expand",
+        expand,
+        idempotency_key: expandAction.runKey,
+        inputs: {
+          ...expandBinding.map.params,
+          [a.slotId]: asset,
+          [text.slotId]: DEFAULT_EXPAND_PROMPT,
+        },
+      };
+      const sizeTooBig = { ...expand, right: 4096 };
+      expandNode.data.imageAction.expand = sizeTooBig;
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const oversized = await post("run", {
+        ...expandBody,
+        expand: sizeTooBig,
+      });
+      expect(oversized.statusCode, oversized.body).toBe(400);
+      expect(oversized.json().message).toContain("4096");
+      expandNode.data.imageAction.expand = expand;
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const writeOriginal = (bytes: Buffer) =>
+        writeLocalAsset(
+          env.localStorageRoot,
+          "project-assets",
+          "fixture/a.png",
+          bytes,
+          true,
+        );
+      const corrupt = Buffer.from("not a decodable image");
+      const invalidImage = {
+        code: "invalid_input",
+        message: "扩图原图无法读取或解码。",
+      };
+      await writeOriginal(corrupt);
+      const invalidExpand = await post("run", expandBody);
+      expect(invalidExpand.statusCode, invalidExpand.body).toBe(400);
+      expect(invalidExpand.json()).toEqual(invalidImage);
+      await writeOriginal(png);
+      const expanded = await post("run", expandBody);
+      expect(expanded.statusCode, expanded.body).toBe(200);
+      const expandJob = expanded.json().job;
+      expect(expandJob.payload.image_action).toMatchObject({
+        kind: "expand",
+        expand,
+        imageSlot: a.slotId,
+        maskSlot: b.slotId,
+      });
+      expect((await post("run", expandBody)).json().job.id).toBe(expandJob.id);
+      expect(
+        (await post("run", { ...expandBody, expand: sizeTooBig })).statusCode,
+      ).toBe(409);
+      expect(
+        (await app.inject(`${url}?recoverJobs=true`))
+          .json()
+          .canvas.content.nodes.at(-1).data.jobId,
+      ).toBe(expandJob.id);
+      await service.markRunning(expandJob.id);
+      const beforeInvalidExpand = submits;
+      await writeOriginal(corrupt);
+      await expect(
+        executeWorkflow(expandJob.id, {}, ctx),
+      ).rejects.toMatchObject(invalidImage);
+      expect(submits).toBe(beforeInvalidExpand);
+      await writeOriginal(png);
+      repaintNote = DEFAULT_EXPAND_PROMPT;
+      phase = "RUNNING";
+      await expect(
+        executeWorkflow(expandJob.id, {}, ctx),
+      ).rejects.toMatchObject({ code: "workflow_pending" });
+      phase = "SUCCESS";
+      await service.markSucceeded(
+        expandJob.id,
+        await executeWorkflow(expandJob.id, {}, ctx),
+      );
+      expect(repaintUploads).toHaveLength(2);
+      const [expandedBase, mask] = repaintUploads;
+      assert(expandedBase && mask);
+      expect(await sharp(expandedBase).metadata()).toMatchObject({
+        width: 8,
+        height: 7,
+      });
+      const { data: pixels, info } = await sharp(mask)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect(info).toMatchObject({ width: 8, height: 7, channels: 4 });
+      expect([...pixels]).toEqual(
+        Array.from({ length: 56 }, (_, i) => {
+          const inside =
+            i % 8 >= 1 &&
+            i % 8 < 5 &&
+            Math.floor(i / 8) >= 2 &&
+            Math.floor(i / 8) < 6;
+          const color = inside ? 0 : 255;
+          return [color, color, color, 255];
+        }).flat(),
+      );
       repaintNote = undefined;
       if (isApp) {
         const select = demo.nodeInfoList.find(
@@ -905,7 +1049,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           code: "invalid_input",
         },
       );
-      expect(submits).toBe(isApp ? 6 : 5);
+      expect(submits).toBe(isApp ? 7 : 6);
       expect(
         (await post("archive", { id: def.id, revision: 2 })).statusCode,
       ).toBe(200);

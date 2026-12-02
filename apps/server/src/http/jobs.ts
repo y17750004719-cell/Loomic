@@ -29,6 +29,7 @@ import {
   eraseProvider,
   readEraseAssets,
   readImageToolAsset,
+  validateExpandAssets,
   validateRegionEditAssets,
 } from "../features/jobs/image-erase.js";
 import {
@@ -78,9 +79,12 @@ export async function registerJobRoutes(
                 operation: "erase" as const,
               }
             : imageToolRequestSchema.parse(request.body);
-        const label = { cutout: "抠图", erase: "擦除", repaint: "重绘" }[
-          payload.operation
-        ];
+        const label = {
+          cutout: "抠图",
+          erase: "擦除",
+          repaint: "重绘",
+          expand: "扩图",
+        }[payload.operation];
         const canvas = await erase.canvasService.getCanvas(
           user,
           payload.canvasId,
@@ -128,9 +132,7 @@ export async function registerJobRoutes(
           user,
           workspace.id,
         );
-        const bound =
-          canvas.content.actions?.[payload.operation] ??
-          settings.imageActions?.[payload.operation];
+        const bound = settings.imageActions?.[payload.operation];
         if (
           bound?.type !== "model" ||
           bound.connectionId !== payload.binding.connectionId ||
@@ -153,7 +155,29 @@ export async function registerJobRoutes(
             409,
           );
         }
-        if (canvas.content.nodes.length >= 500) {
+        const nodeId =
+          payload.operation === "expand" ? payload.nodeId : undefined;
+        if (nodeId && payload.operation === "expand") {
+          const pending = canvas.content.nodes.find(
+            (node) => node.id === nodeId,
+          );
+          const action = pending?.data.imageAction;
+          if (
+            pending?.type !== "image-input" ||
+            pending.data.assetId ||
+            action?.kind !== "expand" ||
+            action.sourceNodeId !== payload.sourceNodeId ||
+            action.imageAssetId !== payload.imageAssetId ||
+            action.requestId !== payload.requestId ||
+            !isDeepStrictEqual(action.expand, payload.expand) ||
+            (action.note ?? "") !== payload.note
+          )
+            throw new JobServiceError(
+              "job_create_failed",
+              "扩图占位节点已改变，请重新打开扩图。",
+              409,
+            );
+        } else if (canvas.content.nodes.length >= 500) {
           throw new JobServiceError(
             "job_create_failed",
             "画布最多容纳 500 个节点。",
@@ -166,14 +190,16 @@ export async function registerJobRoutes(
           payload.operation,
         );
         const scope = { workspaceId: workspace.id, userId: user.id };
-        if (payload.operation === "cutout")
-          await readImageToolAsset(
+        if (payload.operation === "cutout" || payload.operation === "expand") {
+          const original = await readImageToolAsset(
             client,
             erase.env,
             payload.imageAssetId,
             scope,
           );
-        else
+          if (payload.operation === "expand")
+            await validateExpandAssets(original, payload.expand);
+        } else
           await validateRegionEditAssets(
             ...(await readEraseAssets(client, erase.env, payload, scope)),
           );
@@ -184,7 +210,11 @@ export async function registerJobRoutes(
           jobType: "image_generation",
           idempotencyKey,
           strictIdempotency: true,
-          payload: { model, region_edit: payload },
+          payload: {
+            model,
+            ...(nodeId ? { node_id: nodeId } : {}),
+            region_edit: payload,
+          },
         });
         return reply.code(201).send(jobResponseSchema.parse({ job }));
       } catch (error) {

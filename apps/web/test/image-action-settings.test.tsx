@@ -32,12 +32,64 @@ const imageModels: ImageModelInfo[] = [
     connectionId: "images",
     model: "gpt-image-2.6-flare",
     imageCapabilities: {
-      regionEdit: "mask",
+      supportsEditMask: true,
       transparentBackground: true,
       outputFormats: ["png"],
       qualities: [],
       resolutions: [],
       inputModes: ["image-to-image"],
+      maxInputImages: 2,
+      maxOutputs: 1,
+    },
+    description: "fixture",
+    provider: "relay",
+  },
+  {
+    id: "relay/images:nano-banana-2.1",
+    displayName: "Nano",
+    providerId: "relay",
+    connectionId: "images",
+    model: "nano-banana-2.1",
+    imageCapabilities: {
+      outputFormats: [],
+      qualities: [],
+      resolutions: ["auto"],
+      inputModes: ["text-to-image", "image-to-image"],
+      maxInputImages: 14,
+      maxOutputs: 1,
+    },
+    description: "fixture",
+    provider: "relay",
+  },
+  {
+    id: "relay/images:single-image",
+    displayName: "Single image",
+    providerId: "relay",
+    connectionId: "images",
+    model: "single-image",
+    imageCapabilities: {
+      outputFormats: [],
+      qualities: [],
+      resolutions: [],
+      inputModes: ["image-to-image"],
+      maxInputImages: 1,
+      maxOutputs: 1,
+    },
+    description: "fixture",
+    provider: "relay",
+  },
+  {
+    id: "relay/images:text-only",
+    displayName: "Text only",
+    providerId: "relay",
+    connectionId: "images",
+    model: "text-only",
+    imageCapabilities: {
+      outputFormats: [],
+      qualities: [],
+      resolutions: [],
+      inputModes: ["text-to-image"],
+      maxInputImages: 1,
       maxOutputs: 1,
     },
     description: "fixture",
@@ -56,7 +108,7 @@ describe("ImageActionSettings", () => {
     return value;
   }
 
-  it.each(["cutout", "erase", "repaint"] as const)(
+  it.each(["cutout", "erase", "repaint", "expand"] as const)(
     "shows all three source choices for %s",
     (action) => {
       render(
@@ -92,6 +144,25 @@ describe("ImageActionSettings", () => {
       expect(models).toBeEnabled();
     },
   );
+
+  it("offers mask and multi-reference models but excludes single-input and text-only models", () => {
+    render(
+      <ImageActionSettings
+        action="erase"
+        token="fixture"
+        saved={undefined}
+        imageModels={imageModels}
+        onSave={vi.fn()}
+      />,
+    );
+    fireEvent.change(combo(0), { target: { value: "model" } });
+    const options = within(combo(1)).getAllByRole("option");
+    const values = options.map((option) => (option as HTMLOptionElement).value);
+    expect(values).toContain("relay/images:gpt-image-2.6-flare");
+    expect(values).toContain("relay/images:nano-banana-2.1");
+    expect(values).not.toContain("relay/images:single-image");
+    expect(values).not.toContain("relay/images:text-only");
+  });
 
   it("restores the actual RunningHub app and its fields after saving and reloading global settings", async () => {
     const definition: Definition = {
@@ -225,7 +296,7 @@ describe("ImageActionSettings", () => {
     await waitFor(expectSavedApp);
   });
 
-  it.each(["cutout", "erase", "repaint"] as const)(
+  it.each(["cutout", "erase", "repaint", "expand"] as const)(
     "saves a model binding for %s",
     async (action) => {
       const onSave = vi.fn().mockResolvedValue(undefined);
@@ -282,96 +353,70 @@ describe("ImageActionSettings", () => {
     expect(screen.getByText("已保存绑定")).toBeInTheDocument();
   });
 
-  it.each(["global", "canvas"] as const)(
-    "keeps the parent-saved %s binding after closing and reopening",
-    async (scope) => {
-      const inherited = { type: "runninghub", variant: "workflow" } as const;
-      function Parent() {
-        const [globalSource, setGlobalSource] =
-          useState<WorkflowActionSource>();
-        const [canvasSource, setCanvasSource] =
-          useState<WorkflowActionSource>();
-        const [open, setOpen] = useState(true);
-        const saved = scope === "canvas" ? canvasSource : globalSource;
-        return (
-          <>
-            <button type="button" onClick={() => setOpen(!open)}>
-              {open ? "关闭面板" : "打开面板"}
-            </button>
-            {open && (
-              <ImageActionSettings
-                action="erase"
-                token="fixture"
-                saved={saved}
-                inherited={scope === "canvas" ? inherited : undefined}
-                isOverridden={
-                  scope === "canvas" ? Boolean(canvasSource) : undefined
-                }
-                imageModels={imageModels}
-                onSave={async (source) => {
-                  if (scope === "canvas") setCanvasSource(source);
-                  else if (source) setGlobalSource(source);
-                }}
-              />
-            )}
-          </>
-        );
-      }
-
-      render(<Parent />);
-      fireEvent.change(combo(0), { target: { value: "model" } });
-      fireEvent.change(combo(1), {
-        target: { value: "relay/images:gpt-image-2.6-flare" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
-
-      await waitFor(() => expect(combo(0)).toHaveValue("model"));
-      expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
-
-      fireEvent.click(screen.getByRole("button", { name: "关闭面板" }));
-      fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
-      await waitFor(() => expect(combo(0)).toHaveValue("model"));
-      expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
-    },
-  );
-
-  it.each([true, false])(
-    "clears a saved binding after selecting the empty option (canvas: %s)",
-    async (isOverridden) => {
-      const saved = {
-        type: "model",
-        connectionId: "relay/images",
-        modelId: "gpt-image-2.6-flare",
-      } as const;
-      const onSave = vi.fn().mockResolvedValue(undefined);
-      render(
-        <ImageActionSettings
-          action="erase"
-          token="fixture"
-          saved={saved}
-          inherited={isOverridden ? saved : undefined}
-          isOverridden={isOverridden}
-          imageModels={imageModels}
-          onSave={onSave}
-        />,
+  it("keeps the workspace binding after closing and reopening", async () => {
+    function Parent() {
+      const [globalSource, setGlobalSource] = useState<WorkflowActionSource>();
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(!open)}>
+            {open ? "关闭面板" : "打开面板"}
+          </button>
+          {open && (
+            <ImageActionSettings
+              action="erase"
+              token="fixture"
+              saved={globalSource}
+              imageModels={imageModels}
+              onSave={async (source) => setGlobalSource(source)}
+            />
+          )}
+        </>
       );
-      fireEvent.change(combo(0), { target: { value: "" } });
-      fireEvent.click(
-        screen.getByRole("button", {
-          name: isOverridden ? "跟随全局默认" : "清除配置",
-        }),
-      );
-      expect(
-        await screen.findByText(
-          isOverridden ? "已恢复跟随全局默认" : "已清除绑定",
-        ),
-      ).toBeVisible();
-      expect(onSave).toHaveBeenCalledExactlyOnceWith(undefined);
-      expect(combo(0)).toHaveValue(isOverridden ? "model" : "");
-      if (isOverridden)
-        expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
-    },
-  );
+    }
+
+    render(<Parent />);
+    fireEvent.change(combo(0), { target: { value: "model" } });
+    fireEvent.change(combo(1), {
+      target: { value: "relay/images:gpt-image-2.6-flare" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
+
+    await waitFor(() => expect(combo(0)).toHaveValue("model"));
+    expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭面板" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开面板" }));
+    await waitFor(() => expect(combo(0)).toHaveValue("model"));
+    expect(combo(1)).toHaveValue("relay/images:gpt-image-2.6-flare");
+  });
+
+  it("clears a workspace binding after selecting the empty option", async () => {
+    const saved = {
+      type: "model",
+      connectionId: "relay/images",
+      modelId: "gpt-image-2.6-flare",
+    } as const;
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ImageActionSettings
+        action="erase"
+        token="fixture"
+        saved={saved}
+        imageModels={imageModels}
+        onSave={onSave}
+      />,
+    );
+    fireEvent.change(combo(0), { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "清除配置",
+      }),
+    );
+    expect(await screen.findByText("已清除绑定")).toBeVisible();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(combo(0)).toHaveValue("");
+  });
 
   it.each(["workflow", "app"] as const)(
     "explains the required repaint mask channel for %s",

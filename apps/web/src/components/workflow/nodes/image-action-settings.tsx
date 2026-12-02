@@ -21,20 +21,16 @@ export function ImageActionSettings({
   action,
   token,
   saved,
-  inherited,
-  isOverridden,
   imageModels,
   onSave,
 }: {
   action: ImageAction;
   token: string;
   saved: WorkflowActionSource | undefined;
-  inherited?: WorkflowActionSource | undefined;
-  isOverridden?: boolean | undefined;
   imageModels: ImageModelInfo[];
   onSave: (source: WorkflowActionSource | undefined) => Promise<void>;
 }) {
-  const activeSource = isOverridden ? saved : (inherited ?? saved);
+  const activeSource = saved;
   const activeKey = stableKey(activeSource);
   const syncedKey = useRef(activeKey);
   const compatibleModels = imageModels.flatMap((model) => {
@@ -100,7 +96,7 @@ export function ImageActionSettings({
     setSaving(true);
     void onSave(source)
       .then(() => {
-        const next = source ?? (isOverridden ? inherited : undefined);
+        const next = source;
         syncedKey.current = stableKey(next);
         setChoice(
           next
@@ -114,15 +110,7 @@ export function ImageActionSettings({
         );
         setAddonBinding(next);
         setModelBinding(workflowModelActionSourceSchema.safeParse(next).data);
-        if (!source && next?.type === choice?.type)
-          setFormVersion((version) => version + 1);
-        setStatus(
-          source
-            ? "已保存绑定"
-            : isOverridden
-              ? "已恢复跟随全局默认"
-              : "已清除绑定",
-        );
+        setStatus(source ? "已保存绑定" : "已清除绑定");
       })
       .catch((error) => {
         setStatus(sanitizeErrorMessage(error, "无法保存工具来源，请重试。"));
@@ -135,15 +123,7 @@ export function ImageActionSettings({
   const renderSave = (props?: { disabled: boolean; onClick(): void }) => (
     <div className="flex items-center justify-end gap-2">
       <output className="mr-auto text-muted-foreground">{status}</output>
-      {isOverridden ? (
-        <Button
-          variant="ghost"
-          disabled={saving}
-          onClick={() => save(undefined)}
-        >
-          跟随全局默认
-        </Button>
-      ) : saved ? (
+      {saved ? (
         <Button
           variant="ghost"
           disabled={saving}
@@ -202,15 +182,7 @@ export function ImageActionSettings({
           )}
         </select>
       </label>
-      {isOverridden !== undefined && (
-        <p className="text-xs text-muted-foreground">
-          {isOverridden
-            ? "当前使用此画布的自定义来源（已覆盖全局默认）。"
-            : inherited
-              ? "当前跟随全局默认来源。"
-              : "当前跟随全局默认（全局尚未配置来源）。"}
-        </p>
-      )}
+
       {choice?.type === "model" && (
         <>
           <label className="grid gap-1">

@@ -8,7 +8,6 @@ import {
 } from "@loomic/shared";
 import { fileTypeFromBuffer } from "file-type";
 import OpenAI, { toFile } from "openai";
-import sharp from "sharp";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { imageOutputOptionsSchema } from "../image-options.js";
@@ -16,7 +15,6 @@ import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
-  ImageRegion,
   ModelInfo,
 } from "../types.js";
 import { GenerationError, downloadImageBuffer } from "../utils.js";
@@ -48,6 +46,19 @@ export class OpenAIImageProvider implements ImageProvider {
         model.model ??
         model.id;
       const capabilities = getOpenAIImageCapabilities(capabilityModel);
+      const isImagesProtocol =
+        model.protocol === "openai-image" || model.protocol === undefined;
+      const supportsEditMask =
+        isImagesProtocol &&
+        capabilities.imageCapabilities.supportsEditMask === true;
+      const inputModes = isImagesProtocol
+        ? capabilities.imageCapabilities.inputModes
+        : capabilities.imageCapabilities.inputModes.filter(
+            (mode) => mode !== "image-to-image",
+          );
+      const maxInputImages = isImagesProtocol
+        ? capabilities.imageCapabilities.maxInputImages
+        : 0;
       const providerAspectRatio =
         (model.protocol === "openai-image" || model.protocol === undefined) &&
         imageModelSupportsAspectRatio(capabilities.imageCapabilities)
@@ -55,9 +66,11 @@ export class OpenAIImageProvider implements ImageProvider {
             ? "aspect-ratio-auto"
             : "size-auto"
           : undefined;
-      const regionEdit =
+      const { supportsEditMask: _mask, ...baseCapabilities } =
+        capabilities.imageCapabilities;
+      const supportsImageEdit =
         model.protocol === "openai-image" &&
-        /^gpt-image-2\.[56]-(flare|sunburst)$/.test(capabilityModel);
+        inputModes.includes("image-to-image");
       return {
         ...model,
         ...(capabilities.supportsOutputFormat
@@ -72,15 +85,17 @@ export class OpenAIImageProvider implements ImageProvider {
           : {}),
         ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
         imageCapabilities: {
-          ...capabilities.imageCapabilities,
-          ...(regionEdit
+          ...baseCapabilities,
+          inputModes,
+          maxInputImages,
+          ...(supportsEditMask ? { supportsEditMask: true } : {}),
+          ...(supportsImageEdit
             ? {
                 requestFields: [
-                  ...(capabilities.imageCapabilities.requestFields ?? []),
+                  ...(baseCapabilities.requestFields ?? []),
                   "image[]",
-                  "mask",
+                  ...(supportsEditMask ? ["mask"] : []),
                 ],
-                regionEdit: "mask" as const,
               }
             : {}),
           ...(providerAspectRatio ? { providerAspectRatio } : {}),
@@ -98,36 +113,41 @@ export class OpenAIImageProvider implements ImageProvider {
     });
   }
 
-  async generateRegion(params: ImageGenerateParams, region: ImageRegion) {
-    const rgba = Buffer.alloc(region.selection.length * 4, 255);
-    for (let index = 0; index < region.selection.length; index++) {
-      if ((region.selection[index] ?? 0) > 0) rgba[index * 4 + 3] = 0;
-    }
-    const editMask = await sharp(rgba, {
-      raw: { width: region.width, height: region.height, channels: 4 },
-    })
-      .png()
-      .toBuffer();
-    return this.generate({
-      ...params,
-      inputImages: [region.original],
-      editMask,
-    });
-  }
-
   validateParams(initialParams: ImageGenerateParams): void {
     const params = {
       ...initialParams,
       ...imageOutputOptionsSchema.parse(initialParams),
     };
-    const model = this.modelMap[params.model] ?? params.model;
+    const mappedModel = this.modelMap[params.model];
+    const model = mappedModel ?? params.model;
+    const entry = this.models.find(({ id }) => id === params.model);
     const ruleModel =
-      this.models.find((item) => item.id === params.model)?.capabilityModel ??
-      model;
+      entry?.capabilityModel ?? mappedModel ?? entry?.model ?? params.model;
     const capabilities = getOpenAIImageCapabilities(ruleModel);
-    const providerAspectRatio = this.models.find(
-      ({ id }) => id === params.model,
-    )?.imageCapabilities?.providerAspectRatio;
+    if (params.editMask) {
+      if (
+        capabilities.imageCapabilities.supportsEditMask !== true ||
+        (entry?.protocol !== undefined && entry.protocol !== "openai-image")
+      )
+        throw new GenerationError(
+          this.name,
+          "unsupported_option",
+          "This OpenAI model does not support edit masks.",
+        );
+      if (params.outputFormat === "gif" || params.outputFormat === "svg")
+        throw new GenerationError(
+          this.name,
+          "unsupported_format",
+          "OpenAI mask editing requires static images.",
+        );
+      if (!params.inputImages?.length)
+        throw new GenerationError(
+          this.name,
+          "invalid_input",
+          "OpenAI mask editing requires an input image.",
+        );
+    }
+    const providerAspectRatio = entry?.imageCapabilities?.providerAspectRatio;
     const inputFidelity = params.inputFidelity;
     if (params.aspectRatioMode && !providerAspectRatio)
       throw new GenerationError(
@@ -250,15 +270,19 @@ export class OpenAIImageProvider implements ImageProvider {
         "unsupported_option",
         `input_fidelity is not supported for ${ruleModel} in this mode.`,
       );
+    const maxInputImages =
+      entry?.imageCapabilities?.maxInputImages ??
+      capabilities.imageCapabilities.maxInputImages;
     if (
-      capabilities.imageCapabilities.maxInputImages !== undefined &&
-      (params.inputImages?.length ?? 0) >
-        capabilities.imageCapabilities.maxInputImages
+      maxInputImages !== undefined &&
+      (params.inputImages?.length ?? 0) > maxInputImages
     )
       throw new GenerationError(
         this.name,
         "invalid_input",
-        `此模型最多支持 ${capabilities.imageCapabilities.maxInputImages} 张参考图。`,
+        maxInputImages === 0
+          ? "当前协议不支持参考图输入。"
+          : `此模型最多支持 ${maxInputImages} 张参考图。`,
       );
     try {
       const sizing = {
@@ -287,13 +311,12 @@ export class OpenAIImageProvider implements ImageProvider {
       ...initialParams,
       ...imageOutputOptionsSchema.parse(initialParams),
     };
-    const model = this.modelMap[params.model] ?? params.model;
+    const mappedModel = this.modelMap[params.model];
+    const model = mappedModel ?? params.model;
+    const entry = this.models.find(({ id }) => id === params.model);
     const ruleModel =
-      this.models.find((item) => item.id === params.model)?.capabilityModel ??
-      model;
-    const providerAspectRatio = this.models.find(
-      ({ id }) => id === params.model,
-    )?.imageCapabilities?.providerAspectRatio;
+      entry?.capabilityModel ?? mappedModel ?? entry?.model ?? params.model;
+    const providerAspectRatio = entry?.imageCapabilities?.providerAspectRatio;
     this.validateParams(params);
     const capabilities = getOpenAIImageCapabilities(ruleModel);
     const options = resolveOpenAIImageOptions({ ...params, model: ruleModel });

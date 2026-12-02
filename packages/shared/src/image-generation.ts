@@ -1,3 +1,5 @@
+import type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
+
 export const IMAGE_RATIOS = {
   square: "1:1",
   portrait: "2:3",
@@ -39,7 +41,8 @@ export interface ImageModelCapabilities {
   defaultResolution?: string | undefined;
   /** Native request-body fields supported by this model on its selected protocol. */
   requestFields?: readonly string[] | undefined;
-  regionEdit?: "mask" | "reference-images" | undefined;
+  /** Whether the model's wire protocol accepts an alpha edit mask. */
+  supportsEditMask?: boolean | undefined;
   transparentBackground?: boolean | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
@@ -55,6 +58,7 @@ export interface ImageModelCapabilities {
   thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
   defaultThinkingLevel?: ImageThinkingLevel | undefined;
   supportsCustomSize?: boolean | undefined;
+  customSize?: ImageCustomSizeBounds | undefined;
   supportsExactSize?: boolean | undefined;
   /** Explicit WxH values accepted by a fixed-size model. */
   exactSizes?: readonly string[] | undefined;
@@ -76,6 +80,8 @@ export interface ImageModelCapabilities {
     frameDurationStepMs?: number | undefined;
   };
 }
+
+export type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
 
 export type ImageOutputOptions = {
   outputFormat?: ImageOutputFormat | undefined;
@@ -221,3 +227,5 @@ export function nearestImageAspectRatio(
     supported[0] ?? "1:1",
   );
 }
+
+export { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";

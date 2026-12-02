@@ -1,7 +1,7 @@
 import {
-  canonicalVideoRequestSchema,
   type CanonicalVideoRequest,
   type VideoGenerationPayload,
+  canonicalVideoRequestSchema,
 } from "@loomic/shared";
 import {
   getAvailableVideoModels,

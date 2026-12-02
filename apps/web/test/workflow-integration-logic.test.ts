@@ -256,9 +256,8 @@ describe("workflow background result synchronization", () => {
     };
     const remote = {
       ...content([...(persisted.nodes as WorkflowNode[]), agent()]),
-      actions: legacy.actions,
     };
-    expect(workflowContentKey(legacy)).not.toBe(workflowContentKey(persisted));
+    expect(workflowContentKey(legacy)).toBe(workflowContentKey(persisted));
     expect(mergeWorkflowRemote(legacy, local, remote).nodes).toEqual([
       ...local.nodes,
       remote.nodes[1],

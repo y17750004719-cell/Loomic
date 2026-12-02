@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
-  }
+    ".": "./src/index.ts",
+    "./image-size": "./src/image-size.ts",
+    "./image-expand": "./src/image-expand.ts"
+  },
+  "dependencies": { "sharp": "^0.34.5" }
 }

@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { saveGlobalImageAction } from "@/lib/save-image-action";
 import type { ImageModelInfo } from "@/lib/server-api";
 import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
 import { GripVertical, Pin, PinOff, RotateCcw } from "lucide-react";
@@ -36,8 +37,7 @@ export function SelectionToolbarSettings({
   token,
   imageModels,
   globalActions,
-  canvasActions,
-  setCanvasActions,
+  refreshImageActions,
   entry = "layout",
 }: {
   open: boolean;
@@ -45,12 +45,11 @@ export function SelectionToolbarSettings({
   preference: SelectionToolPreference;
   setPreference: (preference: SelectionToolPreference) => void;
   onClose: () => void;
-  openImageTools: () => void;
+  openImageTools: (action: ImageAction) => void;
   token: string;
   imageModels: ImageModelInfo[];
   globalActions?: WorkflowActions | undefined;
-  canvasActions?: WorkflowActions | undefined;
-  setCanvasActions?: WorkflowCanvasContextValue["setCanvasActions"];
+  refreshImageActions?: WorkflowCanvasContextValue["refreshImageActions"];
   entry?: "layout" | ImageAction;
 }) {
   const [tab, setTab] = useState<"layout" | "sources">(
@@ -65,8 +64,8 @@ export function SelectionToolbarSettings({
     if (entry !== "layout") setAction(entry);
   }, [entry, open]);
   const saveSource = async (source: WorkflowActionSource | undefined) => {
-    if (!setCanvasActions) throw new Error("无法保存画布工具来源。");
-    await setCanvasActions(action, source);
+    await saveGlobalImageAction(token, action, source);
+    await refreshImageActions?.();
   };
   return (
     <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
@@ -77,7 +76,7 @@ export function SelectionToolbarSettings({
         <DialogHeader>
           <DialogTitle>自定义工具栏</DialogTitle>
           <DialogDescription>
-            固定或排列常用工具，或为当前画布设置图片工具来源。
+            固定或排列常用工具，或配置全局图片工具来源。
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-1 border-b border-border" role="tablist">
@@ -105,12 +104,20 @@ export function SelectionToolbarSettings({
           />
         ) : (
           <div className="grid gap-4">
-            <div className="flex gap-1" role="tablist" aria-label="图片工具">
+            <p className="text-sm text-muted-foreground">
+              配置图片工具来源（全局作用于所有画布）
+            </p>
+            <div
+              className="flex flex-wrap gap-1"
+              role="tablist"
+              aria-label="图片工具"
+            >
               {(
                 [
                   ["cutout", "抠图"],
                   ["erase", "擦除"],
                   ["repaint", "局部重绘"],
+                  ["expand", "扩图"],
                 ] as const
               ).map(([id, label]) => (
                 <Button
@@ -121,7 +128,6 @@ export function SelectionToolbarSettings({
                   onClick={() => setAction(id)}
                 >
                   {label}
-                  {canvasActions?.[id] ? "（已覆盖）" : ""}
                 </Button>
               ))}
             </div>
@@ -129,14 +135,12 @@ export function SelectionToolbarSettings({
               key={action}
               action={action}
               token={token}
-              saved={canvasActions?.[action]}
-              inherited={globalActions?.[action]}
-              isOverridden={canvasActions?.[action] !== undefined}
+              saved={globalActions?.[action]}
               imageModels={imageModels}
               onSave={saveSource}
             />
-            <Button variant="ghost" onClick={openImageTools}>
-              前往设置修改全局默认
+            <Button variant="ghost" onClick={() => openImageTools(action)}>
+              前往设置页
             </Button>
             <div className="flex justify-end border-t border-border pt-4">
               <DialogClose render={<Button type="button" size="sm" />}>

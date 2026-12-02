@@ -260,21 +260,28 @@ export function inspectSource(
 export async function overrides(
   fields: Field[],
   values: Values,
-  upload: (id: string) => Promise<{ fileName: string; download_url: string }>,
+  upload: (
+    id: string,
+    slot: string,
+  ) => Promise<{ fileName: string; download_url: string }>,
+  preparedSlots?: ReadonlySet<string>,
 ) {
-  validateValues(fields, values);
+  validateValues(fields, values, preparedSlots);
   const uploads = new Map<string, Awaited<ReturnType<typeof upload>>>();
   const result = [];
   for (const f of fields) {
     let value = values[f.slotId] ?? f.defaultValue;
-    if (value === undefined) continue;
+    const prepared = preparedSlots?.has(f.slotId);
+    if (value === undefined && !prepared) continue;
     if (isMedia(f)) {
-      if (!value) continue;
-      const id = String(value);
-      const file = uploads.get(id) ?? (await upload(id));
-      uploads.set(id, file);
+      if (!value && !prepared) continue;
+      const id = String(value ?? "");
+      const key = prepared ? `${f.slotId}:${id}` : id;
+      const file = uploads.get(key) ?? (await upload(id, f.slotId));
+      uploads.set(key, file);
       value = f.kind === "image" ? file.fileName : file.download_url;
     }
+    if (value === undefined) continue;
     result.push({
       nodeId: f.nodeId,
       fieldName: f.fieldName,

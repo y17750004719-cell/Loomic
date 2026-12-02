@@ -31,10 +31,12 @@ import {
 import {
   eraseProvider,
   prepareEraseAssets,
+  prepareExpandAssets,
   readEraseAssets,
   readImageToolAsset,
 } from "../image-erase.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
+import { buildRegionEditGenerateParams } from "../region-edit-request.js";
 
 const MAX_PROVIDER_WAIT_MS = 30 * 60 * 1000;
 const PROVIDER_POLL_INTERVAL_MS = 5_000;
@@ -152,9 +154,12 @@ registerExecutor(
       jobRow.payload.region_edit
         ? storedImageToolRequestSchema.parse(jobRow.payload.region_edit)
         : undefined;
-    const editLabel = { cutout: "抠图", erase: "擦除", repaint: "重绘" }[
-      edit?.operation ?? "erase"
-    ];
+    const editLabel = {
+      cutout: "抠图",
+      erase: "擦除",
+      repaint: "重绘",
+      expand: "扩图",
+    }[edit?.operation ?? "erase"];
     if (!payload.prompt && !edit)
       throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
 
@@ -187,11 +192,8 @@ registerExecutor(
           params: { model, prompt: "" } satisfies ImageGenerateParams,
         }
       : fromImageJobPayload({ ...payload, model }, { providerName });
-    const {
-      provider,
-      params,
-    }: { provider: typeof prepared.provider; params: ImageGenerateParams } =
-      prepared;
+    const provider = prepared.provider;
+    let params: ImageGenerateParams = prepared.params;
 
     const heartbeatTimer = setInterval(() => {
       void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
@@ -252,16 +254,27 @@ registerExecutor(
         }
         const assetScope = { workspaceId, userId: createdBy ?? "" };
         const regionEdit = edit?.operation === "cutout" ? undefined : edit;
-        const region = regionEdit
-          ? await prepareEraseAssets(
-              ...(await readEraseAssets(
-                admin,
-                ctx.env,
-                regionEdit,
-                assetScope,
-              )),
-            )
-          : undefined;
+        const region =
+          regionEdit?.operation === "expand"
+            ? await prepareExpandAssets(
+                await readImageToolAsset(
+                  admin,
+                  ctx.env,
+                  regionEdit.imageAssetId,
+                  assetScope,
+                ),
+                regionEdit.expand,
+              )
+            : regionEdit
+              ? await prepareEraseAssets(
+                  ...(await readEraseAssets(
+                    admin,
+                    ctx.env,
+                    regionEdit,
+                    assetScope,
+                  )),
+                )
+              : undefined;
         if (edit?.operation === "cutout") {
           const input = await readImageToolAsset(
             admin,
@@ -296,31 +309,17 @@ registerExecutor(
               `默认 Agent 未能生成${editLabel}指令。请核对模型连接后重试。`,
             );
           }
+          params = await buildRegionEditGenerateParams(
+            params,
+            region,
+            editProvider?.modelInfo.imageCapabilities,
+          );
         }
 
-        if (region && provider.generateRegion) {
-          try {
-            generated = await provider.generateRegion(params, region);
-          } catch (error) {
-            throw new ImageJobError(
-              "erase_provider_failed",
-              `${editLabel}供应商请求失败，重新提交可能再次计费：${error instanceof Error ? error.message : String(error)}`,
-              { cause: error },
-            );
-          }
-          await persistProviderOutput(admin, jobId, generated);
-        } else if (
-          provider.getPrediction &&
-          (region ? provider.createRegionPrediction : provider.createPrediction)
-        ) {
+        if (provider.createPrediction && provider.getPrediction) {
           let prediction: AsyncImagePrediction;
           try {
-            const submitted = region
-              ? await provider.createRegionPrediction?.(params, region)
-              : await provider.createPrediction?.(params);
-            if (!submitted)
-              throw new Error("Provider did not submit a prediction.");
-            prediction = submitted;
+            prediction = await provider.createPrediction(params);
           } catch (error) {
             throw new ImageJobError(
               "provider_submit_failed",
@@ -350,8 +349,10 @@ registerExecutor(
             result = await provider.generate(params);
           } catch (error) {
             throw new ImageJobError(
-              "provider_generation_failed",
-              `供应商生图失败（${model}）：${error instanceof Error ? error.message : String(error)}`,
+              region ? "erase_provider_failed" : "provider_generation_failed",
+              region
+                ? `${editLabel}供应商请求失败，重新提交可能再次计费：${error instanceof Error ? error.message : String(error)}`
+                : `供应商生图失败（${model}）：${error instanceof Error ? error.message : String(error)}`,
               { cause: error },
             );
           }

@@ -1,5 +1,11 @@
 import {
+  buildExpandAssets,
+  validateExpandAssets as checkExpandAssets,
+} from "@loomic/addon-sdk/image-expand";
+import {
+  type ImageExpandPadding,
   type ImageRegionEditRequest,
+  type RegionEditOperation,
   imageToolModelBindingFor,
 } from "@loomic/shared";
 import sharp from "sharp";
@@ -15,7 +21,7 @@ import { JobServiceError } from "./job-service.js";
 export function eraseProvider(
   env: ServerEnv,
   binding: ImageRegionEditRequest["binding"],
-  operation: ImageRegionEditRequest["operation"] | "cutout" = "erase",
+  operation: RegionEditOperation | "cutout" = "erase",
 ) {
   const model = `${binding.connectionId}:${binding.modelId}`;
   const entry = getAvailableImageModels().find(
@@ -43,18 +49,7 @@ export function eraseProvider(
     );
   }
   const provider = getImageProvider(entry.provider);
-  if (
-    operation !== "cutout" &&
-    !provider.generateRegion &&
-    !(provider.createRegionPrediction && provider.getPrediction)
-  ) {
-    throw new JobServiceError(
-      "job_create_failed",
-      "该模型不支持区域编辑。",
-      400,
-    );
-  }
-  return { model, provider };
+  return { model, provider, modelInfo: entry };
 }
 
 export async function readEraseAssets(
@@ -160,6 +155,41 @@ export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
     .ensureAlpha()
     .png()
     .toBuffer();
+  return buildRegionEditAssets(clean, width, height, alpha);
+}
+
+export async function validateExpandAssets(
+  original: Buffer,
+  expand: ImageExpandPadding,
+) {
+  try {
+    await checkExpandAssets(original, expand);
+  } catch (error) {
+    throw new JobServiceError(
+      "job_create_failed",
+      error instanceof Error ? error.message : "无法读取扩图素材。",
+      400,
+    );
+  }
+}
+
+export async function prepareExpandAssets(
+  original: Buffer,
+  expand: ImageExpandPadding,
+) {
+  const { clean, width, height, alpha } = await buildExpandAssets(
+    original,
+    expand,
+  );
+  return buildRegionEditAssets(clean, width, height, alpha);
+}
+
+async function buildRegionEditAssets(
+  clean: Buffer,
+  width: number,
+  height: number,
+  alpha: Buffer,
+) {
   const rgba = Buffer.alloc(alpha.length * 4, 255);
   for (let i = 0; i < alpha.length; i++) {
     rgba[i * 4 + 1] = 0;

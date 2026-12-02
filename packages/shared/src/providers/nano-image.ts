@@ -1,4 +1,5 @@
 import type { ImageModelCapabilities } from "../image-generation.js";
+import { getGeminiImageCapabilities } from "./gemini.js";
 
 function isNanoBananaModelName(native: string): boolean {
   return (
@@ -27,6 +28,7 @@ export function getNanoBananaCapabilities(
     inputModes: ["text-to-image", "image-to-image"],
     maxInputImages: 14,
     maxOutputs: 1,
+    aspectRatios: Object.values(getGeminiImageCapabilities(native).ratios),
   };
 }
 

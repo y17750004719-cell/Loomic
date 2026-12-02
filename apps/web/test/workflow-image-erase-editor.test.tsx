@@ -135,7 +135,11 @@ it.each(["erase", "repaint"] as const)(
                 providerId: "fixture",
                 connectionId: "test",
                 model: "edit",
-                imageCapabilities: { regionEdit: "openai-mask" },
+                imageCapabilities: {
+                  supportsEditMask: true,
+                  inputModes: ["image-to-image"],
+                  maxInputImages: 2,
+                },
               },
             ],
           } as unknown as WorkflowCanvasContextValue

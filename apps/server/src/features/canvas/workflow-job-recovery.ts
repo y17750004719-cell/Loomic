@@ -19,6 +19,8 @@ export async function recoverWorkflowJobs(
       (data.imageAction || descriptor?.jobType) &&
       !data.jobId &&
       (["queued", "running"].includes(String(data.status)) ||
+        (data.status === "failed" &&
+          node.data.imageAction?.kind === "expand") ||
         Boolean(descriptor?.pendingField && data[descriptor.pendingField]))
     );
   });
@@ -42,11 +44,17 @@ export async function recoverWorkflowJobs(
           ? item.sourceType === action.source.type
           : typeof action[item.idempotencyField] === "string",
       );
-    const jobType = action ? actionDescriptor?.jobType : descriptor?.jobType;
+    const modelRequest = action?.kind === "expand" && action.requestId;
+    const jobType = modelRequest
+      ? "image_generation"
+      : action
+        ? actionDescriptor?.jobType
+        : descriptor?.jobType;
     if (!jobType) continue;
     const data = node.data as Record<string, unknown>;
-    const idempotencyKey =
-      action && actionDescriptor
+    const idempotencyKey = modelRequest
+      ? `expand:${modelRequest}`
+      : action && actionDescriptor
         ? action[actionDescriptor.idempotencyField]
         : descriptor?.idempotencyField
           ? data[descriptor.idempotencyField]
@@ -62,6 +70,17 @@ export async function recoverWorkflowJobs(
     const outputs = node.data.outputs as { jobId: string }[] | undefined;
     if (latest && !outputs?.some((output) => output.jobId === latest.id))
       node.data.jobId = latest.id;
-    else node.data.status = "idle";
+    else if (action?.kind === "expand") {
+      if (!latest) {
+        action.source = undefined;
+        action.requestId = undefined;
+        for (const { idempotencyField } of imageActionDescriptors)
+          action[idempotencyField] = undefined;
+      }
+      if (node.data.status !== "failed") {
+        node.data.status = "failed";
+        node.data.error = "扩图任务未能恢复，请重试。";
+      }
+    } else if (node.data.status !== "failed") node.data.status = "idle";
   }
 }

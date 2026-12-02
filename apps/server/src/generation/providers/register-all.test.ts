@@ -1,7 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { imageEraseBindingFor, imageToolModelBindingFor } from "@loomic/shared";
+import {
+  imageToolModelBindingFor,
+  resolveRegionEditStrategy,
+} from "@loomic/shared";
 import Fastify from "fastify";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +18,7 @@ import { getExecutor } from "../../features/jobs/job-executor.js";
 import { createJobService } from "../../features/jobs/job-service.js";
 import "../../features/jobs/executors/image-generation.js";
 import { emptyWorkflowContent } from "../../features/canvas/workflow-canvas-service.js";
+import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
 import { registerImageModelRoutes } from "../../http/image-models.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
 import { createLocalClient } from "../../local-client.js";
@@ -77,16 +81,63 @@ describe("registerAllProviders OpenAI connections", () => {
     expect(getAvailableVideoModels()).toHaveLength(1);
   });
 
-  it("uses the same declared model capabilities in the directory and repaint submission", async () => {
-    const openai = [
+  it("uses the same declared model capabilities in the directory, repaint and expand submissions", async () => {
+    const openaiMask = [
       "gpt-image-2.5-flare",
       "gpt-image-2.5-sunburst",
       "gpt-image-2.6-flare",
       "gpt-image-2.6-sunburst",
     ];
-    const zhenzhen = [
+    const zhenzhenMask = [
       "zhenzhen-image-g-v2.6-flare",
       "zhenzhen-image-g-v2.6-sunburst",
+    ];
+    const oldOpenai = [
+      "gpt-image-1",
+      "gpt-image-1-mini",
+      "gpt-image-1.5",
+      "gpt-image-2",
+      "chatgpt-image-latest",
+    ];
+    const openaiReferences = [
+      "nano-banana-2.1",
+      "nano-banana-pro",
+      "nano-banana",
+      "nano-banana-2",
+      "gemini-3.1-flash-image-preview",
+      "gpt-image-1",
+      "gpt-image-1-mini",
+      "gpt-image-1.5",
+      "gpt-image-2",
+      "chatgpt-image-latest",
+    ];
+    const gemini = [
+      "nano-banana-2.1",
+      "gemini-3.1-flash-image-preview",
+      "gemini-3-pro-image-preview",
+      "gemini-2.5-flash-image",
+    ];
+    const zhenzhenReferences = [
+      "2.1",
+      "2.1-lowprice",
+      "2",
+      "2-lite",
+      "pro",
+      "pro-lowprice",
+      "flash",
+    ]
+      .map((model) => `zhenzhen-image-nb-${model}`)
+      .concat([
+        "zhenzhen-image-g-v2.6-lowprice",
+        "zhenzhen-image-g-v2.5-flare",
+        "zhenzhen-image-g-v2.5-sunburst",
+        "zhenzhen-image-g-v2.5-lowprice",
+      ]);
+    const oldZhenzhen = [
+      "zhenzhen-image-g-v2.6-lowprice",
+      "zhenzhen-image-g-v2.5-flare",
+      "zhenzhen-image-g-v2.5-sunburst",
+      "zhenzhen-image-g-v2.5-lowprice",
     ];
     const connection = {
       enabled: true,
@@ -105,28 +156,28 @@ describe("registerAllProviders OpenAI connections", () => {
             providerId: "change2pro",
             connectionId: "image-openai",
             protocol: "openai-image",
-            models: [...openai, "gpt-image-1"],
+            models: [...openaiMask, ...openaiReferences, ...oldOpenai],
           },
           {
             ...connection,
             providerId: "change2pro",
             connectionId: "wrong-protocol",
             protocol: "responses",
-            models: openai,
+            models: [...openaiMask, ...openaiReferences],
           },
           {
             ...connection,
             providerId: "relay",
             connectionId: "other-image",
             protocol: "openai-image",
-            models: openai,
+            models: openaiMask,
           },
           {
             ...connection,
             providerId: "change2pro",
             connectionId: "image-gemini",
             protocol: "gemini",
-            models: ["nano-banana-2.1", "gemini-3.1-flash-image-preview"],
+            models: gemini,
           },
           {
             ...connection,
@@ -140,7 +191,7 @@ describe("registerAllProviders OpenAI connections", () => {
             providerId: "ZHENZHEN",
             connectionId: "z-image",
             protocol: "openai-image",
-            models: [...zhenzhen, "zhenzhen-image-g-v2.6-lowprice"],
+            models: [...zhenzhenMask, ...zhenzhenReferences, ...oldZhenzhen],
           },
         ].map((item) => ({ ...item, capabilities: [...item.capabilities] })),
       },
@@ -158,43 +209,57 @@ describe("registerAllProviders OpenAI connections", () => {
       const models = response.json().models as ReturnType<
         typeof getAvailableImageModels
       >;
+      const enabled = [
+        ["change2pro/image-openai", openaiMask, "mask"],
+        ["change2pro/image-openai", openaiReferences, "reference-images"],
+        ["relay/other-image", openaiMask, "mask"],
+        ["change2pro/image-gemini", gemini, "reference-images"],
+        ["relay/gemini", ["nano-banana-2.1"], "reference-images"],
+        ["ZHENZHEN/z-image", zhenzhenMask, "mask"],
+        ["ZHENZHEN/z-image", zhenzhenReferences, "reference-images"],
+      ] as const;
       expect(
-        models.flatMap((model) => imageEraseBindingFor(model) ?? []),
-      ).toEqual([
-        ...openai.map((modelId) => ({
-          connectionId: "change2pro/image-openai",
-          modelId,
-        })),
-        ...openai.map((modelId) => ({
-          connectionId: "relay/other-image",
-          modelId,
-        })),
-        { connectionId: "change2pro/image-gemini", modelId: "nano-banana-2.1" },
-        { connectionId: "relay/gemini", modelId: "nano-banana-2.1" },
-        ...zhenzhen.map((modelId) => ({
-          connectionId: "ZHENZHEN/z-image",
-          modelId,
-        })),
-      ]);
-      for (const model of models.filter(imageEraseBindingFor)) {
-        const fields = model.imageCapabilities?.requestFields;
-        if (model.providerId === "ZHENZHEN") {
-          expect(model.imageCapabilities?.regionEdit).toBe("mask");
-          expect(fields).toEqual(
-            expect.arrayContaining(["images", "mask_url", "markup_url"]),
+        models.flatMap(
+          (model) => imageToolModelBindingFor(model, "erase") ?? [],
+        ),
+      ).toEqual(
+        enabled.flatMap(([connectionId, modelIds]) =>
+          modelIds.map((modelId) => ({ connectionId, modelId })),
+        ),
+      );
+      for (const [route, modelIds, mode] of enabled) {
+        for (const modelId of modelIds) {
+          const model = models.find(({ id }) => id === `${route}:${modelId}`);
+          expect(resolveRegionEditStrategy(model?.imageCapabilities)).toBe(
+            mode,
           );
-        } else if (model.protocol === "gemini") {
-          expect(model.imageCapabilities?.regionEdit).toBe("reference-images");
-          expect(fields).toContain("contents");
-        } else {
-          expect(model.imageCapabilities?.regionEdit).toBe("mask");
-          expect(fields).toEqual(expect.arrayContaining(["image[]", "mask"]));
+          const fields = model?.imageCapabilities?.requestFields;
+          if (model?.protocol === "gemini") {
+            expect(fields).toContain("contents");
+          } else if (model?.providerId === "ZHENZHEN") {
+            if (mode === "mask")
+              expect(fields).toEqual(
+                expect.arrayContaining(["images", "mask_url", "markup_url"]),
+              );
+            else expect(fields ?? []).not.toContain("mask_url");
+          } else {
+            expect(fields).toContain("image[]");
+            if (mode === "mask") expect(fields).toContain("mask");
+            else expect(fields).not.toContain("mask");
+          }
         }
       }
-      expect(
-        models.find((model) => model.model?.endsWith("lowprice"))
-          ?.imageCapabilities?.requestFields,
-      ).not.toContain("mask_url");
+      for (const [route, modelIds] of [
+        ["change2pro/wrong-protocol", [...openaiMask, ...openaiReferences]],
+      ] as const) {
+        for (const modelId of modelIds) {
+          const model = models.find(({ id }) => id === `${route}:${modelId}`);
+          expect(model, `${route}:${modelId}`).toBeDefined();
+          expect(
+            resolveRegionEditStrategy(model?.imageCapabilities),
+          ).toBeUndefined();
+        }
+      }
 
       const created = await app.inject({
         method: "POST",
@@ -269,7 +334,12 @@ describe("registerAllProviders OpenAI connections", () => {
         const settings = await app.inject({
           method: "PUT",
           url: "/api/workspace/settings",
-          payload: { imageActions: { repaint: { type: "model", ...binding } } },
+          payload: {
+            imageActions: {
+              repaint: { type: "model", ...binding },
+              expand: { type: "model", ...binding },
+            },
+          },
         });
         expect(settings.statusCode, settings.body).toBe(200);
         const submission = await app.inject({
@@ -285,10 +355,29 @@ describe("registerAllProviders OpenAI connections", () => {
             requestId: crypto.randomUUID(),
           },
         });
-        if (imageEraseBindingFor(model)) {
+        const expand = { left: 1, top: 1, right: 3, bottom: 1 };
+        const expanded = await app.inject({
+          method: "POST",
+          url: "/api/jobs/image-region-edit",
+          payload: {
+            canvasId,
+            sourceNodeId: "source",
+            imageAssetId,
+            binding,
+            expand,
+            operation: "expand",
+            requestId: crypto.randomUUID(),
+          },
+        });
+        if (imageToolModelBindingFor(model, "erase")) {
           expect(submission.statusCode, `${model.id}: ${submission.body}`).toBe(
             201,
           );
+          expect(expanded.statusCode, expanded.body).toBe(201);
+          expect(expanded.json().job.payload).toMatchObject({
+            model: model.id,
+            region_edit: { operation: "expand", expand, binding },
+          });
           expect(submission.json().job.payload).toMatchObject({
             model: model.id,
             region_edit: { operation: "repaint", binding },
@@ -298,6 +387,8 @@ describe("registerAllProviders OpenAI connections", () => {
             400,
           );
           expect(submission.json().error.message).toContain("不支持该型号");
+          expect(expanded.statusCode, expanded.body).toBe(400);
+          expect(expanded.json().error.message).toContain("不支持该型号");
         }
       }
       const cutoutModel = models.find((model) => model.model === "gpt-image-1");
@@ -387,6 +478,114 @@ describe("registerAllProviders OpenAI connections", () => {
           (node: { data: { label: string } }) => node.data.label === "抠图结果",
         ),
       ).toBe(true);
+      const expandBinding = imageToolModelBindingFor(
+        models.find((model) => model.model === "gpt-image-2.6-flare") ??
+          cutoutModel,
+        "expand",
+      );
+      if (!expandBinding) throw new Error("Missing expand model");
+      expect(
+        (
+          await app.inject({
+            method: "PUT",
+            url: "/api/workspace/settings",
+            payload: {
+              imageActions: { expand: { type: "model", ...expandBinding } },
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
+      const expandRequest = {
+        canvasId,
+        sourceNodeId: "preview",
+        imageAssetId,
+        binding: expandBinding,
+        operation: "expand",
+        nodeId: "placeholder",
+        requestId: crypto.randomUUID(),
+        expand: { left: 1, top: 0, right: 0, bottom: 3 },
+      };
+      const canvasContentUrl = `/api/workflow-canvases/${canvasId}`;
+      const cap = await app.inject({
+        method: "PUT",
+        url: canvasContentUrl,
+        payload: {
+          content: {
+            ...emptyWorkflowContent,
+            actions: { expand: { type: "model", ...binding } },
+            nodes: [
+              {
+                id: "source",
+                type: "image-input",
+                position: { x: 0, y: 0 },
+                data: { assetId: imageAssetId },
+              },
+              {
+                id: "preview",
+                type: "image-preview",
+                position: { x: 0, y: 500 },
+                data: { label: "Preview" },
+              },
+              {
+                id: "placeholder",
+                type: "image-input",
+                position: { x: 500, y: 500 },
+                data: {
+                  status: "queued",
+                  imageAction: {
+                    kind: "expand",
+                    sourceNodeId: "preview",
+                    imageAssetId,
+                    requestId: expandRequest.requestId,
+                    expand: expandRequest.expand,
+                  },
+                },
+              },
+              ...Array.from({ length: 497 }, (_, i) => ({
+                id: `other-${i}`,
+                type: "image-input",
+                position: { x: 1000, y: i },
+                data: { label: "Other" },
+              })),
+            ],
+            edges: [
+              {
+                id: "preview-edge",
+                source: "source",
+                target: "preview",
+                sourceHandle: "image",
+                targetHandle: "image",
+              },
+            ],
+          },
+        },
+      });
+      expect(cap.statusCode, cap.body).toBe(200);
+      const submitExpand = (patch: Record<string, unknown> = {}) =>
+        app.inject({
+          method: "POST",
+          url: "/api/jobs/image-region-edit",
+          payload: { ...expandRequest, ...patch },
+        });
+      expect((await submitExpand({ nodeId: undefined })).statusCode).toBe(409);
+      expect(
+        (await submitExpand({ expand: { ...expandRequest.expand, right: 1 } }))
+          .statusCode,
+      ).toBe(409);
+      const expanded = await submitExpand();
+      expect(expanded.statusCode, expanded.body).toBe(201);
+      expect(expanded.json().job.payload).toMatchObject({
+        node_id: "placeholder",
+        region_edit: expandRequest,
+      });
+      expect((await submitExpand()).json().job.id).toBe(expanded.json().job.id);
+      expect(
+        (await submitExpand({ note: "different payload" })).statusCode,
+      ).toBe(409);
+      const recovered = (
+        await app.inject(`${canvasContentUrl}?recoverJobs=true`)
+      ).json().canvas.content;
+      expect(recovered.nodes[2].data.jobId).toBe(expanded.json().job.id);
       expect(upstream).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
@@ -394,6 +593,62 @@ describe("registerAllProviders OpenAI connections", () => {
       closeSqlite(root);
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("uses the fitted expand dimensions and outside-only mask in the ZHENZHEN prediction request", async () => {
+    const id = "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-flare";
+    const width = 960;
+    const height = 768;
+    const selection = Buffer.alloc(width * height, 255);
+    selection[1] = 0;
+    const fetchFixture = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (url, init) => {
+        if (String(url).endsWith("/files/upload")) {
+          const file = (init?.body as FormData).get("file");
+          if (!(file instanceof Blob)) throw new Error("Missing upload");
+          const mask = await sharp(Buffer.from(await file.arrayBuffer()))
+            .extractChannel("alpha")
+            .raw()
+            .toBuffer();
+          expect([...mask.subarray(0, 3)]).toEqual([0, 255, 0]);
+          return Response.json({ url: "https://fixture.test/mask.png" });
+        }
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          size: "960x768",
+          images: ["https://fixture.test/base.png"],
+          mask_url: "https://fixture.test/mask.png",
+        });
+        return Response.json({ task_id: "expand-task" });
+      });
+    const provider = new ZhenzhenImageProvider("fixture", {
+      name: "ZHENZHEN/z-image",
+      models: [
+        {
+          id,
+          model: "zhenzhen-image-g-v2.6-flare",
+          displayName: "Fixture",
+          description: "",
+        },
+      ],
+      fetch: fetchFixture,
+    });
+    await expect(
+      provider.createPrediction(
+        await buildRegionEditGenerateParams(
+          { model: id, prompt: "Expand" },
+          {
+            width,
+            height,
+            selection,
+            original: "https://fixture.test/base.png",
+            marked: "unused",
+          },
+          provider.models[0]?.imageCapabilities,
+        ),
+      ),
+    ).resolves.toMatchObject({ id: "expand-task" });
+    expect(fetchFixture).toHaveBeenCalledTimes(2);
   });
 
   it("exposes saved MiniMax H3 OW models through the video directory with ZHENZHEN routing", async () => {
@@ -828,6 +1083,7 @@ describe("registerAllProviders OpenAI connections", () => {
           expect(model.imageCapabilities?.requestFields).toEqual([
             "aspect_ratio",
             "quality",
+            ...(protocol === "openai-image" ? ["image[]"] : []),
           ]);
       }
     },

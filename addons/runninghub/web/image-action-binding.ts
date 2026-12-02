@@ -27,8 +27,8 @@ export function bindingError(
       binding,
       definitions.find(({ id }) => id === binding?.definitionId),
       placeholder,
-      placeholder,
-      "改",
+      action === "expand" ? undefined : placeholder,
+      action === "expand" ? "" : "改",
     );
     return "";
   } catch (error) {

@@ -35,7 +35,7 @@ export const imageActions: ImageActionAdapter<
       kind === "repaint" ? "binary-white-brush" : binding.map.maskFormat;
     return {
       label: definition?.name ?? "RunningHub",
-      ...(kind !== "cutout" && maskFormat
+      ...((kind === "erase" || kind === "repaint") && maskFormat
         ? {
             createMask(selection: HTMLCanvasElement) {
               const canvas = document.createElement("canvas");
@@ -68,6 +68,7 @@ export const imageActions: ImageActionAdapter<
             revision: binding.revision,
             image_action: kind,
             inputs,
+            ...(kind === "expand" ? { expand: input.expand } : {}),
             idempotency_key: input.idempotencyKey,
           },
         );

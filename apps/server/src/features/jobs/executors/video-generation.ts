@@ -1,8 +1,8 @@
+import { generateVideo } from "../../../generation/video-generation.js";
 import {
   fromVideoJobPayload,
   prepareCanonicalVideoRequest,
 } from "../../../generation/video-request-service.js";
-import { generateVideo } from "../../../generation/video-generation.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";

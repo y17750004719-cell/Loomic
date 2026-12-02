@@ -1,4 +1,9 @@
 import type { ImageActionKind } from "@loomic/addon-sdk";
 
 export type ImageAction = ImageActionKind;
-export const actionLabels = { cutout: "抠图", erase: "擦除", repaint: "重绘" };
+export const actionLabels = {
+  cutout: "抠图",
+  erase: "擦除",
+  repaint: "重绘",
+  expand: "扩图",
+};

@@ -66,13 +66,16 @@ describe("ZHENZHEN asynchronous images", () => {
         });
       });
       const original = `data:image/png;base64,${source.toString("base64")}`;
+      const maskPixels = Buffer.from([255, 255, 255, 0, 255, 255, 255, 255]);
       await expect(
-        provider.createRegionPrediction(params, {
-          original,
-          marked: original,
-          selection: new Uint8Array([255, 0]),
-          width: 2,
-          height: 1,
+        provider.createPrediction({
+          ...params,
+          inputImages: [original],
+          editMask: await sharp(maskPixels, {
+            raw: { width: 2, height: 1, channels: 4 },
+          })
+            .png()
+            .toBuffer(),
         }),
       ).resolves.toEqual({ id: "task-1", status: "starting" });
       expect(uploaded).toHaveLength(2);

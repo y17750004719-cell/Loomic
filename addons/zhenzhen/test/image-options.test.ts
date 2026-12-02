@@ -32,6 +32,47 @@ describe("ZHENZHEN image contracts", () => {
       );
   });
 
+  it.each([
+    "2.1",
+    "2.1-lowprice",
+    "2",
+    "2-lite",
+    "pro",
+    "pro-lowprice",
+    "flash",
+  ])(
+    "publishes objective image input support for Nano Banana %s",
+    (variant) => {
+      const { imageCapabilities } = getZhenzhenImageCapabilities(
+        `zhenzhen-image-nb-${variant}`,
+      );
+      expect(imageCapabilities.aspectRatios).toBeDefined();
+      expect(imageCapabilities.inputModes).toContain("image-to-image");
+      expect(imageCapabilities.maxInputImages).toBeGreaterThanOrEqual(2);
+    },
+  );
+
+  it.each([
+    ["v2.6-flare", true, true],
+    ["v2.6-sunburst", true, true],
+    ["v2.6-lowprice", false, false],
+    ["v2.5-flare", false, true],
+    ["v2.5-sunburst", false, true],
+    ["v2.5-lowprice", false, false],
+  ])(
+    "declares mask and custom size protocol capabilities for GPT Image %s",
+    (variant, supportsEditMask, customSize) => {
+      const { imageCapabilities } = getZhenzhenImageCapabilities(
+        `zhenzhen-image-g-${variant}`,
+      );
+      expect(imageCapabilities.supportsEditMask).toBe(
+        supportsEditMask || undefined,
+      );
+      if (customSize) expect(imageCapabilities.customSize).toBeDefined();
+      else expect(imageCapabilities.customSize).toBeUndefined();
+    },
+  );
+
   it("owns pixel calculation and preserves explicit native pixels", () => {
     expect(
       calculateZhenzhenImageSize({ aspectRatio: "16:9", resolution: "1k" }),

@@ -22,6 +22,18 @@ const mocks = vi.hoisted(() => ({
     url: "data:video/mp4;base64,dmlkZW8=",
     width: 100,
   })),
+  regionEditInstruction: vi.fn(async () => "Edit the selected region"),
+  readEraseAssets: vi.fn(async () => [
+    Buffer.from("image"),
+    Buffer.from("mask"),
+  ]),
+  prepareEraseAssets: vi.fn(async () => ({
+    height: 9,
+    marked: "https://cdn.test/marked.png",
+    original: "https://cdn.test/original.png",
+    selection: new Uint8Array(144),
+    width: 16,
+  })),
 }));
 const { applyWatermark, downloadImageBuffer, generateVideo } = mocks;
 
@@ -64,17 +76,29 @@ vi.mock("../../generation/providers/registry.js", () => ({
   resolveImageProviderName: () => "image-provider",
   resolveVideoProviderName: () => "video-provider",
 }));
+vi.mock("../../agent/erase-instruction.js", () => ({
+  regionEditInstruction: mocks.regionEditInstruction,
+}));
+vi.mock("./image-erase.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./image-erase.js")>()),
+  prepareEraseAssets: mocks.prepareEraseAssets,
+  readEraseAssets: mocks.readEraseAssets,
+}));
+vi.mock("./region-edit-request.js", { spy: true });
 
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
+import { getOpenAIImageCapabilities } from "@loomic/shared";
 import {
   getAvailableImageModels,
   getAvailableVideoModels,
   getImageProvider,
   getVideoProvider,
 } from "../../generation/providers/registry.js";
+import type { ImageGenerateParams } from "../../generation/types.js";
 import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { getExecutor } from "./job-executor.js";
+import { buildRegionEditGenerateParams } from "./region-edit-request.js";
 import "./executors/image-generation.js";
 import "./executors/video-generation.js";
 
@@ -89,7 +113,7 @@ function adminClient(
   const tableQuery = (table: string) => {
     // biome-ignore lint/suspicious/noExplicitAny: dynamic Supabase query test double
     const query: Record<string, any> = {};
-    for (const method of ["select", "eq", "insert", "update"])
+    for (const method of ["select", "eq", "insert", "update", "is"])
       query[method] = vi.fn(() => query);
     query.single = vi.fn(async () => {
       if (table === "background_jobs") {
@@ -141,6 +165,101 @@ function context(admin: unknown, env: Record<string, unknown> = {}) {
 }
 
 describe("generation job executors", () => {
+  it.each(["sync", "async"])(
+    "replaces region params before %s provider submission",
+    async (mode) => {
+      const model = "gpt-image-1";
+      const connectionId = "fixture/image";
+      const modelInfo = {
+        id: `${connectionId}:${model}`,
+        provider: connectionId,
+        providerId: "fixture",
+        connectionId: "image",
+        protocol: "openai-image",
+        model,
+        displayName: model,
+        description: model,
+        imageCapabilities: getOpenAIImageCapabilities(model).imageCapabilities,
+      };
+      const generate = vi.fn((params: ImageGenerateParams) =>
+        mocks.imageProviderGenerate(params),
+      );
+      const createPrediction = vi.fn(async (_params: ImageGenerateParams) => ({
+        id: "prediction-1",
+        output: "https://provider/image.png",
+        status: "succeeded" as const,
+      }));
+      const getPrediction = vi.fn();
+      const buildParams = vi.mocked(buildRegionEditGenerateParams);
+      const { buildRegionEditGenerateParams: build } = await vi.importActual<
+        typeof import("./region-edit-request.js")
+      >("./region-edit-request.js");
+      buildParams.mockImplementationOnce((params, region, capabilities) => {
+        // Region jobs currently start with bare params; seed an old key at the builder boundary.
+        params.resolution = "2k";
+        return build(params, region, capabilities);
+      });
+      vi.mocked(getAvailableImageModels).mockReturnValueOnce([modelInfo]);
+      vi.mocked(getImageProvider).mockReturnValueOnce({
+        name: connectionId,
+        models: [modelInfo],
+        generate,
+        ...(mode === "async" ? { createPrediction, getPrediction } : {}),
+      });
+      const executor = getExecutor("image_generation");
+      assert(executor);
+      await executor(
+        jobId,
+        {},
+        context(
+          adminClient(
+            {
+              model: modelInfo.id,
+              region_edit: {
+                binding: { connectionId, modelId: model },
+                canvasId: jobId,
+                imageAssetId: userId,
+                requestId: workspaceId,
+                selectionAssetId: workspaceId,
+                sourceNodeId: "source",
+                operation: "repaint",
+              },
+            },
+            { project_id: jobId, vendor_name: connectionId },
+          ),
+          {
+            providerConnections: [
+              {
+                apiKey: "fixture",
+                capabilities: ["image"],
+                connectionId: "image",
+                enabled: true,
+                models: [model],
+                providerId: "fixture",
+                protocol: "openai-image",
+              },
+            ],
+          },
+        ),
+      );
+      const submit = mode === "async" ? createPrediction : generate;
+      expect(submit).toHaveBeenCalledOnce();
+      expect(
+        mode === "async" ? generate : createPrediction,
+      ).not.toHaveBeenCalled();
+      const submitted = submit.mock.calls[0]?.[0];
+      expect(submitted).toBe(await buildParams.mock.results.at(-1)?.value);
+      expect(submitted).toMatchObject({
+        inputImages: [
+          "https://cdn.test/original.png",
+          "https://cdn.test/marked.png",
+        ],
+        size: "1536x1024",
+      });
+      expect(submitted).not.toHaveProperty("resolution");
+    },
+  );
+
   it("persists a ZHENZHEN task before polling, retries 503, and resumes without another paid submission", async () => {
     vi.useFakeTimers();
     const previousFormat = mocks.imageMetadataFormat;

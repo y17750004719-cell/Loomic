@@ -1,6 +1,6 @@
-import type { AgentMediaPreferences } from "../agent-config.js";
 import type { StructuredTool } from "@langchain/core/tools";
 import type { BackendFactory, BackendProtocol } from "deepagents";
+import type { AgentMediaPreferences } from "../agent-config.js";
 
 import type { ProviderConnection } from "../../config/env.js";
 import type { LocalClient } from "../../database/user.js";

@@ -1,0 +1,228 @@
+import { sanitizeErrorMessage } from "@/lib/error-message";
+import { localMediaUrl } from "@/lib/local-media-url";
+import { imageActionAdapters } from "@/providers/addons";
+import { imageToolModelBindingFor } from "@loomic/shared";
+import { useEffect, useRef, useState } from "react";
+import type { PreparedImageAction } from "../types";
+import {
+  type ExpandFrame,
+  type ExpandPresetId,
+  computeContainedImageRect,
+  computeExpandPads,
+  emptyExpandPads,
+  expandOutputSize,
+  expandPresets,
+  expandedImageRect,
+} from "../utils/expand-geometry";
+import { stableKey } from "../utils/sync";
+import { useWorkflowCanvas } from "../workflow-context";
+import { ExpandCanvasOverlay } from "./expand-canvas-overlay";
+import { ExpandControlPanel } from "./expand-control-panel";
+
+export function ImageExpandEditor({
+  assetId,
+  nodeId,
+  frame,
+  boundary,
+  settingsOpen,
+  onSettings,
+  onClose,
+}: {
+  assetId: string;
+  nodeId: string;
+  frame: ExpandFrame;
+  boundary: HTMLElement | null;
+  settingsOpen: boolean;
+  onSettings: (trigger: HTMLElement) => void;
+  onClose: () => void;
+}) {
+  const { accessToken, actions, imageModels, runImageAction } =
+    useWorkflowCanvas();
+  const source = actions?.expand;
+  const sourceKey = stableKey(source);
+  const adapter = imageActionAdapters.find(
+    (item) => item.sourceType === source?.type,
+  );
+  const [preparation, setPreparation] = useState<{
+    key: string;
+    result?: PreparedImageAction;
+    error?: string;
+  }>();
+  const [natural, setNatural] = useState<{ width: number; height: number }>();
+  const [loadError, setLoadError] = useState("");
+  const [pads, setPads] = useState(emptyExpandPads);
+  const [preset, setPreset] = useState<ExpandPresetId>("free");
+  const [scale, setScale] = useState(1);
+  const [note, setNote] = useState("");
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth && img.naturalHeight)
+        setNatural({ width: img.naturalWidth, height: img.naturalHeight });
+      else setLoadError("无法读取原图尺寸。");
+    };
+    img.onerror = () => setLoadError("无法加载原图，请重试。");
+    img.src = localMediaUrl("", assetId);
+    return () => {
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [assetId]);
+
+  useEffect(() => {
+    if (!source || !adapter) return;
+    let active = true;
+    void adapter.prepare(accessToken, "expand", source).then(
+      (result) => active && setPreparation({ key: sourceKey, result }),
+      (error) =>
+        active &&
+        setPreparation({
+          key: sourceKey,
+          error: sanitizeErrorMessage(error, "扩图来源无法加载。"),
+        }),
+    );
+    return () => {
+      active = false;
+    };
+  }, [accessToken, adapter, source, sourceKey]);
+
+  useEffect(() => {
+    function close(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        settingsOpen ||
+        submitting.current
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+    window.addEventListener("keydown", close, true);
+    return () => window.removeEventListener("keydown", close, true);
+  }, [onClose, settingsOpen]);
+
+  const model =
+    source?.type === "model"
+      ? imageModels.find(
+          (item) => item.id === `${source.connectionId}:${source.modelId}`,
+        )
+      : undefined;
+  const modelReady = model && imageToolModelBindingFor(model, "expand");
+  const prepared = preparation?.key === sourceKey ? preparation : undefined;
+  const sourceLoading = Boolean(adapter && !prepared);
+  const sourceError =
+    prepared?.error ??
+    (source && !sourceLoading && !modelReady && !prepared?.result
+      ? "扩图来源不可用，请重新配置。"
+      : "");
+  const image =
+    natural && computeContainedImageRect(frame, natural.width, natural.height);
+  const outer = image ? expandedImageRect(image, pads, image.scale) : frame;
+  const size = natural && expandOutputSize(natural.width, natural.height, pads);
+  const canSubmit = Boolean(
+    runImageAction &&
+      source &&
+      (modelReady || prepared?.result) &&
+      size?.hasPadding &&
+      !size.tooBig &&
+      note.trim().length <= 2000 &&
+      !busy,
+  );
+
+  function applyPreset(next: ExpandPresetId, multiplier: number) {
+    setPreset(next);
+    if (natural) {
+      const ratio =
+        expandPresets.flat().find((item) => item.id === next)?.ratio ?? 0;
+      setPads(
+        computeExpandPads(natural.width, natural.height, ratio, multiplier),
+      );
+    }
+  }
+
+  async function submit() {
+    if (!canSubmit || !runImageAction || !source || !size || submitting.current)
+      return;
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    let queued = false;
+    try {
+      await runImageAction(
+        {
+          kind: "expand",
+          sourceNodeId: nodeId,
+          imageAssetId: assetId,
+          expand: pads,
+          note: note.trim(),
+          source,
+        },
+        undefined,
+        {
+          targetAspectRatio: `${size.outW}:${size.outH}`,
+          prepared: prepared?.result,
+          onQueued() {
+            queued = true;
+            onClose();
+          },
+        },
+      );
+    } catch (error) {
+      if (!queued)
+        setError(sanitizeErrorMessage(error, "扩图无法提交，请重试。"));
+    } finally {
+      submitting.current = false;
+      if (!queued) setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {image && size && (
+        <ExpandCanvasOverlay
+          image={image}
+          outer={outer}
+          pads={pads}
+          tooBig={size.tooBig}
+          disabled={busy}
+          onPad={(side, value) => {
+            if (pads[side] === value) return;
+            setPads((current) => ({ ...current, [side]: value }));
+            setPreset("free");
+          }}
+        />
+      )}
+      <ExpandControlPanel
+        boundary={boundary}
+        outer={outer}
+        preset={preset}
+        scale={scale}
+        note={note}
+        size={size}
+        sourceLabel={modelReady ? model?.displayName : prepared?.result?.label}
+        sourceLoading={sourceLoading}
+        unbound={!source}
+        error={loadError || error || sourceError}
+        loading={!natural && !loadError}
+        submitting={busy}
+        canSubmit={canSubmit}
+        onPreset={(next) => applyPreset(next, scale)}
+        onScale={(next) => {
+          setScale(next);
+          applyPreset(preset === "free" ? "original" : preset, next);
+        }}
+        onNote={setNote}
+        onSettings={onSettings}
+        onClose={onClose}
+        onSubmit={() => void submit()}
+      />
+    </>
+  );
+}

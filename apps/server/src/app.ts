@@ -3,6 +3,7 @@ import websocket from "@fastify/websocket";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { createMediaTaskAdapterFactory } from "./agent/media-task-adapter.js";
+import { readImageToolAsset } from "./features/jobs/image-erase.js";
 import { createSkillService } from "./features/skills/skill-service.js";
 
 import {
@@ -283,6 +284,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       getAdminClient,
       jobService,
       workspaceId: LOCAL_WORKSPACE_ID,
+      readImageToolInput: (user: AuthenticatedUser, assetId: string) =>
+        readImageToolAsset(createUserClient(user.accessToken), env, assetId, {
+          workspaceId: LOCAL_WORKSPACE_ID,
+          userId: user.id,
+        }),
       getImageActions: async (user: AuthenticatedUser) =>
         (await settingsService.getWorkspaceSettings(user, LOCAL_WORKSPACE_ID))
           .imageActions,

@@ -1,4 +1,3 @@
-import type { AgentMediaPreferences } from "./agent-config.js";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatVertexAI } from "@langchain/google-vertexai";
@@ -22,6 +21,7 @@ import {
   todoListMiddleware,
 } from "langchain";
 import { resolveModelContext } from "../config/model-profiles.js";
+import type { AgentMediaPreferences } from "./agent-config.js";
 import { contextBudget } from "./context-budget.js";
 
 import { getProviderAddon } from "../addons/registry.js";

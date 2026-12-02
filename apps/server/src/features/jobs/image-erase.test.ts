@@ -5,7 +5,9 @@ import type { LocalClient } from "../../database/user.js";
 import {
   eraseProvider,
   prepareEraseAssets,
+  prepareExpandAssets,
   readEraseAssets,
+  validateExpandAssets,
 } from "./image-erase.js";
 
 const binding = {
@@ -95,4 +97,57 @@ it("rejects source or mask metadata from another workspace or owner", async () =
       }),
     ).rejects.toMatchObject({ statusCode: 403 });
   }
+});
+
+it("assembles asymmetric expand pixels and the outside-only selection after EXIF orientation", async () => {
+  const input = await sharp({
+    create: { width: 3, height: 2, channels: 3, background: "blue" },
+  })
+    .jpeg()
+    .withMetadata({ orientation: 6 })
+    .toBuffer();
+  const region = await prepareExpandAssets(input, {
+    left: 1,
+    top: 2,
+    right: 3,
+    bottom: 1,
+  });
+  expect([region.width, region.height]).toEqual([6, 6]);
+  const decode = (url: string) =>
+    sharp(Buffer.from(url.split(",")[1] ?? "", "base64"))
+      .raw()
+      .toBuffer();
+  const [clean, marked] = await Promise.all([
+    decode(region.original),
+    decode(region.marked),
+  ]);
+  for (let y = 0; y < 6; y++) {
+    for (let x = 0; x < 6; x++) {
+      const index = y * 6 + x;
+      const offset = index * 4;
+      const inside = y >= 2 && y < 5 && x >= 1 && x < 3;
+      expect(region.selection[index]).toBe(inside ? 0 : 255);
+      if (inside) {
+        expect(clean[offset + 2]).toBeGreaterThan(240);
+        expect(clean[offset]).toBeLessThan(8);
+        expect(marked.subarray(offset, offset + 4)).toEqual(
+          clean.subarray(offset, offset + 4),
+        );
+      } else {
+        expect([...clean.subarray(offset, offset + 4)]).toEqual([
+          255, 255, 255, 255,
+        ]);
+        expect(marked[offset + 1]).toBeCloseTo(97, -1);
+      }
+    }
+  }
+  await expect(
+    validateExpandAssets(input, { left: 4095, top: 0, right: 0, bottom: 0 }),
+  ).rejects.toMatchObject({
+    statusCode: 400,
+    message: expect.stringContaining("4096"),
+  });
+  await expect(
+    prepareExpandAssets(input, { left: 0, top: 0, right: 0, bottom: 0 }),
+  ).rejects.toThrow("至少一边");
 });

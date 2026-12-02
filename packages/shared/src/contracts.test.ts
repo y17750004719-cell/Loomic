@@ -11,20 +11,25 @@ import {
   contextStatusSchema,
   createWorkflowCanvasContentSchema,
   errorCodeValues,
+  expandPaddingSchema,
+  fitRegionSizeToBounds,
   healthResponseSchema,
   imageBlockSchema,
   imageEraseRequestSchema,
+  imageExpandRequestSchema,
   imageRegionEditRequestSchema,
+  imageToolModelBindingFor,
   isValidWorkflowConnection,
   normalizeLoomicError,
   normalizeStreamEvent,
   normalizeWorkflowActions,
-  resolveEffectiveWorkflowActions,
+  resolveRegionEditStrategy,
   runCancelResponseSchema,
   runCreateRequestSchema,
   runCreateResponseSchema,
   storedImageRegionEditRequestSchema,
   streamEventSchema,
+  workflowActionsSchema,
   workflowCanvasContentSchema,
   workspaceSettingsResponseSchema,
   workspaceSettingsUpdateRequestSchema,
@@ -37,6 +42,40 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("resolves region editing only from objective input capabilities", () => {
+    expect(
+      resolveRegionEditStrategy({
+        supportsEditMask: true,
+        inputModes: ["text-to-image"],
+        outputFormats: [],
+        qualities: [],
+        resolutions: [],
+        maxOutputs: 1,
+      }),
+    ).toBe("mask");
+    expect(
+      resolveRegionEditStrategy({
+        inputModes: ["text-to-image", "image-to-image"],
+        maxInputImages: 2,
+        outputFormats: [],
+        qualities: [],
+        resolutions: [],
+        maxOutputs: 1,
+      }),
+    ).toBe("reference-images");
+    expect(
+      resolveRegionEditStrategy({
+        inputModes: ["image-to-image"],
+        maxInputImages: 1,
+        outputFormats: [],
+        qualities: [],
+        resolutions: [],
+        maxOutputs: 1,
+      }),
+    ).toBeUndefined();
+    expect(resolveRegionEditStrategy(undefined)).toBeUndefined();
+  });
+
   it("preserves image MIME metadata on workflow canvas nodes", () => {
     const content = workflowCanvasContentSchema.parse({
       format: "loomic-workflow",
@@ -55,23 +94,112 @@ describe("@loomic/shared contracts", () => {
     expect(content.nodes[0]?.data.mimeType).toBe("image/jpeg");
   });
 
-  it("normalizes canvas tool overrides and resolves them over workspace defaults", () => {
-    const global = {
-      erase: { type: "model", connectionId: "global", modelId: "erase" },
-      repaint: { type: "model", connectionId: "global", modelId: "repaint" },
-    };
-    const canvas = {
-      erase: { type: "model", connectionId: "canvas", modelId: "erase" },
-      cutout: { type: "runninghub", definitionId: "canvas-cutout" },
+  it("preserves an independent expand binding through workspace normalization", () => {
+    const expand = {
+      type: "model",
+      connectionId: "relay/images",
+      modelId: "outpaint",
     };
     expect(normalizeWorkflowActions({})).toBeUndefined();
-    expect(resolveEffectiveWorkflowActions(global, canvas)).toEqual({
-      ...global,
-      ...canvas,
+    expect(
+      normalizeWorkflowActions(workflowActionsSchema.parse({ expand })),
+    ).toEqual({ expand });
+    expect(
+      workflowActionsSchema.parse({ repaint: expand }).expand,
+    ).toBeUndefined();
+    const model = {
+      id: "relay/images:outpaint",
+      providerId: "relay",
+      connectionId: "images",
+      model: "outpaint",
+    };
+    expect(imageToolModelBindingFor(model, "expand")).toBeUndefined();
+    expect(
+      imageToolModelBindingFor(
+        {
+          ...model,
+          imageCapabilities: {
+            outputFormats: ["png"],
+            qualities: [],
+            resolutions: [],
+            inputModes: ["text-to-image", "image-to-image"],
+            maxInputImages: 2,
+            maxOutputs: 1,
+          },
+        },
+        "expand",
+      ),
+    ).toEqual({ connectionId: "relay/images", modelId: "outpaint" });
+  });
+
+  it("accepts positive integral padding and forbids uploaded expand masks", () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const expand = { left: 0, top: 32, right: 4096, bottom: 0 };
+    const request = {
+      operation: "expand",
+      canvasId: id,
+      sourceNodeId: "input",
+      nodeId: "placeholder",
+      imageAssetId: id,
+      binding: { connectionId: "relay/images", modelId: "outpaint" },
+      requestId: id,
+      expand,
+    };
+    expect(imageExpandRequestSchema.parse(request)).toEqual({
+      ...request,
+      note: "",
     });
     expect(
-      resolveEffectiveWorkflowActions(global, { erase: undefined }),
-    ).toEqual(global);
+      imageExpandRequestSchema.safeParse({ ...request, selectionAssetId: id })
+        .success,
+    ).toBe(false);
+    for (const invalid of [
+      { ...expand, right: 4097 },
+      { ...expand, top: -1 },
+      { ...expand, top: 0.5 },
+      { left: 0, right: 0, top: 0, bottom: 0 },
+      { ...expand, other: 1 },
+    ]) {
+      expect(expandPaddingSchema.safeParse(invalid).success).toBe(false);
+    }
+  });
+
+  it("fits region size to aligned provider bounds and falls back outside supported ratios", () => {
+    const bounds = {
+      maxEdge: 3840,
+      minArea: 655_360,
+      maxArea: 8_294_400,
+      minRatio: 1 / 3,
+      maxRatio: 3,
+    };
+    expect(fitRegionSizeToBounds(1280, 800, bounds)).toEqual({
+      width: 1280,
+      height: 800,
+    });
+    expect(fitRegionSizeToBounds(4096, 1, bounds)).toBeUndefined();
+    expect(
+      fitRegionSizeToBounds(1, 14, { ...bounds, maxEdge: 32 }),
+    ).toBeUndefined();
+    expect(fitRegionSizeToBounds(3040, 800, bounds)).toBeUndefined();
+    for (const [width, height] of [
+      [64, 64],
+      [4096, 4096],
+      [96, 288],
+      [3072, 1024],
+    ] as const) {
+      const result = fitRegionSizeToBounds(width, height, bounds);
+      expect(result).toBeDefined();
+      if (!result) throw new Error("No fitted size");
+      expect((result.width % 16) + (result.height % 16)).toBe(0);
+      expect(Math.max(result.width, result.height)).toBeLessThanOrEqual(
+        bounds.maxEdge,
+      );
+      expect(result.width * result.height).toBeGreaterThanOrEqual(
+        bounds.minArea,
+      );
+      expect(result.width * result.height).toBeLessThanOrEqual(bounds.maxArea);
+      expect(result.width / result.height).toBeCloseTo(width / height, 1);
+    }
   });
 
   it("accepts independent agent and tool settings updates and explicit tool clearing", () => {
