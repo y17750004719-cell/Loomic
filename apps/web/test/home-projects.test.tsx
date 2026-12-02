@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -119,5 +121,40 @@ describe("home recent projects recovery", () => {
       expect(state.fetchProjects).toHaveBeenCalledWith("token"),
     );
     expect(await screen.findByText("Poster")).toBeInTheDocument();
+  });
+
+  it("retries the initial request after StrictMode remount without accepting stale data", async () => {
+    const freshProject = { ...project, id: "project-2", name: "Fresh" };
+    const staleProject = { ...project, id: "project-3", name: "Stale" };
+    let resolveFirstRequest: (value: { projects: (typeof project)[] }) => void =
+      () => {};
+    state.fetchProjects.mockResolvedValue({ projects: [freshProject] });
+    state.fetchProjects.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstRequest = resolve;
+        }),
+    );
+    state.fetchProjects.mockResolvedValueOnce({ projects: [freshProject] });
+
+    render(
+      <StrictMode>
+        <HomePage />
+      </StrictMode>,
+    );
+
+    expect(state.fetchProjects).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText("Fresh")).toBeInTheDocument();
+    expect(screen.queryByText("projects loading")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "刷新最近项目" })).toBeEnabled();
+
+    await act(async () => {
+      resolveFirstRequest({ projects: [staleProject] });
+    });
+
+    expect(screen.getByText("Fresh")).toBeInTheDocument();
+    expect(screen.queryByText("Stale")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "刷新最近项目" }));
+    expect(state.fetchProjects).toHaveBeenCalledTimes(3);
   });
 });

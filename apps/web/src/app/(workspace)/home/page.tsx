@@ -167,6 +167,7 @@ export default function HomePage() {
   useEffect(
     () => () => {
       projectsRequestId.current += 1;
+      hasInitialized.current = false;
     },
     [],
   );
