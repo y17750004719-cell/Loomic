@@ -1,3 +1,4 @@
+import { useSelectionTools } from "@/components/workflow/utils/selection-tools";
 import { bindingError } from "@loomic/addon-runninghub/image-action-binding";
 import {
   type Definition,
@@ -6,6 +7,7 @@ import {
   mappedActionInputs,
 } from "@loomic/addon-runninghub/workflow";
 import { workflowCanvasContentSchema } from "@loomic/shared";
+import { act, renderHook } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 const field = (slotId: string, kind: Field["kind"]): Field => ({
@@ -151,3 +153,41 @@ for (const sourceType of ["workflow", "app"] as const) {
     ).toContain("失效");
   });
 }
+
+it("pins newly seen expand before download and preserves an explicit unpin", () => {
+  const key = "loomic:selection-toolbar-preference";
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      pinned: ["repaint", "download", "crop"],
+      showNames: true,
+    }),
+  );
+  const first = renderHook(useSelectionTools);
+  try {
+    expect(first.result.current.preference.pinned).toEqual([
+      "repaint",
+      "expand",
+      "download",
+      "crop",
+    ]);
+    act(() =>
+      first.result.current.setPreference({
+        pinned: ["repaint", "download", "crop"],
+        showNames: true,
+      }),
+    );
+  } finally {
+    first.unmount();
+  }
+  const second = renderHook(useSelectionTools);
+  try {
+    expect(second.result.current.preference).toMatchObject({
+      pinned: ["repaint", "download", "crop"],
+      seen: expect.arrayContaining(["expand"]),
+    });
+  } finally {
+    second.unmount();
+    localStorage.removeItem(key);
+  }
+});

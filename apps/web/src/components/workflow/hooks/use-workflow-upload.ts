@@ -1,4 +1,5 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { uploadFile } from "@/lib/server-api";
 import { useCallback } from "react";
 import type {
@@ -184,15 +185,19 @@ export function useWorkflowUpload(
           32,
         y: source.position.y,
       };
+      const size = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
       for (const node of [...nodesRef.current].sort(
         (a, b) => a.position.y - b.position.y,
       )) {
-        const width = node.measured?.width ?? node.width ?? 400;
-        const height = node.measured?.height ?? node.height ?? 400;
+        const fallback = getImageDisplayDimensions(
+          node.data.aspectRatio ?? "1:1",
+        );
+        const width = node.measured?.width ?? node.width ?? fallback.width;
+        const height = node.measured?.height ?? node.height ?? fallback.height;
         if (
-          node.position.x < position.x + 400 &&
+          node.position.x < position.x + size.width &&
           node.position.x + width > position.x &&
-          node.position.y < position.y + 400 &&
+          node.position.y < position.y + size.height &&
           node.position.y + height > position.y
         ) {
           position.y = node.position.y + height + 32;

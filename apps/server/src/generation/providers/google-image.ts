@@ -1,10 +1,8 @@
 import { GoogleGenAI, type HttpOptions, ThinkingLevel } from "@google/genai";
 import {
-  IMAGE_RATIOS,
   calculateGeminiImageSize,
   getGeminiImageCapabilities,
   isGeminiNanoBanana21,
-  nearestImageAspectRatio,
   resolveGeminiImageOptions,
 } from "@loomic/shared";
 import { z } from "zod";
@@ -15,7 +13,6 @@ import type {
   GeneratedImage,
   ImageGenerateParams,
   ImageProvider,
-  ImageRegion,
   ModelInfo,
 } from "../types.js";
 import { GenerationError, fetchAsBase64 } from "../utils.js";
@@ -139,8 +136,6 @@ export class GoogleImageProvider implements ImageProvider {
         model.model ??
         model.id;
       const capabilities = getGeminiImageCapabilities(nativeModel);
-      const regionEdit =
-        model.protocol === "gemini" && nativeModel === "nano-banana-2.1";
       return {
         ...model,
         optionsProvider: "gemini",
@@ -151,9 +146,9 @@ export class GoogleImageProvider implements ImageProvider {
           ...(capabilities.defaultResolution
             ? { defaultResolution: capabilities.defaultResolution }
             : {}),
-          ...(regionEdit ? { regionEdit: "reference-images" as const } : {}),
+          inputModes: ["text-to-image", "image-to-image"] as const,
           requestFields: [
-            ...(regionEdit ? ["contents"] : []),
+            ...(model.protocol === "gemini" ? ["contents"] : []),
             "aspectRatio",
             ...(capabilities.supportsImageSize ? ["imageSize"] : []),
             ...(capabilities.thinkingLevels ? ["thinkingLevel"] : []),
@@ -162,7 +157,6 @@ export class GoogleImageProvider implements ImageProvider {
             ? { providerAspectRatio: "omit" as const }
             : {}),
           aspectRatios: Object.values(capabilities.ratios),
-          inputModes: ["text-to-image", "image-to-image"] as const,
           maxInputImages: capabilities.maxInputImages,
           maxOutputs: 1,
           ...(capabilities.thinkingLevels
@@ -178,17 +172,6 @@ export class GoogleImageProvider implements ImageProvider {
 
   private getApiModel(id: string): string | undefined {
     return this.modelMap[id] ?? (this.name === PROVIDER_NAME ? undefined : id);
-  }
-
-  generateRegion(params: ImageGenerateParams, region: ImageRegion) {
-    return this.generate({
-      ...params,
-      aspectRatio: nearestImageAspectRatio(
-        `${region.width}:${region.height}`,
-        Object.values(IMAGE_RATIOS),
-      ),
-      inputImages: [region.original, region.marked],
-    });
   }
 
   validateParams(params: ImageGenerateParams): void {

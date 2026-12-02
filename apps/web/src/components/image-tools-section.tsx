@@ -3,18 +3,18 @@
 import { ImageActionSettings } from "@/components/workflow/nodes/image-action-settings";
 import { actionLabels } from "@/components/workflow/utils/image-action";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { saveGlobalImageAction } from "@/lib/save-image-action";
 import {
   type ImageModelInfo,
   fetchImageModels,
   fetchWorkspaceSettings,
   imageActionsChannel,
-  updateWorkspaceSettings,
 } from "@/lib/server-api";
 import { Tabs } from "@base-ui/react/tabs";
 import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
 
-const actions = ["cutout", "erase", "repaint"] as const;
+const actions = ["cutout", "erase", "repaint", "expand"] as const;
 type Action = (typeof actions)[number];
 
 export function ImageToolsSection({
@@ -24,41 +24,51 @@ export function ImageToolsSection({
   const [saved, setSaved] = useState<WorkflowActions>();
   const [models, setModels] = useState<ImageModelInfo[]>([]);
   const [error, setError] = useState("");
-  const queue = useRef<Promise<void>>(Promise.resolve());
+  const sequence = useRef(0);
   useEffect(() => {
     let cancelled = false;
-    Promise.all([fetchWorkspaceSettings(token), fetchImageModels()])
-      .then(([{ settings }, { models }]) => {
-        if (cancelled) return;
-        setSaved(settings.imageActions ?? {});
-        setModels(models);
+    void fetchImageModels()
+      .then(({ models }) => {
+        if (!cancelled) setModels(models);
       })
       .catch((error) => {
         if (!cancelled)
           setError(sanitizeErrorMessage(error, "无法加载工具来源，请重试。"));
       });
+    const refresh = () => {
+      const request = ++sequence.current;
+      void fetchWorkspaceSettings(token)
+        .then(({ settings }) => {
+          if (sequence.current === request)
+            setSaved(settings.imageActions ?? {});
+        })
+        .catch((error) => {
+          if (sequence.current === request)
+            setError(sanitizeErrorMessage(error, "无法加载工具来源，请重试。"));
+        });
+    };
+    refresh();
+    const channel =
+      typeof BroadcastChannel === "undefined"
+        ? undefined
+        : new BroadcastChannel(imageActionsChannel);
+    channel?.addEventListener("message", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       cancelled = true;
+      sequence.current++;
+      channel?.close();
+      window.removeEventListener("focus", refresh);
     };
   }, [token]);
 
-  function save(action: Action, source: WorkflowActionSource | undefined) {
-    const next = queue.current
-      .catch(() => undefined)
-      .then(async () => {
-        const { settings } = await fetchWorkspaceSettings(token);
-        const { settings: updated } = await updateWorkspaceSettings(token, {
-          imageActions: { ...settings.imageActions, [action]: source },
-        });
-        setSaved(updated.imageActions ?? {});
-        if (typeof BroadcastChannel !== "undefined") {
-          const channel = new BroadcastChannel(imageActionsChannel);
-          channel.postMessage(null);
-          channel.close();
-        }
-      });
-    queue.current = next;
-    return next;
+  async function save(
+    action: Action,
+    source: WorkflowActionSource | undefined,
+  ) {
+    const updated = await saveGlobalImageAction(token, action, source);
+    sequence.current++;
+    setSaved(updated);
   }
 
   const initialAction = actions.find((value) => value === action) ?? "cutout";

@@ -1,11 +1,19 @@
-import { Crop, Download, Eraser, Scissors, WandSparkles } from "lucide-react";
+import {
+  Crop,
+  Download,
+  Eraser,
+  Expand,
+  Scissors,
+  WandSparkles,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 export const selectionTools = {
   crop: { label: "裁剪", icon: Crop },
-  cutout: { label: "抠图", icon: Scissors, WandSparkles },
+  cutout: { label: "抠图", icon: Scissors },
   erase: { label: "擦除", icon: Eraser },
   repaint: { label: "重绘", icon: WandSparkles },
+  expand: { label: "扩图", icon: Expand },
   download: { label: "下载图片", icon: Download },
 };
 export type SelectionTool = keyof typeof selectionTools;
@@ -13,8 +21,13 @@ export const allSelectionTools = Object.keys(selectionTools) as SelectionTool[];
 export const defaultSelectionTools = {
   pinned: allSelectionTools,
   showNames: false,
+  seen: allSelectionTools,
 };
-export type SelectionToolPreference = typeof defaultSelectionTools;
+export type SelectionToolPreference = Omit<
+  typeof defaultSelectionTools,
+  "seen"
+> & { seen?: SelectionTool[] };
+const legacyTools = allSelectionTools.filter((tool) => tool !== "expand");
 
 const storageKey = "loomic:selection-toolbar-preference";
 
@@ -22,16 +35,24 @@ function readPreference(): SelectionToolPreference {
   try {
     const raw = localStorage.getItem(storageKey);
     if (!raw) return defaultSelectionTools;
-    const { pinned, showNames } = JSON.parse(raw);
+    const { pinned, showNames, seen } = JSON.parse(raw);
+    const next = Array.isArray(pinned)
+      ? Array.from(
+          new Set<SelectionTool>(
+            pinned.filter((item) => allSelectionTools.includes(item)),
+          ),
+        )
+      : [...allSelectionTools];
+    const previouslySeen = Array.isArray(seen) ? seen : legacyTools;
+    for (const tool of defaultSelectionTools.pinned) {
+      if (previouslySeen.includes(tool) || next.includes(tool)) continue;
+      const download = next.indexOf("download");
+      next.splice(download < 0 ? next.length : download, 0, tool);
+    }
     return {
-      pinned: Array.isArray(pinned)
-        ? [
-            ...new Set(
-              pinned.filter((item) => allSelectionTools.includes(item)),
-            ),
-          ]
-        : allSelectionTools,
+      pinned: next,
       showNames: showNames === true,
+      seen: allSelectionTools,
     };
   } catch {
     return defaultSelectionTools;
@@ -53,7 +74,10 @@ export function useSelectionTools() {
     setPreference(next: SelectionToolPreference) {
       setPreference(next);
       try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({ ...next, seen: allSelectionTools }),
+        );
       } catch {
         // The current canvas can still use the preference with storage blocked.
       }

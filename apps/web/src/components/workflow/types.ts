@@ -1,8 +1,8 @@
 import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
+import type { imageActionAdapters } from "@/providers/addons";
 import type { WorkflowImageSettings } from "@/providers/image-options";
 import type {
   ImageOutputOptions,
-  WorkflowActionSource,
   WorkflowActions,
   WorkflowCanvasDetail,
   WorkflowCanvasNode,
@@ -78,6 +78,10 @@ export type ImageReference = {
   label: string;
 };
 
+export type PreparedImageAction = Awaited<
+  ReturnType<(typeof imageActionAdapters)[number]["prepare"]>
+>;
+
 export type WorkflowCanvasContextValue = {
   accessToken: string;
   canvas: WorkflowCanvasDetail;
@@ -105,18 +109,15 @@ export type WorkflowCanvasContextValue = {
   runImageAction?: (
     action: NonNullable<WorkflowNodeData["imageAction"]>,
     retryId?: string,
+    options?: {
+      targetAspectRatio: string;
+      onQueued: () => void;
+      prepared?: PreparedImageAction | undefined;
+    },
   ) => Promise<void>;
   actions?: WorkflowActions | undefined;
-  globalActions?: WorkflowActions | undefined;
-  canvasActions?: WorkflowActions | undefined;
-  setCanvasActions?: (
-    action: ImageAction,
-    source: WorkflowActionSource | undefined,
-  ) => Promise<void>;
   refreshImageActions?: (() => Promise<void>) | undefined;
-  openImageTools?:
-    | ((action?: import("./utils/image-action").ImageAction) => Promise<void>)
-    | undefined;
+  openImageTools?: ((action?: ImageAction) => Promise<void>) | undefined;
   uploadAsset?: (file: File) => Promise<string>;
   persistNow?: () => Promise<void>;
   syncRemote?: () => Promise<void>;

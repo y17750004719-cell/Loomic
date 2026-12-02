@@ -1,3 +1,4 @@
+import { MAX_IMAGE_EXPAND_DIMENSION } from "@loomic/addon-sdk/image-size";
 import { z } from "zod";
 
 import type { ImageModelCapabilities } from "./image-generation.js";
@@ -10,15 +11,29 @@ type ImageToolModel = {
   imageCapabilities?: ImageModelCapabilities;
 };
 
-export function imageEraseBindingFor(model: ImageToolModel) {
-  if (model.imageCapabilities?.regionEdit) return imageToolConnection(model);
+export type RegionEditStrategy = "mask" | "reference-images";
+
+export function resolveRegionEditStrategy(
+  capabilities: ImageModelCapabilities | undefined,
+): RegionEditStrategy | undefined {
+  if (!capabilities) return undefined;
+  if (capabilities.supportsEditMask === true) return "mask";
+  if (
+    capabilities.inputModes.includes("image-to-image") &&
+    (capabilities.maxInputImages ?? 1) >= 2
+  )
+    return "reference-images";
 }
 
 export function imageToolModelBindingFor(
   model: ImageToolModel,
   operation: RegionEditOperation | "cutout",
 ) {
-  if (operation !== "cutout") return imageEraseBindingFor(model);
+  if (operation !== "cutout") {
+    if (resolveRegionEditStrategy(model.imageCapabilities))
+      return imageToolConnection(model);
+    return;
+  }
   const capabilities = model.imageCapabilities;
   if (
     capabilities?.transparentBackground &&
@@ -52,19 +67,41 @@ export const imageEraseRequestSchema = z
   })
   .strict();
 
-const regionEditOperationSchema = z.enum(["erase", "repaint"]);
+const regionEditOperationSchema = z.enum(["erase", "repaint", "expand"]);
+const selectionOperationSchema = regionEditOperationSchema.exclude(["expand"]);
 export type RegionEditOperation = z.infer<typeof regionEditOperationSchema>;
 
 export const imageRegionEditRequestSchema = imageEraseRequestSchema.extend({
-  operation: regionEditOperationSchema,
+  operation: selectionOperationSchema,
 });
 export const storedImageRegionEditRequestSchema =
   imageRegionEditRequestSchema.extend({
-    operation: regionEditOperationSchema.default("erase"),
+    operation: selectionOperationSchema.default("erase"),
   });
 export type ImageRegionEditRequest = z.infer<
   typeof imageRegionEditRequestSchema
 >;
+
+export { MAX_IMAGE_EXPAND_DIMENSION };
+const expandSide = z.number().int().min(0).max(MAX_IMAGE_EXPAND_DIMENSION);
+export const expandPaddingSchema = z
+  .strictObject({
+    left: expandSide,
+    top: expandSide,
+    right: expandSide,
+    bottom: expandSide,
+  })
+  .refine(({ left, top, right, bottom }) => left + top + right + bottom > 0);
+export type ImageExpandPadding = z.infer<typeof expandPaddingSchema>;
+
+export const imageExpandRequestSchema = imageEraseRequestSchema
+  .omit({ selectionAssetId: true })
+  .extend({
+    operation: z.literal("expand"),
+    expand: expandPaddingSchema,
+    nodeId: z.string().min(1).max(512).optional(),
+  });
+export type ImageExpandRequest = z.infer<typeof imageExpandRequestSchema>;
 
 const imageCutoutRequestSchema = imageEraseRequestSchema
   .omit({ selectionAssetId: true })
@@ -74,9 +111,17 @@ const imageCutoutRequestSchema = imageEraseRequestSchema
 export const imageToolRequestSchema = z.union([
   imageRegionEditRequestSchema,
   imageCutoutRequestSchema,
+  imageExpandRequestSchema,
 ]);
 export const storedImageToolRequestSchema = z.union([
   storedImageRegionEditRequestSchema,
   imageCutoutRequestSchema,
+  imageExpandRequestSchema,
 ]);
 export type ImageToolRequest = z.infer<typeof imageToolRequestSchema>;
+
+export function isImageExpandRequest(
+  request: ImageToolRequest,
+): request is ImageExpandRequest {
+  return request.operation === "expand";
+}

@@ -4,22 +4,14 @@ import {
 } from "@/hooks/use-workflow-thumbnail";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
-import {
-  type WorkflowActionSource,
-  type WorkflowActions,
-  normalizeWorkflowActions,
-  workflowActionsSchema,
-} from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowCanvasProps } from "../types";
 import type { GraphSnapshot } from "../utils/history";
-import type { ImageAction } from "../utils/image-action";
 import { serializeGraph } from "../utils/serialization";
 import {
   mergeWorkflowRemote,
   reconcileWorkflowNodes,
-  stableKey,
   workflowContentKey,
 } from "../utils/sync";
 import type { WorkflowGraph } from "./use-workflow-graph";
@@ -47,21 +39,12 @@ export function useWorkflowPersistence(
     setViewport,
     setBackgroundColor,
   } = graph;
-  const [actions, setActionsState] = useState(() =>
-    normalizeWorkflowActions(canvas.content.actions),
-  );
-  const actionsRef = useRef(actions);
-  const setActions = useCallback((value: WorkflowActions | undefined) => {
-    const normalized = normalizeWorkflowActions(value);
-    actionsRef.current = normalized;
-    setActionsState(normalized);
-  }, []);
   const snapshotKey = useMemo(
     () =>
       workflowContentKey(
-        serializeGraph(nodes, edges, viewport, backgroundColor, actions),
+        serializeGraph(nodes, edges, viewport, backgroundColor),
       ),
-    [nodes, edges, viewport, backgroundColor, actions],
+    [nodes, edges, viewport, backgroundColor],
   );
   const [savedSnapshot, setSavedSnapshot] = useState(snapshotKey);
   const [pendingSaves, setPendingSaves] = useState(0);
@@ -91,7 +74,7 @@ export function useWorkflowPersistence(
         edgesRef.current,
         viewportRef.current,
         backgroundColorRef.current,
-        actionsRef.current,
+        baseRef.current.actions,
       ),
     [nodesRef, edgesRef, viewportRef, backgroundColorRef],
   );
@@ -100,60 +83,45 @@ export function useWorkflowPersistence(
     accessToken,
     nodes,
   );
-  const sync = useCallback(
-    async (pending?: { actions: WorkflowActions | undefined }) => {
-      const { canvas: remote } = await fetchWorkflowCanvas(
-        accessToken,
-        canvas.id,
-      );
-      if (!mounted.current || remote.version <= versionRef.current) return;
-      const content = mergeWorkflowRemote(
-        baseRef.current,
-        pending ? { ...snapshot(), actions: pending.actions } : snapshot(),
-        remote.content,
-      );
-      if (
-        pending &&
-        stableKey(normalizeWorkflowActions(content.actions)) !==
-          stableKey(pending.actions)
-      )
-        throw new Error("画布工具来源已被其他操作修改，请核对冲突后重试。");
-      const nextNodes = reconcileWorkflowNodes(content.nodes, nodesRef.current);
-      const nextEdges = content.edges as Edge[];
-      acceptExternal?.({ nodes: nextNodes, edges: nextEdges });
-      nodesRef.current = nextNodes;
-      edgesRef.current = nextEdges;
-      viewportRef.current = content.viewport;
-      backgroundColorRef.current = content.backgroundColor;
-      setNodes(nextNodes);
-      setEdges(nextEdges);
-      setViewport(content.viewport);
-      setBackgroundColor(content.backgroundColor);
-      if (
-        !pending &&
-        stableKey(content.actions) !== stableKey(actionsRef.current)
-      )
-        setActions(content.actions);
-      baseRef.current = remote.content;
-      versionRef.current = remote.version;
-      setSavedSnapshot(workflowContentKey(remote.content));
-    },
-    [
+  const sync = useCallback(async () => {
+    const { canvas: remote } = await fetchWorkflowCanvas(
       accessToken,
       canvas.id,
-      snapshot,
-      acceptExternal,
-      nodesRef,
-      edgesRef,
-      viewportRef,
-      backgroundColorRef,
-      setNodes,
-      setEdges,
-      setViewport,
-      setBackgroundColor,
-      setActions,
-    ],
-  );
+    );
+    if (!mounted.current || remote.version <= versionRef.current) return;
+    const content = mergeWorkflowRemote(
+      baseRef.current,
+      snapshot(),
+      remote.content,
+    );
+    const nextNodes = reconcileWorkflowNodes(content.nodes, nodesRef.current);
+    const nextEdges = content.edges as Edge[];
+    acceptExternal?.({ nodes: nextNodes, edges: nextEdges });
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
+    viewportRef.current = content.viewport;
+    backgroundColorRef.current = content.backgroundColor;
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    setViewport(content.viewport);
+    setBackgroundColor(content.backgroundColor);
+    baseRef.current = remote.content;
+    versionRef.current = remote.version;
+    setSavedSnapshot(workflowContentKey(remote.content));
+  }, [
+    accessToken,
+    canvas.id,
+    snapshot,
+    acceptExternal,
+    nodesRef,
+    edgesRef,
+    viewportRef,
+    backgroundColorRef,
+    setNodes,
+    setEdges,
+    setViewport,
+    setBackgroundColor,
+  ]);
   const enqueue = useCallback((operation: () => Promise<void>) => {
     setPendingSaves((count) => count + 1);
     setSaveError(null);
@@ -177,27 +145,10 @@ export function useWorkflowPersistence(
     return next;
   }, []);
   const persistContent = useCallback(
-    (
-      change?: {
-        action: ImageAction;
-        source: WorkflowActionSource | undefined;
-      },
-      skipUnchanged = false,
-    ) =>
+    (skipUnchanged = false) =>
       enqueue(async () => {
-        const pending = change && {
-          actions: normalizeWorkflowActions(
-            workflowActionsSchema.parse({
-              ...actionsRef.current,
-              [change.action]: change.source,
-            }),
-          ),
-        };
         for (let attempt = 0; attempt < 2; attempt++) {
-          const current = snapshot();
-          const content = pending
-            ? { ...current, actions: pending.actions }
-            : current;
+          const content = snapshot();
           if (
             skipUnchanged &&
             workflowContentKey(content) === workflowContentKey(baseRef.current)
@@ -214,7 +165,6 @@ export function useWorkflowPersistence(
             baseRef.current = content;
             if (mounted.current) {
               setSavedSnapshot(workflowContentKey(content));
-              if (pending) setActions(pending.actions);
             }
             return;
           } catch (error) {
@@ -228,16 +178,11 @@ export function useWorkflowPersistence(
               )
             )
               throw error;
-            await sync(pending);
+            await sync();
           }
         }
       }),
-    [enqueue, snapshot, accessToken, canvas.id, sync, setActions],
-  );
-  const saveActions = useCallback(
-    (action: ImageAction, source: WorkflowActionSource | undefined) =>
-      persistContent({ action, source }),
-    [persistContent],
+    [enqueue, snapshot, accessToken, canvas.id, sync],
   );
   const persistNow = useCallback(async () => {
     await persistContent();
@@ -256,7 +201,7 @@ export function useWorkflowPersistence(
   useEffect(() => {
     if (!dirty) return;
     const timer = window.setTimeout(
-      () => void persistContent(undefined, true).catch(() => undefined),
+      () => void persistContent(true).catch(() => undefined),
       1500,
     );
     return () => window.clearTimeout(timer);
@@ -282,7 +227,5 @@ export function useWorkflowPersistence(
     flush,
     saveError,
     saveState,
-    actions,
-    saveActions,
   };
 }

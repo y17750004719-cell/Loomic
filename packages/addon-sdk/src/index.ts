@@ -11,7 +11,13 @@ export interface ProtocolDescriptor {
   requiresModels: boolean;
   capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
 }
-export type ImageActionKind = "cutout" | "erase" | "repaint";
+export type ImageActionKind = "cutout" | "erase" | "repaint" | "expand";
+export type ImageExpandPadding = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
 export type ImageActionSource = { type: string } & Record<string, unknown>;
 export interface ImageActionDescriptor {
   sourceType: string;
@@ -44,6 +50,7 @@ export interface ImageActionAdapter<Form, Selection>
       nodeId: string;
       imageAssetId: string;
       maskAssetId?: string | undefined;
+      expand?: ImageExpandPadding | undefined;
       note?: string | undefined;
       idempotencyKey: string;
     }): Promise<string>;

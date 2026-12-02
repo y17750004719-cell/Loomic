@@ -86,8 +86,18 @@ export function ImageInputNode({
                 重试
               </button>
             ) : (
-              <output>
-                {data.status === "running" ? "正在处理图片…" : "等待处理图片…"}
+              <output className="flex items-center gap-2">
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="size-4 motion-safe:animate-spin"
+                />
+                {data.imageAction.kind === "expand"
+                  ? data.status === "running"
+                    ? "正在扩图…"
+                    : "扩图排队中…"
+                  : data.status === "running"
+                    ? "正在处理图片…"
+                    : "等待处理图片…"}
               </output>
             )}
           </div>

@@ -1,8 +1,8 @@
 import {
-  imageGenerationPreferenceSchema,
-  videoGenerationPreferenceSchema,
   type ImageGenerationPreference,
   type VideoGenerationPreference,
+  imageGenerationPreferenceSchema,
+  videoGenerationPreferenceSchema,
 } from "@loomic/shared";
 import type { LocalClient } from "../database/user.js";
 

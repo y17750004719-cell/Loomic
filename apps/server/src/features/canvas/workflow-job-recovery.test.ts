@@ -178,6 +178,59 @@ it("uses an index to recover the latest task per unresolved node without loading
         },
       ],
     };
+    const actionId = "00000000-0000-4000-8000-000000000020";
+    for (const [source, jobType] of [
+      ["model", "image_generation"],
+      ["runninghub", "workflow_run"],
+    ] as const) {
+      const id = `expand-${source}`;
+      content.nodes.push({
+        id,
+        type: "image-input",
+        position: { x: 500, y: 0 },
+        data: {
+          label: id,
+          status: "failed",
+          imageAction: {
+            kind: "expand",
+            source: { type: source },
+            sourceNodeId: "image",
+            imageAssetId: actionId,
+            expand: { left: 1, right: 0, top: 0, bottom: 0 },
+            ...(source === "model"
+              ? { requestId: actionId }
+              : { runKey: actionId }),
+          },
+        },
+      });
+      const pending = content.nodes.at(-1);
+      if (!pending?.data.imageAction) throw new Error("Missing expand fixture");
+      content.nodes.push({
+        ...pending,
+        id: `${id}-missing`,
+        data: {
+          ...pending.data,
+          status: "queued",
+          imageAction: { ...pending.data.imageAction },
+        },
+      });
+      const key = source === "model" ? `expand:${actionId}` : actionId;
+      for (const [jobId, idempotency, date] of [
+        [id, key, "2026-02-01"],
+        [`${id}-other`, "other", "2026-03-01"],
+      ])
+        insert.run(
+          jobId,
+          JSON.stringify({
+            id: jobId,
+            canvas_id: "canvas",
+            job_type: jobType,
+            created_at: date,
+            idempotency_key: idempotency,
+            payload: { node_id: id },
+          }),
+        );
+    }
     const hasRunningHub = getNodeDescriptors().some(
       ({ type }) => type === "runninghub-workflow",
     );
@@ -196,7 +249,22 @@ it("uses an index to recover the latest task per unresolved node without loading
       [undefined, "idle"],
       [hasRunningHub ? "rh-current" : undefined, "queued"],
       ["cutout-current", "queued"],
+      ["expand-model", "failed"],
+      [undefined, "failed"],
+      [hasRunningHub ? "expand-runninghub" : undefined, "failed"],
+      [undefined, hasRunningHub ? "failed" : "queued"],
     ]);
+    for (const node of content.nodes.filter(
+      ({ id, data }) => id.endsWith("-missing") && data.status === "failed",
+    )) {
+      expect(node.data.error).toBe("扩图任务未能恢复，请重试。");
+      expect(node.data.imageAction).toEqual({
+        kind: "expand",
+        sourceNodeId: "image",
+        imageAssetId: actionId,
+        expand: { left: 1, right: 0, top: 0, bottom: 0 },
+      });
+    }
     const plan = db
       .prepare(`EXPLAIN QUERY PLAN SELECT id FROM background_jobs
       WHERE canvas_id = ? AND json_extract(data, '$.payload.node_id') = ? AND job_type = ?

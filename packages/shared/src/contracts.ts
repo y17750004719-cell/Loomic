@@ -4,7 +4,7 @@ import {
   contextStatusSchema,
   modelContextSchema,
 } from "./context.js";
-import { imageEraseBindingSchema } from "./image-erase.js";
+import { expandPaddingSchema, imageEraseBindingSchema } from "./image-erase.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
@@ -198,7 +198,9 @@ export const workflowCanvasNodeSchema = z.object({
       originJobId: identifierSchema.optional(),
       imageAction: z
         .object({
-          kind: z.enum(["cutout", "erase", "repaint"]),
+          kind: z.enum(["cutout", "erase", "repaint", "expand"]),
+          expand: expandPaddingSchema.optional(),
+          requestId: z.string().uuid().optional(),
           note: z.string().trim().max(2000).optional(),
           sourceNodeId: identifierSchema,
           imageAssetId: z.string().uuid(),
@@ -430,6 +432,7 @@ export const workflowActionsSchema = z.object({
   cutout: workflowActionSourceSchema.optional(),
   erase: workflowActionSourceSchema.optional(),
   repaint: workflowActionSourceSchema.optional(),
+  expand: workflowActionSourceSchema.optional(),
 });
 export type WorkflowActions = z.infer<typeof workflowActionsSchema>;
 
@@ -441,17 +444,8 @@ export function normalizeWorkflowActions(
   if (actions.cutout !== undefined) normalized.cutout = actions.cutout;
   if (actions.erase !== undefined) normalized.erase = actions.erase;
   if (actions.repaint !== undefined) normalized.repaint = actions.repaint;
+  if (actions.expand !== undefined) normalized.expand = actions.expand;
   return Object.keys(normalized).length ? normalized : undefined;
-}
-
-export function resolveEffectiveWorkflowActions(
-  globalActions: WorkflowActions | null | undefined,
-  canvasActions: WorkflowActions | null | undefined,
-): WorkflowActions {
-  return {
-    ...(normalizeWorkflowActions(globalActions) ?? {}),
-    ...(normalizeWorkflowActions(canvasActions) ?? {}),
-  };
 }
 
 export function createWorkflowCanvasContentSchema(
@@ -468,7 +462,7 @@ export function createWorkflowCanvasContentSchema(
         y: z.number().finite(),
         zoom: z.number().finite().positive(),
       }),
-      // Per-canvas tool sources are optional and inherit workspace defaults.
+      // Read legacy per-canvas tool sources for compatibility.
       actions: workflowActionsSchema
         .nullish()
         .transform((value) => normalizeWorkflowActions(value)),

@@ -18,6 +18,8 @@ export function assertCapabilities(
     "prompt" | "model" | "inputImages" | "svg"
   > & { inputImages?: string[] | undefined; svg?: unknown },
 ) {
+  if (input.editMask && caps?.supportsEditMask !== true)
+    unsupportedImageOption("This model does not support edit masks.");
   if (
     input.aspectRatioMode &&
     (!caps?.providerAspectRatio || !imageModelSupportsAspectRatio(caps))

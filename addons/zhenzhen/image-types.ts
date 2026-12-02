@@ -1,3 +1,5 @@
+import type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
+
 export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif" | "svg";
 export type ImageBackground = "auto" | "opaque" | "transparent";
 export type ImageComplexity = "low" | "medium" | "high";
@@ -24,7 +26,8 @@ export interface ImageModelCapabilities {
   defaultResolution?: string | undefined;
   /** Native request-body fields supported by this model on its selected protocol. */
   requestFields?: readonly string[] | undefined;
-  regionEdit?: "mask" | "reference-images" | undefined;
+  supportsEditMask?: boolean | undefined;
+  customSize?: ImageCustomSizeBounds | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
   providerAspectRatio?:

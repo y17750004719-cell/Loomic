@@ -1,3 +1,7 @@
+import {
+  pickNearestAspectRatio,
+  pickRegionResolution,
+} from "@loomic/addon-sdk/image-size";
 import { describe, expect, it } from "vitest";
 import {
   type ImageRatio,
@@ -117,5 +121,45 @@ describe("image size contract", () => {
     expect(nearestImageAspectRatio("16:9", ["1:1", "3:2", "2:3"])).toBe("3:2");
     expect(nearestImageAspectRatio("9:16", ["1:1", "3:2", "2:3"])).toBe("2:3");
     expect(nearestImageAspectRatio("1:1", [])).toBe("1:1");
+  });
+  it("does not invent a resolution when the model declares none", () => {
+    expect(pickRegionResolution(1024, 1024, [])).toBeUndefined();
+    expect(pickRegionResolution(1024, 1024, ["auto"])).toBe("auto");
+    expect(pickRegionResolution(1024, 1024, ["2k"])).toBe("2k");
+  });
+});
+
+describe("region image sizing", () => {
+  const ratios = ["1:1", "16:9", "9:16", "4:5", "4:1"];
+
+  it.each([
+    [1024, 1024, "1:1"],
+    [1600, 910, "16:9"],
+    [910, 1600, "9:16"],
+    [790, 1000, "4:5"],
+    [3900, 1000, "4:1"],
+  ])("selects %sx%s as %s", (width, height, expected) => {
+    expect(pickNearestAspectRatio(width, height, ratios)).toBe(expected);
+  });
+
+  it("defaults to square when no ratios are advertised", () => {
+    expect(pickNearestAspectRatio(1600, 900, [])).toBe("1:1");
+  });
+
+  it.each([
+    {
+      levels: ["0.5k", "1k", "2k", "4k", "auto"],
+      expected: ["1k", "2k", "2k", "4k"],
+    },
+    { levels: ["1k", "2k", "4k", "auto"], expected: ["1k", "2k", "2k", "4k"] },
+    { levels: ["1k", "auto"], expected: ["1k", "1k", "1k", "1k"] },
+    { levels: ["auto"], expected: ["auto", "auto", "auto", "auto"] },
+    { levels: ["0.5k", "auto"], expected: ["0.5k", "0.5k", "0.5k", "0.5k"] },
+  ])("chooses a supported resolution from $levels", ({ levels, expected }) => {
+    expect(
+      [1536, 1537, 2048, 2049].map((edge) =>
+        pickRegionResolution(512, edge, levels),
+      ),
+    ).toEqual(expected);
   });
 });

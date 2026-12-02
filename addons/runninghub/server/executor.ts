@@ -9,7 +9,15 @@ import {
   type Values,
   sourceLabel,
 } from "@loomic/addon-runninghub/workflow";
-import type { AddonConnection } from "@loomic/addon-sdk";
+import type {
+  AddonConnection,
+  ImageActionKind,
+  ImageExpandPadding,
+} from "@loomic/addon-sdk";
+import {
+  ImageExpandInputError,
+  buildExpandAssets,
+} from "@loomic/addon-sdk/image-expand";
 import type Database from "better-sqlite3";
 import { fileTypeFromBuffer } from "file-type";
 import sharp from "sharp";
@@ -57,7 +65,10 @@ type Row = {
     definition: Definition;
     inputs: Values;
     image_action?: {
-      kind: "cutout" | "erase" | "repaint";
+      kind: ImageActionKind;
+      expand?: ImageExpandPadding;
+      imageSlot?: string;
+      maskSlot?: string;
       imageAssetId: string;
       maskAssetId?: string;
       maskFormat?: "transparent-brush" | "white-brush";
@@ -199,7 +210,28 @@ export async function executeWorkflow(
       return { buffer, mime: String(a.mime_type) };
     };
     const verified = new Map<string, Awaited<ReturnType<typeof readImage>>>();
-    if (action && action.kind !== "cutout") {
+    const prepared = new Map<string, Awaited<ReturnType<typeof readImage>>>();
+    if (action?.kind === "expand") {
+      if (!action.expand || !action.imageSlot || !action.maskSlot)
+        fail("invalid_input", "缺少扩图参数或素材字段。");
+      try {
+        const original = await readImage(action.imageAssetId);
+        const { clean, alpha, width, height } = await buildExpandAssets(
+          original.buffer,
+          action.expand,
+        );
+        const mask = await sharp(alpha, { raw: { width, height, channels: 1 } })
+          .toColourspace("srgb")
+          .ensureAlpha()
+          .png()
+          .toBuffer();
+        prepared.set(action.imageSlot, { buffer: clean, mime: "image/png" });
+        prepared.set(action.maskSlot, { buffer: mask, mime: "image/png" });
+      } catch (error) {
+        if (error instanceof ImageExpandInputError) throw error;
+        throw new ImageExpandInputError();
+      }
+    } else if (action && action.kind !== "cutout") {
       if (!action.maskAssetId) fail("invalid_input", "缺少蒙版素材。");
       const original = await readImage(action.imageAssetId);
       const mask = await readImage(action.maskAssetId);
@@ -264,19 +296,30 @@ export async function executeWorkflow(
         "invalid_input",
         `远端${sourceLabel(definition.sourceType)}已更新，请重新导入并核对字段。`,
       );
-    const fields = await overrides(definition.fields, inputs, async (id) => {
-      const { buffer, mime } = verified.get(id) ?? (await readImage(id));
-      return api.upload(
-        new Blob([new Uint8Array(buffer)], { type: mime }),
-        `image.${mime.split("/")[1]}`,
-      );
-    });
-    if (action?.kind === "repaint" && definition.sourceType !== "app") {
+    const fields = await overrides(
+      definition.fields,
+      inputs,
+      async (id, slot) => {
+        const { buffer, mime } =
+          prepared.get(slot) ?? verified.get(id) ?? (await readImage(id));
+        return api.upload(
+          new Blob([new Uint8Array(buffer)], { type: mime }),
+          `image.${mime.split("/")[1]}`,
+        );
+      },
+      new Set(prepared.keys()),
+    );
+    if (
+      (action?.kind === "repaint" || action?.kind === "expand") &&
+      definition.sourceType !== "app"
+    ) {
       const maskField = definition.fields.find(
         (field) =>
           field.classType === "LoadImageMask" &&
           field.fieldName === "image" &&
-          inputs[field.slotId] === action.maskAssetId,
+          (action.kind === "expand"
+            ? field.slotId === action.maskSlot
+            : inputs[field.slotId] === action.maskAssetId),
       );
       const channel = graph.fields.find(
         (field) =>

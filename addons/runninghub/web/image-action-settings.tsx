@@ -71,7 +71,7 @@ export function ImageActionSettings({
     if (source) setSource({ ...source, map: { ...source.map, ...value } });
   };
   const maskChannel =
-    action === "repaint" &&
+    (action === "repaint" || action === "expand") &&
     kind === "workflow" &&
     definition?.fields.find(
       (field) =>
@@ -154,9 +154,11 @@ export function ImageActionSettings({
                   )}
                 </select>
               </label>
-              {action === "repaint" && (
+              {(action === "repaint" || action === "expand") && (
                 <p className="text-xs text-muted-foreground">
-                  上传黑白 PNG，白色重绘，黑色保留。
+                  {action === "expand"
+                    ? "扩图会生成黑白 PNG 蒙版，白色为外延区域，黑色保留原图。"
+                    : "上传黑白 PNG，白色重绘，黑色保留。"}
                   {kind === "app"
                     ? "AI 应用不会自动改写内部蒙版通道，请确认蒙版字段按图像亮度或 RGB 白色区域读取；如有通道选项，请选择红通道或亮度通道。"
                     : "请选择读取图像亮度的蒙版输入。"}
@@ -183,9 +185,11 @@ export function ImageActionSettings({
               )}
             </>
           )}
-          {action === "repaint" && (
+          {(action === "repaint" ||
+            (action === "expand" &&
+              definition.fields.some(({ kind }) => kind === "text"))) && (
             <label className="grid gap-1">
-              重绘描述字段
+              {action === "expand" ? "扩图描述字段（选填）" : "重绘描述字段"}
               <select
                 className={inputClass}
                 value={map.prompt ?? ""}
@@ -204,7 +208,8 @@ export function ImageActionSettings({
             .filter(
               (field) =>
                 !isMedia(field) &&
-                (action !== "repaint" || field.slotId !== map.prompt) &&
+                ((action !== "repaint" && action !== "expand") ||
+                  field.slotId !== map.prompt) &&
                 (!maskChannel || field.slotId !== maskChannel.slotId),
             )
             .map((field) => (

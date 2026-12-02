@@ -1,3 +1,4 @@
+import type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
 import type {
   ImageGenerationOptions,
   ImageModelCapabilities,
@@ -24,6 +25,13 @@ export const ZHENZHEN_IMAGE_RATIOS: Record<string, string> = {
   tall: "1:2",
   banner: "3:1",
   poster: "1:3",
+};
+
+export const ZHENZHEN_CUSTOM_SIZE_BOUNDS: ImageCustomSizeBounds = {
+  maxEdge: 3840,
+  maxArea: 8_294_400,
+  minEdge: 16,
+  align: 16,
 };
 
 export function isZhenzhenImageModel(model: unknown): model is string {
@@ -195,9 +203,11 @@ export function getZhenzhenImageCapabilities(model: string) {
   const supportsComplexity = /^zhenzhen-image-g-v2\.6-(flare|sunburst)$/.test(
     id,
   );
+  const isImageG = id.startsWith("zhenzhen-image-g-");
+  const isLowprice = isImageG && id.endsWith("-lowprice");
   const supportsExactSize = is26 || isOfficial;
   const isNanoBanana = /^zhenzhen-image-nb-/i.test(id);
-  const maxInputImages = /^zhenzhen-image-nb-/i.test(id)
+  const maxInputImages = isNanoBanana
     ? 14
     : id === "zhenzhen-image-g-v2.5-lowprice"
       ? 15
@@ -208,7 +218,6 @@ export function getZhenzhenImageCapabilities(model: string) {
       : id === "zhenzhen-image-nb-2"
         ? ["0.5k", "1k", "2k", "4k", "auto"]
         : ["1k", "2k", "4k", "auto"];
-  const isImageG = id.startsWith("zhenzhen-image-g-");
   const hasIndependentAutoResolution =
     (isImageG && id.endsWith("-lowprice")) ||
     /^zhenzhen-image-nb-(2\.1(?:-lowprice)?|pro-lowprice|flash)$/.test(id);
@@ -232,7 +241,15 @@ export function getZhenzhenImageCapabilities(model: string) {
     maxInputImages,
     maxOutputs: 1,
     ...(supportsExactSize
-      ? { supportsExactSize: true, supportsCustomSize: true }
+      ? {
+          supportsExactSize: true,
+          ...(isOfficial
+            ? {
+                supportsCustomSize: true,
+                customSize: ZHENZHEN_CUSTOM_SIZE_BOUNDS,
+              }
+            : {}),
+        }
       : {}),
     ...(supportsOutputFormat
       ? {
@@ -241,6 +258,9 @@ export function getZhenzhenImageCapabilities(model: string) {
           supportsOutputCompression: true,
           moderationLevels: ["auto", "low"],
         }
+      : {}),
+    ...(isNanoBanana || isLowprice
+      ? { aspectRatios: Object.values(ZHENZHEN_IMAGE_RATIOS) }
       : {}),
     ...(is26
       ? {
@@ -260,7 +280,7 @@ export function getZhenzhenImageCapabilities(model: string) {
               ? ["complexity", "mask_url", "markup_url"]
               : []),
           ],
-          ...(supportsComplexity ? { regionEdit: "mask" as const } : {}),
+          ...(supportsComplexity ? { supportsEditMask: true } : {}),
         }
       : {}),
     ...(supportsComplexity

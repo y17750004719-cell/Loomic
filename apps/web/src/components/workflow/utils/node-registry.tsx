@@ -30,6 +30,7 @@ import {
 import { GenerationComposer } from "../nodes/generation-composer";
 import { GenerationNode, generationFrameSize } from "../nodes/generation-node";
 import { ImageEraseEditor } from "../nodes/image-erase-editor";
+import { ImageExpandEditor } from "../nodes/image-expand-editor";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
 import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
@@ -292,9 +293,7 @@ function GenerationComposerOverlay({
   const {
     accessToken,
     actions,
-    globalActions,
-    canvasActions,
-    setCanvasActions,
+    refreshImageActions,
     imageModels,
     openImageTools,
     runImageAction,
@@ -371,7 +370,10 @@ function GenerationComposerOverlay({
     setPortalTarget(composerBoundaryRef?.current ?? null);
   }, [composerBoundaryRef]);
   const viewport = useViewport();
-  const activeSource = regionEdit && actions?.[regionEdit.operation];
+  const activeSource =
+    regionEdit && regionEdit.operation !== "expand"
+      ? actions?.[regionEdit.operation]
+      : undefined;
   const sourceKey = stableKey([regionEdit, activeSource, accessToken]);
   const activeAdapter = imageActionAdapters.find(
     (item) => item.sourceType === activeSource?.type,
@@ -518,6 +520,11 @@ function GenerationComposerOverlay({
               activeImageActions.has(action)
             )
               return;
+            if (action === "expand") {
+              setActionError("");
+              setRegionEdit({ assetId, operation: action });
+              return;
+            }
             const source = actions?.[action];
             if (source?.type === "model" || (!source && action !== "cutout")) {
               setRegionEdit({ assetId, operation: action });
@@ -584,10 +591,9 @@ function GenerationComposerOverlay({
           {...settings}
           token={accessToken}
           imageModels={imageModels}
-          globalActions={globalActions}
-          canvasActions={canvasActions}
-          setCanvasActions={setCanvasActions}
-          openImageTools={() => goToImageTools()}
+          globalActions={actions}
+          refreshImageActions={refreshImageActions}
+          openImageTools={goToImageTools}
           preference={preference}
           setPreference={setPreference}
           onClose={() => setSettings({ ...settings, open: false })}
@@ -625,25 +631,45 @@ function GenerationComposerOverlay({
           }}
         />
       )}
-      {regionEdit && (
-        <ImageEraseEditor
+      {regionEdit?.operation === "expand" ? (
+        <ImageExpandEditor
+          key={regionEdit.assetId}
           assetId={regionEdit.assetId}
-          operation={regionEdit.operation}
-          source={source}
-          sourceLoading={Boolean(activeAdapter && !currentPreparation)}
-          sourceError={sourceError}
-          sourceKey={sourceKey}
           nodeId={node.id}
-          left={viewport.x + x * viewport.zoom}
-          top={top}
-          width={size.width * viewport.zoom}
-          height={size.height * viewport.zoom}
-          onSettings={(trigger) => openSettings(regionEdit.operation, trigger)}
-          onClose={() => {
-            setRegionEdit(undefined);
-            setPreparedSource(undefined);
+          frame={{
+            left: viewport.x + x * viewport.zoom,
+            top,
+            width: size.width * viewport.zoom,
+            height: size.height * viewport.zoom,
           }}
+          boundary={portalTarget}
+          settingsOpen={settings?.open === true}
+          onSettings={(trigger) => openSettings("expand", trigger)}
+          onClose={() => setRegionEdit(undefined)}
         />
+      ) : (
+        regionEdit && (
+          <ImageEraseEditor
+            assetId={regionEdit.assetId}
+            operation={regionEdit.operation}
+            source={source}
+            sourceLoading={Boolean(activeAdapter && !currentPreparation)}
+            sourceError={sourceError}
+            sourceKey={sourceKey}
+            nodeId={node.id}
+            left={viewport.x + x * viewport.zoom}
+            top={top}
+            width={size.width * viewport.zoom}
+            height={size.height * viewport.zoom}
+            onSettings={(trigger) =>
+              openSettings(regionEdit.operation, trigger)
+            }
+            onClose={() => {
+              setRegionEdit(undefined);
+              setPreparedSource(undefined);
+            }}
+          />
+        )
       )}
       {generation && !regionEdit && (
         <div hidden={dragging}>

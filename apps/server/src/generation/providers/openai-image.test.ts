@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import sharp from "sharp";
 
+import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
+import type { ImageGenerateParams } from "../types.js";
 import type { GenerationError } from "../utils.js";
 import { OpenAIImageProvider } from "./openai-image.js";
 
@@ -13,55 +15,260 @@ describe("OpenAIImageProvider", () => {
   });
 
   it.each([
-    "gpt-image-2.5-flare",
-    "gpt-image-2.5-sunburst",
-    "gpt-image-2.6-flare",
-    "gpt-image-2.6-sunburst",
-  ])("sends the native PNG edit mask for %s", async (model) => {
-    const png = await sharp({
-      create: { width: 2, height: 2, channels: 4, background: "red" },
-    })
-      .png()
-      .toBuffer();
-    const original = `data:image/png;base64,${png.toString("base64")}`;
-    fetchMock.mockImplementation(async (url, init) => {
-      if (String(url).startsWith("data:")) return fetch(url, init);
-      const request = new Request(url, init);
-      expect(new URL(request.url).pathname).toBe("/v1/images/edits");
-      const form = await request.formData();
+    ["gpt-image-2.5-flare", 2, "816x816"],
+    ["gpt-image-2.5-sunburst", 2, "816x816"],
+    ["gpt-image-2.6-flare", 2, "816x816"],
+    ["gpt-image-2.6-sunburst", 2, "816x816"],
+    ["gpt-image-2.6-flare", 8, "auto"],
+    ["relay/images: GPT-IMAGE-2.6-FLARE-2026-04-01", 8, "auto"],
+  ])(
+    "sends the native PNG edit mask for %s at width %i (size %s)",
+    async (capabilityModel, width, size) => {
+      const model =
+        capabilityModel.split(":").at(-1)?.trim().toLowerCase() ??
+        capabilityModel;
+      const selection = Buffer.alloc(width * 2);
+      selection[1] = 255;
+      selection[2] = 1;
+      const png = await sharp({
+        create: { width, height: 2, channels: 4, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      const original = `data:image/png;base64,${png.toString("base64")}`;
+      fetchMock.mockImplementation(async (url, init) => {
+        if (String(url).startsWith("data:")) return fetch(url, init);
+        const request = new Request(url, init);
+        expect(new URL(request.url).pathname).toBe("/v1/images/edits");
+        const form = await request.formData();
+        expect(form.get("model")).toBe(model);
+        expect(form.get("size")).toBe(size);
+        const mask = form.get("mask") as File;
+        const [image] = form.getAll("image[]") as File[];
+        expect(form.getAll("image[]")).toHaveLength(1);
+        expect(image).toBeDefined();
+        expect(mask.type).toBe("image/png");
+        if (!image)
+          return Response.json({ error: "missing image" }, { status: 500 });
+        expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+        const alpha = await sharp(Buffer.from(await mask.arrayBuffer()))
+          .extractChannel("alpha")
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        expect(alpha.info).toMatchObject({ width, height: 2, channels: 1 });
+        expect([...alpha.data]).toEqual(
+          Array.from(selection, (pixel) => (pixel ? 0 : 255)),
+        );
+        return Response.json({ data: [{ b64_json: png.toString("base64") }] });
+      });
+      const provider = new OpenAIImageProvider(
+        "fixture",
+        "https://relay.test/v1",
+        {
+          fetch: fetchMock,
+          models: [
+            {
+              id: model,
+              capabilityModel,
+              protocol: "openai-image",
+              displayName: model,
+              description: "",
+            },
+          ],
+        },
+      );
+      const capabilities = provider.models[0]?.imageCapabilities;
+      expect(capabilities?.supportsEditMask).toBe(true);
+      await provider.generate(
+        await buildRegionEditGenerateParams(
+          { model, prompt: "Remove the circle" },
+          {
+            width,
+            height: 2,
+            original,
+            marked: original,
+            selection,
+          },
+          capabilities,
+        ),
+      );
+      expect(
+        fetchMock.mock.calls.filter(([url]) =>
+          String(url).startsWith("https:"),
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["nano-banana-2.1", "4:1", "4K"],
+    ["nano-banana-pro", "21:9", "4K"],
+    ["nano-banana", "21:9", null],
+    ["nano-banana-2", "21:9", null],
+    ["gemini-3.1-flash-image-preview", "4:1", null],
+  ])(
+    "uses two references and native sizing fields for %s",
+    async (model, ratio, resolution) => {
+      const provider = new OpenAIImageProvider(
+        "fixture",
+        "https://relay.test",
+        {
+          fetch: fetchMock,
+          models: [
+            {
+              id: model,
+              protocol: "openai-image",
+              displayName: model,
+              description: "",
+            },
+          ],
+        },
+      );
+      const caps = provider.models[0]?.imageCapabilities;
+      expect(caps?.supportsEditMask).toBeUndefined();
+      expect(caps?.requestFields).toContain("image[]");
+      expect(caps?.requestFields).not.toContain("mask");
+
+      const images = await Promise.all(
+        ["red", "blue"].map((background) =>
+          sharp({ create: { width: 2, height: 2, channels: 3, background } })
+            .png()
+            .toBuffer(),
+        ),
+      );
+      const [original = "", marked = ""] = images.map(
+        (png) => `data:image/png;base64,${png.toString("base64")}`,
+      );
+      fetchMock.mockResolvedValue(
+        Response.json({ data: [{ url: "https://cdn.test/output.png" }] }),
+      );
+      await provider.generate(
+        await buildRegionEditGenerateParams(
+          {
+            model,
+            prompt: "Expand",
+            size: "1024x1024",
+            aspectRatioMode: "provider",
+            outputFormat: "gif",
+            editMask: Buffer.from("unused"),
+          },
+          {
+            width: 2560,
+            height: 640,
+            original,
+            marked,
+            selection: Buffer.alloc(0),
+          },
+          caps,
+        ),
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe("https://relay.test/v1/images/edits");
+      const form = await new Request(String(url), init).formData();
       expect(form.get("model")).toBe(model);
-      const mask = form.get("mask") as File;
-      const [image] = form.getAll("image[]") as File[];
-      expect(form.getAll("image[]")).toHaveLength(1);
-      expect(image).toBeDefined();
-      expect(mask.type).toBe("image/png");
-      if (!image)
-        return Response.json({ error: "missing image" }, { status: 500 });
-      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
-      const alpha = await sharp(Buffer.from(await mask.arrayBuffer()))
-        .extractChannel("alpha")
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-      expect(alpha.info).toMatchObject({ width: 2, height: 2, channels: 1 });
-      expect([...alpha.data]).toEqual([255, 0, 0, 255]);
-      return Response.json({ data: [{ b64_json: png.toString("base64") }] });
-    });
-    await new OpenAIImageProvider("fixture", "https://relay.test/v1", {
+      expect(form.get("aspect_ratio")).toBe(ratio);
+      expect(form.get("image_size")).toBe(resolution);
+      expect(form.has("mask")).toBe(false);
+      expect(form.has("output_format")).toBe(false);
+      expect(form.has("size")).toBe(false);
+      const files = form.getAll("image[]") as File[];
+      expect(
+        await Promise.all(
+          files.map(async (file) => Buffer.from(await file.arrayBuffer())),
+        ),
+      ).toEqual(images);
+    },
+  );
+
+  it.each([
+    ["gpt-image-2.6-flare", "responses"],
+    ["nano-banana-2.1", "chat-completions"],
+  ])("rejects reference images for %s on %s", async (model, protocol) => {
+    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
       fetch: fetchMock,
-    }).generateRegion(
-      { model, prompt: "Remove the circle" },
-      {
-        width: 2,
-        height: 2,
-        original,
-        marked: original,
-        selection: Buffer.from([0, 255, 1, 0]),
-      },
+      models: [{ id: model, protocol, displayName: model, description: "" }],
+    });
+    const caps = provider.models[0]?.imageCapabilities;
+    expect(caps?.inputModes).toEqual(["text-to-image"]);
+    expect(caps?.maxInputImages).toBe(0);
+    expect(caps?.supportsEditMask).toBeUndefined();
+    const params = {
+      model,
+      prompt: "Edit",
+      inputImages: ["data:image/png;base64,aW1hZ2U="],
+    };
+    const error = {
+      code: "invalid_input",
+      message: "当前协议不支持参考图输入。",
+    };
+    expect(() => provider.validateParams(params)).toThrowError(
+      expect.objectContaining(error),
     );
-    expect(
-      fetchMock.mock.calls.filter(([url]) => String(url).startsWith("https:")),
-    ).toHaveLength(1);
+    await expect(provider.generate(params)).rejects.toMatchObject(error);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it.each<[string, string, Partial<ImageGenerateParams>, string]>([
+    ["gpt-image-1", "openai-image", {}, "unsupported_option"],
+    ["nano-banana-2.1", "openai-image", {}, "unsupported_option"],
+    ["gpt-image-2.6-flare", "responses", {}, "unsupported_option"],
+    [
+      "gpt-image-2.6-flare",
+      "openai-image",
+      { outputFormat: "gif" },
+      "unsupported_format",
+    ],
+    [
+      "gpt-image-2.6-flare",
+      "openai-image",
+      { outputFormat: "svg" },
+      "unsupported_format",
+    ],
+    [
+      "gpt-image-2.6-flare",
+      "openai-image",
+      { inputImages: [] },
+      "invalid_input",
+    ],
+  ])(
+    "rejects edit masks for %s on %s with %j",
+    async (
+      model,
+      protocol,
+      { inputImages = ["data:image/png;base64,aW1hZ2U="], ...options },
+      code,
+    ) => {
+      const provider = new OpenAIImageProvider(
+        "fixture",
+        "https://relay.test",
+        {
+          fetch: fetchMock,
+          models: [
+            { id: model, protocol, displayName: model, description: "" },
+          ],
+        },
+      );
+      const params = {
+        model,
+        prompt: "Edit",
+        ...(inputImages.length ? { inputImages } : {}),
+        editMask: Buffer.from("mask"),
+        ...options,
+      };
+      const error = {
+        code,
+        ...(options.outputFormat
+          ? { message: "OpenAI mask editing requires static images." }
+          : {}),
+      };
+      expect(() => provider.validateParams(params)).toThrowError(
+        expect.objectContaining(error),
+      );
+      await expect(provider.generate(params)).rejects.toMatchObject(error);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("uploads every reference with its real MIME type and preserves edit-only fields", async () => {
     const png = await sharp({

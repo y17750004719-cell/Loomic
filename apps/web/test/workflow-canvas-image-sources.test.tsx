@@ -1,5 +1,6 @@
 import type { ImageModelInfo } from "@/lib/server-api";
 import { imageActionAdapters } from "@/providers/addons";
+import type { WorkflowActions } from "@loomic/shared";
 import {
   act,
   fireEvent,
@@ -25,12 +26,13 @@ const model: ImageModelInfo = {
   provider: "relay",
   description: "fixture",
   imageCapabilities: {
-    regionEdit: "mask",
+    supportsEditMask: true,
     transparentBackground: true,
     outputFormats: ["png"],
     qualities: [],
     resolutions: [],
     inputModes: ["image-to-image"],
+    maxInputImages: 2,
     maxOutputs: 1,
   },
 };
@@ -47,161 +49,133 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-async function selectBinding(detail = canvas()) {
-  show(detail, [], { imageModels: [model] });
+async function selectBinding(detail = canvas(), initial: WorkflowActions = {}) {
+  const { WorkflowCanvasView } = await import(
+    "@/components/workflow/workflow-canvas"
+  );
+  let imageActions = initial;
+  api.fetchWorkspaceSettings.mockImplementation(async () => ({
+    settings: { imageActions },
+  }));
+  const apply = async (
+    _token: string,
+    patch: { imageActions: WorkflowActions },
+  ) => {
+    imageActions = Object.fromEntries(
+      Object.entries(patch.imageActions).filter(([, source]) => source),
+    );
+    return { settings: { imageActions } };
+  };
+  api.updateWorkspaceSettings.mockImplementation(apply);
+  const refresh = vi.fn(async () => {
+    const { settings } = await api.fetchWorkspaceSettings("token");
+    mount.rerender(
+      <WorkflowCanvasView
+        canvas={detail}
+        accessToken="token"
+        projectName="Workflow"
+        imageModels={[model]}
+        imageActions={settings.imageActions}
+        refreshImageActions={refresh}
+      />,
+    );
+  });
+  const mount = show(detail, [], {
+    imageModels: [model],
+    imageActions,
+    refreshImageActions: refresh,
+  });
   fireEvent.click(button("图片工具设置"));
   fireEvent.click(button("工具来源"));
   const dialog = within(screen.getByRole("dialog"));
-  fireEvent.change(dialog.getByRole("combobox", { name: /^来源/ }), {
-    target: { value: "model" },
-  });
-  const field = dialog.getByRole("combobox", { name: /^模型/ });
-  fireEvent.change(field, { target: { value: model.id } });
-  expect(field).toHaveValue(model.id);
-  const save = async () => {
-    const submit = button("保存绑定");
-    expect(submit).toBeEnabled();
-    await act(async () => {
-      fireEvent.click(submit);
+  const pick = (action: string) => {
+    fireEvent.click(dialog.getByRole("button", { name: action }));
+    fireEvent.change(dialog.getByRole("combobox", { name: /^来源/ }), {
+      target: { value: "model" },
     });
+    const field = dialog.getByRole("combobox", { name: /^模型/ });
+    fireEvent.change(field, { target: { value: model.id } });
+    return field;
   };
-  return { dialog, field, save };
+  const save = async () => {
+    const submit = dialog.getByRole("button", { name: "保存绑定" });
+    expect(submit).toBeEnabled();
+    await act(async () => fireEvent.click(submit));
+  };
+  return { dialog, pick, save, apply, refresh };
 }
 
-it("acknowledges a bound and cleared canvas source only after each PUT", async () => {
-  const { dialog, save } = await selectBinding();
+it("reads global sources, ignores legacy canvas bindings and saves and clears expand globally", async () => {
+  const detail = canvas();
+  detail.content.actions = { expand: { ...binding, modelId: "legacy" } };
+  const { dialog, pick, save, apply, refresh } = await selectBinding(detail, {
+    repaint: binding,
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "扩图" }));
+  expect(dialog.getByRole("combobox", { name: /^来源/ })).toHaveValue("");
+  expect(
+    dialog.getByText("配置图片工具来源（全局作用于所有画布）"),
+  ).toBeVisible();
+  pick("扩图");
   let ack!: () => void;
-  api.saveWorkflowCanvas.mockImplementationOnce(
-    () =>
+  api.updateWorkspaceSettings.mockImplementationOnce(
+    (token, patch) =>
       new Promise((resolve) => {
-        ack = () => resolve({ version: 2 });
+        ack = () => resolve(apply(token, patch));
       }),
   );
   await save();
-  expect(api.saveWorkflowCanvas.mock.calls[0]?.[2].actions).toEqual({
-    cutout: binding,
+  expect(api.updateWorkspaceSettings).toHaveBeenCalledWith("token", {
+    imageActions: { expand: binding, repaint: binding },
   });
   expect(dialog.queryByText("已保存绑定")).toBeNull();
-  expect(dialog.queryByText(/已覆盖/)).toBeNull();
   await act(async () => ack());
-  expect(dialog.getByText("已保存绑定")).toBeVisible();
-  expect(dialog.getByText(/抠图.*已覆盖/)).toBeVisible();
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 1600)));
-  expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
-  api.saveWorkflowCanvas.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        ack = () => resolve({ version: 3 });
-      }),
+  expect(await dialog.findByText("已保存绑定")).toBeVisible();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    fireEvent.click(dialog.getByRole("button", { name: "清除配置" })),
   );
-  await act(async () => {
-    fireEvent.click(button("跟随全局默认"));
+  expect(await dialog.findByText("已清除绑定")).toBeVisible();
+  expect(api.updateWorkspaceSettings).toHaveBeenLastCalledWith("token", {
+    imageActions: { expand: undefined, repaint: binding },
   });
-  expect(api.saveWorkflowCanvas.mock.calls[1]?.[2].actions).toBeUndefined();
-  expect(dialog.getByText(/抠图.*已覆盖/)).toBeVisible();
-  await act(async () => ack());
-  expect(dialog.getByText("已恢复跟随全局默认")).toBeVisible();
-  expect(dialog.queryByText(/已覆盖/)).toBeNull();
+  expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
 });
 
-it("keeps both bindings when a second action is saved before the first PUT finishes", async () => {
-  const { dialog, save } = await selectBinding();
+it("merges concurrent saves against the latest workspace settings", async () => {
+  const { pick, save, apply } = await selectBinding();
   let ack!: () => void;
-  api.saveWorkflowCanvas.mockImplementationOnce(
-    () =>
+  api.updateWorkspaceSettings.mockImplementationOnce(
+    (token, patch) =>
       new Promise((resolve) => {
-        ack = () => resolve({ version: 2 });
+        ack = () => resolve(apply(token, patch));
       }),
   );
+  pick("抠图");
   await save();
-  fireEvent.click(button("擦除"));
-  fireEvent.change(dialog.getByRole("combobox", { name: /^来源/ }), {
-    target: { value: "model" },
-  });
-  fireEvent.change(dialog.getByRole("combobox", { name: /^模型/ }), {
-    target: { value: model.id },
-  });
+  pick("扩图");
   await save();
-  expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
+  expect(api.updateWorkspaceSettings).toHaveBeenCalledTimes(1);
   await act(async () => ack());
-  await waitFor(() => expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(2));
-  expect(api.saveWorkflowCanvas.mock.calls[1]?.[3]).toBe(2);
-  expect(api.saveWorkflowCanvas.mock.calls[1]?.[2].actions).toEqual({
-    cutout: binding,
-    erase: binding,
+  await waitFor(() =>
+    expect(api.updateWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  expect(api.updateWorkspaceSettings).toHaveBeenLastCalledWith("token", {
+    imageActions: { cutout: binding, expand: binding },
   });
 });
 
-it("preserves an unsaved binding after a failed PUT and accepts a manual retry", async () => {
-  const { dialog, field, save } = await selectBinding();
-  api.saveWorkflowCanvas.mockRejectedValueOnce(new Error("测试保存失败"));
+it("preserves the form after a failed global save and allows retry", async () => {
+  const { dialog, pick, save } = await selectBinding();
+  const field = pick("扩图");
+  api.updateWorkspaceSettings.mockRejectedValueOnce(new Error("测试保存失败"));
   await save();
   expect(await dialog.findByText("测试保存失败")).toBeVisible();
-  expect(dialog.queryByText("已保存绑定")).toBeNull();
-  expect(dialog.queryByText(/已覆盖/)).toBeNull();
   expect(field).toHaveValue(model.id);
   await save();
   expect(await dialog.findByText("已保存绑定")).toBeVisible();
-  expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(2);
+  expect(api.updateWorkspaceSettings).toHaveBeenCalledTimes(2);
 });
-
-it.each([true, false])(
-  "retries only a mergeable canvas version conflict (mergeable: %s)",
-  async (mergeable) => {
-    const detail = canvas();
-    const { dialog, field, save } = await selectBinding(detail);
-    const agentNode = {
-      id: "agent-result",
-      type: "image-generator",
-      position: { x: 500, y: 60 },
-      data: {
-        label: "Agent Result",
-        origin: "agent",
-        outputs: [
-          {
-            id: "result",
-            assetId: "asset",
-            mimeType: "image/png",
-            width: 32,
-            height: 32,
-            createdAt: "2026-11-11T00:00:00Z",
-            jobId: "result",
-          },
-        ],
-      },
-    };
-    api.fetchWorkflowCanvas.mockResolvedValue({
-      canvas: {
-        ...detail,
-        version: 2,
-        content: {
-          ...detail.content,
-          ...(mergeable
-            ? { nodes: [...detail.content.nodes, agentNode] }
-            : { actions: { cutout: { ...binding, modelId: "other" } } }),
-        },
-      },
-    });
-    api.saveWorkflowCanvas.mockRejectedValueOnce(
-      Object.assign(new Error("conflict"), { code: "canvas_version_conflict" }),
-    );
-    await save();
-    if (mergeable) {
-      await dialog.findByText("已保存绑定");
-      const retry = api.saveWorkflowCanvas.mock.calls[1];
-      expect(retry?.[3]).toBe(2);
-      expect(retry?.[2].actions).toEqual({ cutout: binding });
-      expect(retry?.[2].nodes).toContainEqual(
-        expect.objectContaining({ id: agentNode.id }),
-      );
-    } else {
-      await waitFor(() => expect(dialog.getByText(/冲突/)).toBeVisible());
-      expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
-      expect(field).toHaveValue(model.id);
-      expect(dialog.queryByText(/已覆盖/)).toBeNull();
-    }
-  },
-);
 
 it("reopens layout and action settings on the page requested by each entry", async () => {
   show(canvas(), [], { imageModels: [model] });

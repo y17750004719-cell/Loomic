@@ -1,4 +1,5 @@
 import {
+  type ImageCustomSizeBounds,
   type ImageGenerationOptions,
   type ImageModelCapabilities,
   type ImageOutputOptions,
@@ -7,6 +8,15 @@ import {
   resolveImageOptions,
 } from "../image-generation.js";
 import { getNanoBananaCapabilities } from "./nano-image.js";
+
+export const OPENAI_CUSTOM_SIZE_BOUNDS: ImageCustomSizeBounds = {
+  maxEdge: 3840,
+  minArea: 655_360,
+  maxArea: 8_294_400,
+  minRatio: 1 / 3,
+  maxRatio: 3,
+  align: 16,
+};
 
 export type OpenAIImageBackground = "auto" | "opaque" | "transparent";
 export type OpenAIImageComplexity = "low" | "medium" | "high";
@@ -32,8 +42,8 @@ export function getOpenAIImageCapabilities(model: string) {
     /^(?:gpt-image-2|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
     );
-  const fixedSizeModels =
-    /^(?:gpt-image-1(?:-mini|\.5)?|chatgpt-image-latest)(?:-\d{4}-\d{2}-\d{2})?$/.test(
+  const supportsEditMask =
+    /^gpt-image-2\.[56]-(?:sunburst|flare)(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
     );
   const extendedQuality =
@@ -84,7 +94,9 @@ export function getOpenAIImageCapabilities(model: string) {
       ? { supportsOutputCompression: true, moderationLevels: ["auto", "low"] }
       : {}),
     supportsCustomSize: customSize,
-    ...(fixedSizeModels
+    ...(customSize ? { customSize: OPENAI_CUSTOM_SIZE_BOUNDS } : {}),
+    ...(supportsEditMask ? { supportsEditMask: true } : {}),
+    ...(gptImage && !customSize
       ? {
           supportsExactSize: true,
           aspectRatios: ["1:1", "3:2", "2:3"],

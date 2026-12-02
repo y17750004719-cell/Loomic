@@ -575,7 +575,7 @@ export async function fetchVideoModels(): Promise<{
 export async function createImageRegionEditJob(
   accessToken: string,
   request: ImageToolRequest,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<JobResponse> {
   const response = await fetch(
     `${getServerBaseUrl()}/api/jobs/image-region-edit`,
@@ -583,7 +583,7 @@ export async function createImageRegionEditJob(
       method: "POST",
       headers: authJsonHeaders(accessToken),
       body: JSON.stringify(request),
-      signal,
+      ...(signal ? { signal } : {}),
     },
   );
   if (!response.ok) return handleErrorResponse(response);

@@ -9,6 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { LoadingScreen } from "@/components/loading-screen";
+import type { ImageAction } from "@/components/workflow/utils/image-action";
 import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
 import { useWebSocket } from "@/hooks/use-websocket";
 import { useAuth } from "@/lib/auth-context";
@@ -81,7 +82,7 @@ function WorkflowPageContent() {
   }, [accessToken, loading, refreshImageActions]);
 
   const openImageTools = useCallback(
-    async (action?: "cutout" | "erase" | "repaint") => {
+    async (action?: ImageAction) => {
       await beforeLeaveRef.current?.();
       router.push(`/settings?tab=tools${action ? `&action=${action}` : ""}`);
     },

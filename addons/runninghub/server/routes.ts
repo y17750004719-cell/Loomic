@@ -1,13 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
 import { runningHubClient } from "@loomic/addon-runninghub/client";
-import type { ImageActionKind } from "@loomic/addon-sdk";
+import type { ImageActionKind, ImageExpandPadding } from "@loomic/addon-sdk";
 import type { AddonConnection } from "@loomic/addon-sdk";
+import {
+  ImageExpandInputError,
+  validateExpandAssets,
+} from "@loomic/addon-sdk/image-expand";
 import type Database from "better-sqlite3";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { connection, workflowNodeDescriptor } from "../addon.js";
 import {
   type Definition,
+  expandPaddingSchema,
   imageActionSourceSchema,
   isMedia,
   mappedActionInputs,
@@ -71,21 +76,27 @@ type RunningHubJobService = {
 };
 const conflict = (message: string) =>
   Object.assign(new Error(message), { statusCode: 409 });
-const run = z.object({
-  definitionId: z.string().uuid(),
-  revision: z.number().int().positive(),
-  node_id: z.string().min(1).max(200),
-  project_id: z.string().uuid(),
-  canvas_id: z.string().uuid(),
-  inputs: z.record(z.string(), scalar),
-  idempotency_key: z.string().uuid(),
-  image_action: z.enum(["cutout", "erase", "repaint"]).optional(),
-});
+const run = z
+  .object({
+    definitionId: z.string().uuid(),
+    revision: z.number().int().positive(),
+    node_id: z.string().min(1).max(200),
+    project_id: z.string().uuid(),
+    canvas_id: z.string().uuid(),
+    inputs: z.record(z.string(), scalar),
+    idempotency_key: z.string().uuid(),
+    image_action: z.enum(["cutout", "erase", "repaint", "expand"]).optional(),
+    expand: expandPaddingSchema.optional(),
+  })
+  .refine(
+    (body) => (body.image_action === "expand") === (body.expand !== undefined),
+  );
 export type RunningHubRouteOptions = Omit<DefinitionRouteOptions, "store"> & {
   auth: RunningHubRequestAuthenticator;
   store: RunningHubProviderStore;
   getAdminClient: () => AdminClient;
   jobService: RunningHubJobService;
+  readImageToolInput(user: RunningHubUser, assetId: string): Promise<Buffer>;
   getImageActions(
     user: RunningHubUser,
   ): Promise<Partial<Record<ImageActionKind, unknown>> | undefined>;
@@ -102,7 +113,6 @@ type WorkflowContent = {
     target: string;
     targetHandle?: string | null;
   }[];
-  actions?: Partial<Record<ImageActionKind, unknown>>;
 };
 
 function workflowImageAsset(node: WorkflowContent["nodes"][number]) {
@@ -146,6 +156,7 @@ export function registerRunningHub(
           const status =
             err instanceof z.ZodError ? 400 : (err.statusCode ?? 400);
           reply.code(status).send({
+            ...(err instanceof ImageExpandInputError ? { code: err.code } : {}),
             message:
               err instanceof z.ZodError
                 ? "字段或远端响应格式无效。"
@@ -184,13 +195,16 @@ export function registerRunningHub(
         if (previous) {
           const job = await options.jobService.getJob(user, previous.id);
           const saved = job.payload.definition as Definition;
+          const savedAction = job.payload.image_action as
+            | { kind?: string; expand?: ImageExpandPadding }
+            | undefined;
           if (
             job.project_id !== body.project_id ||
             job.payload.node_id !== body.node_id ||
             saved.id !== body.definitionId ||
             saved.revision !== body.revision ||
-            (job.payload.image_action as { kind?: string } | undefined)
-              ?.kind !== body.image_action ||
+            savedAction?.kind !== body.image_action ||
+            !isDeepStrictEqual(savedAction?.expand, body.expand) ||
             !isDeepStrictEqual(job.payload.inputs, body.inputs)
           )
             throw conflict("本次提交与已保存的任务参数不同。");
@@ -209,7 +223,6 @@ export function registerRunningHub(
           ) as { data: string } | undefined;
         if (!row) throw conflict("RunningHub 定义版本不可用或已归档。");
         const definition = JSON.parse(row.data) as Definition;
-        validateValues(definition.fields, body.inputs);
         const canvas = db()
           .prepare(
             `SELECT c.data FROM canvases c JOIN projects p ON p.id=c.project_id
@@ -233,6 +246,9 @@ export function registerRunningHub(
               kind: ImageActionKind;
               imageAssetId: string;
               maskAssetId?: string | undefined;
+              imageSlot?: string | undefined;
+              maskSlot?: string | undefined;
+              expand?: ImageExpandPadding | undefined;
               maskFormat?: "transparent-brush" | "white-brush" | undefined;
             }
           | undefined;
@@ -244,6 +260,7 @@ export function registerRunningHub(
               imageAssetId: z.string().uuid(),
               sourceNodeId: z.string(),
               maskAssetId: z.string().uuid().optional(),
+              expand: expandPaddingSchema.optional(),
               note: z.string().trim().max(2000).optional(),
               runKey: z.literal(body.idempotency_key),
               source: z.object({ type: z.literal("runninghub") }).optional(),
@@ -257,14 +274,25 @@ export function registerRunningHub(
             !action.success ||
             !source ||
             source.id === node.id ||
-            node.data.assetId
+            node.data.assetId ||
+            (body.expand && action.data.maskAssetId) ||
+            !isDeepStrictEqual(action.data.expand, body.expand)
           )
             throw conflict("图片工具结果节点已更改，请重新提交。");
-          const current =
+          const sources =
             source.type === "image-preview"
-              ? Object.values(connectedWorkflowImages(content, source.id))[0]
-              : workflowImageAsset(source);
-          if (current !== action.data.imageAssetId)
+              ? content.edges
+                  .filter((edge) => edge.target === source.id)
+                  .map((edge) =>
+                    content.nodes.find((node) => node.id === edge.source),
+                  )
+              : [source];
+          if (
+            !sources.some(
+              (node) =>
+                node && workflowImageAsset(node) === action.data.imageAssetId,
+            )
+          )
             throw conflict("原图已更改，请重新提交。");
           if (
             body.image_action !== "cutout" &&
@@ -272,8 +300,7 @@ export function registerRunningHub(
           )
             throw conflict("蒙版必须是单独的图片素材。");
           const bound = imageActionSourceSchema.safeParse(
-            content.actions?.[body.image_action] ??
-              actions?.[body.image_action],
+            actions?.[body.image_action],
           ).data;
           if (
             bound?.definitionId !== definition.id ||
@@ -290,15 +317,34 @@ export function registerRunningHub(
           );
           if (!isDeepStrictEqual(expected, body.inputs))
             throw conflict("图片工具绑定或参数已更改，请重新提交。");
+          if (body.expand) {
+            try {
+              const original = await options.readImageToolInput(
+                user,
+                action.data.imageAssetId,
+              );
+              await validateExpandAssets(original, body.expand);
+            } catch (error) {
+              if (error instanceof ImageExpandInputError) throw error;
+              throw new ImageExpandInputError();
+            }
+          }
           imageAction = {
             kind: body.image_action,
             imageAssetId: action.data.imageAssetId,
-            maskAssetId: action.data.maskAssetId,
+            ...(body.expand
+              ? {
+                  expand: body.expand,
+                  imageSlot: bound.map.image,
+                  maskSlot: bound.map.mask,
+                }
+              : { maskAssetId: action.data.maskAssetId }),
             ...(body.image_action === "erase"
               ? { maskFormat: bound.map.maskFormat }
               : {}),
           };
         } else {
+          validateValues(definition.fields, body.inputs);
           if (
             node.type !== workflowNodeDescriptor.type ||
             node.data.definitionId !== definition.id ||

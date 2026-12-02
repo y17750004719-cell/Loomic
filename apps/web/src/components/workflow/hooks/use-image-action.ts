@@ -1,5 +1,7 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { createImageRegionEditJob } from "@/lib/server-api";
 import { imageActionAdapters } from "@/providers/addons";
+import { imageEraseBindingSchema } from "@loomic/shared";
 import { useCallback, useRef } from "react";
 import type {
   WorkflowCanvasContextValue,
@@ -20,7 +22,13 @@ export function useImageAction(
 ) {
   const submitting = useRef(new Set<string>());
   return useCallback(
-    async (action: ActionRun, retryId?: string) => {
+    async (
+      action: ActionRun,
+      retryId?: string,
+      options?: Parameters<
+        NonNullable<WorkflowCanvasContextValue["runImageAction"]>
+      >[2],
+    ) => {
       const lock = `${action.sourceNodeId}:${action.kind}`;
       const existing = nodesRef.current.find(
         ({ data }) =>
@@ -29,33 +37,43 @@ export function useImageAction(
           (data.status === "running" || data.status === "queued") &&
           Boolean(data.jobId),
       );
-      if (submitting.current.has(lock) || existing) return;
+      if (submitting.current.has(lock) || existing) {
+        if (action.kind === "expand" && !retryId)
+          throw new Error("这张图片已有扩图任务在执行。");
+        return;
+      }
       submitting.current.add(lock);
       let nodeId = retryId;
       const source = action.source ?? actions?.[action.kind];
       const adapter = imageActionAdapters.find(
         (item) => item.sourceType === source?.type,
       );
+      const binding =
+        action.kind === "expand" && source?.type === "model"
+          ? imageEraseBindingSchema.safeParse(source).data
+          : undefined;
+      const idempotencyField = binding
+        ? "requestId"
+        : adapter?.idempotencyField;
       let pending = action;
       try {
-        if (!source || !adapter)
+        if (
+          !source ||
+          !idempotencyField ||
+          (action.kind === "expand" && !action.expand)
+        )
           throw new Error("图片工具来源不可用，请重新配置。");
-        const prepared = await adapter.prepare(
-          accessToken,
-          action.kind,
-          source,
-        );
-        const key = action[adapter.idempotencyField];
+        const prepared =
+          options?.prepared ??
+          (await adapter?.prepare(accessToken, action.kind, source));
+        const key = action[idempotencyField];
         const idempotencyKey =
           typeof key === "string" ? key : crypto.randomUUID();
-        pending = {
-          ...action,
-          source,
-          [adapter.idempotencyField]: idempotencyKey,
-        };
+        pending = { ...action, source, [idempotencyField]: idempotencyKey };
         const patch: Partial<WorkflowNodeData> = {
           status: "queued",
           error: undefined,
+          ...(options ? { aspectRatio: options.targetAspectRatio } : {}),
           imageAction: pending,
         };
         if (nodeId) updateNodeData(nodeId, patch);
@@ -64,16 +82,34 @@ export function useImageAction(
             ...patch,
             label: `${actionLabels[action.kind]}结果`,
           });
+        options?.onQueued();
         await persistNow();
-        const jobId = await prepared.submit({
-          projectId: canvas.projectId,
-          canvasId: canvas.id,
-          nodeId,
-          imageAssetId: action.imageAssetId,
-          maskAssetId: action.maskAssetId,
-          note: action.note,
-          idempotencyKey,
-        });
+        const jobId =
+          binding && action.expand
+            ? (
+                await createImageRegionEditJob(accessToken, {
+                  operation: "expand",
+                  canvasId: canvas.id,
+                  sourceNodeId: action.sourceNodeId,
+                  nodeId,
+                  imageAssetId: action.imageAssetId,
+                  expand: action.expand,
+                  binding,
+                  note: action.note ?? "",
+                  requestId: idempotencyKey,
+                })
+              ).job.id
+            : await prepared?.submit({
+                projectId: canvas.projectId,
+                canvasId: canvas.id,
+                nodeId,
+                imageAssetId: action.imageAssetId,
+                maskAssetId: action.maskAssetId,
+                expand: action.expand,
+                note: action.note,
+                idempotencyKey,
+              });
+        if (!jobId) throw new Error("图片工具未返回任务编号。");
         updateNodeData(nodeId, { jobId, imageAction: pending });
         await persistNow().catch(() => undefined);
       } catch (error) {
@@ -84,18 +120,19 @@ export function useImageAction(
           error.status === 409;
         if (bindingChanged) {
           void refreshImageActions?.();
-          void syncRemote?.();
+          void syncRemote?.().catch(() => undefined);
         }
         if (!nodeId) throw error;
-        if (
+        const clearIdempotency =
           error &&
           typeof error === "object" &&
           "status" in error &&
+          Number(error.status) >= 400 &&
           Number(error.status) < 500 &&
-          adapter
-        ) {
+          idempotencyField;
+        if (clearIdempotency) {
           const {
-            [adapter.idempotencyField]: _idempotency,
+            [idempotencyField]: _idempotency,
             source: _source,
             ...rest
           } = pending;
@@ -107,6 +144,7 @@ export function useImageAction(
           error: sanitizeErrorMessage(error, "图片工具提交失败，请重试。"),
           imageAction: pending,
         });
+        if (clearIdempotency) void persistNow().catch(() => undefined);
       } finally {
         submitting.current.delete(lock);
       }

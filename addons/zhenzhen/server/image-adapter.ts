@@ -1,5 +1,3 @@
-import type { ImageRegion } from "@loomic/addon-sdk";
-import sharp from "sharp";
 import { ZHENZHEN_CONFIG } from "../config.js";
 import {
   getZhenzhenImageCapabilities,
@@ -80,6 +78,29 @@ export class ZhenzhenImageProvider {
   validateParams(initialParams: ImageGenerateParams): void {
     const model = this.nativeModel(initialParams.model);
     const capabilities = getZhenzhenImageCapabilities(model);
+    if (initialParams.editMask) {
+      if (capabilities.imageCapabilities.supportsEditMask !== true)
+        throw new GenerationError(
+          this.name,
+          "unsupported_option",
+          "This ZHENZHEN model does not support edit masks.",
+        );
+      if (
+        initialParams.outputFormat === "gif" ||
+        initialParams.outputFormat === "svg"
+      )
+        throw new GenerationError(
+          this.name,
+          "unsupported_format",
+          "ZHENZHEN mask editing requires static images.",
+        );
+      if (!initialParams.inputImages?.length)
+        throw new GenerationError(
+          this.name,
+          "invalid_input",
+          "ZHENZHEN mask editing requires at least one input image.",
+        );
+    }
     if (
       initialParams.aspectRatioMode &&
       !capabilities.imageCapabilities.providerAspectRatio
@@ -290,64 +311,32 @@ export class ZhenzhenImageProvider {
     return body;
   }
 
-  async createRegionPrediction(
-    params: ImageGenerateParams,
-    region: ImageRegion,
-  ) {
-    if (
-      getZhenzhenImageCapabilities(this.nativeModel(params.model))
-        .imageCapabilities.regionEdit !== "mask"
-    ) {
-      throw new GenerationError(
-        this.name,
-        "invalid_input",
-        "This ZHENZHEN model does not support mask editing.",
-      );
-    }
-    if (params.outputFormat === "gif" || params.outputFormat === "svg") {
-      throw new GenerationError(
-        this.name,
-        "unsupported_format",
-        "ZHENZHEN mask editing requires static images.",
-      );
-    }
-    // Transparent pixels mark the edit, opaque white preserves the source.
-    const rgba = Buffer.alloc(region.selection.length * 4, 255);
-    for (let index = 0; index < region.selection.length; index++) {
-      if ((region.selection[index] ?? 0) > 0) rgba[index * 4 + 3] = 0;
-    }
-    const mask = await sharp(rgba, {
-      raw: { width: region.width, height: region.height, channels: 4 },
-    })
-      .png()
-      .toBuffer();
-    return this.submitPrediction(
-      {
-        ...params,
-        outputFormat: params.outputFormat ?? "png",
-        inputImages: [region.original],
-      },
-      `data:image/png;base64,${mask.toString("base64")}`,
-    );
-  }
-
   createPrediction(params: ImageGenerateParams) {
     return this.submitPrediction(params);
   }
 
   private async submitPrediction(
     initialParams: ImageGenerateParams,
-    mask?: string,
   ): Promise<AsyncImagePrediction> {
     this.validateParams(initialParams);
-    const params = { ...initialParams, ...this.outputOptions(initialParams) };
+    const paramsWithDefaults: ImageGenerateParams =
+      initialParams.editMask && !initialParams.outputFormat
+        ? { ...initialParams, outputFormat: "png" }
+        : initialParams;
+    const params = {
+      ...paramsWithDefaults,
+      ...this.outputOptions(paramsWithDefaults),
+    };
     const body = this.buildRequest(params);
     if (body.images?.length) {
       body.images = await Promise.all(
         body.images.map((source) => this.uploadReference(source)),
       );
     }
-    if (mask) body.mask_url = await this.uploadReference(mask);
+    if (params.editMask)
+      body.mask_url = await this.uploadReference(
+        `data:image/png;base64,${params.editMask.toString("base64")}`,
+      );
     // A timed-out paid submission must never be automatically submitted again.
     const response = await this.fetchImpl(`${this.baseUrl}/image/generations`, {
       method: "POST",
