@@ -77,6 +77,11 @@ export function ImagePreferenceTab({
             updateParams({
               outputFormat:
                 imagePreferenceParamsSchema.shape.outputFormat.parse(format),
+              ...(format !== "png" &&
+              format !== "webp" &&
+              values.background === "transparent"
+                ? { background: undefined }
+                : {}),
             })
           }
           handleOutputOptionsChange={changeOutput}

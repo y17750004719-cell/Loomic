@@ -44,7 +44,7 @@ export const imageRequestFields = {
     .string()
     .optional()
     .describe(
-      `${imageGenerationFields.resolution.description} Gemini 3.1 Flash Image and ZHENZHEN Nano Banana 2 also accept 0.5k; Nano Banana Flash/Lite use 1k.`,
+      `${imageGenerationFields.resolution.description} Gemini 3.1 Flash Image and ZHENZHEN Nano Banana 2 also accept 0.5k; Nano Banana Flash/Lite use 1k; Seedream 5.5 also accepts 1.5k.`,
     ),
   quality: z
     .string()
@@ -85,18 +85,28 @@ export function parseImageRequestOptions(
   }
   if (
     model?.optionsProvider === "openai" ||
-    getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat
+    (!model &&
+      getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat)
   ) {
-    const { size } = calculateOpenAIImageSize({
+    const providerAspectRatio = model?.imageCapabilities?.providerAspectRatio;
+    const sizingInput = {
       ...ruleInput,
-      ...(aspectRatioMode ? { resolution: "auto" } : {}),
+      ...(aspectRatioMode && providerAspectRatio === "size-auto"
+        ? { resolution: "auto" }
+        : {}),
+      ...(aspectRatioMode ? { aspectRatioMode } : {}),
+    };
+    const { size } = calculateOpenAIImageSize({
+      ...sizingInput,
     });
-    const { aspectRatio, ratio, ...options } =
-      resolveOpenAIImageOptions(ruleInput);
+    const { aspectRatio, ratio, ...options } = resolveOpenAIImageOptions({
+      ...ruleInput,
+      ...(aspectRatioMode ? { aspectRatioMode } : {}),
+    });
     return {
       ...options,
       // An auto size on a native GPT model does not send the inferred ratio.
-      ...(size !== "auto" ||
+      ...((!aspectRatioMode && size !== "auto") ||
       input.outputFormat === "gif" ||
       !getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat
         ? { aspectRatio, ratio }

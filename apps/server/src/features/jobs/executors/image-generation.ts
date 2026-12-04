@@ -1,3 +1,4 @@
+import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
 import { storedImageToolRequestSchema } from "@loomic/shared";
 import sharp from "sharp";
 import { regionEditInstruction } from "../../../agent/erase-instruction.js";
@@ -282,15 +283,33 @@ registerExecutor(
             edit.imageAssetId,
             assetScope,
           );
-          const original = await sharp(input, { limitInputPixels: 24_000_000 })
+          const { data: original, info } = await sharp(input, {
+            limitInputPixels: 24_000_000,
+          })
             .rotate()
             .png()
-            .toBuffer();
+            .toBuffer({ resolveWithObject: true });
           params.inputImages = [
             `data:image/png;base64,${original.toString("base64")}`,
           ];
           params.outputFormat = "png";
           params.background = "transparent";
+          const customSize =
+            editProvider?.modelInfo.imageCapabilities?.customSize;
+          if (customSize) {
+            const fitted = fitRegionSizeToBounds(
+              info.width,
+              info.height,
+              customSize,
+            );
+            if (fitted) params.size = `${fitted.width}x${fitted.height}`;
+            else if (
+              editProvider?.modelInfo.imageCapabilities?.resolutions.includes(
+                "auto",
+              )
+            )
+              params.resolution = "auto";
+          }
           params.prompt =
             "Remove the background entirely and keep only the main subject from the reference image. Preserve the subject’s shape, colors, details, and edges. Use a transparent background without any added elements.";
         }

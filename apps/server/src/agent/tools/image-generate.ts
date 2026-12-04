@@ -57,7 +57,7 @@ function buildImageGenerateSchema(
       prompt: z.string().min(1).describe("Detailed image generation prompt"),
       aspectRatio: imageRequestFields.aspectRatio,
       resolution: imageRequestFields.resolution.describe(
-        "Output resolution supported by the selected model.",
+        "Output resolution supported by the selected model, including 1.5k for Seedream 5.5.",
       ),
       quality: imageRequestFields.quality.describe(
         "Sampling quality supported by the selected model.",

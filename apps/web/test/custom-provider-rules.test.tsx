@@ -74,6 +74,72 @@ describe("custom provider rules in settings", () => {
       landscape: "3:2",
     });
   });
+  it("does not leak fallback qualities into a recognized model without declared capabilities", () => {
+    const seedream = {
+      id: "seedream-v5.5",
+      model: "seedream-v5.5",
+      displayName: "Seedream 5.5",
+      description: "",
+      provider: "relay",
+      supportsOutputFormat: true,
+    };
+    expect(getImageParameterChoices(seedream.id, seedream).qualities).toEqual(
+      [],
+    );
+  });
+  it("keeps Seedream choices and output state limited to its declared contract", () => {
+    const model = {
+      id: "seedream-v5.5",
+      model: "seedream-v5.5",
+      displayName: "Seedream 5.5",
+      description: "",
+      provider: "relay",
+      optionsProvider: "openai",
+      supportsOutputFormat: true,
+      imageCapabilities: {
+        outputFormats: ["png", "jpg"] as const,
+        qualities: [],
+        resolutions: ["1k", "1.5k", "2k", "auto"] as const,
+        defaultResolution: "2k",
+        inputModes: ["text-to-image", "image-to-image"] as const,
+        maxInputImages: 10,
+        maxOutputs: 1,
+        backgrounds: ["auto", "opaque", "transparent"] as const,
+        supportsOutputCompression: false,
+        supportsCustomSize: true,
+      },
+    } as const;
+    expect(getImageParameterChoices(model.id, model)).toMatchObject({
+      formats: ["png", "jpg"],
+      resolutions: ["1k", "1.5k", "2k", "auto"],
+      qualities: [],
+    });
+    expect(
+      normalizeImageOutputOptionsForModel(model, {
+        quality: "high",
+        outputFormat: "webp",
+        outputCompression: 80,
+        moderation: "low",
+        background: "transparent",
+      }),
+    ).toEqual({ background: "transparent", outputFormat: "png" });
+    expect(
+      normalizeImageOutputOptionsForModel(model, { size: "2880x2880" }),
+    ).not.toHaveProperty("size");
+    const onChange = vi.fn();
+    render(
+      <OpenAIImageSettings
+        model={model}
+        value={{ outputFormat: "jpg" }}
+        surface="canvas"
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByLabelText("OpenAI 请求尺寸")).toBeInTheDocument();
+    expect(screen.getByText("背景")).toBeInTheDocument();
+    expect(screen.queryByLabelText("OpenAI 内容审核")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("输出压缩")).not.toBeInTheDocument();
+  });
 
   it("keeps native Gemini Nano capabilities separate from OpenAI quality fields", () => {
     const model = {

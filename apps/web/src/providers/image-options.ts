@@ -173,11 +173,13 @@ export function normalizeWorkflowImageSettings(
           info,
         ).aspectRatio;
   const quality =
-    output.quality && choices.qualities.includes(output.quality)
-      ? output.quality
-      : choices.qualities.includes("high")
-        ? "high"
-        : choices.qualities[0];
+    choices.qualities.length > 0
+      ? output.quality && choices.qualities.includes(output.quality)
+        ? output.quality
+        : choices.qualities.includes("high")
+          ? "high"
+          : choices.qualities[0]
+      : undefined;
   const thinkingLevel =
     capabilities?.thinkingLevels?.find(
       (level) => level === value.thinkingLevel,
@@ -228,7 +230,8 @@ export function resolveImageOptionsForModel(
   if (isGemini(input, info)) return resolveGeminiImageOptions(native);
   if (
     info?.optionsProvider === "openai" ||
-    getOpenAIImageCapabilities(native.model ?? "").supportsOutputFormat
+    (!info &&
+      getOpenAIImageCapabilities(native.model ?? "").supportsOutputFormat)
   )
     return resolveOpenAIImageOptions(native);
   return resolveImageOptions(input);
@@ -246,7 +249,8 @@ export function calculateImageSizeForModel(
   }
   if (
     info?.optionsProvider === "openai" ||
-    getOpenAIImageCapabilities(native.model ?? "").supportsOutputFormat
+    (!info &&
+      getOpenAIImageCapabilities(native.model ?? "").supportsOutputFormat)
   )
     return calculateOpenAIImageSize(native);
   const options = resolveImageOptions(input);
@@ -331,8 +335,12 @@ export function getImageParameterChoices(
         (format !== "svg" || capabilities.svg?.modes.includes(mode)) &&
         (format !== "gif" || capabilities.gif?.modes.includes(mode)),
     ),
-    qualities:
-      info?.imageCapabilities?.qualities ??
-      (info?.supportsOutputFormat ? caps.qualities : capabilities.qualities),
+    qualities: info?.imageCapabilities
+      ? capabilities.qualities
+      : info?.supportsOutputFormat
+        ? caps.supportsOutputFormat || caps.supportsAspectRatio
+          ? caps.qualities
+          : ["auto", "low", "medium", "high"]
+        : capabilities.qualities,
   };
 }

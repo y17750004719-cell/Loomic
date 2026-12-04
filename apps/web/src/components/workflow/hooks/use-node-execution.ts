@@ -256,7 +256,9 @@ export function useNodeExecution(
               ...(imageSettings.inputFidelity
                 ? { input_fidelity: imageSettings.inputFidelity }
                 : {}),
-              quality: imageSettings.quality,
+              ...(imageSettings.quality
+                ? { quality: imageSettings.quality }
+                : {}),
               thinking_level: imageSettings.thinkingLevel,
               output_format: imageSettings.outputFormat,
               background: imageSettings.background,

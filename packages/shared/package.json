@@ -17,7 +17,7 @@
   },
   "scripts": {
     "build": "tsc --build tsconfig.json --force",
-    "test": "vitest run src/contracts.test.ts src/artifacts.test.ts src/model-category.test.ts src/tool-permissions.test.ts src/canvas-connections.test.ts src/image-generation.test.ts src/image-request.test.ts src/media-preferences.test.ts src/openai-images-schema.test.ts src/providers/openai-image.test.ts src/providers/model-rules.test.ts src/provider-id.test.ts",
+    "test": "vitest run src/contracts.test.ts src/artifacts.test.ts src/model-category.test.ts src/tool-permissions.test.ts src/canvas-connections.test.ts src/image-generation.test.ts src/image-request.test.ts src/media-preferences.test.ts src/openai-images-schema.test.ts src/providers/openai-image.test.ts src/providers/seedream-image.test.ts src/providers/model-rules.test.ts src/provider-id.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

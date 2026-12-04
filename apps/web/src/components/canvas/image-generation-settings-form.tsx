@@ -62,11 +62,13 @@ export function ImageGenerationSettingsForm({
   | "handleOutputOptionsChange"
 > & { surface?: "canvas" | "preference"; disabled?: boolean }) {
   const formatGrid =
-    choices.formats.length >= 5
-      ? "grid-cols-5"
-      : choices.formats.length === 4
-        ? "grid-cols-4"
-        : "grid-cols-3";
+    choices.formats.length === 2
+      ? "grid-cols-2"
+      : choices.formats.length >= 5
+        ? "grid-cols-5"
+        : choices.formats.length === 4
+          ? "grid-cols-4"
+          : "grid-cols-3";
   return (
     <>
       {choices.resolutions.length > 0 && (

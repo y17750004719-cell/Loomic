@@ -7,7 +7,7 @@ import {
   validateCustomProviderId,
 } from "@loomic/shared";
 import { ArrowLeft, Loader2, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,6 +77,7 @@ export function ConnectionForm({
   const [fetchedModels, setFetchedModels] =
     useState<FetchModelsResponse | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const baseModelListId = useId();
   const { success, error: showError, toast } = useToast();
   const showKeyPreview =
     keyPreview && !data.apiKey && !data.clearApiKey && !apiKeyFocused;
@@ -415,7 +416,8 @@ export function ConnectionForm({
                   <Input
                     aria-label={`${id} 参考模型`}
                     value={data.modelRules?.[id]?.baseModel ?? ""}
-                    placeholder="如 gpt-image-2.6-flare"
+                    placeholder="如 gpt-image-2.6-flare、seedream-v5.5"
+                    list={baseModelListId}
                     onChange={(event) =>
                       set("modelRules", {
                         ...data.modelRules,
@@ -462,6 +464,18 @@ export function ConnectionForm({
             ))}
           </div>
         </details>
+        <datalist id={baseModelListId}>
+          {[
+            "gpt-image-2.6-flare",
+            "gpt-image-2",
+            "gpt-image-1.5",
+            "seedream-v5.5",
+            "doubao-seedream-5-5",
+            "nano-banana-pro",
+          ].map((template) => (
+            <option key={template} value={template} />
+          ))}
+        </datalist>
         {fetchedModels?.metadata?.length ? (
           <details>
             <summary className="cursor-pointer text-xs text-muted-foreground">

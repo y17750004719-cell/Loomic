@@ -43,6 +43,62 @@ import {
 describe("registerAllProviders OpenAI connections", () => {
   afterEach(() => clearProviders());
 
+  it("registers Seedream image actions only for OpenAI image connections", () => {
+    registerAllProviders(
+      loadServerEnv(
+        {
+          providerConnections: [
+            {
+              providerId: "relay",
+              connectionId: "images",
+              protocol: "openai-image",
+              baseUrl: "https://relay.test/v1",
+              apiKey: "fixture",
+              capabilities: ["image"],
+              models: ["seedream-v5.5"],
+              enabled: true,
+            },
+            {
+              providerId: "relay",
+              connectionId: "responses",
+              protocol: "responses",
+              baseUrl: "https://relay.test/v1",
+              apiKey: "fixture",
+              capabilities: ["image"],
+              models: ["seedream-v5.5"],
+              enabled: true,
+            },
+          ],
+        },
+        {},
+      ),
+    );
+    const models = getAvailableImageModels();
+    const imageModel = models.find(
+      (model) => model.id === "relay/images:seedream-v5.5",
+    );
+    const responsesModel = models.find(
+      (model) => model.id === "relay/responses:seedream-v5.5",
+    );
+    if (!imageModel || !responsesModel)
+      throw new Error("Expected both Seedream connection models");
+    expect(imageModel?.imageCapabilities).toMatchObject({
+      maxInputImages: 10,
+      inputModes: ["text-to-image", "image-to-image"],
+      requestFields: expect.arrayContaining(["image"]),
+    });
+    expect(imageToolModelBindingFor(imageModel, "cutout")).toBeDefined();
+    expect(imageToolModelBindingFor(imageModel, "erase")).toBeDefined();
+    expect(imageToolModelBindingFor(imageModel, "repaint")).toBeDefined();
+    expect(imageToolModelBindingFor(imageModel, "expand")).toBeDefined();
+    expect(responsesModel?.imageCapabilities).toMatchObject({
+      maxInputImages: 0,
+      inputModes: ["text-to-image"],
+    });
+    expect(imageToolModelBindingFor(responsesModel, "cutout")).toBeUndefined();
+    expect(imageToolModelBindingFor(responsesModel, "erase")).toBeUndefined();
+  });
+
   it("keeps ZHENZHEN chat, image and supported video models on separate connections", () => {
     registerAllProviders(
       loadServerEnv(

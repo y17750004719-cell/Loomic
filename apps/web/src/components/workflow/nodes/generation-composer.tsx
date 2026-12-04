@@ -133,7 +133,9 @@ export function GenerationComposer({
       thinkingLevel: data.thinkingLevel,
       ...normalizeImageOutputOptionsForModel(imageModel, value, imageMode),
     });
-  const quality = normalizedOutputOptions.quality ?? data.quality ?? "high";
+  const quality = choices.qualities.length
+    ? (normalizedOutputOptions.quality ?? data.quality ?? "high")
+    : "";
   const thinkingLevel =
     imageCapabilities?.thinkingLevels?.find(
       (level) => level === data.thinkingLevel,
