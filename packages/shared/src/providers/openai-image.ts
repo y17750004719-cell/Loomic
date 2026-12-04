@@ -3,11 +3,17 @@ import {
   type ImageGenerationOptions,
   type ImageModelCapabilities,
   type ImageOutputOptions,
+  type ImageResolution,
   calculateImageSize,
   parseImageRatio,
   resolveImageOptions,
 } from "../image-generation.js";
 import { getNanoBananaCapabilities } from "./nano-image.js";
+import {
+  calculateSeedreamImageSize,
+  getSeedreamImageCapabilities,
+  resolveSeedreamImageOptions,
+} from "./seedream-image.js";
 
 export const OPENAI_CUSTOM_SIZE_BOUNDS: ImageCustomSizeBounds = {
   maxEdge: 3840,
@@ -26,10 +32,19 @@ export interface OpenAIImageOptions {
   inputFidelity?: "high" | "low" | undefined;
 }
 
+type OpenAIImageInput = ImageGenerationOptions &
+  ImageOutputOptions & {
+    model?: string | undefined;
+    aspectRatioMode?: "provider" | undefined;
+  };
+
 export function getOpenAIImageCapabilities(model: string) {
-  const nativeModel = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
+  const nativeModel =
+    model.trim().toLowerCase().split(/[/:]/).at(-1)?.trim() ?? "";
   const nanoCapabilities = getNanoBananaCapabilities(nativeModel);
   const nanoBanana = nanoCapabilities !== undefined;
+  const seedreamCapabilities = getSeedreamImageCapabilities(nativeModel);
+  const isSeedream = seedreamCapabilities !== undefined;
   const supportsGifAnimation =
     /^(?:gpt-image-2\.6-(?:sunburst|flare)|zhenzhen-image-g-v2\.6-(?:sunburst|flare|lowprice))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
@@ -39,6 +54,7 @@ export function getOpenAIImageCapabilities(model: string) {
       nativeModel,
     ) || supportsGifAnimation;
   const customSize =
+    isSeedream ||
     /^(?:gpt-image-2|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
     );
@@ -57,6 +73,7 @@ export function getOpenAIImageCapabilities(model: string) {
     : ["auto", "low", "medium", "high"];
   const resolutions =
     nanoCapabilities?.resolutions ??
+    seedreamCapabilities?.resolutions ??
     (gptImage && !customSize ? ["1k", "auto"] : ["1k", "2k", "4k", "auto"]);
   const inputFidelities: ("high" | "low")[] = /^gpt-image-1\.5(?:-|$)/.test(
     nativeModel,
@@ -65,95 +82,100 @@ export function getOpenAIImageCapabilities(model: string) {
     : /^gpt-image-1-mini(?:-|$)/.test(nativeModel)
       ? ["low"]
       : [];
-  const imageCapabilities: ImageModelCapabilities = nanoCapabilities ?? {
-    outputFormats: gptImage
-      ? [
-          "png",
-          "jpg",
-          "webp",
-          ...(supportsGifAnimation ? (["gif"] as const) : []),
-          ...(supportsSvgOutput ? (["svg"] as const) : []),
-        ]
-      : [],
-    qualities: gptImage ? qualities : [],
-    resolutions,
-    inputModes: gptImage ? ["text-to-image", "image-to-image"] : [],
-    maxInputImages: gptImage ? 16 : 1,
-    ...(/^(?:gpt-image-1(?:-mini|\.5)?|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
-      nativeModel,
-    )
-      ? {
-          transparentBackground: true,
-          backgrounds: ["auto", "opaque", "transparent"],
-        }
-      : gptImage
-        ? { backgrounds: ["auto", "opaque"] }
+  const imageCapabilities: ImageModelCapabilities = nanoCapabilities ??
+    seedreamCapabilities ?? {
+      outputFormats: gptImage
+        ? [
+            "png",
+            "jpg",
+            "webp",
+            ...(supportsGifAnimation ? (["gif"] as const) : []),
+            ...(supportsSvgOutput ? (["svg"] as const) : []),
+          ]
+        : [],
+      qualities: gptImage ? qualities : [],
+      resolutions,
+      inputModes: gptImage ? ["text-to-image", "image-to-image"] : [],
+      maxInputImages: gptImage ? 16 : 1,
+      ...(/^(?:gpt-image-1(?:-mini|\.5)?|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
+        nativeModel,
+      )
+        ? {
+            transparentBackground: true,
+            backgrounds: ["auto", "opaque", "transparent"],
+          }
+        : gptImage
+          ? { backgrounds: ["auto", "opaque"] }
+          : {}),
+      maxOutputs: 1,
+      ...(gptImage
+        ? { supportsOutputCompression: true, moderationLevels: ["auto", "low"] }
         : {}),
-    maxOutputs: 1,
-    ...(gptImage
-      ? { supportsOutputCompression: true, moderationLevels: ["auto", "low"] }
-      : {}),
-    supportsCustomSize: customSize,
-    ...(customSize ? { customSize: OPENAI_CUSTOM_SIZE_BOUNDS } : {}),
-    ...(supportsEditMask ? { supportsEditMask: true } : {}),
-    ...(gptImage && !customSize
-      ? {
-          supportsExactSize: true,
-          aspectRatios: ["1:1", "3:2", "2:3"],
-          exactSizes: ["1024x1024", "1536x1024", "1024x1536"] as const,
-        }
-      : {}),
-    ...(supportsComplexity
-      ? { complexityLevels: ["low", "medium", "high"] as const }
-      : {}),
-    ...(inputFidelities.length ? { inputFidelities } : {}),
-    ...(supportsSvgOutput
-      ? {
-          svg: {
-            modes: ["text-to-image", "image-to-image"] as const,
-            reasoningEfforts: [
-              "none",
-              "minimal",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max",
-            ] as const,
-          },
-        }
-      : {}),
-    ...(supportsGifAnimation
-      ? {
-          gif: {
-            modes: ["text-to-image"] as const,
-            frameCountRange: [2, 16] as const,
-            minFrameDurationMs: 20,
-          },
-        }
-      : {}),
-  };
+      supportsCustomSize: customSize,
+      ...(customSize ? { customSize: OPENAI_CUSTOM_SIZE_BOUNDS } : {}),
+      ...(supportsEditMask ? { supportsEditMask: true } : {}),
+      ...(gptImage && !customSize
+        ? {
+            supportsExactSize: true,
+            aspectRatios: ["1:1", "3:2", "2:3"],
+            exactSizes: ["1024x1024", "1536x1024", "1024x1536"] as const,
+          }
+        : {}),
+      ...(supportsComplexity
+        ? { complexityLevels: ["low", "medium", "high"] as const }
+        : {}),
+      ...(inputFidelities.length ? { inputFidelities } : {}),
+      ...(supportsSvgOutput
+        ? {
+            svg: {
+              modes: ["text-to-image", "image-to-image"] as const,
+              reasoningEfforts: [
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+              ] as const,
+            },
+          }
+        : {}),
+      ...(supportsGifAnimation
+        ? {
+            gif: {
+              modes: ["text-to-image"] as const,
+              frameCountRange: [2, 16] as const,
+              minFrameDurationMs: 20,
+            },
+          }
+        : {}),
+    };
   return {
-    supportsOutputFormat: gptImage,
+    supportsOutputFormat: gptImage || isSeedream,
     supportsAspectRatio: nanoBanana,
     supportsQuality: gptImage || nanoBanana,
     supportsGifAnimation,
     supportsSvgOutput,
     supportsComplexity,
     supportsCustomSize: customSize,
-    qualities,
+    qualities: gptImage || nanoBanana ? qualities : [],
     resolutions,
-    ...(!nanoBanana ? { maxInputImages: gptImage ? 16 : 1 } : {}),
+    ...(!nanoBanana
+      ? { maxInputImages: isSeedream ? 10 : gptImage ? 16 : 1 }
+      : {}),
+    imageInputTransport: isSeedream
+      ? ("generations-json" as const)
+      : ("edits-multipart" as const),
     inputFidelities,
     imageCapabilities,
   };
 }
 
-export function resolveOpenAIImageOptions(
-  input: ImageGenerationOptions &
-    ImageOutputOptions & { model?: string | undefined },
-) {
+export function resolveOpenAIImageOptions(input: OpenAIImageInput) {
   const caps = getOpenAIImageCapabilities(input.model ?? "");
+  if (getSeedreamImageCapabilities(input.model ?? ""))
+    return resolveSeedreamImageOptions(input);
   const quality = caps.supportsQuality ? (input.quality ?? "high") : undefined;
   const nativeSize = input.size;
   const inputAspect = input.aspectRatio;
@@ -213,10 +235,9 @@ export function resolveOpenAIImageOptions(
 }
 
 /** The displayed dimensions and the wire size share the same model rules. */
-export function calculateOpenAIImageSize(
-  input: ImageGenerationOptions &
-    ImageOutputOptions & { model?: string | undefined },
-) {
+export function calculateOpenAIImageSize(input: OpenAIImageInput) {
+  if (getSeedreamImageCapabilities(input.model ?? ""))
+    return calculateSeedreamImageSize(input);
   const options = resolveOpenAIImageOptions(input);
   const nativeSize = input.size;
   const caps = getOpenAIImageCapabilities(input.model ?? "");
@@ -226,7 +247,7 @@ export function calculateOpenAIImageSize(
     return {
       ...calculateImageSize(
         options.ratio,
-        options.resolution,
+        options.resolution as ImageResolution,
         options.customRatio,
       ),
       size: options.resolution.toUpperCase(),
@@ -241,7 +262,7 @@ export function calculateOpenAIImageSize(
   } else {
     ({ width, height } = calculateImageSize(
       options.ratio,
-      options.resolution,
+      options.resolution as ImageResolution,
       options.customRatio,
     ));
     if (caps.supportsCustomSize && input.outputFormat !== "gif") {

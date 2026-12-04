@@ -5,7 +5,10 @@ import sharp from "sharp";
 import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
 import type { ImageGenerateParams } from "../types.js";
 import type { GenerationError } from "../utils.js";
-import { OpenAIImageProvider } from "./openai-image.js";
+import {
+  OpenAIImageProvider,
+  normalizeSeedreamInputImage,
+} from "./openai-image.js";
 
 describe("OpenAIImageProvider", () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -1098,4 +1101,314 @@ describe("OpenAIImageProvider", () => {
       message: "OpenAI image API rejected the credentials (HTTP 401).",
     } satisfies Partial<GenerationError>);
   });
+
+  it("sends Seedream references through JSON generations with provider sizing", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
+    );
+    const provider = new OpenAIImageProvider(
+      "image-key",
+      "https://ark.example/api/v3/",
+      {
+        fetch: fetchMock,
+        models: [
+          {
+            id: "ep-20261028",
+            capabilityModel: "doubao-seedream-5-5",
+            protocol: "openai-image",
+            displayName: "Seedream",
+            description: "",
+          },
+        ],
+      },
+    );
+    expect(provider.models[0]?.imageCapabilities).toMatchObject({
+      inputModes: ["text-to-image", "image-to-image"],
+      maxInputImages: 10,
+      requestFields: ["size", "output_format", "background", "image"],
+      providerAspectRatio: "size-auto-with-resolution",
+    });
+    await provider.generate({
+      model: "ep-20261028",
+      prompt: "A red kite",
+      inputImages: ["data:IMAGE/JPG;base64,aW1hZ2U="],
+      resolution: "1.5k",
+      aspectRatioMode: "provider",
+      outputFormat: "jpg",
+      background: "opaque",
+    });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://ark.example/api/v3/images/generations");
+    expect(new Headers(init?.headers).get("content-type")).toContain(
+      "application/json",
+    );
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({
+      model: "ep-20261028",
+      prompt: "A red kite",
+      image: ["data:image/jpeg;base64,aW1hZ2U="],
+      size: "1.5K",
+      output_format: "jpeg",
+      background: "opaque",
+    });
+    expect(body).not.toHaveProperty("quality");
+    expect(body).not.toHaveProperty("n");
+    expect(body).not.toHaveProperty("moderation");
+    expect(body).not.toHaveProperty("output_compression");
+  });
+
+  it("sends fitted region edits through the Seedream JSON wire payload", async () => {
+    const png = await sharp({
+      create: { width: 800, height: 600, channels: 3, background: "white" },
+    })
+      .png()
+      .toBuffer();
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
+    );
+    const provider = new OpenAIImageProvider("key", "https://relay.example", {
+      fetch: fetchMock,
+      models: [
+        {
+          id: "seedream-v5.5",
+          protocol: "openai-image",
+          displayName: "Seedream",
+          description: "",
+        },
+      ],
+    });
+    const original = `data:image/png;base64,${png.toString("base64")}`;
+    const params = await buildRegionEditGenerateParams(
+      { model: "seedream-v5.5", prompt: "Remove the mark", resolution: "2k" },
+      {
+        width: 800,
+        height: 600,
+        original,
+        marked: original,
+        selection: new Uint8Array(800 * 600),
+      },
+      provider.models[0]?.imageCapabilities,
+    );
+    await provider.generate(params);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://relay.example/v1/images/generations");
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      model: "seedream-v5.5",
+      prompt: "Remove the mark",
+      image: [original, original],
+      size: params.size,
+    });
+  });
+
+  it("uses provider-native auto sizing without sending size", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
+    );
+    const provider = new OpenAIImageProvider("key", "https://relay.example", {
+      fetch: fetchMock,
+      models: [
+        {
+          id: "seedream-v5.5",
+          protocol: "openai-image",
+          displayName: "Seedream",
+          description: "",
+        },
+      ],
+    });
+    await provider.generate({
+      model: "seedream-v5.5",
+      prompt: "A landscape",
+      resolution: "auto",
+      aspectRatioMode: "provider",
+    });
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).not.toHaveProperty("size");
+  });
+
+  it("normalizes Seedream image data using MIME hints and file signatures", async () => {
+    const jpeg = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .jpeg()
+      .toBuffer();
+    const normalized = await normalizeSeedreamInputImage(
+      `DATA:IMAGE/PNG;BASE64,${jpeg.toString("base64")}`,
+      "seedream",
+    );
+    expect(normalized).toBe(
+      `data:image/jpeg;base64,${jpeg.toString("base64")}`,
+    );
+    await expect(
+      normalizeSeedreamInputImage(
+        "data:image/png;base64,not-base64!",
+        "seedream",
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      normalizeSeedreamInputImage(
+        `data:application/octet-stream;base64,${Buffer.from("plain text").toString("base64")}`,
+        "seedream",
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      normalizeSeedreamInputImage(
+        `data:image/png;base64,${Buffer.from("%PDF-1.7\n").toString("base64")}`,
+        "seedream",
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("downloads loopback references as normalized image data URIs", async () => {
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "blue" },
+    })
+      .png()
+      .toBuffer();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(png)),
+    );
+    try {
+      await expect(
+        normalizeSeedreamInputImage("http://127.0.0.1/image", "seedream"),
+      ).resolves.toBe(`data:image/png;base64,${png.toString("base64")}`);
+      await expect(
+        normalizeSeedreamInputImage("http://localhost/image", "seedream"),
+      ).resolves.toBe(`data:image/png;base64,${png.toString("base64")}`);
+    } finally {
+      vi.stubGlobal("fetch", originalFetch);
+    }
+  });
+
+  it("accepts ten Seedream references, rejects eleven and unsupported options", async () => {
+    const provider = new OpenAIImageProvider("key", "https://relay.example", {
+      fetch: fetchMock,
+      models: [
+        {
+          id: "seedream-v5.5",
+          protocol: "openai-image",
+          displayName: "Seedream",
+          description: "",
+        },
+      ],
+    });
+    const image = "data:image/png;base64,aW1hZ2U=";
+    expect(() =>
+      provider.validateParams({
+        model: "seedream-v5.5",
+        prompt: "Edit",
+        inputImages: Array(10).fill(image),
+      }),
+    ).not.toThrow();
+    const unsupportedOptions: Partial<ImageGenerateParams>[] = [
+      { inputImages: Array(11).fill(image) },
+      { background: "transparent", outputFormat: "jpg" },
+      { outputFormat: "webp" },
+      { outputFormat: "gif" },
+      { outputFormat: "svg" },
+      { resolution: "4k" },
+      { outputCompression: 80 },
+      { complexity: "low" },
+      { inputFidelity: "high" },
+      { editMask: Buffer.from("mask"), inputImages: [image] },
+    ];
+    for (const options of unsupportedOptions) {
+      expect(() =>
+        provider.validateParams({
+          model: "seedream-v5.5",
+          prompt: "Edit",
+          ...options,
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("uses PNG for transparent Seedream output and rejects unsupported options", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
+    );
+    const provider = new OpenAIImageProvider("key", "https://relay.example", {
+      fetch: fetchMock,
+      models: [
+        {
+          id: "seedream-v5.5",
+          protocol: "openai-image",
+          displayName: "Seedream",
+          description: "",
+        },
+      ],
+    });
+    await provider.generate({
+      model: "seedream-v5.5",
+      prompt: "A transparent icon",
+      background: "transparent",
+      resolution: "auto",
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual(
+      expect.objectContaining({ output_format: "png" }),
+    );
+    expect(() =>
+      provider.validateParams({
+        model: "seedream-v5.5",
+        prompt: "x",
+        quality: "high",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "unsupported_option" }));
+    expect(() =>
+      provider.validateParams({
+        model: "seedream-v5.5",
+        prompt: "x",
+        moderation: "low",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "unsupported_option" }));
+  });
+
+  it("removes image input capability from non-images protocols", () => {
+    const provider = new OpenAIImageProvider("key", undefined, {
+      fetch: fetchMock,
+      models: [
+        {
+          id: "seedream-v5.5",
+          protocol: "responses",
+          displayName: "Seedream",
+          description: "",
+        },
+      ],
+    });
+    expect(provider.models[0]?.imageCapabilities).toMatchObject({
+      inputModes: ["text-to-image"],
+      maxInputImages: 0,
+    });
+  });
+
+  it.each(["responses", "chat-completions"] as const)(
+    "rejects Seedream reference images on %s connections",
+    async (protocol) => {
+      const provider = new OpenAIImageProvider("key", undefined, {
+        fetch: fetchMock,
+        models: [
+          {
+            id: "seedream-v5.5",
+            protocol,
+            displayName: "Seedream",
+            description: "",
+          },
+        ],
+      });
+      const params = {
+        model: "seedream-v5.5",
+        prompt: "Edit",
+        inputImages: ["data:image/png;base64,aW1hZ2U="],
+      };
+      expect(() => provider.validateParams(params)).toThrowError(
+        expect.objectContaining({ code: "invalid_input" }),
+      );
+      await expect(provider.generate(params)).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 });

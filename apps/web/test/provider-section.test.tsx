@@ -63,7 +63,7 @@ describe("ProviderSection", () => {
           protocol: "openai-image",
           baseUrl: "https://api.example/v1",
           capabilities: ["image"],
-          models: ["gpt-image-2"],
+          models: ["gpt-image-2", "seedream-v5.5"],
           enabled: true,
           hasKey: true,
           keyPreview: "img***et",
@@ -118,6 +118,21 @@ describe("ProviderSection", () => {
         "API capabilities. Model categories can be overridden below.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("renders one unique base-model datalist for a multi-model connection", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSection />);
+    await user.click(
+      await screen.findByRole("button", { name: "Edit image-openai" }),
+    );
+    const datalists = document.querySelectorAll("datalist");
+    expect(datalists).toHaveLength(1);
+    const datalistId = datalists[0]?.id;
+    expect(datalistId).toBeTruthy();
+    expect(
+      document.querySelectorAll(`[list="${datalistId}"]`).length,
+    ).toBeGreaterThan(1);
   });
 
   it("keeps ZHENZHEN visible and saves image settings with disabled chat and video connections", async () => {

@@ -6,8 +6,10 @@ import {
   prepareCanonicalImageRequest,
   toImageJobPayload,
 } from "./image-request-service.js";
+import { parseImageRequestOptions } from "./image-request.js";
 import { OpenAIImageProvider } from "./providers/openai-image.js";
 import { clearProviders, registerImageProvider } from "./providers/registry.js";
+import { ReplicateImageProvider } from "./providers/replicate-image.js";
 
 const model = "fixture/image:gpt-image-2";
 
@@ -49,6 +51,63 @@ describe("canonical image request preparation", () => {
       width: 1280,
       height: 720,
       size: "1280x720",
+    });
+  });
+
+  it("keeps the requested resolution in canonical params across provider framing", () => {
+    for (const [native, resolution, expected] of [
+      ["gpt-image-1.5", "1k", "1k"],
+      ["seedream-v5.5", "1k", "1k"],
+      ["seedream-v5.5", "2k", "2k"],
+      ["seedream-v5.5", "auto", "auto"],
+    ] as const) {
+      const provider = new OpenAIImageProvider("fixture", undefined, {
+        name: `fixture/${native}`,
+        models: [
+          {
+            id: native,
+            model: native,
+            protocol: "openai-image",
+            displayName: native,
+            description: "Fixture model",
+          },
+        ],
+      });
+      registerImageProvider(provider);
+      const prepared = prepareCanonicalImageRequest({
+        prompt: "A landscape",
+        model: native,
+        resolution,
+        aspectRatioMode: "provider",
+      });
+      expect(prepared.params).toMatchObject({
+        resolution: expected,
+        aspectRatioMode: "provider",
+      });
+      expect(
+        calculateOpenAIImageSize(
+          native === "gpt-image-1.5"
+            ? { ...prepared.params, resolution: "auto" }
+            : prepared.params,
+        ).size,
+      ).toBe(
+        native === "gpt-image-1.5" || expected === "auto"
+          ? "auto"
+          : expected.toUpperCase(),
+      );
+      clearProviders();
+    }
+  });
+
+  it("does not route a Replicate openai/gpt-image model through OpenAI rules", () => {
+    registerImageProvider(new ReplicateImageProvider("fixture"));
+    const parsed = parseImageRequestOptions({
+      model: "openai/gpt-image-1.5",
+      size: "1280x720",
+    });
+    expect(parsed).toMatchObject({
+      size: "1280x720",
+      resolution: "1k",
     });
   });
 

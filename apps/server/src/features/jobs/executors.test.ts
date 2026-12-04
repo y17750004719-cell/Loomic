@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
     width: 10,
   })),
   imageMetadataFormat: "png" as string,
+  imageMetadataWidth: 10,
+  imageMetadataHeight: 20,
   generateVideo: vi.fn(async () => ({
     durationSeconds: 3,
     height: 200,
@@ -34,6 +36,7 @@ const mocks = vi.hoisted(() => ({
     selection: new Uint8Array(144),
     width: 16,
   })),
+  readImageToolAsset: vi.fn(async () => Buffer.from("image")),
 }));
 const { applyWatermark, downloadImageBuffer, generateVideo } = mocks;
 
@@ -42,13 +45,27 @@ vi.mock("../../generation/image-generation.js", () => ({
   generateImage: vi.fn(),
 }));
 vi.mock("sharp", () => ({
-  default: vi.fn(() => ({
-    metadata: vi.fn(async () => ({
-      width: 10,
-      height: 20,
-      format: mocks.imageMetadataFormat,
-    })),
-  })),
+  default: vi.fn(() => {
+    const pipeline = {
+      metadata: vi.fn(async () => ({
+        width: mocks.imageMetadataWidth,
+        height: mocks.imageMetadataHeight,
+        format: mocks.imageMetadataFormat,
+        hasAlpha: true,
+      })),
+      stats: vi.fn(async () => ({ isOpaque: false })),
+      rotate: vi.fn(() => pipeline),
+      png: vi.fn(() => pipeline),
+      toBuffer: vi.fn(async () => ({
+        data: Buffer.from("png"),
+        info: {
+          width: mocks.imageMetadataWidth,
+          height: mocks.imageMetadataHeight,
+        },
+      })),
+    };
+    return pipeline;
+  }),
 }));
 vi.mock("../../generation/utils.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../generation/utils.js")>()),
@@ -83,9 +100,11 @@ vi.mock("./image-erase.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./image-erase.js")>()),
   prepareEraseAssets: mocks.prepareEraseAssets,
   readEraseAssets: mocks.readEraseAssets,
+  readImageToolAsset: mocks.readImageToolAsset,
 }));
 vi.mock("./region-edit-request.js", { spy: true });
 
+import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import { getOpenAIImageCapabilities } from "@loomic/shared";
 import {
@@ -165,6 +184,122 @@ function context(admin: unknown, env: Record<string, unknown> = {}) {
 }
 
 describe("generation job executors", () => {
+  it.each([
+    {
+      model: "seedream-v5.5",
+      width: 800,
+      height: 600,
+      expectedResolution: undefined,
+    },
+    {
+      model: "seedream-v5.5",
+      width: 4096,
+      height: 8,
+      expectedResolution: "auto",
+    },
+    {
+      model: "gpt-image-1",
+      width: 800,
+      height: 600,
+      expectedResolution: undefined,
+    },
+  ])(
+    "uses $model cutout dimensions $width x $height and falls back when needed",
+    async ({ model, width, height, expectedResolution }) => {
+      const previous = [
+        mocks.imageMetadataWidth,
+        mocks.imageMetadataHeight,
+      ] as const;
+      mocks.imageMetadataWidth = width;
+      mocks.imageMetadataHeight = height;
+      try {
+        const connectionId = "fixture/image";
+        const modelInfo = {
+          id: `${connectionId}:${model}`,
+          provider: connectionId,
+          providerId: "fixture",
+          connectionId: "image",
+          protocol: "openai-image",
+          model,
+          displayName: model,
+          description: model,
+          imageCapabilities:
+            getOpenAIImageCapabilities(model).imageCapabilities,
+        };
+        const customSize = modelInfo.imageCapabilities.customSize;
+        const generate = vi.fn((params: ImageGenerateParams) =>
+          mocks.imageProviderGenerate(params),
+        );
+        vi.mocked(getAvailableImageModels).mockReturnValueOnce([modelInfo]);
+        vi.mocked(getImageProvider).mockReturnValueOnce({
+          name: connectionId,
+          models: [modelInfo],
+          generate,
+        });
+        const executor = getExecutor("image_generation");
+        assert(executor);
+        await executor(
+          jobId,
+          {},
+          context(
+            adminClient(
+              {
+                model: modelInfo.id,
+                region_edit: {
+                  binding: { connectionId, modelId: model },
+                  canvasId: jobId,
+                  imageAssetId: userId,
+                  requestId: workspaceId,
+                  sourceNodeId: "source",
+                  operation: "cutout",
+                },
+              },
+              { project_id: jobId, vendor_name: connectionId },
+            ),
+            {
+              providerConnections: [
+                {
+                  apiKey: "fixture",
+                  capabilities: ["image"],
+                  connectionId: "image",
+                  enabled: true,
+                  models: [model],
+                  providerId: "fixture",
+                  protocol: "openai-image",
+                },
+              ],
+            },
+          ),
+        );
+        const submitted = generate.mock.calls[0]?.[0];
+        expect(submitted).toMatchObject({
+          outputFormat: "png",
+          background: "transparent",
+          inputImages: [expect.stringMatching(/^data:image\/png;base64,/)],
+        });
+        if (model === "gpt-image-1") {
+          expect(submitted).not.toHaveProperty("size");
+          expect(submitted).not.toHaveProperty("resolution");
+        } else if (expectedResolution) {
+          expect(submitted).toMatchObject({ resolution: expectedResolution });
+          expect(submitted).not.toHaveProperty("size");
+        } else {
+          assert(customSize);
+          const [fittedWidth = 0, fittedHeight = 0] = (submitted?.size ?? "0x0")
+            .split("x")
+            .map(Number);
+          const fitted = fitRegionSizeToBounds(width, height, customSize);
+          expect(submitted?.size).toBe(`${fitted?.width}x${fitted?.height}`);
+          expect(fittedWidth / fittedHeight).toBeCloseTo(width / height, 1);
+          expect(fittedWidth * fittedHeight).toBeGreaterThanOrEqual(655_360);
+          expect(submitted).not.toHaveProperty("resolution");
+        }
+      } finally {
+        [mocks.imageMetadataWidth, mocks.imageMetadataHeight] = previous;
+      }
+    },
+  );
+
   it.each(["sync", "async"])(
     "replaces region params before %s provider submission",
     async (mode) => {

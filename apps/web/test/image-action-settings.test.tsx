@@ -62,6 +62,27 @@ const imageModels: ImageModelInfo[] = [
     provider: "relay",
   },
   {
+    id: "relay/images:seedream-v5.5",
+    displayName: "Seedream 5.5",
+    providerId: "relay",
+    connectionId: "images",
+    model: "seedream-v5.5",
+    optionsProvider: "openai",
+    imageCapabilities: {
+      outputFormats: ["png", "jpg"],
+      qualities: [],
+      resolutions: ["1k", "1.5k", "2k", "auto"],
+      inputModes: ["text-to-image", "image-to-image"],
+      maxInputImages: 10,
+      maxOutputs: 1,
+      transparentBackground: true,
+      backgrounds: ["auto", "opaque", "transparent"],
+      supportsCustomSize: true,
+    },
+    description: "fixture",
+    provider: "relay",
+  },
+  {
     id: "relay/images:single-image",
     displayName: "Single image",
     providerId: "relay",
@@ -162,6 +183,58 @@ describe("ImageActionSettings", () => {
     expect(values).toContain("relay/images:nano-banana-2.1");
     expect(values).not.toContain("relay/images:single-image");
     expect(values).not.toContain("relay/images:text-only");
+  });
+
+  it.each(["cutout", "erase", "repaint", "expand"] as const)(
+    "offers Seedream 5.5 for %s",
+    (action) => {
+      render(
+        <ImageActionSettings
+          action={action}
+          token="fixture"
+          saved={undefined}
+          imageModels={imageModels}
+          onSave={vi.fn()}
+        />,
+      );
+      fireEvent.change(combo(0), { target: { value: "model" } });
+      expect(
+        within(combo(1)).getByRole("option", {
+          name: /Seedream 5.5/,
+        }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("excludes Seedream 5.5 when its connection uses the responses protocol", () => {
+    render(
+      <ImageActionSettings
+        action="cutout"
+        token="fixture"
+        saved={undefined}
+        imageModels={imageModels
+          .filter((model) => model.id.endsWith("seedream-v5.5"))
+          .map(
+            (model): ImageModelInfo => ({
+              ...model,
+              protocol: "responses",
+              imageCapabilities: {
+                outputFormats: ["png", "jpg"],
+                qualities: [],
+                resolutions: ["1k", "1.5k", "2k", "auto"],
+                inputModes: ["text-to-image"],
+                maxInputImages: 0,
+                maxOutputs: 1,
+              },
+            }),
+          )}
+        onSave={vi.fn()}
+      />,
+    );
+    fireEvent.change(combo(0), { target: { value: "model" } });
+    expect(
+      within(combo(1)).queryByRole("option", { name: /Seedream 5.5/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("restores the actual RunningHub app and its fields after saving and reloading global settings", async () => {

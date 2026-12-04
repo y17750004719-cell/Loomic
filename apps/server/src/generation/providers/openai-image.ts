@@ -61,10 +61,13 @@ export class OpenAIImageProvider implements ImageProvider {
         : 0;
       const providerAspectRatio =
         (model.protocol === "openai-image" || model.protocol === undefined) &&
-        imageModelSupportsAspectRatio(capabilities.imageCapabilities)
+        (capabilities.imageInputTransport === "generations-json" ||
+          imageModelSupportsAspectRatio(capabilities.imageCapabilities))
           ? capabilities.supportsAspectRatio
             ? "aspect-ratio-auto"
-            : "size-auto"
+            : capabilities.imageInputTransport === "generations-json"
+              ? "size-auto-with-resolution"
+              : "size-auto"
           : undefined;
       const { supportsEditMask: _mask, ...baseCapabilities } =
         capabilities.imageCapabilities;
@@ -93,7 +96,15 @@ export class OpenAIImageProvider implements ImageProvider {
             ? {
                 requestFields: [
                   ...(baseCapabilities.requestFields ?? []),
-                  "image[]",
+                  ...(() => {
+                    const field =
+                      capabilities.imageInputTransport === "generations-json"
+                        ? "image"
+                        : "image[]";
+                    return baseCapabilities.requestFields?.includes(field)
+                      ? []
+                      : [field];
+                  })(),
                   ...(supportsEditMask ? ["mask"] : []),
                 ],
               }
@@ -186,6 +197,45 @@ export class OpenAIImageProvider implements ImageProvider {
         this.name,
         "unsupported_format",
         `SVG output is not enabled for ${model}.`,
+      );
+    }
+    if (params.quality !== undefined && !capabilities.supportsQuality) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "此模型不支持 quality 参数。",
+      );
+    }
+    if (
+      params.background !== undefined &&
+      !capabilities.imageCapabilities.backgrounds?.includes(params.background)
+    ) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `此模型不支持 background=${params.background}。`,
+      );
+    }
+    if (
+      params.outputCompression !== undefined &&
+      capabilities.imageCapabilities.supportsOutputCompression !== true
+    ) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "此模型不支持 outputCompression 参数。",
+      );
+    }
+    if (
+      params.moderation !== undefined &&
+      !capabilities.imageCapabilities.moderationLevels?.includes(
+        params.moderation,
+      )
+    ) {
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "此模型不支持 moderation 参数。",
       );
     }
     if (
@@ -349,6 +399,54 @@ export class OpenAIImageProvider implements ImageProvider {
     }
 
     try {
+      if (capabilities.imageInputTransport === "generations-json") {
+        structuredLogger.info("openai_image_generation", {
+          provider: this.name,
+          model: params.model,
+          inputImageCount: params.inputImages?.length ?? 0,
+          size,
+        });
+        const generateParams = {
+          model,
+          prompt: params.prompt,
+          ...(params.inputImages?.length
+            ? {
+                image: await Promise.all(
+                  params.inputImages.map((image) =>
+                    normalizeSeedreamInputImage(image, this.name),
+                  ),
+                ),
+              }
+            : {}),
+          ...(size !== "auto" ? { size } : {}),
+          ...getOpenAIImageRequestOptions(params, ruleModel),
+        };
+        const response = await this.client.images.generate(
+          generateParams as unknown as Parameters<
+            typeof this.client.images.generate
+          >[0],
+        );
+        const output = "data" in response ? response.data?.[0] : undefined;
+        const mimeType = getOutputMimeType(
+          params.outputFormat ??
+            (params.background === "transparent" ? "png" : undefined),
+        );
+        if (output?.url) return { url: output.url, mimeType, width, height };
+        if (output?.b64_json) {
+          return {
+            url: `data:${mimeType};base64,${output.b64_json}`,
+            mimeType,
+            width,
+            height,
+          };
+        }
+        throw new GenerationError(
+          this.name,
+          "no_output",
+          "OpenAI returned no image URL or base64 image data",
+        );
+      }
+
       // Internal routing: use images.edit() when inputImages provided
       if (params.inputImages?.length) {
         structuredLogger.info("openai_image_edit_mode", {
@@ -475,27 +573,95 @@ export class OpenAIImageProvider implements ImageProvider {
 
 function normalizeOpenAIImageBaseURL(baseURL: string): string {
   const trimmed = baseURL.replace(/\/+$/, "");
-  return /\/v\d+(?:beta\d*)?$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
+  return /\/(?:api\/)?v\d+(?:beta\d*)?$/i.test(trimmed)
+    ? trimmed
+    : `${trimmed}/v1`;
+}
+
+export async function normalizeSeedreamInputImage(
+  imageUrl: string,
+  providerName: string,
+): Promise<string> {
+  let buffer: Buffer;
+  let declaredMime: string | undefined;
+  if (/^data:/i.test(imageUrl)) {
+    const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(
+      imageUrl,
+    );
+    if (!match || !match[1] || !match[2] || match[2].length % 4 === 1)
+      throw new GenerationError(
+        providerName,
+        "invalid_input",
+        "Invalid Seedream input image data URI.",
+      );
+    buffer = Buffer.from(match[2], "base64");
+    if (!buffer.length || buffer.toString("base64") !== match[2])
+      throw new GenerationError(
+        providerName,
+        "invalid_input",
+        "Invalid Seedream input image base64 data.",
+      );
+    declaredMime = match[1];
+  } else {
+    buffer = await downloadImageBuffer(
+      imageUrl,
+      `${providerName}: failed to download input image for Seedream`,
+    );
+  }
+  const detected = await fileTypeFromBuffer(buffer);
+  const detectedMime = detected?.mime?.toLowerCase();
+  const declared = declaredMime?.toLowerCase();
+  if (detectedMime && !detectedMime.startsWith("image/"))
+    throw new GenerationError(
+      providerName,
+      "invalid_input",
+      "Seedream input must be a valid image.",
+    );
+  const mime =
+    detectedMime ?? (declared?.startsWith("image/") ? declared : undefined);
+  if (!mime)
+    throw new GenerationError(
+      providerName,
+      "invalid_input",
+      "Seedream input must be a valid image.",
+    );
+  const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime;
+  return `data:${normalizedMime};base64,${buffer.toString("base64")}`;
 }
 
 function getOpenAIImageRequestOptions(
   params: ImageGenerateParams,
   model: string,
 ): Partial<OpenAIImagesGenerationsRequest> {
-  if (!getOpenAIImageCapabilities(model).supportsOutputFormat) return {};
+  const capabilities = getOpenAIImageCapabilities(model);
+  if (!capabilities.supportsOutputFormat) return {};
   const format =
     params.outputFormat ??
-    (params.background === "transparent" ? "png" : undefined);
+    (params.background === "transparent" &&
+    capabilities.imageCapabilities.outputFormats.includes("png")
+      ? "png"
+      : undefined);
   const outputFormat = format === "jpg" ? "jpeg" : format;
   return {
     ...(params.n !== undefined ? { n: params.n } : {}),
-    ...(outputFormat ? { output_format: outputFormat } : {}),
-    ...(params.background ? { background: params.background } : {}),
-    ...(params.outputCompression !== undefined
+    ...(outputFormat && capabilities.imageCapabilities.outputFormats.length
+      ? { output_format: outputFormat }
+      : {}),
+    ...(params.background &&
+    capabilities.imageCapabilities.backgrounds?.includes(params.background)
+      ? { background: params.background }
+      : {}),
+    ...(params.outputCompression !== undefined &&
+    capabilities.imageCapabilities.supportsOutputCompression
       ? { output_compression: params.outputCompression }
       : {}),
-    ...(params.complexity ? { complexity: params.complexity } : {}),
-    ...(params.moderation ? { moderation: params.moderation } : {}),
+    ...(params.complexity && capabilities.supportsComplexity
+      ? { complexity: params.complexity }
+      : {}),
+    ...(params.moderation &&
+    capabilities.imageCapabilities.moderationLevels?.includes(params.moderation)
+      ? { moderation: params.moderation }
+      : {}),
     ...(format === "gif" && params.frameCount !== undefined
       ? { frame_count: params.frameCount }
       : {}),

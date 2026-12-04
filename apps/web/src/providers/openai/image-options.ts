@@ -1,4 +1,7 @@
-import { getOpenAIImageCapabilities } from "@loomic/shared";
+import {
+  calculateOpenAIImageSize,
+  getOpenAIImageCapabilities,
+} from "@loomic/shared";
 import type { ImageModelInfo } from "../../lib/server-api";
 import type { ImageSettingsValue } from "../image-options";
 
@@ -23,16 +26,31 @@ export function normalizeOpenAIImageOutputOptions(
     getOpenAIImageCapabilities(model.capabilityModel ?? model.model ?? model.id)
       .imageCapabilities;
   const outputFormat = value.outputFormat;
+  const fallbackFormat = capabilities.outputFormats.includes("png")
+    ? "png"
+    : capabilities.outputFormats[0];
   const format =
     outputFormat && capabilities.outputFormats.includes(outputFormat)
       ? outputFormat
       : outputFormat
-        ? "png"
+        ? fallbackFormat
         : undefined;
-  const size =
-    capabilities.supportsExactSize || capabilities.supportsCustomSize
-      ? value.size
-      : undefined;
+  const size = (() => {
+    if (capabilities.supportsExactSize)
+      return capabilities.exactSizes?.includes(value.size ?? "")
+        ? value.size
+        : undefined;
+    if (!capabilities.supportsCustomSize || !value.size) return undefined;
+    try {
+      calculateOpenAIImageSize({
+        model: model.capabilityModel ?? model.model ?? model.id,
+        size: value.size,
+      });
+      return value.size;
+    } catch {
+      return undefined;
+    }
+  })();
   const inputFidelity = value.inputFidelity;
 
   const result: ImageSettingsValue = {
@@ -53,6 +71,7 @@ export function normalizeOpenAIImageOutputOptions(
         ? value.background
         : undefined,
     outputCompression:
+      capabilities.supportsOutputCompression === true &&
       (format === "jpg" || format === "webp") &&
       typeof value.outputCompression === "number" &&
       Number.isFinite(value.outputCompression)

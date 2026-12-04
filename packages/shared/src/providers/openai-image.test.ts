@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getOpenAIImageCapabilities } from "./openai-image.js";
+import {
+  calculateOpenAIImageSize,
+  getOpenAIImageCapabilities,
+  resolveOpenAIImageOptions,
+} from "./openai-image.js";
 
 describe("OpenAI image contracts", () => {
   it("keeps capability decisions with the model family, including routed relay model IDs", () => {
@@ -22,6 +26,30 @@ describe("OpenAI image contracts", () => {
       supportsGifAnimation: false,
       supportsComplexity: false,
     });
+  });
+
+  it("declares Seedream 5.5 output support without quality support across aliases", () => {
+    for (const model of ["seedream-v5.5", "relay/images:DOUBAO-SEEDREAM-5-5"]) {
+      expect(getOpenAIImageCapabilities(model)).toMatchObject({
+        supportsOutputFormat: true,
+        supportsQuality: false,
+        qualities: [],
+        imageCapabilities: { qualities: [], maxInputImages: 10 },
+      });
+    }
+  });
+
+  it("accepts provider aspect-ratio mode as a literal OpenAI options input", () => {
+    const input = {
+      model: "seedream-v5.5",
+      prompt: "A landscape",
+      resolution: "1.5k",
+      aspectRatioMode: "provider",
+    } as const;
+    expect(resolveOpenAIImageOptions(input)).toMatchObject({
+      resolution: "1.5k",
+    });
+    expect(calculateOpenAIImageSize(input)).toMatchObject({ size: "1.5K" });
   });
 
   it.each([

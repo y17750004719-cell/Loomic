@@ -9,6 +9,98 @@ import { canvas, getApi, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 
 describe("workflow generation parameters", () => {
+  it("uses Seedream's ten-reference limit and submits no unsupported quality option", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    detail.content.nodes = detail.content.nodes.slice(0, 1);
+    detail.content.edges = [];
+    const node = detail.content.nodes[0];
+    if (!node) throw new Error("Image generator missing");
+    const model = {
+      id: "seedream-v5.5",
+      model: "seedream-v5.5",
+      displayName: "Seedream 5.5",
+      description: "",
+      provider: "relay",
+      optionsProvider: "openai",
+      supportsOutputFormat: true,
+      imageCapabilities: {
+        outputFormats: ["png", "jpg"] as const,
+        qualities: [],
+        resolutions: ["1k", "1.5k", "2k", "auto"] as const,
+        defaultResolution: "2k",
+        inputModes: ["text-to-image", "image-to-image"] as const,
+        maxInputImages: 10,
+        maxOutputs: 1,
+        backgrounds: ["auto", "opaque", "transparent"] as const,
+        supportsCustomSize: true,
+      },
+    };
+    node.data.model = model.id;
+    api.createImageGenerationJob.mockRejectedValueOnce(new Error("offline"));
+    const { container } = show(detail, [], { imageModels: [model] });
+    const composer = container.querySelector<HTMLElement>(
+      '[data-generator-composer="image"]',
+    );
+    if (!composer) throw new Error("Image composer missing");
+    await user.click(
+      within(composer).getByRole("button", { name: "图像设置" }),
+    );
+    const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    expect(settings.queryByText("质量")).not.toBeInTheDocument();
+    expect(settings.queryByLabelText("输出压缩")).not.toBeInTheDocument();
+    await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+
+    const sources =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGM4AQAAygDJmcpdfgAAAABJRU5ErkJggg==";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () =>
+          new Blob(
+            [Uint8Array.from(atob(sources), (byte) => byte.charCodeAt(0))],
+            { type: "image/png" },
+          ),
+      })),
+    );
+    const upload =
+      composer.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!upload) throw new Error("Reference image input missing");
+    for (let index = 0; index < 10; index++) {
+      api.uploadFile.mockResolvedValueOnce({
+        asset: { id: `seedream-${index}` },
+      });
+      fireEvent.click(
+        within(composer).getByRole("button", { name: "上传参考图" }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "上传图片" }));
+      await user.upload(
+        upload,
+        new File(
+          [Uint8Array.from(atob(sources), (byte) => byte.charCodeAt(0))],
+          `reference-${index}.png`,
+          { type: "image/png" },
+        ),
+      );
+    }
+    expect(
+      within(composer).getByRole("button", { name: "上传参考图" }),
+    ).toBeDisabled();
+    await user.click(
+      within(composer).getByRole("button", { name: "生成图片" }),
+    );
+    await waitFor(() =>
+      expect(api.createImageGenerationJob).toHaveBeenCalledOnce(),
+    );
+    expect(
+      api.createImageGenerationJob.mock.calls[0]?.[1].input_images,
+    ).toHaveLength(10);
+    expect(api.createImageGenerationJob.mock.calls[0]?.[1]).not.toHaveProperty(
+      "quality",
+    );
+  });
+
   it("syncs image capability controls when switching protocols", async () => {
     const user = userEvent.setup();
     const detail = canvas();

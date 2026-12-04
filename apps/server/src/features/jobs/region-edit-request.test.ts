@@ -129,6 +129,39 @@ describe("buildRegionEditGenerateParams", () => {
     expect(() => provider.validateParams(params)).not.toThrow();
   });
 
+  it("fits Seedream region edits to its pixel bounds", async () => {
+    const model = "seedream-v5.5";
+    const provider = new OpenAIImageProvider("fixture", undefined, {
+      models: [
+        {
+          id: model,
+          protocol: "openai-image",
+          displayName: model,
+          description: "",
+        },
+      ],
+    });
+    const seedream = getOpenAIImageCapabilities(model).imageCapabilities;
+    const params = await buildRegionEditGenerateParams(
+      { model, prompt: "edit", resolution: "2k" },
+      region(800, 600),
+      seedream,
+    );
+    const [width = 0, height = 0] = (params.size ?? "0x0")
+      .split("x")
+      .map(Number);
+    expect(width * height).toBeGreaterThanOrEqual(921_600);
+    expect(() => provider.validateParams(params)).not.toThrow();
+
+    const extreme = await buildRegionEditGenerateParams(
+      { model, prompt: "edit", resolution: "2k" },
+      region(4096, 8),
+      seedream,
+    );
+    expect(extreme.size).toBeUndefined();
+    expect(extreme.resolution).toBe("auto");
+  });
+
   it.each(["google/nano-banana", "openai/gpt-image-1.5"])(
     "strips stale resolution for Replicate model %s",
     async (model) => {

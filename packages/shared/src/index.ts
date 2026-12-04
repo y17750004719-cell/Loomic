@@ -11,6 +11,7 @@ export * from "./video-request.js";
 export * from "./openai-images-schema.js";
 export * from "./providers/openai-image.js";
 export * from "./providers/nano-image.js";
+export * from "./providers/seedream-image.js";
 export * from "./providers/gemini.js";
 export * from "./providers/model-rules.js";
 export * from "./provider-id.js";

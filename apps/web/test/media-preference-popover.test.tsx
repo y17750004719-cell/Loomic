@@ -108,6 +108,37 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("media preference popover", () => {
+  it("clears transparent background when a saved image preference switches to JPEG", async () => {
+    const user = userEvent.setup();
+    const seedream = {
+      ...imageA,
+      id: "seedream-v5.5",
+      displayName: "Seedream 5.5",
+      imageCapabilities: {
+        ...imageA.imageCapabilities,
+        outputFormats: ["png", "jpg"],
+        backgrounds: ["auto", "opaque", "transparent"],
+        qualities: [],
+        maxInputImages: 10,
+      },
+    } satisfies ImageModelInfo;
+    catalogs.fetchImageModels.mockResolvedValue({ models: [seedream] });
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({
+        mode: "manual",
+        models: [seedream.id],
+        params: { outputFormat: "png", background: "transparent" },
+      }),
+    );
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    await user.click(await screen.findByRole("button", { name: "JPEG" }));
+    expect(JSON.parse(localStorage.getItem(imageKey) ?? "{}").params).toEqual({
+      outputFormat: "jpg",
+    });
+  });
+
   it("restores manual models, persists compatible choices, and preserves them through Auto", async () => {
     const user = userEvent.setup();
     localStorage.setItem(
