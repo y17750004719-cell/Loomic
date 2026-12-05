@@ -1412,3 +1412,156 @@ describe("OpenAIImageProvider", () => {
     },
   );
 });
+
+describe("Seedream layer decomposition", () => {
+  const modelId = "relay/images:alias";
+  const original = async () => {
+    const image = await sharp({
+      create: { width: 2, height: 2, channels: 4, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    return `data:image/png;base64,${image.toString("base64")}`;
+  };
+  function provider(
+    capabilityModel: string,
+    protocol: "openai-image" | "responses" | "chat-completions" | undefined,
+    transport: typeof fetch,
+  ) {
+    return new OpenAIImageProvider(
+      "relay-secret-key",
+      "https://example.test/v1",
+      {
+        fetch: transport,
+        modelMap: { [modelId]: "alias" },
+        models: [
+          {
+            id: modelId,
+            displayName: "Alias",
+            description: "",
+            model: "alias",
+            capabilityModel,
+            ...(protocol ? { protocol } : {}),
+          },
+        ],
+      },
+    );
+  }
+  it.each([
+    [
+      "doubao-seedream-5-5",
+      { layer_decomposition: true, output_format: "png" },
+    ],
+    [
+      "seedream-v5.5/layer-decomposition",
+      { size: "2k", response_format: "url", output_format: "png" },
+    ],
+  ])(
+    "uses the dedicated wire contract for %s",
+    async (capabilityModel, expected) => {
+      const image = await original();
+      const transport = vi.fn(
+        async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const request = new Request(url, init);
+          expect(new URL(request.url).pathname).toBe("/v1/images/generations");
+          expect(await request.json()).toEqual({
+            model: "alias",
+            image,
+            prompt: "Decompose the image into separate transparent layers.",
+            ...expected,
+          });
+          return Response.json({
+            data: [
+              { b64_json: "Zm9v", z_index: 2 },
+              { b64_json: "YmFy", z_index: 0 },
+            ],
+          });
+        },
+      );
+      const layers = await provider(
+        capabilityModel,
+        "openai-image",
+        transport,
+      ).decomposeLayers({ model: modelId, image });
+      expect(layers.map((layer) => layer.zIndex)).toEqual([0, 2]);
+      expect(transport).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["responses", "chat-completions", undefined] as const)(
+    "rejects protocol %s without a request",
+    async (protocol) => {
+      const transport = vi.fn<typeof fetch>();
+      const instance = provider("doubao-seedream-5-5", protocol, transport);
+      expect(
+        instance.models[0]?.imageCapabilities?.layerDecomposition,
+      ).toBeUndefined();
+      await expect(
+        instance.decomposeLayers({ model: modelId, image: await original() }),
+      ).rejects.toMatchObject({ code: "unsupported_option" });
+      expect(transport).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports the deepest network cause with credentials and URLs redacted", async () => {
+    const url = "https://example.test/private?token=signed";
+    const transport = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(
+          new Error(
+            `Socket disconnected at ${url} (Authorization: Bearer private-token, credential relay-secret-key)`,
+          ),
+          { code: "ECONNRESET" },
+        ),
+      });
+    });
+    await expect(
+      provider(
+        "seedream-v5.5/layer-decomposition",
+        "openai-image",
+        transport,
+      ).decomposeLayers({ model: modelId, image: await original() }),
+    ).rejects.toMatchObject({
+      code: "api_error",
+      message:
+        "OpenAI image API error: Connection error. (ECONNRESET: Socket disconnected at [redacted-url] (Authorization: [redacted], credential [redacted]))",
+    });
+  });
+
+  it("rejects a silent single-image response", async () => {
+    const transport = vi.fn(async () =>
+      Response.json({ data: [{ b64_json: "Zm9v" }] }),
+    );
+    await expect(
+      provider(
+        "doubao-seedream-5-5",
+        "openai-image",
+        transport,
+      ).decomposeLayers({ model: modelId, image: await original() }),
+    ).rejects.toMatchObject({ code: "invalid_output" });
+  });
+
+  it("redacts proxy and WebSocket URLs from aggregate connection errors", async () => {
+    const transport = vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: new AggregateError([
+          new Error(
+            "Connect via SOCKS://u:p@proxy.test socks5://u:p@proxy.test ws://socket.test wss://socket.test",
+          ),
+          new Error("Another connection failed"),
+        ]),
+      });
+    });
+    await expect(
+      provider(
+        "seedream-v5.5/layer-decomposition",
+        "openai-image",
+        transport,
+      ).decomposeLayers({ model: modelId, image: await original() }),
+    ).rejects.toMatchObject({
+      code: "api_error",
+      message:
+        "OpenAI image API error: Connection error. (Connect via [redacted-url] [redacted-url] [redacted-url] [redacted-url])",
+    });
+  });
+});

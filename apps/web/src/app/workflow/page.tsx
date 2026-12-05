@@ -107,7 +107,7 @@ function WorkflowPageContent() {
     setError(null);
     Promise.all([
       fetchWorkflowCanvas(accessToken, canvasId),
-      fetchImageModels().catch(() => ({ models: [] })),
+      fetchImageModels(true).catch(() => ({ models: [] })),
       fetchVideoModels().catch(() => ({ models: [] })),
       fetchWorkspaceSettings(accessToken),
     ])

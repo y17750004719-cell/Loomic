@@ -5,6 +5,11 @@ import {
   modelContextSchema,
 } from "./context.js";
 import { expandPaddingSchema, imageEraseBindingSchema } from "./image-erase.js";
+import {
+  type LayerFrameItem,
+  isLayerFrameCompositeFresh,
+  layerCompositeRequestSchema,
+} from "./layer-frame.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
@@ -177,6 +182,10 @@ export const workflowCanvasNodeSchema = z.object({
       label: z.string().default("图片"),
       origin: z.literal("agent").optional(),
       assetId: identifierSchema.optional(),
+      canvasWidth: layerCompositeRequestSchema.shape.canvasWidth.optional(),
+      canvasHeight: layerCompositeRequestSchema.shape.canvasHeight.optional(),
+      layers: layerCompositeRequestSchema.shape.layers.optional(),
+      compositeSignature: z.string().optional(),
       fileName: z.string().optional(),
       mimeType: z.string().min(1).max(128).optional(),
       prompt: z.string().optional(),
@@ -198,7 +207,7 @@ export const workflowCanvasNodeSchema = z.object({
       originJobId: identifierSchema.optional(),
       imageAction: z
         .object({
-          kind: z.enum(["cutout", "erase", "repaint", "expand"]),
+          kind: z.enum(["cutout", "erase", "repaint", "expand", "decompose"]),
           expand: expandPaddingSchema.optional(),
           requestId: z.string().uuid().optional(),
           note: z.string().trim().max(2000).optional(),
@@ -250,6 +259,10 @@ export function connectedWorkflowImages(
     type?: string;
     data: {
       assetId?: string | undefined;
+      canvasWidth?: number | undefined;
+      canvasHeight?: number | undefined;
+      layers?: readonly LayerFrameItem[] | undefined;
+      compositeSignature?: string | undefined;
       currentOutputId?: string | undefined;
       outputs?:
         | readonly { id: string; assetId: string; mimeType: string }[]
@@ -273,9 +286,13 @@ export function connectedWorkflowImages(
     const asset =
       source?.type === "image-input"
         ? source.data.assetId
-        : output?.mimeType.startsWith("image/")
-          ? output.assetId
-          : undefined;
+        : source?.type === "layer-frame"
+          ? isLayerFrameCompositeFresh(source.data)
+            ? source.data.assetId
+            : undefined
+          : output?.mimeType.startsWith("image/")
+            ? output.assetId
+            : undefined;
     if (!edge.targetHandle || !asset) {
       if (allowMissing) continue;
       throw new Error("上游节点需要选择一张图片。");
@@ -315,7 +332,8 @@ export function isValidWorkflowConnection(
     source.id === target.id ||
     source.type === "image-preview" ||
     source.type === "video-generator" ||
-    target.type === "image-input"
+    target.type === "image-input" ||
+    target.type === "layer-frame"
   )
     return false;
   const incoming = edges.filter((edge) => edge.target === target.id);
@@ -429,6 +447,7 @@ export const workflowActionSourceSchema = z.union([
 ]);
 export type WorkflowActionSource = z.infer<typeof workflowActionSourceSchema>;
 export const workflowActionsSchema = z.object({
+  decompose: workflowModelActionSourceSchema.optional(),
   cutout: workflowActionSourceSchema.optional(),
   erase: workflowActionSourceSchema.optional(),
   repaint: workflowActionSourceSchema.optional(),
@@ -441,6 +460,8 @@ export function normalizeWorkflowActions(
 ): WorkflowActions | undefined {
   if (!actions) return undefined;
   const normalized: WorkflowActions = {};
+  if (actions.decompose?.type === "model")
+    normalized.decompose = actions.decompose;
   if (actions.cutout !== undefined) normalized.cutout = actions.cutout;
   if (actions.erase !== undefined) normalized.erase = actions.erase;
   if (actions.repaint !== undefined) normalized.repaint = actions.repaint;
@@ -457,6 +478,7 @@ export function createWorkflowCanvasContentSchema(
       version: z.literal(1),
       nodes: z.array(workflowCanvasNodeSchema).max(500),
       edges: z.array(workflowCanvasEdgeSchema).max(2000),
+      layerHistoryAssetIds: z.array(z.string().uuid()).optional(),
       viewport: z.object({
         x: z.number().finite(),
         y: z.number().finite(),

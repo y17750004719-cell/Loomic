@@ -118,6 +118,7 @@ export function SelectionToolbarSettings({
                   ["erase", "擦除"],
                   ["repaint", "局部重绘"],
                   ["expand", "扩图"],
+                  ["decompose", "拆图层"],
                 ] as const
               ).map(([id, label]) => (
                 <Button

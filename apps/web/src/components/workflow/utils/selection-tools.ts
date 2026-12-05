@@ -3,6 +3,7 @@ import {
   Download,
   Eraser,
   Expand,
+  Layers,
   Scissors,
   WandSparkles,
 } from "lucide-react";
@@ -14,6 +15,7 @@ export const selectionTools = {
   erase: { label: "擦除", icon: Eraser },
   repaint: { label: "重绘", icon: WandSparkles },
   expand: { label: "扩图", icon: Expand },
+  decompose: { label: "拆图层", icon: Layers },
   download: { label: "下载图片", icon: Download },
 };
 export type SelectionTool = keyof typeof selectionTools;
@@ -27,7 +29,9 @@ export type SelectionToolPreference = Omit<
   typeof defaultSelectionTools,
   "seen"
 > & { seen?: SelectionTool[] };
-const legacyTools = allSelectionTools.filter((tool) => tool !== "expand");
+const legacyTools = allSelectionTools.filter(
+  (tool) => tool !== "expand" && tool !== "decompose",
+);
 
 const storageKey = "loomic:selection-toolbar-preference";
 

@@ -12,6 +12,7 @@ import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 export class JobServiceError extends Error {
   readonly statusCode: number;
   readonly code:
+    | "no_visible_layers"
     | "job_not_found"
     | "job_create_failed"
     | "job_query_failed"

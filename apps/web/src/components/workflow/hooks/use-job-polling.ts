@@ -5,7 +5,11 @@ import {
   getNodeDescriptor,
 } from "@/providers/addon-nodes";
 import { imageActionAdapters } from "@/providers/addons";
-import { type BackgroundJob, isJobTerminal } from "@loomic/shared";
+import {
+  type BackgroundJob,
+  isJobTerminal,
+  layerDecompositionJobResultSchema,
+} from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
 import type { WorkflowOutput } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
@@ -26,6 +30,49 @@ export function useJobPolling(
       );
       if (!node) return;
       const action = node.data.imageAction;
+      if (action?.kind === "decompose") {
+        if (!isJobTerminal(job)) {
+          updateNodeData(nodeId, {
+            status: job.status === "running" ? "running" : "queued",
+          });
+          return;
+        }
+        const result = layerDecompositionJobResultSchema.safeParse(job.result);
+        const { source: _source, requestId: _request, ...settled } = action;
+        if (job.status === "succeeded" && result.success) {
+          const {
+            canvasWidth,
+            canvasHeight,
+            layers,
+            composite_asset_id,
+            composite_signature,
+          } = result.data;
+          updateNodeData(nodeId, {
+            jobId: undefined,
+            originJobId: job.id,
+            imageAction: settled,
+            status: "succeeded",
+            assetId: composite_asset_id,
+            compositeSignature: composite_signature,
+            canvasWidth,
+            canvasHeight,
+            layers,
+            aspectRatio: `${canvasWidth}:${canvasHeight}`,
+            error: undefined,
+          });
+        } else {
+          updateNodeData(nodeId, {
+            jobId: undefined,
+            imageAction: settled,
+            status: "failed",
+            error: sanitizeErrorMessage(
+              job.error_message,
+              "拆图层失败，请重试。",
+            ),
+          });
+        }
+        return;
+      }
       const actionAdapter =
         action &&
         imageActionAdapters.find(

@@ -8,6 +8,7 @@ import {
 } from "@/providers/addon-nodes";
 import {
   type WorkflowCanvasDetail,
+  computeLayerCompositionSignature,
   isValidWorkflowConnection,
 } from "@loomic/shared";
 import {
@@ -111,13 +112,17 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
   );
 
   const imageForNode = useCallback((node: WorkflowNode): ImageReference[] => {
-    if (node.type === "image-input") {
+    if (
+      node.type === "image-input" ||
+      (node.type === "layer-frame" &&
+        computeLayerCompositionSignature(node.data) !== "empty")
+    ) {
       return typeof node.data.assetId === "string"
         ? [
             {
               assetId: node.data.assetId,
               imageUrl: assetPreviewUrl(node.data.assetId, 256),
-              label: node.data.fileName ?? "图片素材",
+              label: node.data.fileName ?? node.data.label ?? "图片素材",
             },
           ]
         : [];
@@ -366,6 +371,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     addNode,
     isValidConnection,
     editError,
+    setEditError,
   };
 }
 export type WorkflowGraph = ReturnType<typeof useWorkflowGraph>;

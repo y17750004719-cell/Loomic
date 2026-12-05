@@ -1,11 +1,19 @@
 import { assetPreviewUrl } from "@/lib/local-media-url";
 import { uploadThumbnail } from "@/lib/server-api";
-import type { WorkflowCanvasContent } from "@loomic/shared";
+import {
+  type WorkflowCanvasContent,
+  isLayerFrameCompositeFresh,
+} from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
 
 export function thumbnailAssetId(nodes: WorkflowCanvasContent["nodes"]) {
   for (const node of nodes) {
-    if (node.type === "image-input" && node.data.assetId)
+    if (
+      (node.type === "image-input" ||
+        (node.type === "layer-frame" &&
+          isLayerFrameCompositeFresh(node.data))) &&
+      node.data.assetId
+    )
       return node.data.assetId;
     if (node.type !== "image-generator") continue;
     const output =

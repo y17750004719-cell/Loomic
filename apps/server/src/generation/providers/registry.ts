@@ -1,3 +1,7 @@
+import {
+  isLayerDecompositionOnlyModel,
+  isSeedreamLayerDecompositionModel,
+} from "@loomic/shared";
 import type {
   ImageProvider,
   ModelInfo,
@@ -60,9 +64,19 @@ export interface AvailableVideoModel extends ModelInfo {
 }
 
 /** Returns all image models from all registered providers. */
-export function getAvailableImageModels(): AvailableModel[] {
+export function getAvailableImageModels(
+  includeDecomposition = false,
+): AvailableModel[] {
   return [...imageProviders.values()].flatMap((p) =>
-    p.models.map((m) => ({ ...m, provider: p.name })),
+    p.models
+      .filter((model) =>
+        isLayerDecompositionOnlyModel(model.imageCapabilities)
+          ? includeDecomposition
+          : !isSeedreamLayerDecompositionModel(
+              model.capabilityModel ?? model.model ?? model.id,
+            ),
+      )
+      .map((m) => ({ ...m, provider: p.name })),
   );
 }
 

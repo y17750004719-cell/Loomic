@@ -21,10 +21,10 @@ import { JobServiceError } from "./job-service.js";
 export function eraseProvider(
   env: ServerEnv,
   binding: ImageRegionEditRequest["binding"],
-  operation: RegionEditOperation | "cutout" = "erase",
+  operation: RegionEditOperation | "cutout" | "decompose" = "erase",
 ) {
   const model = `${binding.connectionId}:${binding.modelId}`;
-  const entry = getAvailableImageModels().find(
+  const entry = getAvailableImageModels(operation === "decompose").find(
     (item) =>
       item.id === model &&
       item.provider === binding.connectionId &&
@@ -92,7 +92,14 @@ export async function readImageToolAsset(
       "image/avif",
     ].includes(data.mime_type ?? "") ||
     data.byte_size === null ||
-    data.byte_size > 25 * 1024 * 1024 ||
+    data.byte_size >
+      (data.object_path.startsWith(
+        `${scope.workspaceId}/content/${scope.userId}/`,
+      )
+        ? 100
+        : 25) *
+        1024 *
+        1024 ||
     (selection && data.mime_type !== "image/png")
   )
     throw new JobServiceError(

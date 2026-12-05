@@ -4,6 +4,7 @@ import {
   type CanvasTool,
   CanvasToolbar,
 } from "@/components/canvas/canvas-toolbar";
+import { useToast } from "@/components/toast";
 import { useBreakpoint } from "@/hooks/use-breakpoint";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { cancelJob as cancelBackgroundJob } from "@/lib/server-api";
@@ -12,6 +13,10 @@ import {
   getNodeDescriptor,
   useDiscoveredCanvasContexts,
 } from "@/providers/addon-nodes";
+import {
+  computeLayerCompositionSignature,
+  isLayerDecompositionOnlyModel,
+} from "@loomic/shared";
 import { connectedWorkflowImages } from "@loomic/shared";
 import {
   type Edge,
@@ -41,6 +46,9 @@ import {
   useWorkflowUpload,
 } from "./hooks/use-workflow-upload";
 import { useWorkflowViewportMotion } from "./hooks/use-workflow-viewport-motion";
+import { useLayerDecomposition } from "./layer-frame/use-layer-decomposition";
+import { useLayerFrameComposite } from "./layer-frame/use-layer-frame-composite";
+import { useLayerFrameDnd } from "./layer-frame/use-layer-frame-dnd";
 import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
@@ -121,8 +129,26 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   );
   useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
+  const toast = useToast(true)?.toast;
+  const frameDnd = useLayerFrameDnd(
+    graph,
+    history.commit,
+    toast ?? graph.setEditError,
+    Boolean(referenceSelection),
+  );
+  const { exitEdit } = frameDnd;
+  const { ensureFresh, refreshAll, failures } = useLayerFrameComposite(
+    accessToken,
+    graph,
+    toast ?? graph.setEditError,
+  );
   const { persistNow, syncRemote, flush, saveError, saveState } =
-    useWorkflowPersistence(props, graph, history.acceptExternal);
+    useWorkflowPersistence(
+      props,
+      graph,
+      history.acceptExternal,
+      history.layerHistoryAssetIds,
+    );
 
   const { selectOutput } = useWorkflowMedia(graph);
   const { uploadImage, uploadAsset, appendImage } = useWorkflowUpload(
@@ -136,6 +162,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     appendImage,
     persistNow,
   );
+  const runLayerDecomposition = useLayerDecomposition(runImageAction);
   const runNodeRef = useRef<(nodeId: string) => void | Promise<void>>(() => {});
   const addonHost = useMemo(
     () => ({
@@ -178,7 +205,18 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     ],
   );
   const addonCanvasContexts = useDiscoveredCanvasContexts(addonHost);
-  const runNode = useNodeExecution(props, graph, persistNow, addonHost);
+  const runNode = useNodeExecution(
+    {
+      ...props,
+      imageModels: imageModels.filter(
+        (model) => !isLayerDecompositionOnlyModel(model.imageCapabilities),
+      ),
+    },
+    graph,
+    persistNow,
+    addonHost,
+    ensureFresh,
+  );
   runNodeRef.current = runNode;
   useWorkflowRecovery(props, graph);
   useJobPolling(accessToken, graph, addonHost);
@@ -208,12 +246,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       const hasImage =
         sourceNode.type === "image-input"
           ? typeof sourceNode.data.assetId === "string"
-          : (produces === "image" || produces === "both") &&
-            sourceNode.data.outputs?.some(
-              (output) =>
-                output.id === sourceNode.data.currentOutputId &&
-                output.mimeType.startsWith("image/"),
-            );
+          : sourceNode.type === "layer-frame"
+            ? computeLayerCompositionSignature(sourceNode.data) !== "empty"
+            : (produces === "image" || produces === "both") &&
+              sourceNode.data.outputs?.some(
+                (output) =>
+                  output.id === sourceNode.data.currentOutputId &&
+                  output.mimeType.startsWith("image/"),
+              );
       if (!hasImage) return;
       if (referenceSelection.portId) {
         const next = connectWorkflowImageReference(
@@ -252,6 +292,16 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     )
       setReferenceSelection(null);
   }, [referenceSelection, nodes]);
+  const dragPoint = (event: MouseEvent | TouchEvent) => {
+    const pointer = "changedTouches" in event ? event.changedTouches[0] : event;
+    return (
+      pointer &&
+      screenToFlowPosition(
+        { x: pointer.clientX, y: pointer.clientY },
+        { snapToGrid: false },
+      )
+    );
+  };
   const onToolChange = useCallback((tool: CanvasTool) => {
     if (tool === "image") {
       imageInputRef.current?.click();
@@ -261,12 +311,26 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setReferenceSelection(null);
-      setEdgeCut(null);
+      const target = event.target instanceof Element ? event.target : null;
+      const dialog = 'dialog[open], [role="dialog"], [role="alertdialog"]';
+      if (target?.closest(dialog) || document.querySelector(dialog)) return;
+      if (referenceSelection || edgeCut) {
+        setReferenceSelection(null);
+        setEdgeCut(null);
+        return;
+      }
+      const editable =
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+      if (
+        target?.closest(editable) ||
+        document.activeElement?.closest(editable)
+      )
+        return;
+      exitEdit();
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, []);
+  }, [exitEdit, referenceSelection, edgeCut]);
   useEffect(() => {
     const handleToolKey = (event: KeyboardEvent) => {
       if (
@@ -378,6 +442,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       refreshImageActions,
       openImageTools,
       runImageAction,
+      runLayerDecomposition,
       appendImage,
       updateNodeData,
       resolveIncomingImages,
@@ -388,6 +453,12 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       imageConnection: graph.imageConnection,
       composerBoundaryRef,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
+      layerFrames: {
+        ...frameDnd,
+        ensureFresh,
+        compositeFailures: failures,
+        commit: history.commit,
+      },
       previewQuality,
     }),
     [
@@ -411,6 +482,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       refreshImageActions,
       openImageTools,
       runImageAction,
+      runLayerDecomposition,
       appendImage,
       updateNodeData,
       resolveIncomingImages,
@@ -418,6 +490,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       selectOutput,
       chatOpen,
       breakpoint,
+      frameDnd,
+      failures,
+      ensureFresh,
+      history.commit,
       previewQuality,
     ],
   );
@@ -444,8 +520,18 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             edges={edges}
             nodeTypes={nodeTypes}
             onNodesChange={onNodesChange}
-            onNodeDragStart={() => setNodeDragging(true)}
-            onNodeDragStop={() => setNodeDragging(false)}
+            onNodeDragStart={(_, node) => {
+              frameDnd.startDrag(node);
+              history.commit();
+              setNodeDragging(true);
+            }}
+            onNodeDrag={(event, node, dragged) => {
+              frameDnd.highlight(node, dragged.length <= 1, dragPoint(event));
+            }}
+            onNodeDragStop={(event, node, dragged) => {
+              setNodeDragging(false);
+              frameDnd.absorb(node, dragged.length <= 1, dragPoint(event));
+            }}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onNodeClick={handleCanvasNodeClick}
@@ -464,6 +550,21 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             {...viewportMotion}
             isValidConnection={isValidConnection}
             deleteKeyCode={["Backspace", "Delete"]}
+            onBeforeDelete={async ({ nodes, edges }) => {
+              const frameId = frameDnd.editingFrameId;
+              if (!nodes.some(({ id }) => id === frameId)) return true;
+              const remaining = nodes.filter(({ id }) => id !== frameId);
+              const removedIds = new Set(remaining.map(({ id }) => id));
+              return {
+                nodes: remaining,
+                edges: edges.filter(
+                  ({ source, target }) =>
+                    (source !== frameId && target !== frameId) ||
+                    removedIds.has(source) ||
+                    removedIds.has(target),
+                ),
+              };
+            }}
             selectionMode={SelectionMode.Partial}
             defaultViewport={canvas.content.viewport}
             panOnDrag={activeTool === "hand" ? true : [1, 2]}
@@ -540,6 +641,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           images={images}
           selectedImageIds={selectedImageIds}
           flush={flush}
+          beforeSend={async () => {
+            const replacements = await refreshAll();
+            await flush();
+            return replacements;
+          }}
           syncRemote={syncRemote}
         />
         <CanvasToolbar

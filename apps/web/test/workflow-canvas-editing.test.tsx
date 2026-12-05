@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import assert from "node:assert/strict";
+import { nodeRect } from "@/components/workflow/layer-frame/layer-frame-geometry";
+import type { WorkflowNode } from "@/components/workflow/types";
+import { duplicateSelection } from "@/components/workflow/utils/history";
+import { computeLayerCompositionSignature } from "@loomic/shared";
 import {
   act,
   fireEvent,
@@ -12,6 +16,45 @@ import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 const flow = getFlow();
 
+it("falls back to positive node bounds for layer drops", () => {
+  expect(
+    nodeRect({
+      id: "image",
+      type: "image-input",
+      position: { x: 0, y: 0 },
+      width: 0,
+      height: -1,
+      measured: { width: 64, height: 0 },
+      data: { label: "图片" },
+    }),
+  ).toEqual({ x: 0, y: 0, width: 64, height: 320 });
+});
+
+it("duplicates ready frames and other nodes while skipping unfinished frames", () => {
+  const frames = (["queued", "running", "failed", "succeeded"] as const).map(
+    (status): WorkflowNode => ({
+      id: status,
+      type: "layer-frame",
+      selected: true,
+      position: { x: 0, y: 0 },
+      data: { label: status, status },
+    }),
+  );
+  const image: WorkflowNode = {
+    id: "image",
+    type: "image-input",
+    selected: true,
+    position: { x: 0, y: 0 },
+    data: { label: "image" },
+  };
+  const nodes = [...frames, image];
+  const result = duplicateSelection({ nodes, edges: [] });
+  expect(result.nodes.slice(nodes.length)).toMatchObject([
+    { type: "layer-frame", data: { label: "succeeded", status: "succeeded" } },
+    { type: "image-input", data: { label: "image" } },
+  ]);
+});
+
 function emptyCanvas() {
   const detail = canvas();
   detail.content.nodes = [];
@@ -20,6 +63,472 @@ function emptyCanvas() {
 }
 
 describe("workflow editing and persistence", () => {
+  it("duplicates a ready frame as editable and protects it from deletion until editing ends", async () => {
+    const detail = canvas();
+    const layers = [
+      {
+        id: "layer",
+        name: "图层",
+        assetId: "asset-one",
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+        naturalWidth: 100,
+        naturalHeight: 100,
+        zIndex: 0,
+        visible: true,
+        locked: false,
+      },
+    ];
+    const data = {
+      label: "图层画板",
+      status: "succeeded" as const,
+      canvasWidth: 100,
+      canvasHeight: 100,
+      layers,
+      assetId: "composite",
+      jobId: "old-job",
+      originJobId: "old-job",
+      error: "old error",
+    };
+    const signature = computeLayerCompositionSignature(data);
+    detail.content.nodes.push({
+      id: "frame",
+      type: "layer-frame",
+      position: { x: 500, y: 300 },
+      data: { ...data, compositeSignature: signature },
+    });
+    const view = show(detail);
+    const getNode = (id: string) =>
+      flow.props.nodes?.find((node) => node.id === id);
+    const originalFrame = getNode("frame");
+    assert(originalFrame);
+    act(() =>
+      flow.props.onNodesChange?.([
+        {
+          type: "replace",
+          id: originalFrame.id,
+          item: {
+            ...originalFrame,
+            selected: true,
+            data: {
+              ...originalFrame.data,
+              imageAction: {
+                kind: "decompose",
+                requestId: "455900d7-b812-4c9c-bffc-ebcc65ce55a4",
+                sourceNodeId: "generator",
+                imageAssetId: "8e277f81-950f-4012-bac4-5e60b06999f9",
+              },
+            },
+          },
+        },
+      ]),
+    );
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    const clone = flow.props.nodes?.find(
+      (node) => node.type === "layer-frame" && node.id !== "frame",
+    );
+    assert(clone);
+    expect(clone.data).toMatchObject({
+      assetId: "composite",
+      compositeSignature: signature,
+      canvasWidth: 100,
+      canvasHeight: 100,
+      status: "succeeded",
+      jobId: undefined,
+      originJobId: undefined,
+      error: undefined,
+      imageAction: undefined,
+    });
+    expect(clone.data.layers?.[0]).toMatchObject({
+      ...layers[0],
+      id: expect.any(String),
+    });
+    expect(clone.data.layers?.[0]?.id).not.toBe("layer");
+    const stage = view.container.querySelectorAll(".layer-frame-stage")[1];
+    assert(stage);
+    fireEvent.doubleClick(stage);
+    expect(stage).toHaveClass("nodrag");
+
+    const generator = getNode("generator");
+    assert(generator);
+    const edges = [
+      { id: "kept-edge", source: "frame", target: clone.id },
+      { id: "removed-edge", source: clone.id, target: generator.id },
+    ];
+    expect(flow.props.deleteKeyCode).toEqual(["Backspace", "Delete"]);
+    await expect(
+      flow.props.onBeforeDelete?.({ nodes: [clone, generator], edges }),
+    ).resolves.toEqual({ nodes: [generator], edges: [edges[1]] });
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "");
+    view.container.append(dialog, editable);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(stage).toHaveClass("nodrag");
+    dialog.remove();
+    fireEvent.keyDown(editable, { key: "Escape" });
+    expect(stage).toHaveClass("nodrag");
+    editable.remove();
+
+    const edge = flow.props.edges?.[0];
+    assert(edge);
+    act(() => {
+      flow.props.onEdgesChange?.([
+        { type: "select", id: edge.id, selected: true },
+      ]);
+      flow.props.onEdgeClick?.(
+        { clientX: 10, clientY: 10 } as React.MouseEvent,
+        edge,
+      );
+    });
+    expect(
+      screen.getByRole("button", { name: "删除连线" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "删除连线" })).toBeNull();
+    expect(stage).toHaveClass("nodrag");
+
+    act(() =>
+      flow.props.onNodesChange?.([
+        {
+          type: "position",
+          id: clone.id,
+          position: { x: -1000, y: -1000 },
+        },
+      ]),
+    );
+    expect(screen.getByText("正在编辑图层")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "完成编辑" }));
+    expect(stage).not.toHaveClass("nodrag");
+    await expect(
+      flow.props.onBeforeDelete?.({ nodes: [clone], edges }),
+    ).resolves.toBe(true);
+    act(() => flow.props.onNodesChange?.([{ type: "remove", id: clone.id }]));
+    expect(getNode(clone.id)).toBeUndefined();
+  });
+
+  it.each(["dialog", "local editor"])(
+    "does not auto-edit over an active %s",
+    (overlay) => {
+      const detail = emptyCanvas();
+      detail.content.nodes.push({
+        id: "pending",
+        type: "layer-frame",
+        position: { x: 0, y: 0 },
+        data: { label: "拆图层", status: "running" },
+      });
+      const view = show(detail);
+      const blocker = document.createElement(
+        overlay === "dialog" ? "dialog" : "span",
+      );
+      blocker.setAttribute(
+        overlay === "dialog" ? "open" : "data-workflow-local-editor",
+        "",
+      );
+      view.container.append(blocker);
+      const pending = flow.props.nodes?.[0];
+      assert(pending);
+      act(() =>
+        flow.props.onNodesChange?.([
+          {
+            type: "replace",
+            id: pending.id,
+            item: {
+              ...pending,
+              data: {
+                ...pending.data,
+                status: "succeeded",
+                canvasWidth: 100,
+                canvasHeight: 100,
+              },
+            },
+          },
+        ]),
+      );
+      const stage = view.container.querySelector(".layer-frame-stage");
+      expect(stage).not.toBeNull();
+      expect(stage).not.toHaveClass("nodrag");
+      blocker.remove();
+      fireEvent.doubleClick(stage as Element);
+      expect(stage).toHaveClass("nodrag");
+    },
+  );
+
+  it.each([true, false])(
+    "shows one edit entry (pinned: %s) and exits editing from the canvas controls",
+    async (pinned) => {
+      const detail = emptyCanvas();
+      const data = {
+        label: "拆图层结果",
+        status: "succeeded" as const,
+        assetId: "composite",
+        canvasWidth: 100,
+        canvasHeight: 100,
+        layers: [
+          {
+            id: "layer",
+            name: "图层一",
+            assetId: "layer-asset",
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+            naturalWidth: 100,
+            naturalHeight: 100,
+            zIndex: 0,
+            visible: true,
+            locked: false,
+          },
+        ],
+      };
+      detail.content.nodes.push({
+        id: "frame",
+        type: "layer-frame",
+        position: { x: 300, y: 240 },
+        data: {
+          ...data,
+          compositeSignature: computeLayerCompositionSignature(data),
+        },
+      });
+      detail.content.nodes.push({
+        id: "external",
+        type: "image-input",
+        position: { x: 30, y: 30 },
+        data: { label: "外部图片", assetId: "outside", mimeType: "image/png" },
+      });
+      const key = "loomic:selection-toolbar-preference";
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          pinned: pinned ? ["download", "decompose"] : ["download"],
+          seen: [
+            "cutout",
+            "erase",
+            "repaint",
+            "expand",
+            "download",
+            "crop",
+            "decompose",
+          ],
+        }),
+      );
+      const width = vi
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockReturnValue(1000);
+      const height = vi
+        .spyOn(HTMLElement.prototype, "clientHeight", "get")
+        .mockReturnValue(800);
+      try {
+        const view = show(detail);
+        const stage = view.container.querySelector(".layer-frame-stage");
+        assert(stage);
+        act(() =>
+          flow.props.onNodesChange?.([
+            { type: "select", id: "frame", selected: true },
+          ]),
+        );
+        const toolbar = () =>
+          within(screen.getByRole("toolbar", { name: "图片工具" }));
+        const edit = () => toolbar().getByRole("button", { name: "编辑图层" });
+        expect(toolbar().getAllByRole("button")[pinned ? 1 : 0]).toBe(edit());
+        expect(
+          screen.queryByRole("complementary", { name: "图层列表" }),
+        ).toBeNull();
+        expect(screen.queryByRole("button", { name: "合并为图片" })).toBeNull();
+
+        fireEvent.click(toolbar().getByRole("button", { name: "更多工具" }));
+        const menu = await screen.findByRole("menu");
+        expect(
+          within(menu).queryByRole("menuitem", { name: /拆图层|编辑图层/ }),
+        ).toBeNull();
+        fireEvent.keyDown(menu, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+        fireEvent.click(edit());
+        const panel = () =>
+          screen.getByRole("complementary", { name: "图层列表" });
+        const finish = () => screen.getByRole("button", { name: "完成编辑" });
+        const editBar = () => screen.getByRole("toolbar", { name: "图层编辑" });
+        const editButtons = () =>
+          within(editBar())
+            .getAllByRole("button")
+            .map((button) => button.textContent);
+        const editTop = editBar().style.top;
+        expect(panel()).toBeInTheDocument();
+        expect(editButtons()).toEqual(["图层列表", "完成编辑"]);
+        expect(screen.queryByRole("toolbar", { name: "图片工具" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "图层列表" }));
+        expect(
+          screen.queryByRole("complementary", { name: "图层列表" }),
+        ).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "图层列表" }));
+        const rename = within(panel()).getByRole("textbox", {
+          name: "重命名 图层一",
+        });
+        act(() => rename.focus());
+        fireEvent.keyDown(rename, { key: "Escape" });
+        expect(finish()).toBeInTheDocument();
+        expect(
+          screen.getAllByRole("toolbar", { name: "图层编辑" }),
+        ).toHaveLength(1);
+        expect(screen.queryByRole("toolbar", { name: "图片工具" })).toBeNull();
+        expect(editButtons()).toEqual(["移出画板", "图层列表", "完成编辑"]);
+        const icons = [
+          ["移出画板", "external-link"],
+          ["图层列表", "layers"],
+          ["完成编辑", "check"],
+        ] as const;
+        for (const [name, icon] of icons) {
+          expect(
+            within(editBar())
+              .getByRole("button", { name })
+              .querySelector(
+                `svg.lucide-${icon}[aria-hidden="true"][width="16"]`,
+              ),
+          ).toBeTruthy();
+        }
+        expect(editBar().style.top).toBe(editTop);
+        fireEvent.click(
+          within(panel()).getByRole("button", { name: "锁定图层" }),
+        );
+        expect(editButtons()).toEqual(["图层列表", "完成编辑"]);
+        fireEvent.click(
+          within(panel()).getByRole("button", { name: "解锁图层" }),
+        );
+        expect(editButtons()).toEqual(["移出画板", "图层列表", "完成编辑"]);
+
+        fireEvent.click(
+          within(panel()).getByRole("button", { name: "删除图层" }),
+        );
+        expect(
+          screen.getByRole("dialog", { name: "删除图层" }),
+        ).toBeInTheDocument();
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: "Escape",
+        });
+        expect(stage).toHaveClass("nodrag");
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+        fireEvent.keyDown(window, { key: "Escape" });
+        expect(stage).not.toHaveClass("nodrag");
+        fireEvent.doubleClick(stage);
+        expect(panel()).toBeInTheDocument();
+        fireEvent.click(finish());
+        expect(edit()).toBeInTheDocument();
+        fireEvent.click(edit());
+        act(() => {
+          flow.props.onPaneClick?.({} as React.MouseEvent);
+          flow.props.onNodesChange?.([
+            { type: "select", id: "frame", selected: false },
+          ]);
+        });
+        expect(stage).toHaveClass("ring-primary");
+        expect(panel()).toBeInTheDocument();
+        act(() =>
+          flow.props.onNodesChange?.([
+            { type: "select", id: "external", selected: true },
+          ]),
+        );
+        const external = flow.props.nodes?.find(({ id }) => id === "external");
+        assert(external);
+        const dragEvent = new MouseEvent("mousemove");
+        act(() =>
+          flow.props.onNodeDragStart?.(dragEvent, external, [external]),
+        );
+        expect(stage).toHaveClass("ring-primary");
+        expect(finish()).toBeInTheDocument();
+        expect(panel()).toBeInTheDocument();
+        expect(screen.queryByRole("toolbar", { name: "图片工具" })).toBeNull();
+        act(() => flow.props.onNodeDragStop?.(dragEvent, external, [external]));
+        fireEvent.click(
+          within(panel()).getByRole("button", { name: "选中 图层一" }),
+        );
+        fireEvent.click(
+          within(editBar()).getByRole("button", { name: "移出画板" }),
+        );
+        expect(flow.props.nodes).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: "frame",
+              data: expect.objectContaining({ layers: [] }),
+            }),
+            expect.objectContaining({
+              type: "image-input",
+              data: expect.objectContaining({ assetId: "layer-asset" }),
+            }),
+          ]),
+        );
+        expect(finish()).toBeInTheDocument();
+        fireEvent.click(finish());
+        expect(screen.queryByRole("toolbar", { name: "图层编辑" })).toBeNull();
+      } finally {
+        localStorage.removeItem(key);
+        width.mockRestore();
+        height.mockRestore();
+      }
+    },
+  );
+
+  it("copies a generation result at the pointer and removes only the layer on undo", () => {
+    const detail = canvas();
+    detail.content.nodes.push({
+      id: "frame",
+      type: "layer-frame",
+      position: { x: 500, y: 300 },
+      width: 200,
+      height: 200,
+      data: {
+        label: "图层画板",
+        status: "succeeded",
+        canvasWidth: 200,
+        canvasHeight: 200,
+        layers: [],
+      },
+    });
+    const view = show(detail);
+    const getNode = (id: string) =>
+      flow.props.nodes?.find((node) => node.id === id);
+    const generator = getNode("generator");
+    assert(generator);
+    const event = new MouseEvent("mousemove", { clientX: 580, clientY: 390 });
+    // The cursor is over the frame while the generator card's center stays outside it.
+    const position = { x: 200, y: 280 };
+    const moving = { ...generator, position };
+    act(() => flow.props.onNodeDragStart?.(event, generator, [generator]));
+    act(() => {
+      flow.props.onNodesChange?.([
+        { type: "position", id: generator.id, position, dragging: true },
+      ]);
+      flow.props.onNodeDrag?.(event, moving, [moving]);
+    });
+    expect(screen.getByText("松手加入画板")).toBeInTheDocument();
+    act(() => flow.props.onNodeDragStop?.(event, moving, [moving]));
+    const layers = getNode("frame")?.data.layers;
+    expect(layers).toHaveLength(1);
+    const layer = layers?.[0];
+    assert(layer);
+    expect(layer.assetId).toBe("asset-two");
+    expect(layer.x + layer.width / 2).toBe(80);
+    expect(layer.y + layer.height / 2).toBe(90);
+    expect(view.container.querySelector(".layer-frame-stage")).toHaveClass(
+      "ring-primary",
+    );
+    expect(getNode(generator.id)?.position).toEqual(generator.position);
+    expect(getNode(generator.id)?.dragging).toBe(false);
+    expect(getNode(generator.id)?.data).toEqual(generator.data);
+    expect(flow.props.edges).toEqual(detail.content.edges);
+
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(getNode("frame")?.data.layers).toEqual([]);
+    expect(getNode(generator.id)?.position).toEqual(generator.position);
+    expect(getNode(generator.id)?.data).toEqual(generator.data);
+    expect(flow.props.edges).toEqual(detail.content.edges);
+  });
+
   it("highlights only the current interaction mode while creation buttons remain actions", () => {
     show(emptyCanvas());
     const selection = screen.getByRole("button", { name: "选择 (V)" });
@@ -175,7 +684,7 @@ describe("workflow editing and persistence", () => {
     expect(api.saveWorkflowCanvas.mock.calls[0]?.[2].edges).toHaveLength(1);
   });
 
-  it("exits canvas reference selection with Escape even while the prompt has focus", () => {
+  it("exits reference selection from the prompt without auto-editing a completed frame", () => {
     const detail = emptyCanvas();
     detail.content.nodes = [
       {
@@ -190,6 +699,12 @@ describe("workflow editing and persistence", () => {
         position: { x: 400, y: 0 },
         data: { label: "生成", outputs: [] },
       },
+      {
+        id: "pending",
+        type: "layer-frame",
+        position: { x: 700, y: 0 },
+        data: { label: "拆图层", status: "running" },
+      },
     ];
     show(detail);
     const composer = document.querySelector(
@@ -201,12 +716,29 @@ describe("workflow editing and persistence", () => {
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "从画布选择" }));
     expect(screen.getByText("图片/视频选择模式")).toBeInTheDocument();
+    const pending = flow.props.nodes?.find(({ id }) => id === "pending");
+    assert(pending);
+    act(() =>
+      flow.props.onNodesChange?.([
+        {
+          id: pending.id,
+          type: "replace",
+          item: { ...pending, data: { ...pending.data, status: "succeeded" } },
+        },
+      ]),
+    );
+    expect(document.querySelector(".layer-frame-stage")).not.toHaveClass(
+      "nodrag",
+    );
     fireEvent.keyDown(screen.getByPlaceholderText("今天我们要创作什么"), {
       key: "Escape",
     });
     expect(screen.queryByText("图片/视频选择模式")).not.toBeInTheDocument();
     expect(flow.props.elementsSelectable).toBe(true);
     expect(flow.props.selectionMode).toBe("partial");
+    expect(document.querySelector(".layer-frame-stage")).not.toHaveClass(
+      "nodrag",
+    );
   });
 
   it("shows scissors only on a line click, follows the click position and disconnects persisted data", async () => {

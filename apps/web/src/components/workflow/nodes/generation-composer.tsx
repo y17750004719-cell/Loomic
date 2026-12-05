@@ -17,6 +17,7 @@ import {
   normalizeWorkflowImageSettings,
   readWorkflowImageSettings,
 } from "@/providers/image-options";
+import { isLayerDecompositionOnlyModel } from "@loomic/shared";
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
@@ -39,7 +40,7 @@ export function GenerationComposer({
   position: { x: number; y: number };
 }) {
   const {
-    imageModels,
+    imageModels: allImageModels,
     videoModels,
     updateNodeData,
     resolveIncomingImages,
@@ -47,6 +48,9 @@ export function GenerationComposer({
     uploadImage,
     imageConnection,
   } = useWorkflowCanvas();
+  const imageModels = allImageModels.filter(
+    (model) => !isLayerDecompositionOnlyModel(model.imageCapabilities),
+  );
   const models = isVideo ? videoModels : imageModels;
   const model = data.model ?? models[0]?.id ?? "";
   const imageModel = imageModels.find((item) => item.id === model);

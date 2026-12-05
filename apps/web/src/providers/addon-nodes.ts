@@ -10,6 +10,7 @@ const types = new Set([
   "image-generator",
   "video-generator",
   "image-preview",
+  "layer-frame",
 ]);
 for (const node of discoveredNodes) {
   if (types.has(node.type))
@@ -55,6 +56,7 @@ export const nodeDescriptors: readonly NodeDescriptor[] = [
     produces: "video",
     maxInputs: 2,
   },
+  { type: "layer-frame", produces: "image", maxInputs: 0 },
   { type: "image-preview", produces: "none", maxInputs: 1 },
   ...addonNodes.flatMap((node) => (node.descriptor ? [node.descriptor] : [])),
 ];

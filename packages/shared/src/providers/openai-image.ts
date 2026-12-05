@@ -15,6 +15,8 @@ import {
   resolveSeedreamImageOptions,
 } from "./seedream-image.js";
 
+import { getSeedreamLayerDecompositionCapabilities } from "./seedream-layer-decomposition.js";
+
 export const OPENAI_CUSTOM_SIZE_BOUNDS: ImageCustomSizeBounds = {
   maxEdge: 3840,
   minArea: 655_360,
@@ -39,6 +41,8 @@ type OpenAIImageInput = ImageGenerationOptions &
   };
 
 export function getOpenAIImageCapabilities(model: string) {
+  const dedicatedCapabilities =
+    getSeedreamLayerDecompositionCapabilities(model);
   const nativeModel =
     model.trim().toLowerCase().split(/[/:]/).at(-1)?.trim() ?? "";
   const nanoCapabilities = getNanoBananaCapabilities(nativeModel);
@@ -72,6 +76,7 @@ export function getOpenAIImageCapabilities(model: string) {
     ? ["auto", "low", "medium", "high", "xhigh", "max"]
     : ["auto", "low", "medium", "high"];
   const resolutions =
+    dedicatedCapabilities?.resolutions ??
     nanoCapabilities?.resolutions ??
     seedreamCapabilities?.resolutions ??
     (gptImage && !customSize ? ["1k", "auto"] : ["1k", "2k", "4k", "auto"]);
@@ -82,7 +87,8 @@ export function getOpenAIImageCapabilities(model: string) {
     : /^gpt-image-1-mini(?:-|$)/.test(nativeModel)
       ? ["low"]
       : [];
-  const imageCapabilities: ImageModelCapabilities = nanoCapabilities ??
+  const imageCapabilities: ImageModelCapabilities = dedicatedCapabilities ??
+    nanoCapabilities ??
     seedreamCapabilities ?? {
       outputFormats: gptImage
         ? [
@@ -152,7 +158,8 @@ export function getOpenAIImageCapabilities(model: string) {
         : {}),
     };
   return {
-    supportsOutputFormat: gptImage || isSeedream,
+    supportsOutputFormat:
+      gptImage || isSeedream || Boolean(dedicatedCapabilities),
     supportsAspectRatio: nanoBanana,
     supportsQuality: gptImage || nanoBanana,
     supportsGifAnimation,
@@ -164,9 +171,10 @@ export function getOpenAIImageCapabilities(model: string) {
     ...(!nanoBanana
       ? { maxInputImages: isSeedream ? 10 : gptImage ? 16 : 1 }
       : {}),
-    imageInputTransport: isSeedream
-      ? ("generations-json" as const)
-      : ("edits-multipart" as const),
+    imageInputTransport:
+      isSeedream || dedicatedCapabilities
+        ? ("generations-json" as const)
+        : ("edits-multipart" as const),
     inputFidelities,
     imageCapabilities,
   };

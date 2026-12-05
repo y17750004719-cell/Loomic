@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { localMediaUrl } from "../lib/local-media-url";
 
 import type {
   DraftMessage,
@@ -68,7 +69,9 @@ export function useChatSidebarSend({
   ws,
 }: {
   messageQueue?: MessageQueueAPI;
-  beforeSend?: (() => Promise<void>) | undefined;
+  beforeSend?:
+    | (() => Promise<void> | Promise<ReadonlyMap<string, string | null>>)
+    | undefined;
   accessTokenRef: RefObject<string>;
   activeImageGenerationPreferenceRef: RefObject<
     ImageGenerationPreference | undefined
@@ -148,13 +151,7 @@ export function useChatSidebarSend({
         inlineBlocks,
         queuedMessage?.attachments ?? attachmentsOverride,
       );
-      const {
-        text: promptText,
-        contentBlocks,
-        attachments: currentAttachments,
-        mentions: currentMentions,
-      } = draft;
-      const message: QueuedMessage = queuedMessage ?? {
+      let message: QueuedMessage = queuedMessage ?? {
         ...draft,
         id: crypto.randomUUID(),
         queuedAt: new Date(),
@@ -164,7 +161,22 @@ export function useChatSidebarSend({
       let persisted = retry?.persisted ?? false;
       if (beforeSend) {
         try {
-          await beforeSend();
+          const replacements = await beforeSend();
+          if (replacements?.size) {
+            const updated = draft.contentBlocks.map((block) => {
+              if (block.type !== "image" || block.source !== "canvas-ref")
+                return block;
+              const id = replacements.get(block.assetId);
+              if (id === null)
+                throw new Error(
+                  "所附图层画板没有可见图层，请移除附件或显示图层。",
+                );
+              return id
+                ? { ...block, assetId: id, url: localMediaUrl("", id) }
+                : block;
+            });
+            message = { ...message, ...buildChatDraft(draft.text, updated) };
+          }
           if (attempt.signal.aborted) return;
         } catch (error) {
           if (!attempt.signal.aborted) {
@@ -189,6 +201,12 @@ export function useChatSidebarSend({
         if (attempt.signal.aborted) return;
         inFlight.current = attempt;
       }
+      const {
+        text: promptText,
+        contentBlocks,
+        attachments: currentAttachments,
+        mentions: currentMentions,
+      } = message;
       const userMsg = {
         id: `user-${message.id}`,
         role: "user" as const,

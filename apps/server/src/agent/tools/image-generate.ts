@@ -1,3 +1,4 @@
+import { isLayerDecompositionOnlyModel } from "@loomic/shared";
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   type MediaGenerationDetails,
@@ -45,7 +46,11 @@ function buildImageGenerateSchema(
   availableModels?: readonly AvailableModel[],
   autoRatioModel?: AvailableModel,
 ) {
-  const models = manual ? [] : (availableModels ?? getAvailableImageModels());
+  const models = manual
+    ? []
+    : (availableModels ?? getAvailableImageModels()).filter(
+        (model) => !isLayerDecompositionOnlyModel(model.imageCapabilities),
+      );
   const schema = z
     .object({
       title: z

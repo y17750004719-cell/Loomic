@@ -1,3 +1,4 @@
+import { isLayerDecompositionOnlyModel } from "@loomic/shared";
 import {
   type ImageGenerationOptions,
   type ImageOutputOptions,
@@ -376,7 +377,9 @@ export function createImageEditTool(deps?: {
   submitImageJob?: SubmitImageJobFn;
   availableModels?: AvailableModel[];
 }) {
-  const models = deps?.availableModels ?? getAvailableImageModels();
+  const models = (deps?.availableModels ?? getAvailableImageModels()).filter(
+    (model) => !isLayerDecompositionOnlyModel(model.imageCapabilities),
+  );
 
   const editModels = models.filter((m) => {
     const desc = m.description.toLowerCase();

@@ -4,6 +4,7 @@ import {
   calculateOpenAIImageSize,
   getOpenAIImageCapabilities,
   imageModelSupportsAspectRatio,
+  isLayerDecompositionOnlyModel,
   resolveOpenAIImageOptions,
 } from "@loomic/shared";
 import { fileTypeFromBuffer } from "file-type";
@@ -18,6 +19,10 @@ import type {
   ModelInfo,
 } from "../types.js";
 import { GenerationError, downloadImageBuffer } from "../utils.js";
+import {
+  type LayerDecompositionProviderParams,
+  requestLayerDecomposition,
+} from "./layer-decomposition.js";
 import { validateOpenAIGifSize } from "./openai-image-options.js";
 
 export class OpenAIImageProvider implements ImageProvider {
@@ -69,8 +74,11 @@ export class OpenAIImageProvider implements ImageProvider {
               ? "size-auto-with-resolution"
               : "size-auto"
           : undefined;
-      const { supportsEditMask: _mask, ...baseCapabilities } =
-        capabilities.imageCapabilities;
+      const {
+        supportsEditMask: _mask,
+        layerDecomposition,
+        ...baseCapabilities
+      } = capabilities.imageCapabilities;
       const supportsImageEdit =
         model.protocol === "openai-image" &&
         inputModes.includes("image-to-image");
@@ -89,6 +97,9 @@ export class OpenAIImageProvider implements ImageProvider {
         ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
         imageCapabilities: {
           ...baseCapabilities,
+          ...(model.protocol === "openai-image" && layerDecomposition
+            ? { layerDecomposition }
+            : {}),
           inputModes,
           maxInputImages,
           ...(supportsEditMask ? { supportsEditMask: true } : {}),
@@ -124,6 +135,27 @@ export class OpenAIImageProvider implements ImageProvider {
     });
   }
 
+  async decomposeLayers(params: LayerDecompositionProviderParams) {
+    const entry = this.models.find(({ id }) => id === params.model);
+    const mode = entry?.imageCapabilities?.layerDecomposition;
+    if (entry?.protocol !== "openai-image" || !mode)
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "所选接口不支持拆图层。",
+      );
+    return requestLayerDecomposition(
+      this.client,
+      this.name,
+      mode,
+      {
+        model: this.modelMap[params.model] ?? entry.model ?? params.model,
+        image: await normalizeSeedreamInputImage(params.image, this.name),
+      },
+      (error) => formatOpenAIError(error, this.apiKey),
+    );
+  }
+
   validateParams(initialParams: ImageGenerateParams): void {
     const params = {
       ...initialParams,
@@ -135,6 +167,12 @@ export class OpenAIImageProvider implements ImageProvider {
     const ruleModel =
       entry?.capabilityModel ?? mappedModel ?? entry?.model ?? params.model;
     const capabilities = getOpenAIImageCapabilities(ruleModel);
+    if (isLayerDecompositionOnlyModel(capabilities.imageCapabilities))
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "该模型仅支持拆图层。",
+      );
     if (params.editMask) {
       if (
         capabilities.imageCapabilities.supportsEditMask !== true ||
@@ -718,12 +756,29 @@ function formatOpenAIError(error: unknown, apiKey: string): string {
   }
 
   let message = error instanceof Error ? error.message : "Unknown OpenAI error";
-  if (apiKey) message = message.split(apiKey).join("[redacted]");
+  if (status === undefined && error instanceof Error) {
+    const seen = new Set<Error>([error]);
+    const nextCause = (current: Error): unknown =>
+      current.cause ??
+      (current instanceof AggregateError ? current.errors[0] : undefined);
+    let cause = nextCause(error);
+    let detail: string | undefined;
+    while (cause instanceof Error && !seen.has(cause)) {
+      seen.add(cause);
+      const code =
+        "code" in cause && typeof cause.code === "string" ? cause.code : "";
+      const reason = cause.message.trim();
+      if (code || reason) detail = [code, reason].filter(Boolean).join(": ");
+      cause = nextCause(cause);
+    }
+    if (detail && detail !== message) message += ` (${detail})`;
+  }
   message = message
-    .replace(/https?:\/\/[^\s)]+/gi, "[redacted-url]")
+    .replace(/(?:https?|socks5?|wss?):\/\/[^\s)]+/gi, "[redacted-url]")
     .replace(
-      /(api[-_ ]?key|authorization)\s*[:=]\s*[^,\s}]+/gi,
-      "$1=[redacted]",
+      /(["']?(?:api[-_ ]?key|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:bearer|basic)\s+)?[^,\s}]+)/gi,
+      "$1[redacted]",
     );
+  if (apiKey) message = message.split(apiKey).join("[redacted]");
   return `OpenAI image API error${status ? ` (HTTP ${status})` : ""}: ${message}`;
 }

@@ -18,6 +18,17 @@ function hasPendingRun(node: WorkflowNode) {
   );
 }
 
+function hasRecoverableStatus(data: WorkflowNode["data"]) {
+  return (
+    data.status === "queued" ||
+    data.status === "running" ||
+    (data.status === "failed" &&
+      (data.imageAction?.kind === "expand" ||
+        data.imageAction?.kind === "decompose") &&
+      Boolean(data.imageAction.requestId))
+  );
+}
+
 export function useWorkflowRecovery(
   { canvas, accessToken }: Pick<WorkflowCanvasProps, "canvas" | "accessToken">,
   { nodesRef, updateNodeData }: WorkflowGraph,
@@ -26,9 +37,9 @@ export function useWorkflowRecovery(
     const unresolved = canvas.content.nodes.filter(
       (node) =>
         node.type &&
-        getNodeDescriptor(node.type)?.jobType &&
+        (node.data.imageAction || getNodeDescriptor(node.type)?.jobType) &&
         !node.data.jobId &&
-        (["queued", "running"].includes(String(node.data.status)) ||
+        (hasRecoverableStatus(node.data as WorkflowNode["data"]) ||
           hasPendingRun(node as WorkflowNode)),
     );
     if (!unresolved.length) return;
@@ -48,16 +59,18 @@ export function useWorkflowRecovery(
           const descriptor = current.type
             ? getNodeDescriptor(current.type)
             : undefined;
+          if (
+            node.data.imageAction?.requestId &&
+            current.data.imageAction?.requestId !==
+              node.data.imageAction.requestId
+          )
+            continue;
           const pendingField = descriptor?.pendingField;
           const samePending = pendingField
             ? (current.data as Record<string, unknown>)[pendingField] ===
               (node.data as Record<string, unknown>)[pendingField]
-            : ["queued", "running"].includes(String(current.data.status));
-          if (
-            !["queued", "running"].includes(String(current.data.status)) &&
-            !samePending
-          )
-            continue;
+            : hasRecoverableStatus(current.data);
+          if (!hasRecoverableStatus(current.data) && !samePending) continue;
           const result = recovered.content.nodes.find(
             (item) => item.id === node.id,
           );
@@ -69,8 +82,15 @@ export function useWorkflowRecovery(
             ...(result?.data.jobId && pendingField
               ? { [pendingField]: undefined }
               : {}),
-            status: result?.data.jobId ? "queued" : "idle",
-            error: undefined,
+            status: result?.data.jobId
+              ? "queued"
+              : result?.data.status === "failed"
+                ? "failed"
+                : "idle",
+            error: result?.data.error,
+            ...(result?.data.imageAction
+              ? { imageAction: result.data.imageAction }
+              : {}),
           });
         }
       } catch (error) {

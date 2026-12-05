@@ -19,6 +19,7 @@ const equal = (a: unknown, b: unknown) =>
 function editable(node: WorkflowNode) {
   const runtimeFields = new Set([
     ...runtimeKeys,
+    ...(node.type === "layer-frame" ? ["assetId", "compositeSignature"] : []),
     ...(node.type ? (getNodeDescriptor(node.type)?.runtimeFields ?? []) : []),
   ]);
   return {
@@ -117,7 +118,10 @@ export function replayHistory(
 
 export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
   const selected = graph.nodes.filter(
-    (node) => node.selected && !node.data.uploading,
+    (node) =>
+      node.selected &&
+      !node.data.uploading &&
+      (node.type !== "layer-frame" || node.data.status === "succeeded"),
   );
   if (!selected.length || graph.nodes.length + selected.length > 500)
     return graph;
@@ -129,14 +133,24 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
   if (graph.edges.length + internalEdges.length > 2000) return graph;
   const ids = new Map(selected.map((node) => [node.id, crypto.randomUUID()]));
   const clones = selected.map((node) => {
+    const readyFrame =
+      node.type === "layer-frame" && node.data.status === "succeeded";
     const data: Record<string, unknown> = {
       ...node.data,
-      status: "idle" as const,
+      status: readyFrame ? "succeeded" : "idle",
       jobId: undefined,
       error: undefined,
       uploading: undefined,
       origin: undefined,
     };
+    if (readyFrame) {
+      data.imageAction = undefined;
+      data.originJobId = undefined;
+      data.layers = node.data.layers?.map((layer) => ({
+        ...layer,
+        id: crypto.randomUUID(),
+      }));
+    }
     const descriptor = node.type ? getNodeDescriptor(node.type) : undefined;
     for (const field of [
       descriptor?.pendingField,

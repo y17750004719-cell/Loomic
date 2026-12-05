@@ -20,7 +20,9 @@ export async function recoverWorkflowJobs(
       !data.jobId &&
       (["queued", "running"].includes(String(data.status)) ||
         (data.status === "failed" &&
-          node.data.imageAction?.kind === "expand") ||
+          ["expand", "decompose"].includes(
+            node.data.imageAction?.kind ?? "",
+          )) ||
         Boolean(descriptor?.pendingField && data[descriptor.pendingField]))
     );
   });
@@ -44,7 +46,9 @@ export async function recoverWorkflowJobs(
           ? item.sourceType === action.source.type
           : typeof action[item.idempotencyField] === "string",
       );
-    const modelRequest = action?.kind === "expand" && action.requestId;
+    const modelRequest =
+      (action?.kind === "expand" || action?.kind === "decompose") &&
+      action.requestId;
     const jobType = modelRequest
       ? "image_generation"
       : action
@@ -53,7 +57,7 @@ export async function recoverWorkflowJobs(
     if (!jobType) continue;
     const data = node.data as Record<string, unknown>;
     const idempotencyKey = modelRequest
-      ? `expand:${modelRequest}`
+      ? `${action?.kind}:${modelRequest}`
       : action && actionDescriptor
         ? action[actionDescriptor.idempotencyField]
         : descriptor?.idempotencyField
@@ -70,7 +74,7 @@ export async function recoverWorkflowJobs(
     const outputs = node.data.outputs as { jobId: string }[] | undefined;
     if (latest && !outputs?.some((output) => output.jobId === latest.id))
       node.data.jobId = latest.id;
-    else if (action?.kind === "expand") {
+    else if (action?.kind === "expand" || action?.kind === "decompose") {
       if (!latest) {
         action.source = undefined;
         action.requestId = undefined;
@@ -79,7 +83,10 @@ export async function recoverWorkflowJobs(
       }
       if (node.data.status !== "failed") {
         node.data.status = "failed";
-        node.data.error = "扩图任务未能恢复，请重试。";
+        node.data.error =
+          action.kind === "expand"
+            ? "扩图任务未能恢复，请重试。"
+            : "拆图层任务未能恢复，请重试。";
       }
     } else if (node.data.status !== "failed") node.data.status = "idle";
   }

@@ -21,6 +21,7 @@ export function WorkflowWorkspaceChrome({
   images,
   selectedImageIds,
   flush,
+  beforeSend,
   syncRemote,
 }: {
   props: WorkflowCanvasProps;
@@ -31,6 +32,9 @@ export function WorkflowWorkspaceChrome({
   images: CanvasImageItem[];
   selectedImageIds: string[];
   flush: () => Promise<void>;
+  beforeSend?: () =>
+    | Promise<void>
+    | Promise<ReadonlyMap<string, string | null>>;
   syncRemote: () => Promise<void>;
 }) {
   const { canvas, accessToken, projectName, ws } = props;
@@ -89,7 +93,7 @@ export function WorkflowWorkspaceChrome({
           onToggle={() => setChatOpen(!chatOpen)}
           ws={ws}
           onWidthChange={onWidthChange}
-          beforeSend={flush}
+          beforeSend={beforeSend ?? flush}
           initialPrompt={props.initialPrompt}
           initialSessionId={props.initialSessionId}
           {...(props.onSessionChange

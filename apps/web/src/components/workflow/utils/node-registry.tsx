@@ -1,5 +1,7 @@
 import { ComposerBoundaryContext } from "@/components/canvas/composer-boundary";
+import { useToast } from "@/components/toast";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { assetDownloadUrl } from "@/lib/local-media-url";
 import { imageActionAdapters } from "@/providers/addons";
 import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
 import {
@@ -23,6 +25,9 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { LayerFrameNode } from "../layer-frame/layer-frame-node";
+import { LayerFrameToolbar } from "../layer-frame/layer-frame-toolbar";
+import { ensurePersistedLayerFrame } from "../layer-frame/use-layer-frame-composite";
 import {
   AddonGenerationComposer,
   AddonGenerationFrame,
@@ -235,6 +240,7 @@ function UnknownWorkflowNode({ id, type }: NodeProps<WorkflowNode>) {
 const knownNodeTypes: NodeTypes = {
   ...addonNodeTypes,
   "image-input": ImageInputNode,
+  "layer-frame": LayerFrameNode,
   "image-generator": GenerationNode,
   "video-generator": GenerationNode,
   "image-preview": ImagePreviewNode,
@@ -258,8 +264,12 @@ export function SelectedGenerationComposer({
   hideToolbar = false,
   nodeDragging = false,
 }: { hideToolbar?: boolean; nodeDragging?: boolean }) {
-  const { overlayBlocked } = useWorkflowCanvas();
+  const { overlayBlocked, layerFrames } = useWorkflowCanvas();
   const node = useStore((state) => {
+    if (layerFrames?.editingFrameId)
+      return state.nodeLookup.get(layerFrames.editingFrameId) as
+        | InternalNode<WorkflowNode>
+        | undefined;
     if (state.userSelectionActive) return;
     let selected: WorkflowNode | undefined;
     for (const candidate of state.nodes as WorkflowNode[]) {
@@ -297,7 +307,11 @@ function GenerationComposerOverlay({
     imageModels,
     openImageTools,
     runImageAction,
+    runLayerDecomposition,
+    layerFrames,
     nodesRef,
+    edgesRef,
+    persistNow,
     composerBoundaryRef,
     imageConnection,
     resolveIncomingImages,
@@ -320,7 +334,7 @@ function GenerationComposerOverlay({
   };
   const [editor, setEditor] = useState<{ assetId: string }>();
   const [regionEdit, setRegionEdit] = useState<{
-    operation: ImageAction;
+    operation: Exclude<ImageAction, "decompose">;
     assetId: string;
   }>();
   const [preparedSource, setPreparedSource] = useState<{
@@ -443,6 +457,7 @@ function GenerationComposerOverlay({
         }
       : undefined;
 
+  const toast = useToast(true)?.toast;
   if (composerBoundaryRef && !portalTarget) return null;
 
   const isVideo = node.type === "video-generator";
@@ -453,6 +468,15 @@ function GenerationComposerOverlay({
   const output = node.data.outputs?.find(
     (item) => item.id === node.data.currentOutputId,
   );
+  const frameReady =
+    node.type === "layer-frame" && node.data.status === "succeeded";
+  const isEditingFrame = frameReady && layerFrames?.editingFrameId === node.id;
+  const activeLayer =
+    isEditingFrame && layerFrames?.selectedLayer?.frameNodeId === node.id
+      ? node.data.layers?.find(
+          (layer) => layer.id === layerFrames.selectedLayer?.layerId,
+        )
+      : undefined;
   const image =
     node.type === "image-input"
       ? {
@@ -464,22 +488,73 @@ function GenerationComposerOverlay({
         : generation && output?.mimeType.startsWith("image/")
           ? { assetId: output.assetId, label: "生成结果" }
           : undefined;
+  const findPreviewFrame = () => {
+    if (node.type !== "image-preview") return;
+    const edge = edgesRef.current.find((edge) => edge.target === node.id);
+    const upstream = nodesRef.current.find(({ id }) => id === edge?.source);
+    return upstream?.type === "layer-frame" ? upstream : undefined;
+  };
+  const findCompositeFrame =
+    frameReady && !isEditingFrame
+      ? () =>
+          nodesRef.current.find(
+            ({ id, type }) => id === node.id && type === "layer-frame",
+          )
+      : findPreviewFrame;
+  const compositeFrame = findCompositeFrame();
   const video = isVideo && output?.mimeType.startsWith("video/") === true;
-  const assetId = video ? output?.assetId : image?.assetId;
+  const toolbarAssetId = video
+    ? output?.assetId
+    : (image?.assetId ?? compositeFrame?.data.assetId);
+  async function withFreshAsset(
+    consume: (assetId: string) => void | Promise<void>,
+  ) {
+    if (busy.current || nodeBlock.blocked) return;
+    const upstream = findCompositeFrame();
+    if (!upstream) {
+      if (toolbarAssetId) await consume(toolbarAssetId);
+      return;
+    }
+    busy.current = true;
+    let freshAssetId: string;
+    try {
+      if (!layerFrames || !persistNow) throw new Error("图层画板尚未就绪。");
+      freshAssetId = await ensurePersistedLayerFrame(
+        upstream.id,
+        findCompositeFrame,
+        layerFrames.ensureFresh,
+        persistNow,
+      );
+    } catch (cause) {
+      const message = sanitizeErrorMessage(cause, "无法更新图层合成图。");
+      if (toast) toast(message, "error");
+      else setActionError(message);
+      return;
+    } finally {
+      busy.current = false;
+    }
+    await consume(freshAssetId);
+  }
   const { x, y } = node.internals.positionAbsolute;
   const size = generationFrameSize({ ...node, ...node.measured }, isVideo);
   const top = viewport.y + y * viewport.zoom;
+  const toolbarTop =
+    node.type === "layer-frame" ? top - 36 * viewport.zoom - 8 : top;
   const bottom = top + size.height * viewport.zoom;
-  const toolbarVisible =
+  const inViewport =
+    top < (portalTarget?.clientHeight ?? 0) &&
+    bottom > 0 &&
+    viewport.x + x * viewport.zoom < (portalTarget?.clientWidth ?? 0) &&
+    viewport.x + (x + size.width) * viewport.zoom > 0;
+  const showSelectionToolbar =
+    inViewport &&
     !editor &&
     !regionEdit &&
     !hideToolbar &&
     !dragging &&
     !node.resizing &&
-    top < (portalTarget?.clientHeight ?? 0) &&
-    bottom > 0 &&
-    viewport.x + x * viewport.zoom < (portalTarget?.clientWidth ?? 0) &&
-    viewport.x + (x + size.width) * viewport.zoom > 0;
+    !isEditingFrame &&
+    (toolbarAssetId || compositeFrame);
   const position = {
     x: viewport.x + (x + size.width / 2) * viewport.zoom,
     y: bottom + 8,
@@ -489,11 +564,53 @@ function GenerationComposerOverlay({
     <ComposerBoundaryContext.Provider
       value={composerBoundaryRef ? { boundaryRef: composerBoundaryRef } : null}
     >
-      {portalTarget && assetId && toolbarVisible && (
-        <SelectionToolbar
+      {portalTarget && isEditingFrame && inViewport && (
+        <LayerFrameToolbar
+          node={node}
+          selected={activeLayer}
           x={position.x}
           top={top}
-          assetId={assetId}
+          toolbarTop={toolbarTop}
+          right={viewport.x + (x + size.width) * viewport.zoom}
+          boundaryWidth={portalTarget.clientWidth}
+        />
+      )}
+      {isEditingFrame && !inViewport && (
+        <div className="pointer-events-auto absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm shadow-card">
+          正在编辑图层
+          <button
+            type="button"
+            className="underline"
+            onClick={layerFrames.exitEdit}
+          >
+            完成编辑
+          </button>
+        </div>
+      )}
+      {(regionEdit || (editor && uploadAsset && appendImage)) && (
+        <span hidden data-workflow-local-editor />
+      )}
+      {portalTarget && showSelectionToolbar && (
+        <SelectionToolbar
+          x={position.x}
+          top={toolbarTop}
+          assetId={toolbarAssetId ?? ""}
+          onDownload={
+            compositeFrame
+              ? () =>
+                  void withFreshAsset((assetId) => {
+                    const link = document.createElement("a");
+                    link.href = assetDownloadUrl(assetId);
+                    link.download = "image.png";
+                    link.click();
+                  })
+              : undefined
+          }
+          onEditLayers={
+            frameReady && layerFrames
+              ? () => layerFrames.enterEdit(node.id)
+              : undefined
+          }
           video={video}
           preference={preference}
           blocked={nodeBlock.blocked}
@@ -506,13 +623,13 @@ function GenerationComposerOverlay({
           }}
           onCrop={() => {
             if (!nodeBlock.blocked && preparingAction === null)
-              setEditor({ assetId });
+              void withFreshAsset((assetId) => setEditor({ assetId }));
           }}
           onSettings={(trigger) => {
             if (!nodeBlock.blocked && preparingAction === null)
               openSettings("layout", trigger);
           }}
-          onAction={(action) => {
+          onAction={(action, trigger) => {
             if (
               nodeBlock.blocked ||
               preparingAction !== null ||
@@ -520,69 +637,89 @@ function GenerationComposerOverlay({
               activeImageActions.has(action)
             )
               return;
-            if (action === "expand") {
-              setActionError("");
-              setRegionEdit({ assetId, operation: action });
-              return;
-            }
-            const source = actions?.[action];
-            if (source?.type === "model" || (!source && action !== "cutout")) {
-              setRegionEdit({ assetId, operation: action });
-              return;
-            }
-            const adapter = imageActionAdapters.find(
-              (item) => item.sourceType === source?.type,
-            );
-            if (!source || !adapter) {
-              openSettings(action);
-              return;
-            }
-            if (
-              !runImageAction ||
-              !assetId ||
-              nodesRef.current.some(
-                ({ data }) =>
-                  data.imageAction?.sourceNodeId === node.id &&
-                  data.imageAction.kind === action &&
-                  (data.status === "queued" || data.status === "running"),
-              )
-            )
-              return;
-            busy.current = true;
-            setPreparingAction(action);
-            setActionError("");
-            setFailedAction(undefined);
-            void (async () => {
-              try {
-                const prepared = await adapter.prepare(
-                  accessToken,
-                  action,
-                  source,
+            void withFreshAsset((assetId) => {
+              if (action === "decompose") {
+                if (actions?.decompose?.type !== "model") {
+                  openSettings(action, trigger);
+                  return;
+                }
+                setActionError("");
+                void runLayerDecomposition?.(
+                  node.id,
+                  assetId,
+                  `${size.width}:${size.height}`,
+                ).catch((error) =>
+                  setActionError(sanitizeErrorMessage(error, "拆图层失败。")),
                 );
-                if (prepared.createMask) {
-                  const nextRegion = { assetId, operation: action };
-                  setPreparedSource({
-                    key: stableKey([nextRegion, source, accessToken]),
-                    prepared,
-                  });
-                  setRegionEdit(nextRegion);
-                } else
-                  await runImageAction({
-                    kind: action,
-                    sourceNodeId: node.id,
-                    imageAssetId: assetId,
-                    source,
-                  });
-              } catch (error) {
-                setFailedAction(action);
-                setActionError(
-                  sanitizeErrorMessage(error, "图片工具无法提交。"),
-                );
-              } finally {
-                busy.current = false;
-                setPreparingAction(null);
+                return;
               }
-            })();
+              if (action === "expand") {
+                setActionError("");
+                setRegionEdit({ assetId, operation: action });
+                return;
+              }
+              const source = actions?.[action];
+              if (
+                source?.type === "model" ||
+                (!source && action !== "cutout")
+              ) {
+                setRegionEdit({ assetId, operation: action });
+                return;
+              }
+              const adapter = imageActionAdapters.find(
+                (item) => item.sourceType === source?.type,
+              );
+              if (!source || !adapter) {
+                openSettings(action);
+                return;
+              }
+              if (
+                !runImageAction ||
+                !assetId ||
+                nodesRef.current.some(
+                  ({ data }) =>
+                    data.imageAction?.sourceNodeId === node.id &&
+                    data.imageAction.kind === action &&
+                    (data.status === "queued" || data.status === "running"),
+                )
+              )
+                return;
+              busy.current = true;
+              setPreparingAction(action);
+              setActionError("");
+              setFailedAction(undefined);
+              void (async () => {
+                try {
+                  const prepared = await adapter.prepare(
+                    accessToken,
+                    action,
+                    source,
+                  );
+                  if (prepared.createMask) {
+                    const nextRegion = { assetId, operation: action };
+                    setPreparedSource({
+                      key: stableKey([nextRegion, source, accessToken]),
+                      prepared,
+                    });
+                    setRegionEdit(nextRegion);
+                  } else
+                    await runImageAction({
+                      kind: action,
+                      sourceNodeId: node.id,
+                      imageAssetId: assetId,
+                      source,
+                    });
+                } catch (error) {
+                  setFailedAction(action);
+                  setActionError(
+                    sanitizeErrorMessage(error, "图片工具无法提交。"),
+                  );
+                } finally {
+                  busy.current = false;
+                  setPreparingAction(null);
+                }
+              })();
+            });
           }}
         />
       )}

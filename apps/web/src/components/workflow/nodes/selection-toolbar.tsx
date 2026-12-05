@@ -31,6 +31,8 @@ export function SelectionToolbar({
   currentOutputId,
   onSelectOutput,
   onCrop,
+  onEditLayers,
+  onDownload,
   onAction,
   onSettings,
   blocked = false,
@@ -46,6 +48,8 @@ export function SelectionToolbar({
   currentOutputId?: string | undefined;
   onSelectOutput: (id: string) => void;
   onCrop?: () => void;
+  onEditLayers?: (() => void) | undefined;
+  onDownload?: (() => void) | undefined;
   onAction: (action: ImageAction, trigger: HTMLElement) => void;
   onSettings: (trigger: HTMLElement) => void;
   blocked?: boolean;
@@ -53,9 +57,11 @@ export function SelectionToolbar({
   disabledActions?: ReadonlySet<ImageAction>;
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
-  const moreTools = allSelectionTools.filter(
-    (id) => !preference.pinned.includes(id),
-  );
+  const pinned =
+    onEditLayers && !preference.pinned.includes("decompose")
+      ? ["decompose" as const, ...preference.pinned]
+      : preference.pinned;
+  const moreTools = allSelectionTools.filter((id) => !pinned.includes(id));
   const download = assetDownloadUrl(assetId);
   const collisionBoundary = useComposerBoundary();
   const isToolDisabled = (id: SelectionTool) =>
@@ -71,6 +77,7 @@ export function SelectionToolbar({
     trigger: HTMLElement,
   ) => {
     if (id === "crop") onCrop?.();
+    else if (id === "decompose" && onEditLayers) onEditLayers();
     else onAction(id, trigger);
   };
   return (
@@ -123,24 +130,38 @@ export function SelectionToolbar({
       ) : (
         <>
           <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-            {preference.pinned.map((id) => {
+            {pinned.map((id) => {
               const { label, icon: Icon } = selectionTools[id];
+              const editLayers = id === "decompose" && onEditLayers;
+              const toolLabel = editLayers ? "编辑图层" : label;
               const className = `${control} ${preference.showNames ? "w-auto gap-1.5 px-2 text-xs whitespace-nowrap" : ""}`;
               const content = (
                 <>
                   <Icon key={id} size={16} aria-hidden="true" />
-                  {preference.showNames && label}
+                  {preference.showNames && toolLabel}
                 </>
               );
-              return id === "download" ? (
+              return id === "download" && onDownload ? (
+                <button
+                  key={id}
+                  type="button"
+                  className={className}
+                  disabled={blocked}
+                  aria-label={toolLabel}
+                  title={toolLabel}
+                  onClick={onDownload}
+                >
+                  {content}
+                </button>
+              ) : id === "download" ? (
                 <a
                   key={id}
                   className={className}
                   aria-disabled={blocked}
                   tabIndex={blocked ? -1 : undefined}
                   onClick={stopDownload}
-                  aria-label={label}
-                  title={label}
+                  aria-label={toolLabel}
+                  title={toolLabel}
                   href={download}
                   download="image.png"
                 >
@@ -151,9 +172,9 @@ export function SelectionToolbar({
                   key={id}
                   type="button"
                   className={className}
-                  disabled={isToolDisabled(id)}
-                  aria-label={label}
-                  title={label}
+                  disabled={editLayers ? blocked : isToolDisabled(id)}
+                  aria-label={toolLabel}
+                  title={toolLabel}
                   onClick={(event) => run(id, event.currentTarget)}
                 >
                   {content}
@@ -186,7 +207,15 @@ export function SelectionToolbar({
                       {label}
                     </>
                   );
-                  return id === "download" ? (
+                  return id === "download" && onDownload ? (
+                    <DropdownMenuItem
+                      key={id}
+                      disabled={blocked}
+                      onClick={onDownload}
+                    >
+                      {content}
+                    </DropdownMenuItem>
+                  ) : id === "download" ? (
                     <DropdownMenuItem
                       key={id}
                       disabled={isToolDisabled(id)}

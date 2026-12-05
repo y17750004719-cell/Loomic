@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowNode } from "../types";
 import {
   type GraphSnapshot,
@@ -9,13 +9,28 @@ import {
 } from "../utils/history";
 import type { WorkflowGraph } from "./use-workflow-graph";
 
+function collectLayerHistoryAssets(entries: HistoryEntry[]) {
+  const ids = new Set<string>();
+  for (const { before, after } of entries)
+    for (const { nodes } of [before, after])
+      for (const node of nodes)
+        if (node.type === "layer-frame")
+          for (const layer of node.data.layers ?? []) ids.add(layer.assetId);
+  return [...ids].sort();
+}
+
 export function useWorkflowHistory(graph: WorkflowGraph) {
   const { nodes, edges, nodesRef, edgesRef, setNodes, setEdges } = graph;
   const baseline = useRef<GraphSnapshot>({ nodes, edges });
   const past = useRef<HistoryEntry[]>([]);
   const future = useRef<HistoryEntry[]>([]);
   const runtime = useRef(new Map<string, WorkflowNode>());
-  const [, refresh] = useState(0);
+  const [revision, refresh] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Revision tracks changes to the history refs.
+  const layerHistoryAssetIds = useMemo(
+    () => collectLayerHistoryAssets([...past.current, ...future.current]),
+    [revision],
+  );
   for (const node of nodes) runtime.current.set(node.id, node);
   const current = useCallback(
     () => ({ nodes: nodesRef.current, edges: edgesRef.current }),
@@ -103,6 +118,8 @@ export function useWorkflowHistory(graph: WorkflowGraph) {
     return () => window.removeEventListener("keydown", handleKey);
   }, [undo, redo, duplicate]);
   return {
+    commit,
+    layerHistoryAssetIds,
     undo,
     redo,
     duplicate,

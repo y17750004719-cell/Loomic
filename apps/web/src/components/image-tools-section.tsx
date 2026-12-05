@@ -14,7 +14,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
 
-const actions = ["cutout", "erase", "repaint", "expand"] as const;
+const actions = ["cutout", "erase", "repaint", "expand", "decompose"] as const;
 type Action = (typeof actions)[number];
 
 export function ImageToolsSection({
@@ -27,7 +27,7 @@ export function ImageToolsSection({
   const sequence = useRef(0);
   useEffect(() => {
     let cancelled = false;
-    void fetchImageModels()
+    void fetchImageModels(true)
       .then(({ models }) => {
         if (!cancelled) setModels(models);
       })

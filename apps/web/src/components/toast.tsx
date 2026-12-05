@@ -116,9 +116,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useToast(): ToastContextValue {
+export function useToast(): ToastContextValue;
+export function useToast(optional: true): ToastContextValue | null;
+export function useToast(optional?: true): ToastContextValue | null {
   const ctx = useContext(ToastContext);
-  if (!ctx) {
+  if (!ctx && !optional) {
     throw new Error("useToast must be used within a ToastProvider");
   }
   return ctx;

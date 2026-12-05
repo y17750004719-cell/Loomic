@@ -2,8 +2,10 @@ import type { FastifyInstance } from "fastify";
 import { getAvailableImageModels } from "../generation/providers/registry.js";
 
 export async function registerImageModelRoutes(app: FastifyInstance) {
-  app.get("/api/image-models", async (_request, reply) => {
-    const models = getAvailableImageModels();
+  app.get("/api/image-models", async (request, reply) => {
+    const models = getAvailableImageModels(
+      (request.query as { imageTools?: string }).imageTools === "true",
+    );
 
     const annotated = models.map((m) => ({
       id: m.id,

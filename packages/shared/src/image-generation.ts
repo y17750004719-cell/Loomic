@@ -52,6 +52,7 @@ export interface ImageModelCapabilities {
     | "size-auto-with-resolution"
     | "aspect-ratio-auto"
     | "omit";
+  layerDecomposition?: "parameter" | "dedicated-model" | undefined;
   inputModes: readonly ImageGenerationMode[];
   maxInputImages?: number | undefined;
   maxOutputs: number;
@@ -229,3 +230,12 @@ export function nearestImageAspectRatio(
 }
 
 export { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
+
+export function isLayerDecompositionOnlyModel(
+  capabilities: ImageModelCapabilities | undefined,
+): boolean {
+  return (
+    capabilities?.layerDecomposition === "dedicated-model" &&
+    capabilities.inputModes.length === 0
+  );
+}

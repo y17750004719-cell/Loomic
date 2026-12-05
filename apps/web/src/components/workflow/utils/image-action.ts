@@ -6,4 +6,5 @@ export const actionLabels = {
   erase: "擦除",
   repaint: "重绘",
   expand: "扩图",
+  decompose: "拆图层",
 };
