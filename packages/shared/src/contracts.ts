@@ -211,7 +211,14 @@ export const workflowCanvasNodeSchema = z.object({
       originJobId: identifierSchema.optional(),
       imageAction: z
         .object({
-          kind: z.enum(["cutout", "erase", "repaint", "expand", "decompose"]),
+          kind: z.enum([
+            "cutout",
+            "erase",
+            "repaint",
+            "expand",
+            "upscale",
+            "decompose",
+          ]),
           expand: expandPaddingSchema.optional(),
           resolution: expandResolutionSchema.optional(),
           requestId: z.string().uuid().optional(),
@@ -457,6 +464,7 @@ export const workflowActionsSchema = z.object({
   erase: workflowActionSourceSchema.optional(),
   repaint: workflowActionSourceSchema.optional(),
   expand: workflowActionSourceSchema.optional(),
+  upscale: workflowActionSourceSchema.optional(),
 });
 export type WorkflowActions = z.infer<typeof workflowActionsSchema>;
 
@@ -471,6 +479,7 @@ export function normalizeWorkflowActions(
   if (actions.erase !== undefined) normalized.erase = actions.erase;
   if (actions.repaint !== undefined) normalized.repaint = actions.repaint;
   if (actions.expand !== undefined) normalized.expand = actions.expand;
+  if (actions.upscale !== undefined) normalized.upscale = actions.upscale;
   return Object.keys(normalized).length ? normalized : undefined;
 }
 

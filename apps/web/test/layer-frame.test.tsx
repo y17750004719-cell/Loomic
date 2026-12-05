@@ -52,6 +52,7 @@ it("migrates the toolbar once and respects unpinning", () => {
     const first = renderHook(useSelectionTools);
     expect(first.result.current.preference.pinned).toEqual([
       "cutout",
+      "upscale",
       "decompose",
       "download",
     ]);
@@ -690,7 +691,7 @@ it("debounces background work for 600ms, discards late responses and reports a f
   }
 });
 
-it.each(["decompose", "expand"] as const)(
+it.each(["decompose", "expand", "upscale"] as const)(
   "requests server recovery of a failed %s with a request ID",
   async (kind) => {
     const node: WorkflowNode = {
@@ -763,6 +764,9 @@ it.each([
   ["preview", "全隐藏"],
   ["frame", "下载"],
   ["frame", "裁剪"],
+  ["frame", "高清"],
+  ["preview", "高清"],
+  ["frame", "全隐藏", "upscale"],
   ["frame", "全隐藏"],
 ])(
   "waits for fresh composition and persistence before %s %s %s",
@@ -811,6 +815,7 @@ it.each([
     });
     const persistNow = vi.fn(() => saved.promise);
     const runLayerDecomposition = vi.fn().mockResolvedValue(undefined);
+    const runImageAction = vi.fn().mockResolvedValue(undefined);
     const click = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
@@ -818,12 +823,13 @@ it.each([
     localStorage.setItem(
       key,
       JSON.stringify({
-        pinned: ["download", "crop", "decompose"],
+        pinned: ["download", "crop", "upscale", "decompose"],
         seen: [
           "cutout",
           "erase",
           "repaint",
           "expand",
+          "upscale",
           "download",
           "crop",
           "decompose",
@@ -839,12 +845,18 @@ it.each([
       layerFrames: { ensureFresh },
       persistNow,
       runLayerDecomposition,
+      runImageAction,
       uploadAsset: vi.fn(),
       appendImage: vi.fn(),
       actions:
         mode === "unbound"
           ? {}
           : {
+              upscale: {
+                type: "model",
+                connectionId: "relay/layers",
+                modelId: "seedream",
+              },
               decompose: {
                 type: "model",
                 connectionId: "relay/layers",
@@ -854,7 +866,20 @@ it.each([
       availableImages: [],
       videoModels: [],
       imageModels: [
-        { id: "relay/layers:seedream", displayName: "Seedream 5.5" },
+        {
+          id: "relay/layers:seedream",
+          displayName: "Seedream 5.5",
+          providerId: "relay",
+          connectionId: "layers",
+          model: "seedream",
+          imageCapabilities: {
+            inputModes: ["image-to-image"],
+            resolutions: [],
+            outputFormats: ["png"],
+            qualities: [],
+            maxOutputs: 1,
+          },
+        },
       ],
     } as unknown as WorkflowCanvasContextValue;
     const view = render(
@@ -871,12 +896,17 @@ it.each([
         ensureFresh.mockRejectedValueOnce(
           new Error("当前图层画板没有可见图层，请至少显示一个图层。"),
         );
-        fireEvent.click(view.getByRole("button", { name: /下载/ }));
+        fireEvent.click(
+          view.getByRole("button", {
+            name: mode === "upscale" ? "高清" : /下载/,
+          }),
+        );
         await waitFor(() =>
           expect(view.getByRole("alert").textContent).toContain("没有可见图层"),
         );
         expect(persistNow).not.toHaveBeenCalled();
         expect(click).not.toHaveBeenCalled();
+        expect(runImageAction).not.toHaveBeenCalled();
         return;
       }
       const control = within(
@@ -900,10 +930,24 @@ it.each([
         expect(persistNow).toHaveBeenCalledOnce();
         expect(click).not.toHaveBeenCalled();
         expect(runLayerDecomposition).not.toHaveBeenCalled();
+        expect(runImageAction).not.toHaveBeenCalled();
         expect(view.queryByRole("dialog")).toBeNull();
         await act(async () => saved.resolve());
       }
-      if (tool === "下载")
+      if (tool === "高清") {
+        await waitFor(() =>
+          expect(runImageAction).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              kind: "upscale",
+              imageAssetId: "fresh-image",
+              sourceNodeId: target === "frame" ? frame.id : preview.id,
+            }),
+            undefined,
+            expect.objectContaining({ targetAspectRatio: expect.any(String) }),
+          ),
+        );
+        expect(view.queryByRole("dialog")).toBeNull();
+      } else if (tool === "下载")
         expect(click.mock.contexts[0]).toMatchObject({
           href: expect.stringContaining("fresh-image"),
         });

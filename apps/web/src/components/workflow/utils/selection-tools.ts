@@ -3,6 +3,7 @@ import {
   Download,
   Eraser,
   Expand,
+  Hd,
   Layers,
   Scissors,
   WandSparkles,
@@ -15,6 +16,7 @@ export const selectionTools = {
   erase: { label: "擦除", icon: Eraser },
   repaint: { label: "重绘", icon: WandSparkles },
   expand: { label: "扩图", icon: Expand },
+  upscale: { label: "高清", icon: Hd },
   decompose: { label: "拆图层", icon: Layers },
   download: { label: "下载图片", icon: Download },
 };
@@ -30,7 +32,7 @@ export type SelectionToolPreference = Omit<
   "seen"
 > & { seen?: SelectionTool[] };
 const legacyTools = allSelectionTools.filter(
-  (tool) => tool !== "expand" && tool !== "decompose",
+  (tool) => tool !== "expand" && tool !== "upscale" && tool !== "decompose",
 );
 
 const storageKey = "loomic:selection-toolbar-preference";
@@ -50,8 +52,10 @@ function readPreference(): SelectionToolPreference {
     const previouslySeen = Array.isArray(seen) ? seen : legacyTools;
     for (const tool of defaultSelectionTools.pinned) {
       if (previouslySeen.includes(tool) || next.includes(tool)) continue;
-      const download = next.indexOf("download");
-      next.splice(download < 0 ? next.length : download, 0, tool);
+      const successor = allSelectionTools
+        .slice(allSelectionTools.indexOf(tool) + 1)
+        .find((candidate) => next.includes(candidate));
+      next.splice(successor ? next.indexOf(successor) : next.length, 0, tool);
     }
     return {
       pinned: next,

@@ -16,6 +16,7 @@ export type ImageActionKind =
   | "erase"
   | "repaint"
   | "expand"
+  | "upscale"
   | "decompose";
 export type ImageExpandPadding = {
   left: number;

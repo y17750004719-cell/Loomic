@@ -129,7 +129,7 @@ describe("ImageActionSettings", () => {
     return value;
   }
 
-  it.each(["cutout", "erase", "repaint", "expand"] as const)(
+  it.each(["cutout", "erase", "repaint", "expand", "upscale"] as const)(
     "shows all three source choices for %s",
     (action) => {
       render(
@@ -185,7 +185,7 @@ describe("ImageActionSettings", () => {
     expect(values).not.toContain("relay/images:text-only");
   });
 
-  it.each(["cutout", "erase", "repaint", "expand"] as const)(
+  it.each(["cutout", "erase", "repaint", "expand", "upscale"] as const)(
     "offers Seedream 5.5 for %s",
     (action) => {
       render(
@@ -287,13 +287,17 @@ describe("ImageActionSettings", () => {
       throw new Error(`Unexpected request: ${path}`);
     });
 
-    const tools = <ImageToolsSection token="fixture" action="cutout" />;
+    const tools = <ImageToolsSection token="fixture" action="upscale" />;
     const first = render(tools);
     const appSource = "runninghub:app";
     const appValue = `${definition.id}:${definition.revision}`;
     fireEvent.change(await screen.findByRole("combobox", { name: /^来源/ }), {
       target: { value: appSource },
     });
+    expect(screen.getByRole("tab", { name: "高清" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await screen.findByRole("option", { name: "主体提取 · v1" });
     fireEvent.change(screen.getByRole("combobox", { name: /^AI 应用/ }), {
       target: { value: appValue },
@@ -301,12 +305,13 @@ describe("ImageActionSettings", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /^原图字段/ }), {
       target: { value: "image" },
     });
+    expect(screen.queryByRole("combobox", { name: /蒙版/ })).toBeNull();
     fireEvent.change(screen.getByRole("spinbutton", { name: "处理分辨率" }), {
       target: { value: "2048" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
     await screen.findByText("已保存绑定");
-    expect(imageActions.cutout).toEqual({
+    expect(imageActions.upscale).toEqual({
       type: "runninghub",
       variant: "app",
       definitionId: definition.id,
@@ -340,7 +345,7 @@ describe("ImageActionSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
     await waitFor(() =>
-      expect(imageActions.cutout).toMatchObject({
+      expect(imageActions.upscale).toMatchObject({
         map: { params: { resolution: 3072 } },
       }),
     );
@@ -350,7 +355,7 @@ describe("ImageActionSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
     await waitFor(() =>
-      expect(imageActions.cutout).toMatchObject({
+      expect(imageActions.upscale).toMatchObject({
         map: { params: { resolution: 2048 } },
       }),
     );
@@ -359,8 +364,8 @@ describe("ImageActionSettings", () => {
 
     // Older bindings have the definition ID but did not store the variant.
     imageActions = {
-      cutout: {
-        ...imageActions.cutout,
+      upscale: {
+        ...imageActions.upscale,
         type: "runninghub",
         variant: undefined,
       },
@@ -369,7 +374,7 @@ describe("ImageActionSettings", () => {
     await waitFor(expectSavedApp);
   });
 
-  it.each(["cutout", "erase", "repaint", "expand"] as const)(
+  it.each(["cutout", "erase", "repaint", "expand", "upscale"] as const)(
     "saves a model binding for %s",
     async (action) => {
       const onSave = vi.fn().mockResolvedValue(undefined);

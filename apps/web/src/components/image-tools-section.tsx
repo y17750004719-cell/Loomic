@@ -14,7 +14,14 @@ import { Tabs } from "@base-ui/react/tabs";
 import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
 
-const actions = ["cutout", "erase", "repaint", "expand", "decompose"] as const;
+const actions = [
+  "cutout",
+  "erase",
+  "repaint",
+  "expand",
+  "upscale",
+  "decompose",
+] as const;
 type Action = (typeof actions)[number];
 
 export function ImageToolsSection({

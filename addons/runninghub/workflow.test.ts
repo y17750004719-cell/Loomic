@@ -526,3 +526,62 @@ it.each(["workflow", "app"] as const)(
     }
   },
 );
+
+it.each(["workflow", "app"] as const)(
+  "maps single-image %s upscale bindings",
+  (variant) => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const fields = fieldSchema.array().parse([
+      {
+        slotId: "original",
+        nodeId: "1",
+        fieldName: "image",
+        classType: "LoadImage",
+        kind: "image",
+        label: "原图",
+        required: true,
+      },
+      {
+        slotId: "scale",
+        nodeId: "2",
+        fieldName: "scale",
+        classType: "Upscale",
+        kind: "number",
+        label: "倍率",
+        required: true,
+      },
+    ]);
+    const definition = {
+      id,
+      name: "Upscale",
+      workflowId: "123",
+      sourceType: variant,
+      revision: 1,
+      archived: false,
+      signature: "test",
+      fields,
+    };
+    const source = {
+      type: "runninghub",
+      variant,
+      definitionId: id,
+      revision: 1,
+      map: { image: "original", params: { scale: 4 } },
+    };
+    expect(mappedActionInputs("upscale", source, definition, id)).toEqual({
+      original: id,
+      scale: 4,
+    });
+    expect(() =>
+      mappedActionInputs("upscale", source, { ...definition, revision: 2 }, id),
+    ).toThrow();
+    expect(() =>
+      mappedActionInputs(
+        "upscale",
+        { ...source, map: { image: "scale" } },
+        definition,
+        id,
+      ),
+    ).toThrow();
+  },
+);

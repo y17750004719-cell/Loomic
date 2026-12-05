@@ -15,6 +15,7 @@ import {
   expandPaddingSchema,
   imageActionSourceSchema,
   isMedia,
+  isSingleImageAction,
   mappedActionInputs,
   scalar,
   validateValues,
@@ -85,7 +86,9 @@ const run = z
     canvas_id: z.string().uuid(),
     inputs: z.record(z.string(), scalar),
     idempotency_key: z.string().uuid(),
-    image_action: z.enum(["cutout", "erase", "repaint", "expand"]).optional(),
+    image_action: z
+      .enum(["cutout", "erase", "repaint", "expand", "upscale"])
+      .optional(),
     expand: expandPaddingSchema.optional(),
   })
   .refine(
@@ -96,6 +99,11 @@ export type RunningHubRouteOptions = Omit<DefinitionRouteOptions, "store"> & {
   store: RunningHubProviderStore;
   getAdminClient: () => AdminClient;
   jobService: RunningHubJobService;
+  ownsWorkflowImage?(
+    node: WorkflowContent["nodes"][number],
+    assetId: string,
+    compositeOnly: boolean,
+  ): boolean;
   readImageToolInput(user: RunningHubUser, assetId: string): Promise<Buffer>;
   getImageActions(
     user: RunningHubUser,
@@ -116,6 +124,13 @@ type WorkflowContent = {
 };
 
 function workflowImageAsset(node: WorkflowContent["nodes"][number]) {
+  if (node.type === "layer-frame") {
+    const layers = node.data.layers;
+    return Array.isArray(layers) &&
+      layers.some((layer) => layer && layer.visible !== false)
+      ? node.data.assetId
+      : undefined;
+  }
   const outputs = Array.isArray(node.data.outputs)
     ? (node.data.outputs as Record<string, unknown>[])
     : [];
@@ -275,7 +290,8 @@ export function registerRunningHub(
             !source ||
             source.id === node.id ||
             node.data.assetId ||
-            (body.expand && action.data.maskAssetId) ||
+            ((body.expand || isSingleImageAction(body.image_action)) &&
+              action.data.maskAssetId) ||
             !isDeepStrictEqual(action.data.expand, body.expand)
           )
             throw conflict("图片工具结果节点已更改，请重新提交。");
@@ -290,12 +306,18 @@ export function registerRunningHub(
           if (
             !sources.some(
               (node) =>
-                node && workflowImageAsset(node) === action.data.imageAssetId,
+                node &&
+                (options.ownsWorkflowImage?.(
+                  node,
+                  action.data.imageAssetId,
+                  body.image_action === "upscale",
+                ) ??
+                  workflowImageAsset(node) === action.data.imageAssetId),
             )
           )
             throw conflict("原图已更改，请重新提交。");
           if (
-            body.image_action !== "cutout" &&
+            !isSingleImageAction(body.image_action) &&
             action.data.maskAssetId === action.data.imageAssetId
           )
             throw conflict("蒙版必须是单独的图片素材。");

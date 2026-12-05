@@ -310,6 +310,7 @@ describe("workflow editing and persistence", () => {
             "erase",
             "repaint",
             "expand",
+            "upscale",
             "download",
             "crop",
             "decompose",

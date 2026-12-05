@@ -168,6 +168,7 @@ it("pins newly seen image tools before download and preserves an explicit unpin"
     expect(first.result.current.preference.pinned).toEqual([
       "repaint",
       "expand",
+      "upscale",
       "decompose",
       "download",
       "crop",
@@ -185,10 +186,46 @@ it("pins newly seen image tools before download and preserves an explicit unpin"
   try {
     expect(second.result.current.preference).toMatchObject({
       pinned: ["repaint", "download", "crop"],
-      seen: expect.arrayContaining(["expand"]),
+      seen: expect.arrayContaining(["expand", "upscale"]),
     });
   } finally {
     second.unmount();
+    localStorage.removeItem(key);
+  }
+});
+
+it("inserts upscale before the already seen decomposition tool", () => {
+  const key = "loomic:selection-toolbar-preference";
+  const { result, unmount } = renderHook(useSelectionTools);
+  try {
+    const previous = [
+      "crop",
+      "cutout",
+      "erase",
+      "repaint",
+      "expand",
+      "decompose",
+      "download",
+    ];
+    const current = [
+      "crop",
+      "cutout",
+      "erase",
+      "repaint",
+      "expand",
+      "upscale",
+      "decompose",
+      "download",
+    ];
+    expect(result.current.preference.pinned).toEqual(current);
+    localStorage.setItem(
+      key,
+      JSON.stringify({ pinned: previous, seen: previous, showNames: false }),
+    );
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key })));
+    expect(result.current.preference.pinned).toEqual(current);
+  } finally {
+    unmount();
     localStorage.removeItem(key);
   }
 });

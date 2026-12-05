@@ -33,6 +33,7 @@ import {
   readImageToolAsset,
   validateExpandAssets,
   validateRegionEditAssets,
+  validateUpscaleAsset,
 } from "../features/jobs/image-erase.js";
 import {
   type JobService,
@@ -86,6 +87,7 @@ export async function registerJobRoutes(
           erase: "擦除",
           repaint: "重绘",
           expand: "扩图",
+          upscale: "高清",
         }[payload.operation];
         const canvas = await erase.canvasService.getCanvas(
           user,
@@ -140,7 +142,11 @@ export async function registerJobRoutes(
           bound.connectionId !== payload.binding.connectionId ||
           bound.modelId !== payload.binding.modelId ||
           !sourceNodes.some((node) =>
-            ownsWorkflowImage(node, payload.imageAssetId),
+            ownsWorkflowImage(
+              node,
+              payload.imageAssetId,
+              payload.operation === "upscale",
+            ),
           )
         ) {
           throw new JobServiceError(
@@ -149,9 +155,10 @@ export async function registerJobRoutes(
             409,
           );
         }
-        const nodeId =
-          payload.operation === "expand" ? payload.nodeId : undefined;
-        if (nodeId && payload.operation === "expand") {
+        const usesPlaceholder =
+          payload.operation === "expand" || payload.operation === "upscale";
+        const nodeId = usesPlaceholder ? payload.nodeId : undefined;
+        if (nodeId) {
           const pending = canvas.content.nodes.find(
             (node) => node.id === nodeId,
           );
@@ -159,17 +166,30 @@ export async function registerJobRoutes(
           if (
             pending?.type !== "image-input" ||
             pending.data.assetId ||
-            action?.kind !== "expand" ||
+            action?.kind !== payload.operation ||
             action.sourceNodeId !== payload.sourceNodeId ||
             action.imageAssetId !== payload.imageAssetId ||
             action.requestId !== payload.requestId ||
-            !isDeepStrictEqual(action.expand, payload.expand) ||
-            action.resolution !== payload.resolution ||
+            (payload.operation === "expand" &&
+              (!isDeepStrictEqual(action.expand, payload.expand) ||
+                action.resolution !== payload.resolution)) ||
+            (payload.operation === "upscale" &&
+              (pending.id === payload.sourceNodeId ||
+                action.maskAssetId !== undefined ||
+                action.expand !== undefined ||
+                action.resolution !== undefined ||
+                (action.source !== undefined &&
+                  (action.source.type !== "model" ||
+                    action.source.connectionId !==
+                      payload.binding.connectionId ||
+                    action.source.modelId !== payload.binding.modelId)))) ||
             (action.note ?? "") !== payload.note
           )
             throw new JobServiceError(
               "job_create_failed",
-              "扩图占位节点已改变，请重新打开扩图。",
+              payload.operation === "upscale"
+                ? "高清占位节点已改变，请重新点击高清。"
+                : "扩图占位节点已改变，请重新打开扩图。",
               409,
             );
         } else if (canvas.content.nodes.length >= 500) {
@@ -195,7 +215,7 @@ export async function registerJobRoutes(
             400,
           );
         const scope = { workspaceId: workspace.id, userId: user.id };
-        if (payload.operation === "cutout" || payload.operation === "expand") {
+        if (!("selectionAssetId" in payload)) {
           const original = await readImageToolAsset(
             client,
             erase.env,
@@ -208,6 +228,8 @@ export async function registerJobRoutes(
               payload.expand,
               payload.resolution,
             );
+          else if (payload.operation === "upscale")
+            await validateUpscaleAsset(original);
         } else
           await validateRegionEditAssets(
             ...(await readEraseAssets(client, erase.env, payload, scope)),

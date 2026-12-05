@@ -81,7 +81,7 @@ export function useJobPolling(
             (!action.source || action.source.type === adapter.sourceType),
         );
       const modelAction =
-        action?.kind === "expand" &&
+        (action?.kind === "expand" || action?.kind === "upscale") &&
         job.job_type === "image_generation" &&
         (!action.source || action.source.type === "model");
       if (action && !actionAdapter && !modelAction) {

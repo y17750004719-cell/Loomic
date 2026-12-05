@@ -33,6 +33,7 @@ import {
   createViewerService,
 } from "./features/bootstrap/ensure-user-foundation.js";
 import { createWorkflowCanvasService } from "./features/canvas/workflow-canvas-service.js";
+import { ownsWorkflowImage } from "./features/canvas/workflow-image-source.js";
 import {
   type ChatService,
   createChatService,
@@ -286,6 +287,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       getAdminClient,
       jobService,
       workspaceId: LOCAL_WORKSPACE_ID,
+      ownsWorkflowImage,
       readImageToolInput: (user: AuthenticatedUser, assetId: string) =>
         readImageToolAsset(createUserClient(user.accessToken), env, assetId, {
           workspaceId: LOCAL_WORKSPACE_ID,

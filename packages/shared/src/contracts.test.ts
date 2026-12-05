@@ -1371,3 +1371,67 @@ describe("image region editing", () => {
     },
   );
 });
+
+it("preserves upscale bindings and gates requests by image input capability", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const binding = { connectionId: "relay/images", modelId: "edit" };
+  for (const upscale of [
+    { type: "model", ...binding },
+    { type: "runninghub", definitionId: id, map: { image: "input" } },
+  ]) {
+    expect(
+      normalizeWorkflowActions(workflowActionsSchema.parse({ upscale })),
+    ).toEqual({ upscale });
+  }
+  const model = {
+    id: "relay/images:edit",
+    providerId: "relay",
+    connectionId: "images",
+    model: "edit",
+  };
+  const capabilityMatrix = [
+    { inputModes: ["image-to-image"], maxInputImages: 1 },
+    { inputModes: ["image-to-image"], layerDecomposition: "parameter" },
+    { inputModes: ["text-to-image"] },
+    { inputModes: [], layerDecomposition: "dedicated-model" },
+  ] as const;
+  for (const [index, imageCapabilities] of capabilityMatrix.entries()) {
+    expect(
+      imageToolModelBindingFor(
+        {
+          ...model,
+          imageCapabilities: {
+            outputFormats: [],
+            qualities: [],
+            resolutions: [],
+            maxOutputs: 1,
+            ...imageCapabilities,
+          },
+        },
+        "upscale",
+      ),
+    ).toEqual(index < 2 ? binding : undefined);
+  }
+  const request = {
+    operation: "upscale",
+    canvasId: id,
+    sourceNodeId: "input",
+    imageAssetId: id,
+    binding,
+    requestId: id,
+    note: "",
+  };
+  for (const schema of [
+    sharedExports.imageUpscaleRequestSchema,
+    sharedExports.imageToolRequestSchema,
+    sharedExports.storedImageToolRequestSchema,
+  ]) {
+    expect(schema.parse(request)).toEqual(request);
+    expect(schema.parse({ ...request, nodeId: "result" })).toMatchObject({
+      nodeId: "result",
+    });
+    expect(schema.safeParse({ ...request, selectionAssetId: id }).success).toBe(
+      false,
+    );
+  }
+});

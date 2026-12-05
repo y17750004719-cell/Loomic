@@ -9,7 +9,12 @@ import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { recoverWorkflowJobs } from "./workflow-job-recovery.js";
 
-it("uses an index to recover the latest task per unresolved node without loading historical payloads", async () => {
+it.each(["expand", "upscale"] as const)(
+  "uses an index to recover the latest task per unresolved node without loading historical payloads for %s",
+  verifyRecovery,
+);
+
+async function verifyRecovery(kind: "expand" | "upscale") {
   const root = await mkdtemp(join(tmpdir(), "loomic-recovery-"));
   try {
     const client = createLocalClient(
@@ -183,7 +188,7 @@ it("uses an index to recover the latest task per unresolved node without loading
       ["model", "image_generation"],
       ["runninghub", "workflow_run"],
     ] as const) {
-      const id = `expand-${source}`;
+      const id = `${kind}-${source}`;
       content.nodes.push({
         id,
         type: "image-input",
@@ -192,11 +197,13 @@ it("uses an index to recover the latest task per unresolved node without loading
           label: id,
           status: "failed",
           imageAction: {
-            kind: "expand",
+            kind,
             source: { type: source },
             sourceNodeId: "image",
             imageAssetId: actionId,
-            expand: { left: 1, right: 0, top: 0, bottom: 0 },
+            ...(kind === "expand"
+              ? { expand: { left: 1, right: 0, top: 0, bottom: 0 } }
+              : {}),
             ...(source === "model"
               ? { requestId: actionId }
               : { runKey: actionId }),
@@ -214,7 +221,7 @@ it("uses an index to recover the latest task per unresolved node without loading
           imageAction: { ...pending.data.imageAction },
         },
       });
-      const key = source === "model" ? `expand:${actionId}` : actionId;
+      const key = source === "model" ? `${kind}:${actionId}` : actionId;
       for (const [jobId, idempotency, date] of [
         [id, key, "2026-02-01"],
         [`${id}-other`, "other", "2026-03-01"],
@@ -249,26 +256,32 @@ it("uses an index to recover the latest task per unresolved node without loading
       [undefined, "idle"],
       [hasRunningHub ? "rh-current" : undefined, "queued"],
       ["cutout-current", "queued"],
-      ["expand-model", "failed"],
+      [`${kind}-model`, "failed"],
       [undefined, "failed"],
-      [hasRunningHub ? "expand-runninghub" : undefined, "failed"],
-      [undefined, hasRunningHub ? "failed" : "queued"],
+      [hasRunningHub ? `${kind}-runninghub` : undefined, "failed"],
+      [undefined, hasRunningHub || kind === "upscale" ? "failed" : "queued"],
     ]);
     for (const node of content.nodes.filter(
       ({ id, data }) => id.endsWith("-missing") && data.status === "failed",
     )) {
-      expect(node.data.error).toBe("扩图任务未能恢复，请重试。");
+      expect(node.data.error).toBe(
+        kind === "expand"
+          ? "扩图任务未能恢复，请重试。"
+          : "高清任务未能恢复，请重试。",
+      );
       expect(node.data.imageAction).toEqual({
-        kind: "expand",
+        kind,
         sourceNodeId: "image",
         imageAssetId: actionId,
-        expand: { left: 1, right: 0, top: 0, bottom: 0 },
+        ...(kind === "expand"
+          ? { expand: { left: 1, right: 0, top: 0, bottom: 0 } }
+          : {}),
       });
     }
     const plan = db
       .prepare(`EXPLAIN QUERY PLAN SELECT id FROM background_jobs
-      WHERE canvas_id = ? AND json_extract(data, '$.payload.node_id') = ? AND job_type = ?
-      AND coalesce(deleted_at, '') = '' ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+    WHERE canvas_id = ? AND json_extract(data, '$.payload.node_id') = ? AND job_type = ?
+    AND coalesce(deleted_at, '') = '' ORDER BY created_at DESC, rowid DESC LIMIT 1`)
       .all("canvas", "image", "image_generation");
     expect(JSON.stringify(plan)).toContain(
       "USING INDEX idx_background_jobs_canvas_node_job_recovery",
@@ -277,4 +290,4 @@ it("uses an index to recover the latest task per unresolved node without loading
     closeSqlite(root);
     await rm(root, { recursive: true, force: true });
   }
-});
+}
