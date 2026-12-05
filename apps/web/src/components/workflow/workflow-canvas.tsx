@@ -510,7 +510,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           {/* Keep node controls in the canvas layer below the Agent sidebar. */}
           <div
             ref={composerBoundaryRef}
-            className="pointer-events-none absolute inset-y-0 left-0 z-[25]"
+            className="pointer-events-none absolute inset-y-0 left-0 z-[25] overflow-hidden"
             style={{ right: rightInset }}
           />
           <ReactFlow<WorkflowNode, Edge>

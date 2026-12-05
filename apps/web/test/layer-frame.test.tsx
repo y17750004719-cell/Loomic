@@ -199,6 +199,36 @@ it("offers only supported API models for decomposition", async () => {
   ]);
 });
 
+it("anchors the layer list beside a frame near the right and top edges", () => {
+  const frame = {
+    ...sampleFrame(),
+    selected: true,
+    position: { x: 580, y: -20 },
+  };
+  const boundary = document.createElement("div");
+  Object.defineProperties(boundary, {
+    clientWidth: { value: 1000 },
+    clientHeight: { value: 800 },
+  });
+  const context = {
+    composerBoundaryRef: { current: boundary },
+    layerFrames: { editingFrameId: frame.id },
+  } as unknown as WorkflowCanvasContextValue;
+  render(
+    <ReactFlowProvider initialNodes={[frame]}>
+      <WorkflowCanvasContext.Provider value={context}>
+        <SelectedGenerationComposer />
+      </WorkflowCanvasContext.Provider>
+    </ReactFlowProvider>,
+  );
+
+  const panel = within(boundary).getByRole("complementary", {
+    name: "图层列表",
+  });
+  expect(panel.style.left).toBe("992px");
+  expect(panel.style.top).toBe("-20px");
+});
+
 it("selects covered layers from the panel and confirms deletion inside the app", async () => {
   const { LayerFramePanel } = await import(
     "@/components/workflow/layer-frame/layer-frame-panel"

@@ -588,7 +588,6 @@ function GenerationComposerOverlay({
           top={top}
           toolbarTop={toolbarTop}
           right={viewport.x + (x + size.width) * viewport.zoom}
-          boundaryWidth={portalTarget.clientWidth}
         />
       )}
       {isEditingFrame && !inViewport && (
@@ -855,7 +854,6 @@ function GenerationComposerOverlay({
             width: size.width * viewport.zoom,
             height: size.height * viewport.zoom,
           }}
-          boundary={portalTarget}
           settingsOpen={settings?.open === true}
           onSettings={(trigger) => openSettings("expand", trigger)}
           onClose={() => setRegionEdit(undefined)}
