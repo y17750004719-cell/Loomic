@@ -1,5 +1,5 @@
 import type { ImageActionKind } from "@loomic/addon-sdk";
-import { MAX_IMAGE_EXPAND_DIMENSION } from "@loomic/addon-sdk/image-size";
+import { MAX_IMAGE_EXPAND_PADDING } from "@loomic/addon-sdk/image-size";
 import { z } from "zod";
 export const scalar = z.union([
   z.string().max(100000),
@@ -178,7 +178,7 @@ export const imageActionSourceSchema = z.object({
 });
 export type RunningHubSource = z.infer<typeof imageActionSourceSchema>;
 
-const expandSide = z.number().int().min(0).max(MAX_IMAGE_EXPAND_DIMENSION);
+const expandSide = z.number().int().min(0).max(MAX_IMAGE_EXPAND_PADDING);
 export const expandPaddingSchema = z
   .strictObject({
     left: expandSide,

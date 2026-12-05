@@ -12,6 +12,7 @@ import {
   createWorkflowCanvasContentSchema,
   errorCodeValues,
   expandPaddingSchema,
+  expandResolutionSupport,
   fitRegionSizeToBounds,
   healthResponseSchema,
   imageBlockSchema,
@@ -134,7 +135,7 @@ describe("@loomic/shared contracts", () => {
 
   it("accepts positive integral padding and forbids uploaded expand masks", () => {
     const id = "00000000-0000-4000-8000-000000000001";
-    const expand = { left: 0, top: 32, right: 4096, bottom: 0 };
+    const expand = { left: 0, top: 32, right: 16384, bottom: 0 };
     const request = {
       operation: "expand",
       canvasId: id,
@@ -153,8 +154,17 @@ describe("@loomic/shared contracts", () => {
       imageExpandRequestSchema.safeParse({ ...request, selectionAssetId: id })
         .success,
     ).toBe(false);
+    for (const resolution of ["2k", "4k"]) {
+      expect(
+        imageExpandRequestSchema.parse({ ...request, resolution }).resolution,
+      ).toBe(resolution);
+    }
+    expect(
+      imageExpandRequestSchema.safeParse({ ...request, resolution: "8k" })
+        .success,
+    ).toBe(false);
     for (const invalid of [
-      { ...expand, right: 4097 },
+      { ...expand, right: 16385 },
       { ...expand, top: -1 },
       { ...expand, top: 0.5 },
       { left: 0, right: 0, top: 0, bottom: 0 },
@@ -162,6 +172,57 @@ describe("@loomic/shared contracts", () => {
     ]) {
       expect(expandPaddingSchema.safeParse(invalid).success).toBe(false);
     }
+  });
+
+  it("checks discrete tiers before custom bounds and exact sizes", () => {
+    const capabilities = {
+      outputFormats: ["png"] as const,
+      qualities: [],
+      resolutions: ["auto"],
+      inputModes: ["image-to-image"] as const,
+      maxOutputs: 1,
+    };
+    const customSize = { maxEdge: 3840, maxArea: 8_294_400 };
+    const exactSizes = ["2048x2048", "3072x2048"];
+    expect(expandResolutionSupport()).toEqual({
+      supports2k: true,
+      supports4k: false,
+    });
+    expect(
+      expandResolutionSupport({ ...capabilities, customSize }).supports4k,
+    ).toBe(true);
+    expect(
+      expandResolutionSupport({
+        ...capabilities,
+        resolutions: ["2k"],
+        customSize,
+        exactSizes,
+      }).supports4k,
+    ).toBe(false);
+    expect(
+      expandResolutionSupport({ ...capabilities, resolutions: ["4K"] })
+        .supports4k,
+    ).toBe(true);
+    expect(
+      expandResolutionSupport({
+        ...capabilities,
+        customSize: { ...customSize, maxArea: 8_294_399 },
+        exactSizes,
+      }).supports4k,
+    ).toBe(false);
+    expect(
+      expandResolutionSupport({
+        ...capabilities,
+        customSize: { ...customSize, maxEdge: 3839 },
+      }).supports4k,
+    ).toBe(false);
+    expect(
+      expandResolutionSupport({ ...capabilities, exactSizes }).supports4k,
+    ).toBe(true);
+    expect(
+      expandResolutionSupport({ ...capabilities, exactSizes: ["3071x2048"] })
+        .supports4k,
+    ).toBe(false);
   });
 
   it("fits region size to aligned provider bounds and falls back outside supported ratios", () => {

@@ -1,7 +1,11 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
 import { imageActionAdapters } from "@/providers/addons";
-import { imageToolModelBindingFor } from "@loomic/shared";
+import {
+  type ImageExpandResolution,
+  expandResolutionSupport,
+  imageToolModelBindingFor,
+} from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
 import type { PreparedImageAction } from "../types";
 import {
@@ -51,8 +55,8 @@ export function ImageExpandEditor({
   const [natural, setNatural] = useState<{ width: number; height: number }>();
   const [loadError, setLoadError] = useState("");
   const [pads, setPads] = useState(emptyExpandPads);
-  const [preset, setPreset] = useState<ExpandPresetId>("free");
-  const [scale, setScale] = useState(1);
+  const [preset, setPreset] = useState<ExpandPresetId | undefined>("original");
+  const [resolution, setResolution] = useState<ImageExpandResolution>("2k");
   const [note, setNote] = useState("");
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -115,6 +119,14 @@ export function ImageExpandEditor({
         )
       : undefined;
   const modelReady = model && imageToolModelBindingFor(model, "expand");
+  const { supports4k } = expandResolutionSupport(
+    modelReady ? model?.imageCapabilities : undefined,
+  );
+  const effectiveResolution = supports4k ? resolution : "2k";
+  useEffect(() => {
+    if (!supports4k) setResolution("2k");
+  }, [supports4k]);
+
   const prepared = preparation?.key === sourceKey ? preparation : undefined;
   const sourceLoading = Boolean(adapter && !prepared);
   const sourceError =
@@ -136,14 +148,11 @@ export function ImageExpandEditor({
       !busy,
   );
 
-  function applyPreset(next: ExpandPresetId, multiplier: number) {
+  function applyPreset(next: ExpandPresetId) {
     setPreset(next);
     if (natural) {
-      const ratio =
-        expandPresets.flat().find((item) => item.id === next)?.ratio ?? 0;
-      setPads(
-        computeExpandPads(natural.width, natural.height, ratio, multiplier),
-      );
+      const ratio = expandPresets.find((item) => item.id === next)?.ratio ?? 0;
+      setPads(computeExpandPads(natural.width, natural.height, ratio));
     }
   }
 
@@ -161,6 +170,7 @@ export function ImageExpandEditor({
           sourceNodeId: nodeId,
           imageAssetId: assetId,
           expand: pads,
+          resolution: effectiveResolution,
           note: note.trim(),
           source,
         },
@@ -195,7 +205,7 @@ export function ImageExpandEditor({
           onPad={(side, value) => {
             if (pads[side] === value) return;
             setPads((current) => ({ ...current, [side]: value }));
-            setPreset("free");
+            setPreset(undefined);
           }}
         />
       )}
@@ -203,7 +213,8 @@ export function ImageExpandEditor({
         boundary={boundary}
         outer={outer}
         preset={preset}
-        scale={scale}
+        resolution={source?.type === "model" ? effectiveResolution : undefined}
+        supports4k={supports4k}
         note={note}
         size={size}
         sourceLabel={modelReady ? model?.displayName : prepared?.result?.label}
@@ -213,11 +224,8 @@ export function ImageExpandEditor({
         loading={!natural && !loadError}
         submitting={busy}
         canSubmit={canSubmit}
-        onPreset={(next) => applyPreset(next, scale)}
-        onScale={(next) => {
-          setScale(next);
-          applyPreset(preset === "free" ? "original" : preset, next);
-        }}
+        onPreset={applyPreset}
+        onResolution={setResolution}
         onNote={setNote}
         onSettings={onSettings}
         onClose={onClose}

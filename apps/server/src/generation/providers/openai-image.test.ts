@@ -1457,19 +1457,13 @@ describe("Seedream layer decomposition", () => {
       { size: "2k", response_format: "url", output_format: "png" },
     ],
   ])(
-    "uses the dedicated wire contract for %s",
+    "uses the decomposition wire contract and optional prompt for %s",
     async (capabilityModel, expected) => {
       const image = await original();
       const transport = vi.fn(
         async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
           const request = new Request(url, init);
           expect(new URL(request.url).pathname).toBe("/v1/images/generations");
-          expect(await request.json()).toEqual({
-            model: "alias",
-            image,
-            prompt: "Decompose the image into separate transparent layers.",
-            ...expected,
-          });
           return Response.json({
             data: [
               { b64_json: "Zm9v", z_index: 2 },
@@ -1478,13 +1472,28 @@ describe("Seedream layer decomposition", () => {
           });
         },
       );
-      const layers = await provider(
-        capabilityModel,
-        "openai-image",
-        transport,
-      ).decomposeLayers({ model: modelId, image });
-      expect(layers.map((layer) => layer.zIndex)).toEqual([0, 2]);
-      expect(transport).toHaveBeenCalledOnce();
+      const instance = provider(capabilityModel, "openai-image", transport);
+      for (const [prompt, wirePrompt] of [
+        [undefined, "Decompose the image into separate transparent layers."],
+        ["  ", "Decompose the image into separate transparent layers."],
+        ["  只拆出人物和背景  ", "只拆出人物和背景"],
+      ] as const) {
+        const layers = await instance.decomposeLayers({
+          model: modelId,
+          image,
+          prompt,
+        });
+        expect(layers.map((layer) => layer.zIndex)).toEqual([0, 2]);
+        const [url, init] = transport.mock.lastCall ?? [];
+        if (!url) throw new Error("Missing provider request");
+        expect(await new Request(url, init).json()).toEqual({
+          model: "alias",
+          image,
+          prompt: wirePrompt,
+          ...expected,
+        });
+      }
+      expect(transport).toHaveBeenCalledTimes(3);
     },
   );
 

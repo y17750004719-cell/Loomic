@@ -24,6 +24,46 @@ const capabilities = {
 };
 
 describe("buildRegionEditGenerateParams", () => {
+  it.each([
+    [undefined, "800x400", "1k", "4096x2048"],
+    ["2k", "2048x1024", "2k", "2048x1024"],
+    ["4k", "3840x1920", "4k", "4096x2048"],
+  ] as const)(
+    "maps %s expand resolution across sizing capabilities",
+    async (requested, custom, discrete, fixed) => {
+      const params = { model: "outpaint", prompt: "expand" };
+      const input = region(800, 400);
+      const sized = await buildRegionEditGenerateParams(
+        params,
+        input,
+        {
+          ...capabilities,
+          resolutions: ["auto"],
+          customSize: { maxEdge: 3840, maxArea: 8_294_400 },
+        },
+        requested,
+      );
+      expect(sized.size).toBe(custom);
+      const ratio = await buildRegionEditGenerateParams(
+        params,
+        input,
+        capabilities,
+        requested,
+      );
+      expect(ratio.resolution).toBe(discrete);
+      const exact = await buildRegionEditGenerateParams(
+        params,
+        input,
+        {
+          ...capabilities,
+          exactSizes: ["4096x2048", "2048x1024", "2048x2048"],
+        },
+        requested,
+      );
+      expect(exact.size).toBe(fixed);
+    },
+  );
+
   it("builds a mask request with fitted custom pixels", async () => {
     const params = await buildRegionEditGenerateParams(
       {
@@ -78,6 +118,24 @@ describe("buildRegionEditGenerateParams", () => {
       { ...capabilities, supportsEditMask: true },
     );
     expect(params).toMatchObject({ ...framing, resolution: "2k" });
+  });
+
+  it("drops old size and aspect ratio mode for an explicit mask resolution", async () => {
+    const params = await buildRegionEditGenerateParams(
+      {
+        model: "mask",
+        prompt: "expand",
+        size: "1024x1024",
+        aspectRatioMode: "provider",
+        outputFormat: "png",
+      },
+      region(80, 40),
+      { ...capabilities, supportsEditMask: true },
+      "4k",
+    );
+    expect(params).toMatchObject({ resolution: "4k", outputFormat: "png" });
+    expect(params).not.toHaveProperty("size");
+    expect(params).not.toHaveProperty("aspectRatioMode");
   });
 
   it("selects legal fixed sizes and strips reference-image conflicts", async () => {

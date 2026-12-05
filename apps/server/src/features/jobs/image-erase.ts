@@ -4,7 +4,9 @@ import {
 } from "@loomic/addon-sdk/image-expand";
 import {
   type ImageExpandPadding,
+  type ImageExpandResolution,
   type ImageRegionEditRequest,
+  MAX_IMAGE_EXPAND_DIMENSION,
   type RegionEditOperation,
   imageToolModelBindingFor,
 } from "@loomic/shared";
@@ -168,9 +170,12 @@ export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
 export async function validateExpandAssets(
   original: Buffer,
   expand: ImageExpandPadding,
+  resolution?: ImageExpandResolution,
 ) {
   try {
-    await checkExpandAssets(original, expand);
+    await checkExpandAssets(original, expand, {
+      maxEdge: resolution === "2k" ? 2048 : MAX_IMAGE_EXPAND_DIMENSION,
+    });
   } catch (error) {
     throw new JobServiceError(
       "job_create_failed",
@@ -183,10 +188,12 @@ export async function validateExpandAssets(
 export async function prepareExpandAssets(
   original: Buffer,
   expand: ImageExpandPadding,
+  resolution?: ImageExpandResolution,
 ) {
   const { clean, width, height, alpha } = await buildExpandAssets(
     original,
     expand,
+    { maxEdge: resolution === "2k" ? 2048 : MAX_IMAGE_EXPAND_DIMENSION },
   );
   return buildRegionEditAssets(clean, width, height, alpha);
 }

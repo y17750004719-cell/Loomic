@@ -18,7 +18,7 @@ import {
 } from "./workflow-canvas.fixtures";
 
 const api = getApi();
-const model: ImageModelInfo = {
+const model = {
   id: "relay/images:edit",
   model: "edit",
   providerId: "relay",
@@ -30,12 +30,12 @@ const model: ImageModelInfo = {
     supportsEditMask: true,
     outputFormats: ["png"],
     qualities: [],
-    resolutions: [],
+    resolutions: ["2k", "4k"],
     inputModes: ["image-to-image"],
     maxInputImages: 2,
     maxOutputs: 1,
   },
-};
+} satisfies ImageModelInfo;
 const binding = {
   type: "model",
   connectionId: "relay/images",
@@ -44,14 +44,17 @@ const binding = {
 const findPanel = () => screen.getByRole("region", { name: "扩图面板" });
 const button = (name: string) => screen.getByRole("button", { name });
 
+let dimensions: { width: number; height: number };
+
 beforeEach(() => {
+  dimensions = { width: 800, height: 400 };
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1400);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
   vi.stubGlobal(
     "Image",
     class {
-      naturalWidth = 800;
-      naturalHeight = 400;
+      naturalWidth = dimensions.width;
+      naturalHeight = dimensions.height;
       onload?: (() => void) | null;
       set src(_src: string) {
         queueMicrotask(() => this.onload?.());
@@ -64,7 +67,9 @@ afterEach(() => vi.restoreAllMocks());
 async function open() {
   fireEvent.click(button("扩图"));
   const panel = within(findPanel());
-  expect(await panel.findByText("800 × 400")).toBeVisible();
+  await waitFor(() =>
+    expect(panel.getByRole("radio", { name: "原始比例" })).toBeEnabled(),
+  );
   return panel;
 }
 
@@ -87,75 +92,99 @@ it("uses each edge at the contained image scale, and keeps an unbound editor ope
   });
   const panel = await open();
   expect(panel.getByRole("button", { name: "生成" })).toBeDisabled();
-  expect(
-    within(panel.getByRole("group", { name: "通用比例" })).getAllByRole(
-      "button",
-    ),
-  ).toHaveLength(7);
-  expect(
-    within(panel.getByRole("group", { name: "社交媒体" })).getAllByRole(
-      "button",
-    ),
-  ).toHaveLength(5);
-  fireEvent.click(panel.getByRole("button", { name: "正方形" }));
-  expect(panel.getByText("800 × 800")).toBeVisible();
+  expect(panel.getByRole("heading", { name: "扩图改比例" })).toBeVisible();
+  expect(panel.getAllByRole("radio")).toHaveLength(10);
+  expect(panel.getByRole("radio", { name: "原始比例" })).toBeChecked();
+  const group = panel.getByRole("combobox", { name: "预设分类" });
+  fireEvent.change(group, { target: { value: "social" } });
+  expect(panel.getAllByRole("radio")).toHaveLength(5);
+  fireEvent.click(panel.getByRole("radio", { name: "9:16 快拍" }));
+  expect(panel.getByRole("radio", { name: "9:16 快拍" })).toBeChecked();
+  fireEvent.change(group, { target: { value: "general" } });
+  fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
   for (const [name, x, y, expected, release] of [
-    ["向上扩图", 0, -50, "800 × 900", "pointerup"],
-    ["向下扩图", 0, 50, "800 × 1000", "pointercancel"],
-    ["向左扩图", -50, 0, "900 × 1000", "lostpointercapture"],
-    ["向右扩图", 50, 0, "1000 × 1000", "pointerup"],
+    ["向上扩图", 0, -50, "width: 400px; height: 450px", "pointerup"],
+    ["向下扩图", 0, 50, "width: 400px; height: 500px", "pointercancel"],
+    ["向左扩图", -50, 0, "width: 450px; height: 500px", "lostpointercapture"],
+    ["向右扩图", 50, 0, "width: 500px; height: 500px", "pointerup"],
   ] as const) {
     const edge = button(name);
     pointer(edge, "pointerdown", 200, 200);
     pointer(edge, "pointermove", 200 + x, 200 + y);
     pointer(edge, release, 200 + x, 200 + y);
-    expect(panel.getByText(expected)).toBeVisible();
+    expect(edge.parentElement).toHaveStyle(expected);
   }
-  expect(panel.getByRole("button", { name: "自由" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(panel.queryByRole("radio", { checked: true })).toBeNull();
   fireEvent.click(panel.getByRole("button", { name: "未绑定来源 · 去设置" }));
   expect(
     within(screen.getByRole("dialog")).getByRole("button", { name: "扩图" }),
   ).toBeVisible();
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(panel.getByText("1000 × 1000")).toBeVisible();
+  expect(button("向右扩图").parentElement).toHaveStyle(
+    "width: 500px; height: 500px",
+  );
   fireEvent.keyDown(window, { key: "Escape", keyCode: 229 });
   expect(findPanel()).toBeVisible();
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.click(panel.getByRole("button", { name: "关闭扩图" }));
   expect(screen.queryByRole("region", { name: "扩图面板" })).toBeNull();
 });
 
-it("holds the panel during slider drag, switches free to original and disables oversized output", async () => {
+it("resets the canvas to the original dimensions and clamps custom padding to 10:1", async () => {
   show(canvas(), [], {
     imageActions: { expand: binding },
     imageModels: [model],
   });
   const panel = await open();
-  const slider = panel.getByRole("slider");
-  expect(slider).toHaveAttribute("min", "1");
-  expect(slider).toHaveAttribute("max", "3");
-  expect(slider).toHaveAttribute("step", "0.1");
-  const originalLeft = findPanel().style.left;
-  pointer(slider, "pointerdown", 0, 0);
-  fireEvent.change(slider, { target: { value: "2" } });
-  expect(panel.getByText("1600 × 800")).toBeVisible();
-  expect(panel.getByRole("button", { name: "原始比例" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  expect(findPanel().style.left).toBe(originalLeft);
-  pointer(slider, "pointercancel", 0, 0);
-  expect(findPanel().style.left).not.toBe(originalLeft);
+  fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
+  fireEvent.click(panel.getByRole("radio", { name: "原始比例" }));
+  expect(panel.getByText("拖动四边或选择其他比例以扩展画面。")).toBeVisible();
+  expect(panel.getByRole("button", { name: "生成" })).toBeDisabled();
   const edge = button("向右扩图");
   pointer(edge, "pointerdown", 0, 0);
-  pointer(edge, "pointermove", 1600, 0);
-  expect(panel.getByRole("alert")).toHaveTextContent("4096px");
-  expect(panel.getByRole("button", { name: "生成" })).toBeDisabled();
+  pointer(edge, "pointermove", 10000, 0);
+  expect(edge.parentElement).toHaveStyle("width: 2000px; height: 200px");
+  expect(panel.queryByRole("alert")).toBeNull();
+  expect(panel.getByRole("button", { name: "生成" })).toBeEnabled();
   fireEvent.click(panel.getByRole("button", { name: "取消" }));
   expect(screen.queryByRole("region", { name: "扩图面板" })).toBeNull();
+});
+
+it("shows social ratios before their descriptions and submits a large story preset", async () => {
+  dimensions = { width: 2496, height: 1664 };
+  show(canvas(), [], {
+    imageActions: { expand: binding },
+    imageModels: [model],
+  });
+  api.createImageRegionEditJob.mockResolvedValue({ job: { id: "expand-job" } });
+  const panel = await open();
+  fireEvent.change(panel.getByRole("combobox", { name: "预设分类" }), {
+    target: { value: "social" },
+  });
+  expect(
+    panel
+      .getAllByRole("radio")
+      .map((radio) => radio.closest("label")?.textContent),
+  ).toEqual([
+    "4:5帖子",
+    "9:16快拍",
+    "820:312封面照片",
+    "1:1头像",
+    "16:9封面图",
+  ]);
+  fireEvent.click(panel.getByRole("radio", { name: "9:16 快拍" }));
+  expect(panel.queryByText(/2496\s*×\s*4438|4096px/)).toBeNull();
+  expect(panel.queryByRole("alert")).toBeNull();
+  const generate = panel.getByRole("button", { name: "生成" });
+  expect(generate).toBeEnabled();
+  await act(async () => fireEvent.click(generate));
+  expect(api.createImageRegionEditJob).toHaveBeenCalledWith(
+    "token",
+    expect.objectContaining({
+      expand: { left: 0, top: 1387, right: 0, bottom: 1387 },
+      resolution: "2k",
+    }),
+  );
 });
 
 it.each(["model", "workflow", "app"] as const)(
@@ -192,9 +221,18 @@ it.each(["model", "workflow", "app"] as const)(
     });
     const panel = await open();
     await panel.findByText("Fixture Expand");
-    const slider = panel.getByRole("slider");
-    fireEvent.change(slider, { target: { value: "1.5" } });
-    const note = panel.getByRole("textbox", { name: "扩图描述（选填）" });
+    if (variant === "model") {
+      const clarity = panel.getByRole("combobox", { name: "清晰度" });
+      expect(clarity).toHaveValue("2k");
+      fireEvent.change(clarity, { target: { value: "4k" } });
+    } else {
+      expect(
+        panel.queryByRole("combobox", { name: "清晰度" }),
+      ).not.toBeInTheDocument();
+    }
+    fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
+    const note = panel.getByRole("textbox", { name: "提示词（选填）" });
+    expect(note).toHaveAttribute("maxlength", "2000");
     if (variant !== "workflow")
       fireEvent.change(note, { target: { value: "  延伸海边  " } });
     fireEvent.keyDown(note, { key: "Enter", isComposing: true });
@@ -204,7 +242,7 @@ it.each(["model", "workflow", "app"] as const)(
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "扩图面板" })).toBeNull(),
     );
-    const expand = { top: 100, bottom: 100, left: 200, right: 200 };
+    const expand = { top: 200, bottom: 200, left: 0, right: 0 };
     const request = {
       imageAssetId: "asset-two",
       expand,
@@ -215,9 +253,12 @@ it.each(["model", "workflow", "app"] as const)(
     );
     expect(result?.position.x).toBeGreaterThan(original?.position.x ?? 0);
     expect(result?.data).toMatchObject({
-      aspectRatio: "1200:600",
+      aspectRatio: "800:800",
       status: "queued",
-      imageAction: request,
+      imageAction: {
+        ...request,
+        resolution: variant === "model" ? "4k" : "2k",
+      },
     });
     expect(getFlow().props.nodes?.[0]?.data).toMatchObject(
       original?.data ?? {},
@@ -234,6 +275,7 @@ it.each(["model", "workflow", "app"] as const)(
               modelId: binding.modelId,
             },
             operation: "expand",
+            resolution: "4k",
             requestId: expect.any(String),
           }),
         ),
@@ -266,6 +308,7 @@ it("keeps the padding and note when the global expand source changes", async () 
     id: "relay/images:next",
     model: "next",
     displayName: "Next Expand",
+    imageCapabilities: { ...model.imageCapabilities, resolutions: ["2k"] },
   };
   const nextBinding = { ...binding, modelId: nextModel.model };
   const imageModels = [model, nextModel];
@@ -274,7 +317,10 @@ it("keeps the padding and note when the global expand source changes", async () 
     imageActions: { expand: binding },
   });
   const panel = await open();
-  const note = panel.getByRole("textbox", { name: "扩图描述（选填）" });
+  const clarity = panel.getByRole("combobox", { name: "清晰度" });
+  fireEvent.change(clarity, { target: { value: "4k" } });
+  expect(clarity).toHaveValue("4k");
+  const note = panel.getByRole("textbox", { name: "提示词（选填）" });
   const edge = button("向右扩图");
   pointer(edge, "pointerdown", 200, 200);
   pointer(edge, "pointermove", 250, 200);
@@ -291,7 +337,11 @@ it("keeps the padding and note when the global expand source changes", async () 
     />,
   );
   expect(await panel.findByText("Next Expand")).toBeVisible();
-  expect(panel.getByText("900 × 400")).toBeVisible();
+  expect(clarity).toHaveValue("2k");
+  expect(
+    panel.getByRole("option", { name: "4K（当前模型不支持）" }),
+  ).toBeDisabled();
+  expect(edge.parentElement).toHaveStyle("width: 450px; height: 200px");
   expect(note).toHaveValue("保留扩图草稿");
   api.createImageRegionEditJob.mockResolvedValue({ job: { id: "expand-job" } });
   await act(async () =>
@@ -306,6 +356,7 @@ it("keeps the padding and note when the global expand source changes", async () 
       },
       expand: { left: 0, right: 100, top: 0, bottom: 0 },
       note: "保留扩图草稿",
+      resolution: "2k",
     }),
   );
 });
@@ -347,7 +398,11 @@ it.each([
     });
     const panel = await open();
     await panel.findByText("Fixture Expand");
-    fireEvent.change(panel.getByRole("slider"), { target: { value: "1.5" } });
+    if (isModel)
+      fireEvent.change(panel.getByRole("combobox", { name: "清晰度" }), {
+        target: { value: "4k" },
+      });
+    fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
     // Do not advance the 1.5s autosave debounce when checking the immediate write.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await act(async () =>
@@ -381,6 +436,18 @@ it.each([
     }
     await act(async () => fireEvent.click(button("重试")));
     expect(request).toHaveBeenCalledTimes(2);
+    if (isModel) {
+      expect(request).toHaveBeenNthCalledWith(
+        1,
+        "token",
+        expect.objectContaining({ resolution: "4k" }),
+      );
+      expect(request).toHaveBeenNthCalledWith(
+        2,
+        "token",
+        expect.objectContaining({ resolution: "4k" }),
+      );
+    }
     const results = getFlow().props.nodes?.filter(
       ({ data }) => data.imageAction?.kind === "expand",
     );

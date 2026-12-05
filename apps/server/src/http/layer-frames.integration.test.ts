@@ -49,13 +49,18 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
     })
       .png()
       .toBuffer();
-    const upstream = vi.fn(async () =>
-      Response.json({
-        data: [
-          { b64_json: raw.toString("base64") },
-          { b64_json: raw.toString("base64") },
-        ],
-      }),
+    const upstream = vi.fn(
+      async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        expect(await new Request(url, init).json()).toMatchObject({
+          prompt: "只拆人物和背景",
+        });
+        return Response.json({
+          data: [
+            { b64_json: raw.toString("base64") },
+            { b64_json: raw.toString("base64") },
+          ],
+        });
+      },
     );
     vi.stubGlobal("fetch", upstream);
     registerAllProviders(env);
@@ -108,6 +113,7 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
       nodeId: "frame",
       sourceNodeId: "source",
       requestId: crypto.randomUUID(),
+      note: "  只拆人物和背景  ",
     };
     const url = `/api/workflow-canvases/${canvasId}`;
     const saved = await app.inject({
@@ -134,6 +140,7 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
                   sourceNodeId: "source",
                   imageAssetId,
                   requestId: request.requestId,
+                  note: "  只拆人物和背景  ",
                 },
               },
             },
@@ -148,11 +155,18 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
         url: "/api/jobs/layer-decomposition",
         payload,
       });
+    const changedNote = await submit({ ...request, note: "只保留人物" });
+    expect(changedNote.statusCode, changedNote.body).toBe(409);
     const submitted = await submit(request);
     expect(submitted.statusCode, submitted.body).toBe(201);
     const job = submitted.json().job;
     expect(job.max_attempts).toBe(1);
-    expect((await submit(request)).json().job.id).toBe(job.id);
+    expect(
+      (await submit({ ...request, note: "只拆人物和背景" })).json().job.id,
+    ).toBe(job.id);
+    expect((await submit({ ...request, note: "只保留人物" })).statusCode).toBe(
+      409,
+    );
     expect((await submit({ ...request, nodeId: "other" })).statusCode).toBe(
       409,
     );

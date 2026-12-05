@@ -4,7 +4,11 @@ import {
   contextStatusSchema,
   modelContextSchema,
 } from "./context.js";
-import { expandPaddingSchema, imageEraseBindingSchema } from "./image-erase.js";
+import {
+  expandPaddingSchema,
+  expandResolutionSchema,
+  imageEraseBindingSchema,
+} from "./image-erase.js";
 import {
   type LayerFrameItem,
   isLayerFrameCompositeFresh,
@@ -209,6 +213,7 @@ export const workflowCanvasNodeSchema = z.object({
         .object({
           kind: z.enum(["cutout", "erase", "repaint", "expand", "decompose"]),
           expand: expandPaddingSchema.optional(),
+          resolution: expandResolutionSchema.optional(),
           requestId: z.string().uuid().optional(),
           note: z.string().trim().max(2000).optional(),
           sourceNodeId: identifierSchema,

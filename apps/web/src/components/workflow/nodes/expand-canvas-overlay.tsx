@@ -1,4 +1,7 @@
-import type { ImageExpandPadding } from "@loomic/shared";
+import {
+  type ImageExpandPadding,
+  MAX_IMAGE_EXPAND_PADDING,
+} from "@loomic/shared";
 import { type PointerEvent, useRef } from "react";
 import type { ExpandFrame, ExpandSide } from "../utils/expand-geometry";
 
@@ -100,6 +103,17 @@ export function ExpandCanvasOverlay({
       />
       {sides.map((side) => {
         const { label, position, horizontal, sign } = handles[side];
+        const axis = horizontal ? outer.height : outer.width;
+        const perpendicular = horizontal ? outer.width : outer.height;
+        const maxPad = Math.min(
+          MAX_IMAGE_EXPAND_PADDING,
+          Math.max(
+            0,
+            Math.round((10 * perpendicular - axis) / image.scale) + pads[side],
+          ),
+        );
+        const updatePad = (value: number) =>
+          onPad(side, Math.min(maxPad, Math.max(0, value)));
         return (
           <button
             key={side}
@@ -129,12 +143,8 @@ export function ExpandCanvasOverlay({
                 return;
               const distance =
                 (horizontal ? event.clientY : event.clientX) - start.start;
-              onPad(
-                side,
-                Math.max(
-                  0,
-                  Math.round(start.pad + (sign * distance) / image.scale),
-                ),
+              updatePad(
+                Math.round(start.pad + (sign * distance) / image.scale),
               );
             }}
             onPointerUp={releaseDrag}
@@ -146,14 +156,10 @@ export function ExpandCanvasOverlay({
               if (event.key !== backwards && event.key !== forwards) return;
               event.preventDefault();
               event.stopPropagation();
-              onPad(
-                side,
-                Math.max(
-                  0,
-                  pads[side] +
-                    (event.key === forwards ? sign : -sign) *
-                      (event.shiftKey ? 10 : 1),
-                ),
+              updatePad(
+                pads[side] +
+                  (event.key === forwards ? sign : -sign) *
+                    (event.shiftKey ? 10 : 1),
               );
             }}
           >

@@ -9,7 +9,10 @@ import {
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { parseDecomposedLayersResponse } from "../../generation/providers/layer-decomposition.js";
-import { normalizeDecomposedLayer } from "./layer-decomposition.js";
+import {
+  executeLayerDecompositionJob,
+  normalizeDecomposedLayer,
+} from "./layer-decomposition.js";
 import { compositeLayerFrame } from "./layer-frame-composite.js";
 
 vi.mock("node:dns/promises", async (importOriginal) => {
@@ -126,6 +129,111 @@ describe("normalizing decomposed images", () => {
     size: undefined,
     outputFormat: undefined,
   };
+  it.each([
+    {
+      alpha: "ff",
+      orientation: 6,
+      mime: "jpeg",
+      width: 40,
+      height: 2560,
+      modelWidth: 32,
+      modelHeight: 2048,
+    },
+    {
+      alpha: "80",
+      orientation: 1,
+      mime: "png",
+      width: 2560,
+      height: 40,
+      modelWidth: 2048,
+      modelHeight: 32,
+    },
+  ])(
+    "sends $mime at model resolution and keeps the original canvas and placement",
+    async ({
+      alpha,
+      orientation,
+      mime,
+      width,
+      height,
+      modelWidth,
+      modelHeight,
+    }) => {
+      // A fully opaque RGBA fixture must take the JPEG path even with an alpha channel.
+      const source = await sharp(await png(2560, 40, `#336699${alpha}`))
+        .withMetadata({ orientation })
+        .png()
+        .toBuffer();
+      const layerImage = await png(modelWidth / 2, modelHeight / 2, "red");
+      const written = new Map<string, Buffer>();
+      const result = await executeLayerDecompositionJob(
+        {
+          read: async (id) => written.get(id) ?? source,
+          write: async (buffer) => {
+            const id = crypto.randomUUID();
+            written.set(id, buffer);
+            return id;
+          },
+        },
+        assetId,
+        async (image) => {
+          const prefix = `data:image/${mime};base64,`;
+          expect(image.startsWith(prefix)).toBe(true);
+          const encoded = sharp(
+            Buffer.from(image.slice(prefix.length), "base64"),
+          );
+          expect(await encoded.metadata()).toMatchObject({
+            format: mime,
+            width: modelWidth,
+            height: modelHeight,
+            hasAlpha: mime === "png",
+          });
+          if (mime === "png") {
+            const channel = await encoded
+              .extractChannel("alpha")
+              .raw()
+              .toBuffer();
+            expect(channel[0]).toBe(128);
+          }
+          return [
+            {
+              ...raw,
+              b64Json: layerImage.toString("base64"),
+              boundingBox: {
+                absolute: [0, 0, modelWidth / 2, modelHeight / 2],
+              },
+            },
+          ];
+        },
+      );
+      expect(result).toMatchObject({
+        canvasWidth: width,
+        canvasHeight: height,
+        layers: [{ x: 0, y: 0, width: width / 2, height: height / 2 }],
+      });
+    },
+  );
+
+  it("does not enlarge small transparent input", async () => {
+    const source = await png(16, 8, "#33669980");
+    const submit = vi.fn(async (image: string) => {
+      expect(image.startsWith("data:image/png;base64,")).toBe(true);
+      const meta = await sharp(
+        Buffer.from(image.split(",")[1] ?? "", "base64"),
+      ).metadata();
+      expect(meta).toMatchObject({ width: 16, height: 8 });
+      return [];
+    });
+    await expect(
+      executeLayerDecompositionJob(
+        { read: async () => source, write: async () => assetId },
+        assetId,
+        submit,
+      ),
+    ).rejects.toThrow("模型未返回可见图层");
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it("crops alpha and maps provider resolution to original coordinates", async () => {
     const full = await sharp(await png(8, 6, "#00000000"))
       .composite([{ input: await png(2, 3, "#ff0000ff"), left: 3, top: 1 }])
@@ -157,6 +265,31 @@ describe("normalizing decomposed images", () => {
     await expect(
       normalizeDecomposedLayer(await png(12, 8, "red"), parsed, 12, 8),
     ).resolves.toMatchObject({ width: 12, height: 8 });
+  });
+
+  it("crops a compressed full canvas even when its dimensions match the original-space box", async () => {
+    const full = await sharp(await png(2048, 1024, "#00000000"))
+      .composite([
+        { input: await png(1024, 512, "#ff0000ff"), left: 512, top: 256 },
+      ])
+      .png()
+      .toBuffer();
+    const result = await normalizeDecomposedLayer(
+      full,
+      { ...raw, boundingBox: { normalized: [0.25, 0.25, 0.75, 0.75] } },
+      4096,
+      2048,
+    );
+    expect(result?.box).toEqual({
+      left: 1024,
+      top: 512,
+      width: 2048,
+      height: 1024,
+    });
+    expect(await sharp(result?.buffer).metadata()).toMatchObject({
+      width: 1024,
+      height: 512,
+    });
   });
 
   it("sorts relay layers and preserves a high-resolution crop at its canvas bounds", async () => {

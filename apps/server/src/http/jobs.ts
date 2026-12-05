@@ -13,6 +13,7 @@ import {
   applicationErrorResponseSchema,
   createImageJobRequestSchema,
   createVideoJobRequestSchema,
+  expandResolutionSupport,
   imageEraseRequestSchema,
   imageToolRequestSchema,
   jobListResponseSchema,
@@ -163,6 +164,7 @@ export async function registerJobRoutes(
             action.imageAssetId !== payload.imageAssetId ||
             action.requestId !== payload.requestId ||
             !isDeepStrictEqual(action.expand, payload.expand) ||
+            action.resolution !== payload.resolution ||
             (action.note ?? "") !== payload.note
           )
             throw new JobServiceError(
@@ -177,11 +179,21 @@ export async function registerJobRoutes(
             409,
           );
         }
-        const { model } = eraseProvider(
+        const { model, modelInfo } = eraseProvider(
           erase.env,
           payload.binding,
           payload.operation,
         );
+        if (
+          payload.operation === "expand" &&
+          payload.resolution === "4k" &&
+          !expandResolutionSupport(modelInfo.imageCapabilities).supports4k
+        )
+          throw new JobServiceError(
+            "job_create_failed",
+            "当前扩图模型不支持 4K 清晰度。",
+            400,
+          );
         const scope = { workspaceId: workspace.id, userId: user.id };
         if (payload.operation === "cutout" || payload.operation === "expand") {
           const original = await readImageToolAsset(
@@ -191,7 +203,11 @@ export async function registerJobRoutes(
             scope,
           );
           if (payload.operation === "expand")
-            await validateExpandAssets(original, payload.expand);
+            await validateExpandAssets(
+              original,
+              payload.expand,
+              payload.resolution,
+            );
         } else
           await validateRegionEditAssets(
             ...(await readEraseAssets(client, erase.env, payload, scope)),

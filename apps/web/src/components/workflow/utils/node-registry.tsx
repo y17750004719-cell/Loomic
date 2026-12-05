@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { LayerDecompositionPanel } from "../layer-frame/layer-decomposition-panel";
 import { LayerFrameNode } from "../layer-frame/layer-frame-node";
 import { LayerFrameToolbar } from "../layer-frame/layer-frame-toolbar";
 import { ensurePersistedLayerFrame } from "../layer-frame/use-layer-frame-composite";
@@ -332,6 +333,7 @@ function GenerationComposerOverlay({
       ),
     );
   };
+  const [decompositionAssetId, setDecompositionAssetId] = useState<string>();
   const [editor, setEditor] = useState<{ assetId: string }>();
   const [regionEdit, setRegionEdit] = useState<{
     operation: Exclude<ImageAction, "decompose">;
@@ -550,6 +552,7 @@ function GenerationComposerOverlay({
     inViewport &&
     !editor &&
     !regionEdit &&
+    !decompositionAssetId &&
     !hideToolbar &&
     !dragging &&
     !node.resizing &&
@@ -559,6 +562,15 @@ function GenerationComposerOverlay({
     x: viewport.x + (x + size.width / 2) * viewport.zoom,
     y: bottom + 8,
   };
+  const decomposeBinding = actions?.decompose;
+  const decomposeModel =
+    decomposeBinding?.type === "model"
+      ? (imageModels?.find(
+          (item) =>
+            item.id ===
+            `${decomposeBinding.connectionId}:${decomposeBinding.modelId}`,
+        )?.displayName ?? decomposeBinding.modelId)
+      : undefined;
   const AddonNode = addonNodeTypes[node.type];
   return createPortal(
     <ComposerBoundaryContext.Provider
@@ -637,20 +649,17 @@ function GenerationComposerOverlay({
               activeImageActions.has(action)
             )
               return;
+            if (
+              action === "decompose" &&
+              actions?.decompose?.type !== "model"
+            ) {
+              openSettings(action, trigger);
+              return;
+            }
             void withFreshAsset((assetId) => {
               if (action === "decompose") {
-                if (actions?.decompose?.type !== "model") {
-                  openSettings(action, trigger);
-                  return;
-                }
                 setActionError("");
-                void runLayerDecomposition?.(
-                  node.id,
-                  assetId,
-                  `${size.width}:${size.height}`,
-                ).catch((error) =>
-                  setActionError(sanitizeErrorMessage(error, "拆图层失败。")),
-                );
+                setDecompositionAssetId(assetId);
                 return;
               }
               if (action === "expand") {
@@ -720,6 +729,31 @@ function GenerationComposerOverlay({
                 }
               })();
             });
+          }}
+        />
+      )}
+      {portalTarget && decompositionAssetId && (
+        <LayerDecompositionPanel
+          key={decompositionAssetId}
+          assetId={decompositionAssetId}
+          left={viewport.x + x * viewport.zoom}
+          top={top}
+          width={size.width * viewport.zoom}
+          height={size.height * viewport.zoom}
+          modelName={decomposeModel}
+          settingsOpen={settings?.open === true}
+          onSettings={(trigger) => openSettings("decompose", trigger)}
+          onClose={() => setDecompositionAssetId(undefined)}
+          onSubmit={(note) => {
+            setDecompositionAssetId(undefined);
+            void runLayerDecomposition?.(
+              node.id,
+              decompositionAssetId,
+              `${size.width}:${size.height}`,
+              note || undefined,
+            ).catch((error) =>
+              setActionError(sanitizeErrorMessage(error, "拆图层失败。")),
+            );
           }}
         />
       )}
@@ -808,7 +842,7 @@ function GenerationComposerOverlay({
           />
         )
       )}
-      {generation && !regionEdit && (
+      {generation && !regionEdit && !decompositionAssetId && (
         <div hidden={dragging}>
           {AddonNode ? (
             <ComposerPositionContext.Provider value={position}>

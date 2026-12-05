@@ -104,6 +104,7 @@ export function useImageAction(
                   nodeId,
                   imageAssetId: action.imageAssetId,
                   binding,
+                  note: action.note ?? "",
                   requestId: idempotencyKey,
                 })
               ).job.id
@@ -116,6 +117,9 @@ export function useImageAction(
                     nodeId,
                     imageAssetId: action.imageAssetId,
                     expand: action.expand,
+                    ...(action.resolution
+                      ? { resolution: action.resolution }
+                      : {}),
                     binding,
                     note: action.note ?? "",
                     requestId: idempotencyKey,

@@ -9,8 +9,31 @@ import {
   type LayerFrameItem,
   computeLayerCompositionSignature,
   isLayerFrameCompositeFresh,
+  layerDecompositionRequestSchema,
 } from "./layer-frame.js";
 import { getOpenAIImageCapabilities } from "./providers/openai-image.js";
+
+it("accepts an omitted note and trims before validating the decomposition note limit", () => {
+  const uuid = "4927d2e5-639e-421a-8cee-76d90305e373";
+  const request = {
+    canvasId: uuid,
+    imageAssetId: uuid,
+    requestId: uuid,
+    sourceNodeId: "source",
+    nodeId: "frame",
+    binding: { connectionId: "relay/layers", modelId: "layers" },
+  };
+  const note = "拆".repeat(2000);
+  expect(layerDecompositionRequestSchema.parse(request).note).toBe("");
+  expect(
+    layerDecompositionRequestSchema.parse({ ...request, note: ` ${note} ` })
+      .note,
+  ).toBe(note);
+  expect(
+    layerDecompositionRequestSchema.safeParse({ ...request, note: `${note}层` })
+      .success,
+  ).toBe(false);
+});
 
 describe("layer decomposition models", () => {
   it.each(["doubao-seedream-5-5", "dola-seedream-5-5-260101"])(

@@ -151,6 +151,7 @@ export class OpenAIImageProvider implements ImageProvider {
       {
         model: this.modelMap[params.model] ?? entry.model ?? params.model,
         image: await normalizeSeedreamInputImage(params.image, this.name),
+        prompt: params.prompt,
       },
       (error) => formatOpenAIError(error, this.apiKey),
     );

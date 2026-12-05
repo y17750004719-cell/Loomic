@@ -25,7 +25,7 @@ export const layerFrameItemSchema = z.object({
 export type LayerFrameItem = z.infer<typeof layerFrameItemSchema>;
 
 export const layerDecompositionRequestSchema = imageEraseRequestSchema
-  .omit({ selectionAssetId: true, note: true })
+  .omit({ selectionAssetId: true })
   .extend({ nodeId: z.string().min(1).max(512) });
 
 export const layerCompositeRequestSchema = z.object({

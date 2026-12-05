@@ -1,10 +1,15 @@
+import { useImageAction } from "@/components/workflow/hooks/use-image-action";
 import type { WorkflowGraph } from "@/components/workflow/hooks/use-workflow-graph";
 import { useWorkflowRecovery } from "@/components/workflow/hooks/use-workflow-recovery";
 import { containsCenter } from "@/components/workflow/layer-frame/layer-frame-geometry";
 import { LayerFrameNode } from "@/components/workflow/layer-frame/layer-frame-node";
+import { useLayerDecomposition } from "@/components/workflow/layer-frame/use-layer-decomposition";
 import { useLayerFrameComposite } from "@/components/workflow/layer-frame/use-layer-frame-composite";
 import { useLayerFrameDnd } from "@/components/workflow/layer-frame/use-layer-frame-dnd";
-import type { WorkflowCanvasContextValue } from "@/components/workflow/types";
+import type {
+  WorkflowCanvasContextValue,
+  WorkflowCanvasProps,
+} from "@/components/workflow/types";
 import type { WorkflowNode } from "@/components/workflow/types";
 import { SelectedGenerationComposer } from "@/components/workflow/utils/node-registry";
 import { useSelectionTools } from "@/components/workflow/utils/selection-tools";
@@ -746,24 +751,48 @@ it.each(["decompose", "expand"] as const)(
 it.each([
   ["preview", "下载"],
   ["preview", "裁剪"],
-  ["preview", "拆图层"],
+  ["preview", "拆图层", "default"],
+  ["preview", "拆图层", "empty-enter"],
+  ["preview", "拆图层", "image-error"],
+  ["generator", "拆图层", "close"],
+  ["preview", "拆图层", "click"],
+  ["preview", "拆图层", "keyboard"],
+  ["preview", "拆图层", "close"],
+  ["preview", "拆图层", "settings"],
+  ["preview", "拆图层", "unbound"],
   ["preview", "全隐藏"],
   ["frame", "下载"],
   ["frame", "裁剪"],
   ["frame", "全隐藏"],
 ])(
-  "waits for fresh composition and persistence before %s %s",
-  async (target, tool) => {
+  "waits for fresh composition and persistence before %s %s %s",
+  async (target, tool, mode?) => {
     const frame = sampleFrame();
     const preview: WorkflowNode = {
       id: "preview",
-      type: "image-preview",
+      type: target === "generator" ? "image-generator" : "image-preview",
       selected: true,
       position: { x: 0, y: 0 },
-      data: { label: "Preview" },
+      data: {
+        label: "Preview",
+        ...(target === "generator" && {
+          currentOutputId: "output",
+          outputs: [
+            {
+              id: "output",
+              assetId: "generated",
+              mimeType: "image/png",
+              width: 640,
+              height: 320,
+              createdAt: "",
+              jobId: "generation",
+            },
+          ],
+        }),
+      },
     };
     frame.selected = target === "frame";
-    preview.selected = target === "preview";
+    preview.selected = target !== "frame";
     const boundary = document.createElement("div");
     document.body.append(boundary);
     Object.defineProperties(boundary, {
@@ -812,7 +841,21 @@ it.each([
       runLayerDecomposition,
       uploadAsset: vi.fn(),
       appendImage: vi.fn(),
-      actions: { decompose: { type: "model" } },
+      actions:
+        mode === "unbound"
+          ? {}
+          : {
+              decompose: {
+                type: "model",
+                connectionId: "relay/layers",
+                modelId: "seedream",
+              },
+            },
+      availableImages: [],
+      videoModels: [],
+      imageModels: [
+        { id: "relay/layers:seedream", displayName: "Seedream 5.5" },
+      ],
     } as unknown as WorkflowCanvasContextValue;
     const view = render(
       <ReactFlowProvider initialNodes={[frame, preview]}>
@@ -839,26 +882,133 @@ it.each([
       const control = within(
         view.getByRole("toolbar", { name: "图片工具" }),
       ).getByRole("button", { name: tool === "下载" ? "下载图片" : tool });
+      if (target === "generator")
+        expect(view.getByPlaceholderText("今天我们要创作什么")).toBeTruthy();
       fireEvent.click(control);
-      expect(ensureFresh).toHaveBeenCalledWith(frame.id);
-      expect(persistNow).not.toHaveBeenCalled();
-      await act(async () => fresh.resolve("fresh-image"));
-      expect(persistNow).toHaveBeenCalledOnce();
-      expect(click).not.toHaveBeenCalled();
-      expect(runLayerDecomposition).not.toHaveBeenCalled();
-      expect(view.queryByRole("dialog")).toBeNull();
-      await act(async () => saved.resolve());
+      if (mode === "unbound") {
+        expect(view.getByRole("dialog", { name: "自定义工具栏" })).toBeTruthy();
+        expect(view.queryByRole("region", { name: "拆图层执行栏" })).toBeNull();
+        expect(ensureFresh).not.toHaveBeenCalled();
+        return;
+      }
+      if (target === "generator") {
+        expect(ensureFresh).not.toHaveBeenCalled();
+      } else {
+        expect(ensureFresh).toHaveBeenCalledWith(frame.id);
+        expect(persistNow).not.toHaveBeenCalled();
+        await act(async () => fresh.resolve("fresh-image"));
+        expect(persistNow).toHaveBeenCalledOnce();
+        expect(click).not.toHaveBeenCalled();
+        expect(runLayerDecomposition).not.toHaveBeenCalled();
+        expect(view.queryByRole("dialog")).toBeNull();
+        await act(async () => saved.resolve());
+      }
       if (tool === "下载")
         expect(click.mock.contexts[0]).toMatchObject({
           href: expect.stringContaining("fresh-image"),
         });
-      else if (tool === "拆图层")
-        expect(runLayerDecomposition).toHaveBeenCalledWith(
-          preview.id,
-          "fresh-image",
-          expect.any(String),
+      else if (tool === "拆图层") {
+        expect(view.queryByRole("toolbar", { name: "拆图层工具" })).toBeNull();
+        expect(view.queryByRole("button", { name: "放大" })).toBeNull();
+        expect(view.queryByRole("button", { name: "缩小" })).toBeNull();
+        const panel = view.getByRole("region", { name: "拆图层执行栏" });
+        const image = view.getByAltText("拆图层原图");
+        expect(image).toHaveProperty(
+          "src",
+          expect.stringContaining(
+            target === "generator" ? "generated" : "fresh-image",
+          ),
         );
-      else
+        expect(view.queryByRole("toolbar", { name: "图片工具" })).toBeNull();
+        expect(view.queryByPlaceholderText("今天我们要创作什么")).toBeNull();
+        Object.defineProperties(image, {
+          naturalWidth: { value: 640 },
+          naturalHeight: { value: 320 },
+        });
+        fireEvent.load(image);
+        expect(Number.parseFloat(image.style.width)).toBeGreaterThan(0);
+        expect(Number.parseFloat(image.style.width)).toBeCloseTo(
+          Number.parseFloat(image.style.height) * 2,
+        );
+        const close = within(panel).getByRole("button", { name: "关闭拆图层" });
+        expect(panel.firstElementChild).toBe(close);
+        const field = within(panel).getByRole("textbox", {
+          name: "拆分说明（选填）",
+        });
+        const submit = within(panel).getByRole("button", {
+          name: "拆图层",
+        });
+        expect(
+          boundary.querySelector("[data-workflow-local-editor]"),
+        ).not.toBeNull();
+        expect(within(panel).getByText("Seedream 5.5")).toBeTruthy();
+        expect(runLayerDecomposition).not.toHaveBeenCalled();
+        if (mode === "image-error") {
+          fireEvent.error(image);
+          expect(within(panel).getByRole("alert").textContent).toContain(
+            "无法加载",
+          );
+          expect(submit).toHaveProperty("disabled", true);
+          fireEvent.keyDown(field, { key: "Enter" });
+          expect(runLayerDecomposition).not.toHaveBeenCalled();
+          fireEvent.click(close);
+        } else if (mode === "settings") {
+          fireEvent.change(field, { target: { value: "保留说明" } });
+          fireEvent.click(
+            within(panel).getByRole("button", { name: "更改设置" }),
+          );
+          const settings = view.getByRole("dialog", { name: "自定义工具栏" });
+          fireEvent.click(
+            within(settings).getByRole("button", { name: "完成" }),
+          );
+          expect(field).toHaveProperty("value", "保留说明");
+          fireEvent.click(close);
+          expect(runLayerDecomposition).not.toHaveBeenCalled();
+        } else if (mode === "close") {
+          fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+          expect(view.getByAltText("拆图层原图")).toBeTruthy();
+          fireEvent.keyDown(field, { key: "Escape" });
+          if (target === "generator")
+            expect(
+              view.getByPlaceholderText("今天我们要创作什么"),
+            ).toBeTruthy();
+          expect(runLayerDecomposition).not.toHaveBeenCalled();
+        } else {
+          const note = "只拆出人物和背景";
+          if (mode === "keyboard") {
+            fireEvent.change(field, { target: { value: "拆".repeat(2001) } });
+            expect(submit).toHaveProperty("disabled", true);
+            const alert = within(panel).getByRole("alert");
+            expect(alert.textContent).toContain("2000");
+            expect(alert.classList.contains("text-sm")).toBe(true);
+            expect(alert.classList.contains("text-destructive")).toBe(true);
+            fireEvent.keyDown(field, { key: "Enter" });
+            expect(runLayerDecomposition).not.toHaveBeenCalled();
+          }
+          if (mode !== "default" && mode !== "empty-enter")
+            fireEvent.change(field, { target: { value: ` ${note} ` } });
+          if (mode === "keyboard") {
+            expect(
+              fireEvent.keyDown(field, { key: "Enter", shiftKey: true }),
+            ).toBe(true);
+            expect(runLayerDecomposition).not.toHaveBeenCalled();
+            fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+            expect(runLayerDecomposition).not.toHaveBeenCalled();
+            fireEvent.keyDown(field, { key: "Enter" });
+          } else if (mode === "empty-enter") {
+            fireEvent.keyDown(field, { key: "Enter" });
+          } else {
+            fireEvent.click(submit);
+          }
+          expect(runLayerDecomposition).toHaveBeenCalledExactlyOnceWith(
+            preview.id,
+            "fresh-image",
+            expect.any(String),
+            mode === "default" || mode === "empty-enter" ? undefined : note,
+          );
+        }
+        expect(view.queryByRole("region", { name: "拆图层执行栏" })).toBeNull();
+      } else
         expect(view.getByAltText("裁剪预览")).toHaveProperty(
           "src",
           expect.stringContaining("fresh-image"),
@@ -868,6 +1018,101 @@ it.each([
       click.mockRestore();
       boundary.remove();
       localStorage.removeItem(key);
+    }
+  },
+);
+
+it.each([undefined, "只拆出人物和背景"])(
+  "retries the failed decomposition with its original note %s",
+  async (note) => {
+    const uuid = "4927d2e5-639e-421a-8cee-76d90305e373";
+    const frame = sampleFrame();
+    const nodesRef = { current: [frame] };
+    const updateNodeData = vi.fn(
+      (_id: string, patch: Partial<WorkflowNode["data"]>) => {
+        frame.data = { ...frame.data, ...patch };
+      },
+    );
+    const appendImage = vi.fn((_id, data) => {
+      frame.data = data;
+      return frame.id;
+    });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ message: "提交失败" }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(Response.json({ job: { id: "job" } }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const hook = renderHook(() => {
+        const runImageAction = useImageAction(
+          { accessToken: "token", canvas: { id: uuid } } as WorkflowCanvasProps,
+          { nodesRef, updateNodeData } as unknown as WorkflowGraph,
+          {
+            decompose: {
+              type: "model",
+              connectionId: "relay/layers",
+              modelId: "seedream",
+            },
+          },
+          appendImage,
+          async () => {},
+        );
+        return {
+          runImageAction,
+          runLayerDecomposition: useLayerDecomposition(runImageAction),
+        };
+      });
+      await act(() =>
+        hook.result.current.runLayerDecomposition("source", uuid, "1:1", note),
+      );
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(frame.data.status).toBe("failed");
+      expect(frame.data.imageAction?.note).toBe(note);
+      const view = render(
+        <ReactFlowProvider>
+          <WorkflowCanvasContext.Provider
+            value={
+              {
+                nodesRef,
+                runImageAction: hook.result.current.runImageAction,
+              } as WorkflowCanvasContextValue
+            }
+          >
+            <LayerFrameNode
+              id={frame.id}
+              data={frame.data}
+              type="layer-frame"
+              selected={false}
+              draggable
+              deletable
+              selectable
+              dragging={false}
+              zIndex={0}
+              isConnectable
+              positionAbsoluteX={0}
+              positionAbsoluteY={0}
+            />
+          </WorkflowCanvasContext.Provider>
+        </ReactFlowProvider>,
+      );
+      fireEvent.click(
+        within(view.container).getByRole("button", { name: "重试" }),
+      );
+      await waitFor(() => expect(frame.data.jobId).toBe("job"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      view.unmount();
+      hook.unmount();
+      const requests = fetch.mock.calls.map(([, init]) =>
+        JSON.parse(String(init?.body)),
+      );
+      expect(requests[0]).toEqual(requests[1]);
+      expect(requests[1]).toMatchObject({ nodeId: frame.id });
+      if (note) expect(requests[1]).toHaveProperty("note", note);
+      else expect(requests[1]).not.toHaveProperty("note");
+    } finally {
+      vi.unstubAllGlobals();
     }
   },
 );
