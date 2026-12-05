@@ -12,7 +12,6 @@ export function LayerFrameToolbar({
   top,
   toolbarTop,
   right,
-  boundaryWidth,
 }: {
   node: WorkflowNode;
   selected: LayerFrameItem | undefined;
@@ -20,7 +19,6 @@ export function LayerFrameToolbar({
   top: number;
   toolbarTop: number;
   right: number;
-  boundaryWidth: number;
 }) {
   const { layerFrames, updateNodeData } = useWorkflowCanvas();
   const [panel, setPanel] = useState(true);
@@ -70,12 +68,8 @@ export function LayerFrameToolbar({
             updateNodeData(node.id, { layers });
             layerFrames.commit();
           }}
-          left={
-            right + 268 <= boundaryWidth
-              ? right + 12
-              : Math.max(4, 2 * x - right - 268)
-          }
-          top={Math.max(4, top)}
+          left={right + 12}
+          top={top}
         />
       )}
     </>

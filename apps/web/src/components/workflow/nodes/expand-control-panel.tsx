@@ -1,18 +1,14 @@
 import { Button } from "@/components/ui/button";
 import type { ImageExpandResolution } from "@loomic/shared";
 import { Check, Scan, X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useState } from "react";
 import {
   type ExpandFrame,
   type ExpandPresetId,
   expandPresets,
 } from "../utils/expand-geometry";
 
-const gap = 12;
-const panelWidth = 300;
-
 export function ExpandControlPanel({
-  boundary,
   outer,
   preset,
   resolution,
@@ -33,7 +29,6 @@ export function ExpandControlPanel({
   onClose,
   onSubmit,
 }: {
-  boundary: HTMLElement | null;
   outer: ExpandFrame;
   preset: ExpandPresetId | undefined;
   resolution: ImageExpandResolution | undefined;
@@ -54,63 +49,16 @@ export function ExpandControlPanel({
   onClose: () => void;
   onSubmit: () => void;
 }) {
-  const panel = useRef<HTMLElement>(null);
-  const [bounds, setBounds] = useState({ width: 0, height: 0, panelHeight: 0 });
   const [group, setGroup] = useState("general");
   const presetName = useId();
-  useLayoutEffect(() => {
-    const element = panel.current;
-    if (!element) return;
-    const measure = () => {
-      const width = boundary?.clientWidth || window.innerWidth;
-      const height = boundary?.clientHeight || window.innerHeight;
-      const panelHeight = element.offsetHeight;
-      setBounds((prior) =>
-        prior.width === width &&
-        prior.height === height &&
-        prior.panelHeight === panelHeight
-          ? prior
-          : { width, height, panelHeight },
-      );
-    };
-    measure();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(measure);
-    observer?.observe(element);
-    if (boundary) observer?.observe(boundary);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [boundary]);
-  const width = Math.min(
-    panelWidth,
-    Math.max(0, (bounds.width || panelWidth + gap * 2) - gap * 2),
-  );
-  const right = outer.left + outer.width + gap;
-  const left =
-    right + width <= bounds.width - gap ? right : outer.left - width - gap;
-  const position = {
-    left: Math.max(gap, Math.min(left, bounds.width - width - gap)),
-    top: Math.max(
-      gap,
-      Math.min(outer.top, bounds.height - bounds.panelHeight - gap),
-    ),
-  };
   return (
     <section
-      ref={panel}
       aria-label="扩图面板"
-      className="nodrag nopan nowheel pointer-events-auto absolute grid gap-3 overflow-auto overscroll-contain rounded-2xl border border-border bg-card/95 p-4 text-sm shadow-card backdrop-blur-lg"
+      className="nodrag nopan nowheel pointer-events-auto absolute z-20 grid gap-3 overflow-auto overscroll-contain rounded-2xl border border-border bg-card/95 p-4 text-sm shadow-card backdrop-blur-lg"
       style={{
-        ...position,
-        width,
-        maxHeight: bounds.height
-          ? Math.max(0, bounds.height - gap * 2)
-          : undefined,
+        left: outer.left + outer.width + 12,
+        top: outer.top,
+        width: 300,
       }}
       onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}

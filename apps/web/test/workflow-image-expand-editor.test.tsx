@@ -85,6 +85,31 @@ function pointer(element: HTMLElement, event: string, x: number, y: number) {
   fireEvent(element, input);
 }
 
+it.each([-40, 890])(
+  "keeps the expand panel anchored near the right edge at top %i",
+  async (top) => {
+    const detail = canvas();
+    const source = detail.content.nodes.find(({ id }) => id === "generator");
+    if (!source) throw new Error("Missing generator fixture");
+    source.position = { x: 980, y: top - 100 };
+    show(detail, [], {
+      imageActions: { expand: binding },
+      imageModels: [model],
+    });
+    await open();
+
+    const panel = findPanel();
+    expect(panel).toHaveStyle({
+      left: "1392px",
+      top: `${top}px`,
+      width: "300px",
+    });
+    expect(panel.style.maxHeight).toBe("");
+    expect(panel.parentElement).toHaveClass("overflow-hidden", "z-[25]");
+    expect(panel.parentElement).toHaveStyle({ right: "400px" });
+  },
+);
+
 it("uses each edge at the contained image scale, and keeps an unbound editor open through settings", async () => {
   show(canvas(), [], {
     imageActions: { repaint: binding },
@@ -115,10 +140,11 @@ it("uses each edge at the contained image scale, and keeps an unbound editor ope
     expect(edge.parentElement).toHaveStyle(expected);
   }
   expect(panel.queryByRole("radio", { checked: true })).toBeNull();
+  const boundary = findPanel().parentElement;
   fireEvent.click(panel.getByRole("button", { name: "未绑定来源 · 去设置" }));
-  expect(
-    within(screen.getByRole("dialog")).getByRole("button", { name: "扩图" }),
-  ).toBeVisible();
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("button", { name: "扩图" })).toBeVisible();
+  expect(boundary).not.toContainElement(dialog);
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(button("向右扩图").parentElement).toHaveStyle(

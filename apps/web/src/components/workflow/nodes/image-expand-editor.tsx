@@ -27,7 +27,6 @@ export function ImageExpandEditor({
   assetId,
   nodeId,
   frame,
-  boundary,
   settingsOpen,
   onSettings,
   onClose,
@@ -35,7 +34,6 @@ export function ImageExpandEditor({
   assetId: string;
   nodeId: string;
   frame: ExpandFrame;
-  boundary: HTMLElement | null;
   settingsOpen: boolean;
   onSettings: (trigger: HTMLElement) => void;
   onClose: () => void;
@@ -210,7 +208,6 @@ export function ImageExpandEditor({
         />
       )}
       <ExpandControlPanel
-        boundary={boundary}
         outer={outer}
         preset={preset}
         resolution={source?.type === "model" ? effectiveResolution : undefined}
