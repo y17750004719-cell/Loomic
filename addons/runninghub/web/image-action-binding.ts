@@ -2,6 +2,7 @@ import type { ImageActionKind } from "@loomic/addon-sdk";
 import {
   type Definition,
   imageActionSourceSchema,
+  isSingleImageAction,
   mappedActionInputs,
 } from "../workflow.js";
 import { requestWorkflow } from "./api.js";
@@ -27,7 +28,9 @@ export function bindingError(
       binding,
       definitions.find(({ id }) => id === binding?.definitionId),
       placeholder,
-      action === "expand" ? undefined : placeholder,
+      isSingleImageAction(action) || action === "expand"
+        ? undefined
+        : placeholder,
       action === "expand" ? "" : "改",
     );
     return "";

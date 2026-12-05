@@ -1,6 +1,7 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas } from "@/lib/server-api";
 import { getAddonNode, getNodeDescriptor } from "@/providers/addon-nodes";
+import { imageActionAdapters } from "@/providers/addons";
 import { useEffect } from "react";
 import type { WorkflowCanvasProps, WorkflowNode } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
@@ -25,7 +26,14 @@ function hasRecoverableStatus(data: WorkflowNode["data"]) {
     (data.status === "failed" &&
       (data.imageAction?.kind === "expand" ||
         data.imageAction?.kind === "decompose") &&
-      Boolean(data.imageAction.requestId))
+      Boolean(data.imageAction.requestId)) ||
+    (data.status === "failed" &&
+      data.imageAction?.kind === "upscale" &&
+      (Boolean(data.imageAction.requestId) ||
+        imageActionAdapters.some(
+          ({ idempotencyField }) =>
+            typeof data.imageAction?.[idempotencyField] === "string",
+        )))
   );
 }
 
@@ -63,6 +71,18 @@ export function useWorkflowRecovery(
             node.data.imageAction?.requestId &&
             current.data.imageAction?.requestId !==
               node.data.imageAction.requestId
+          )
+            continue;
+          if (
+            node.data.imageAction?.kind === "upscale" &&
+            (current.data.imageAction?.kind !== "upscale" ||
+              current.data.imageAction.requestId !==
+                node.data.imageAction.requestId ||
+              imageActionAdapters.some(
+                ({ idempotencyField }) =>
+                  current.data.imageAction?.[idempotencyField] !==
+                  node.data.imageAction?.[idempotencyField],
+              ))
           )
             continue;
           const pendingField = descriptor?.pendingField;

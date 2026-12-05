@@ -191,6 +191,10 @@ export const expandPaddingSchema = z
 export const DEFAULT_EXPAND_PROMPT =
   "Seamlessly extend the image into the expanded border, matching the original scene, lighting, perspective, colors, and style while keeping the original region unchanged.";
 
+export function isSingleImageAction(action: ImageActionKind): boolean {
+  return action === "cutout" || action === "upscale";
+}
+
 export function mappedActionInputs(
   action: ImageActionKind,
   rawSource: unknown,
@@ -216,7 +220,7 @@ export function mappedActionInputs(
     );
   if (!imageField(map.image)) throw new Error("请选择原图字段。");
   if (
-    action !== "cutout" &&
+    !isSingleImageAction(action) &&
     (!map.mask ||
       !imageField(map.mask) ||
       map.mask === map.image ||
@@ -239,7 +243,7 @@ export function mappedActionInputs(
   )
     throw new Error("参数字段已变更，请重新绑定。");
   const values = { ...params, [map.image]: image };
-  if (action !== "cutout" && action !== "expand" && map.mask && mask)
+  if (!isSingleImageAction(action) && action !== "expand" && map.mask && mask)
     values[map.mask] = mask;
   if (action === "repaint" || (action === "expand" && map.prompt)) {
     if (

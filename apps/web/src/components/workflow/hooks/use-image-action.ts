@@ -38,7 +38,7 @@ export function useImageAction(
           data.imageAction?.sourceNodeId === action.sourceNodeId &&
           data.imageAction.kind === action.kind &&
           (data.status === "running" || data.status === "queued") &&
-          Boolean(data.jobId),
+          (action.kind === "upscale" || Boolean(data.jobId)),
       );
       if (submitting.current.has(lock) || existing) {
         if (action.kind === "expand" && !retryId)
@@ -54,7 +54,9 @@ export function useImageAction(
         (item) => item.sourceType === source?.type,
       );
       const binding =
-        (action.kind === "expand" || action.kind === "decompose") &&
+        (action.kind === "expand" ||
+          action.kind === "upscale" ||
+          action.kind === "decompose") &&
         source?.type === "model"
           ? imageEraseBindingSchema.safeParse(source).data
           : undefined;
@@ -108,33 +110,46 @@ export function useImageAction(
                   requestId: idempotencyKey,
                 })
               ).job.id
-            : binding && action.expand
+            : binding && action.kind === "upscale"
               ? (
                   await createImageRegionEditJob(accessToken, {
-                    operation: "expand",
+                    operation: "upscale",
                     canvasId: canvas.id,
                     sourceNodeId: action.sourceNodeId,
                     nodeId,
                     imageAssetId: action.imageAssetId,
-                    expand: action.expand,
-                    ...(action.resolution
-                      ? { resolution: action.resolution }
-                      : {}),
                     binding,
                     note: action.note ?? "",
                     requestId: idempotencyKey,
                   })
                 ).job.id
-              : await prepared?.submit({
-                  projectId: canvas.projectId,
-                  canvasId: canvas.id,
-                  nodeId,
-                  imageAssetId: action.imageAssetId,
-                  maskAssetId: action.maskAssetId,
-                  expand: action.expand,
-                  note: action.note,
-                  idempotencyKey,
-                });
+              : binding && action.expand
+                ? (
+                    await createImageRegionEditJob(accessToken, {
+                      operation: "expand",
+                      canvasId: canvas.id,
+                      sourceNodeId: action.sourceNodeId,
+                      nodeId,
+                      imageAssetId: action.imageAssetId,
+                      expand: action.expand,
+                      ...(action.resolution
+                        ? { resolution: action.resolution }
+                        : {}),
+                      binding,
+                      note: action.note ?? "",
+                      requestId: idempotencyKey,
+                    })
+                  ).job.id
+                : await prepared?.submit({
+                    projectId: canvas.projectId,
+                    canvasId: canvas.id,
+                    nodeId,
+                    imageAssetId: action.imageAssetId,
+                    maskAssetId: action.maskAssetId,
+                    expand: action.expand,
+                    note: action.note,
+                    idempotencyKey,
+                  });
         if (!jobId) throw new Error("图片工具未返回任务编号。");
         updateNodeData(nodeId, { jobId, imageAction: pending });
         await persistNow().catch(() => undefined);

@@ -569,7 +569,10 @@ describe("registerAllProviders OpenAI connections", () => {
             method: "PUT",
             url: "/api/workspace/settings",
             payload: {
-              imageActions: { expand: { type: "model", ...expandBinding } },
+              imageActions: {
+                expand: { type: "model", ...expandBinding },
+                upscale: { type: "model", ...expandBinding },
+              },
             },
           })
         ).statusCode,
@@ -667,6 +670,74 @@ describe("registerAllProviders OpenAI connections", () => {
         await app.inject(`${canvasContentUrl}?recoverJobs=true`)
       ).json().canvas.content;
       expect(recovered.nodes[2].data.jobId).toBe(expanded.json().job.id);
+      const upscaleRequest = {
+        operation: "upscale",
+        canvasId,
+        sourceNodeId: "preview",
+        nodeId: "placeholder",
+        imageAssetId,
+        binding: expandBinding,
+        requestId: crypto.randomUUID(),
+      };
+      const saveUpscale = async (assetId: string) => {
+        recovered.nodes[0].data.assetId = assetId;
+        recovered.nodes[2].data = {
+          status: "queued",
+          imageAction: {
+            kind: "upscale",
+            sourceNodeId: "preview",
+            imageAssetId: assetId,
+            requestId: upscaleRequest.requestId,
+          },
+        };
+        const saved = await app.inject({
+          method: "PUT",
+          url: canvasContentUrl,
+          payload: { content: recovered },
+        });
+        expect(saved.statusCode, saved.body).toBe(200);
+      };
+      const submitUpscale = (patch: Record<string, unknown> = {}) =>
+        app.inject({
+          method: "POST",
+          url: "/api/jobs/image-region-edit",
+          payload: { ...upscaleRequest, ...patch },
+        });
+      const oversized = await upload(
+        "oversized.png",
+        await sharp({
+          create: {
+            width: 6000,
+            height: 4001,
+            channels: 3,
+            background: "white",
+          },
+        })
+          .png()
+          .toBuffer(),
+      );
+      await saveUpscale(oversized);
+      const rejected = await submitUpscale({ imageAssetId: oversized });
+      expect(rejected.statusCode, rejected.body).toBe(400);
+      expect(rejected.body).toContain("2400 万像素");
+      await saveUpscale(imageAssetId);
+      expect((await submitUpscale({ nodeId: undefined })).statusCode).toBe(409);
+      expect(
+        (await submitUpscale({ requestId: crypto.randomUUID() })).statusCode,
+      ).toBe(409);
+      const upscaled = await submitUpscale();
+      expect(upscaled.statusCode, upscaled.body).toBe(201);
+      const upscaleJob = upscaled.json().job;
+      expect(upscaleJob.payload).toMatchObject({
+        node_id: "placeholder",
+        region_edit: upscaleRequest,
+      });
+      expect((await submitUpscale()).json().job.id).toBe(upscaleJob.id);
+      expect((await submitUpscale({ note: "changed" })).statusCode).toBe(409);
+      const upscaleRecovery = (
+        await app.inject(`${canvasContentUrl}?recoverJobs=true`)
+      ).json().canvas.content;
+      expect(upscaleRecovery.nodes[2].data.jobId).toBe(upscaleJob.id);
       expect(upstream).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

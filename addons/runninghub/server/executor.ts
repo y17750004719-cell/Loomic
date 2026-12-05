@@ -7,6 +7,7 @@ import {
 import {
   type Definition,
   type Values,
+  isSingleImageAction,
   sourceLabel,
 } from "@loomic/addon-runninghub/workflow";
 import type {
@@ -231,7 +232,7 @@ export async function executeWorkflow(
         if (error instanceof ImageExpandInputError) throw error;
         throw new ImageExpandInputError();
       }
-    } else if (action && action.kind !== "cutout") {
+    } else if (action && !isSingleImageAction(action.kind)) {
       if (!action.maskAssetId) fail("invalid_input", "缺少蒙版素材。");
       const original = await readImage(action.imageAssetId);
       const mask = await readImage(action.maskAssetId);

@@ -67,7 +67,7 @@ export function ImageEraseEditor({
   operation = "erase",
 }: {
   assetId: string;
-  operation?: Exclude<ImageAction, "expand" | "decompose">;
+  operation?: Exclude<ImageAction, "expand" | "decompose" | "upscale">;
   nodeId: string;
   left: number;
   top: number;

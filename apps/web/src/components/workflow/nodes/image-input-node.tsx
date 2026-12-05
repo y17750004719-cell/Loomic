@@ -95,9 +95,13 @@ export function ImageInputNode({
                   ? data.status === "running"
                     ? "正在扩图…"
                     : "扩图排队中…"
-                  : data.status === "running"
-                    ? "正在处理图片…"
-                    : "等待处理图片…"}
+                  : data.imageAction.kind === "upscale"
+                    ? data.status === "running"
+                      ? "正在高清处理…"
+                      : "高清排队中…"
+                    : data.status === "running"
+                      ? "正在处理图片…"
+                      : "等待处理图片…"}
               </output>
             )}
           </div>

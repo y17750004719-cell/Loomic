@@ -5,6 +5,10 @@ import { assetDownloadUrl } from "@/lib/local-media-url";
 import { imageActionAdapters } from "@/providers/addons";
 import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
 import {
+  imageEraseBindingSchema,
+  imageToolModelBindingFor,
+} from "@loomic/shared";
+import {
   type InternalNode,
   type NodeTypes,
   useReactFlow,
@@ -336,7 +340,7 @@ function GenerationComposerOverlay({
   const [decompositionAssetId, setDecompositionAssetId] = useState<string>();
   const [editor, setEditor] = useState<{ assetId: string }>();
   const [regionEdit, setRegionEdit] = useState<{
-    operation: Exclude<ImageAction, "decompose">;
+    operation: Exclude<ImageAction, "decompose" | "upscale">;
     assetId: string;
   }>();
   const [preparedSource, setPreparedSource] = useState<{
@@ -656,6 +660,28 @@ function GenerationComposerOverlay({
               openSettings(action, trigger);
               return;
             }
+            const source = actions?.[action];
+            const adapter = imageActionAdapters.find(
+              (item) => item.sourceType === source?.type,
+            );
+            if (action === "upscale") {
+              const binding = imageEraseBindingSchema.safeParse(source).data;
+              const model =
+                binding &&
+                imageModels?.find(
+                  (item) =>
+                    item.id === `${binding.connectionId}:${binding.modelId}`,
+                );
+              if (
+                !source ||
+                (source.type === "model"
+                  ? !model || !imageToolModelBindingFor(model, "upscale")
+                  : !adapter)
+              ) {
+                openSettings(action, trigger);
+                return;
+              }
+            }
             void withFreshAsset((assetId) => {
               if (action === "decompose") {
                 setActionError("");
@@ -667,18 +693,14 @@ function GenerationComposerOverlay({
                 setRegionEdit({ assetId, operation: action });
                 return;
               }
-              const source = actions?.[action];
               if (
-                source?.type === "model" ||
-                (!source && action !== "cutout")
+                action !== "upscale" &&
+                (source?.type === "model" || (!source && action !== "cutout"))
               ) {
                 setRegionEdit({ assetId, operation: action });
                 return;
               }
-              const adapter = imageActionAdapters.find(
-                (item) => item.sourceType === source?.type,
-              );
-              if (!source || !adapter) {
+              if (!source || (!adapter && action !== "upscale")) {
                 openSettings(action);
                 return;
               }
@@ -698,13 +720,31 @@ function GenerationComposerOverlay({
               setActionError("");
               setFailedAction(undefined);
               void (async () => {
+                let preparingSource = !!adapter;
                 try {
-                  const prepared = await adapter.prepare(
+                  const prepared = await adapter?.prepare(
                     accessToken,
                     action,
                     source,
                   );
-                  if (prepared.createMask) {
+                  preparingSource = false;
+                  if (action === "upscale") {
+                    const targetAspectRatio =
+                      node.data.aspectRatio ??
+                      [size.width, size.height]
+                        .map((dimension) => Math.max(1, Math.round(dimension)))
+                        .join(":");
+                    await runImageAction(
+                      {
+                        kind: action,
+                        sourceNodeId: node.id,
+                        imageAssetId: assetId,
+                        source,
+                      },
+                      undefined,
+                      { targetAspectRatio, ...(prepared ? { prepared } : {}) },
+                    );
+                  } else if (prepared?.createMask) {
                     const nextRegion = { assetId, operation: action };
                     setPreparedSource({
                       key: stableKey([nextRegion, source, accessToken]),
@@ -719,6 +759,8 @@ function GenerationComposerOverlay({
                       source,
                     });
                 } catch (error) {
+                  if (action === "upscale" && preparingSource)
+                    openSettings(action, trigger);
                   setFailedAction(action);
                   setActionError(
                     sanitizeErrorMessage(error, "图片工具无法提交。"),

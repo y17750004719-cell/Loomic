@@ -300,9 +300,14 @@ describe("generation job executors", () => {
     },
   );
 
-  it.each(["sync", "async"])(
-    "replaces region params before %s provider submission",
-    async (mode) => {
+  it.each([
+    { mode: "sync", operation: "repaint" },
+    { mode: "async", operation: "repaint" },
+    { mode: "sync", operation: "upscale" },
+    { mode: "async", operation: "upscale" },
+  ] as const)(
+    "builds $mode provider params for $operation",
+    async ({ mode, operation }) => {
       const model = "gpt-image-1";
       const connectionId = "fixture/image";
       const modelInfo = {
@@ -329,11 +334,13 @@ describe("generation job executors", () => {
       const { buildRegionEditGenerateParams: build } = await vi.importActual<
         typeof import("./region-edit-request.js")
       >("./region-edit-request.js");
-      buildParams.mockImplementationOnce((params, region, capabilities) => {
-        // Region jobs currently start with bare params; seed an old key at the builder boundary.
-        params.resolution = "2k";
-        return build(params, region, capabilities);
-      });
+      const instructionsBefore = mocks.regionEditInstruction.mock.calls.length;
+      if (operation === "repaint")
+        buildParams.mockImplementationOnce((params, region, capabilities) => {
+          // Region jobs currently start with bare params; seed an old key at the builder boundary.
+          params.resolution = "2k";
+          return build(params, region, capabilities);
+        });
       vi.mocked(getAvailableImageModels).mockReturnValueOnce([modelInfo]);
       vi.mocked(getImageProvider).mockReturnValueOnce({
         name: connectionId,
@@ -355,9 +362,11 @@ describe("generation job executors", () => {
                 canvasId: jobId,
                 imageAssetId: userId,
                 requestId: workspaceId,
-                selectionAssetId: workspaceId,
+                ...(operation === "repaint"
+                  ? { selectionAssetId: workspaceId }
+                  : {}),
                 sourceNodeId: "source",
-                operation: "repaint",
+                operation,
               },
             },
             { project_id: jobId, vendor_name: connectionId },
@@ -383,6 +392,18 @@ describe("generation job executors", () => {
         mode === "async" ? generate : createPrediction,
       ).not.toHaveBeenCalled();
       const submitted = submit.mock.calls[0]?.[0];
+      if (operation === "upscale") {
+        expect(submitted).toMatchObject({
+          inputImages: ["data:image/png;base64,cG5n"],
+          size: "1024x1536",
+          prompt: expect.stringContaining("Preserve its exact composition"),
+        });
+        expect(submitted).not.toHaveProperty("editMask");
+        expect(mocks.regionEditInstruction).toHaveBeenCalledTimes(
+          instructionsBefore,
+        );
+        return;
+      }
       expect(submitted).toBe(await buildParams.mock.results.at(-1)?.value);
       expect(submitted).toMatchObject({
         inputImages: [

@@ -20,10 +20,12 @@ import {
 import { readLocalAsset } from "../../storage/local-assets.js";
 import { JobServiceError } from "./job-service.js";
 
+const IMAGE_TOOL_PIXEL_LIMIT = 24_000_000;
+
 export function eraseProvider(
   env: ServerEnv,
   binding: ImageRegionEditRequest["binding"],
-  operation: RegionEditOperation | "cutout" | "decompose" = "erase",
+  operation: RegionEditOperation | "cutout" | "upscale" | "decompose" = "erase",
 ) {
   const model = `${binding.connectionId}:${binding.modelId}`;
   const entry = getAvailableImageModels(operation === "decompose").find(
@@ -52,6 +54,50 @@ export function eraseProvider(
   }
   const provider = getImageProvider(entry.provider);
   return { model, provider, modelInfo: entry };
+}
+
+function upscaleInputError() {
+  return new JobServiceError(
+    "job_create_failed",
+    "高清原图无法读取或超过 2400 万像素上限。",
+    400,
+  );
+}
+
+export async function validateUpscaleAsset(original: Buffer) {
+  try {
+    const image = sharp(original, { limitInputPixels: IMAGE_TOOL_PIXEL_LIMIT });
+    const { autoOrient } = await image.metadata();
+    if (
+      !(
+        autoOrient.width > 0 &&
+        autoOrient.height > 0 &&
+        autoOrient.width * autoOrient.height <= IMAGE_TOOL_PIXEL_LIMIT
+      )
+    )
+      throw upscaleInputError();
+    await image.stats();
+  } catch {
+    throw upscaleInputError();
+  }
+}
+
+export async function prepareUpscaleAsset(original: Buffer) {
+  try {
+    const { data, info } = await sharp(original, {
+      limitInputPixels: IMAGE_TOOL_PIXEL_LIMIT,
+    })
+      .rotate()
+      .png()
+      .toBuffer({ resolveWithObject: true });
+    return {
+      dataUrl: `data:image/png;base64,${data.toString("base64")}`,
+      width: info.width,
+      height: info.height,
+    };
+  } catch {
+    throw upscaleInputError();
+  }
 }
 
 export async function readEraseAssets(
@@ -116,13 +162,13 @@ export async function validateRegionEditAssets(
   original: Buffer,
   selection: Buffer,
 ) {
-  const mask = sharp(selection, { limitInputPixels: 24_000_000 });
+  const mask = sharp(selection, { limitInputPixels: IMAGE_TOOL_PIXEL_LIMIT });
   let width: number;
   let height: number;
   let alpha: Buffer;
   try {
     const image = await sharp(original, {
-      limitInputPixels: 24_000_000,
+      limitInputPixels: IMAGE_TOOL_PIXEL_LIMIT,
     }).metadata();
     const meta = await mask.metadata();
     ({ width, height } = image.autoOrient);
@@ -159,7 +205,9 @@ export async function prepareEraseAssets(original: Buffer, selection: Buffer) {
     original,
     selection,
   );
-  const clean = await sharp(original, { limitInputPixels: 24_000_000 })
+  const clean = await sharp(original, {
+    limitInputPixels: IMAGE_TOOL_PIXEL_LIMIT,
+  })
     .rotate()
     .ensureAlpha()
     .png()

@@ -118,6 +118,7 @@ export function SelectionToolbarSettings({
                   ["erase", "擦除"],
                   ["repaint", "局部重绘"],
                   ["expand", "扩图"],
+                  ["upscale", "高清"],
                   ["decompose", "拆图层"],
                 ] as const
               ).map(([id, label]) => (
@@ -126,6 +127,7 @@ export function SelectionToolbarSettings({
                   type="button"
                   size="sm"
                   variant={action === id ? "secondary" : "ghost"}
+                  aria-pressed={action === id}
                   onClick={() => setAction(id)}
                 >
                   {label}

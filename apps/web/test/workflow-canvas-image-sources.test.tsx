@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   canvas,
   getApi,
+  getFlow,
   hasRunningHub,
   show,
 } from "./workflow-canvas.fixtures";
@@ -333,5 +334,142 @@ it.skipIf(!hasRunningHub).each(["addon", "model"] as const)(
     }
     expect(oldSubmit).not.toHaveBeenCalled();
     expect(api.uploadFile).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  undefined,
+  { ...binding, modelId: "missing" },
+  { type: "disabled-addon" },
+])(
+  "opens the upscale source settings for an unavailable binding %#",
+  (upscale) => {
+    show(canvas(), [], {
+      imageModels: [model],
+      imageActions: upscale ? { upscale } : {},
+    });
+    fireEvent.click(button("高清"));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("button", { name: "高清" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(api.createImageRegionEditJob).not.toHaveBeenCalled();
+  },
+);
+
+it("queues upscale directly, retries a stale binding, and displays the polled image", async () => {
+  const nextModel = { ...model, id: "relay/images:next", model: "next" };
+  const nextBinding = { ...binding, modelId: "next" };
+  const { WorkflowCanvasView } = await import(
+    "@/components/workflow/workflow-canvas"
+  );
+  const detail = canvas();
+  const refreshImageActions = vi.fn();
+  const props = {
+    canvas: detail,
+    accessToken: "token",
+    projectName: "Workflow",
+    imageModels: [model, nextModel],
+    refreshImageActions,
+  };
+  const view = show(detail, [], {
+    ...props,
+    imageActions: { upscale: binding },
+  });
+  api.createImageRegionEditJob.mockRejectedValueOnce(
+    Object.assign(new Error("绑定已更改"), { status: 409 }),
+  );
+  let resolveJob!: (value: unknown) => void;
+  api.createImageRegionEditJob.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveJob = resolve;
+      }),
+  );
+  api.fetchWorkflowCanvas.mockResolvedValue({ canvas: detail });
+  api.fetchJob.mockResolvedValue({
+    job: {
+      id: "upscale-job",
+      job_type: "image_generation",
+      status: "succeeded",
+      result: { asset_id: "hd-asset", width: 2048, height: 1024 },
+    },
+  });
+  fireEvent.click(button("高清"));
+  expect(await screen.findByText("绑定已更改")).toBeVisible();
+  expect(refreshImageActions).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const firstRequest = api.createImageRegionEditJob.mock.calls[0]?.[1];
+  expect(firstRequest).toMatchObject({
+    operation: "upscale",
+    sourceNodeId: "generator",
+    imageAssetId: "asset-two",
+    binding: expect.objectContaining({ modelId: "edit" }),
+  });
+  view.rerender(
+    <WorkflowCanvasView {...props} imageActions={{ upscale: nextBinding }} />,
+  );
+  fireEvent.click(button("重试"));
+  expect(await screen.findByText("高清排队中…")).toBeVisible();
+  await waitFor(() =>
+    expect(api.createImageRegionEditJob).toHaveBeenCalledTimes(2),
+  );
+  const retry = api.createImageRegionEditJob.mock.calls[1]?.[1];
+  expect(retry).toMatchObject({
+    nodeId: firstRequest.nodeId,
+    binding: expect.objectContaining({ modelId: "next" }),
+  });
+  expect(retry.requestId).not.toBe(firstRequest.requestId);
+  await act(async () => resolveJob({ job: { id: "upscale-job" } }));
+  await waitFor(() =>
+    expect(
+      getFlow().props.nodes?.find(({ id }) => id === retry.nodeId)?.data,
+    ).toMatchObject({
+      label: "高清结果",
+      assetId: "hd-asset",
+      status: "succeeded",
+      aspectRatio: "2048:1024",
+      originJobId: "upscale-job",
+      imageAction: { kind: "upscale" },
+    }),
+  );
+});
+
+it.skipIf(!hasRunningHub).each(["workflow", "app", "invalid"] as const)(
+  "prepares RunningHub %s upscale exactly once",
+  async (variant) => {
+    const adapter = imageActionAdapters.find(
+      ({ sourceType }) => sourceType === "runninghub",
+    );
+    if (!adapter) throw new Error("Missing RunningHub adapter");
+    const prepare = vi.spyOn(adapter, "prepare");
+    const submit = vi.fn().mockResolvedValue("upscale-job");
+    if (variant === "invalid")
+      prepare.mockRejectedValue(new Error("高清绑定失效"));
+    else prepare.mockResolvedValue({ label: "单图高清", submit });
+    api.fetchJob.mockResolvedValue({
+      job: { id: "upscale-job", job_type: "workflow_run", status: "queued" },
+    });
+    const source = { type: "runninghub", variant, definitionId: "definition" };
+    show(canvas(), [], { imageActions: { upscale: source } });
+    fireEvent.click(button("高清"));
+    if (variant === "invalid") {
+      expect(await screen.findByRole("dialog")).toBeVisible();
+      expect(screen.getByText("高清绑定失效")).toBeVisible();
+      expect(submit).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() =>
+        expect(submit).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            imageAssetId: "asset-two",
+            maskAssetId: undefined,
+          }),
+        ),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    expect(prepare).toHaveBeenCalledExactlyOnceWith("token", "upscale", source);
+    expect(api.createImageRegionEditJob).not.toHaveBeenCalled();
   },
 );

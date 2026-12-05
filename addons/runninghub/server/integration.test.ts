@@ -32,6 +32,7 @@ import {
   readLocalAsset,
   writeLocalAsset,
 } from "../../../apps/server/src/storage/local-assets.js";
+import { computeLayerCompositionSignature } from "../../../packages/shared/src/layer-frame.js";
 import {
   exampleApp,
   h3imageRatioField,
@@ -115,6 +116,8 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       ),
     };
     let lost = false;
+    let singleImageSource = false;
+    const upscaleFormat = isApp ? "webp" : "jpeg";
     let repaintNote: string | undefined;
     const repaintUploads: Buffer[] = [];
     let breakDownload = true;
@@ -128,13 +131,17 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         const path = new URL(url).pathname;
-        if (path === "/a.png" || path === "/b.png") {
+        if (path === "/a.png" || path === "/b.png" || path === "/upscaled") {
           expect(new Headers(init?.headers).has("authorization")).toBe(false);
           expect(init?.redirect).toBe("error");
           if (path === "/b.png" && breakDownload)
             return new Response("", { status: 503 });
           if (path === "/a.png") firstDownloads++;
-          return new Response(new Uint8Array(png));
+          const bytes =
+            path === "/upscaled"
+              ? await sharp(png).toFormat(upscaleFormat).toBuffer()
+              : png;
+          return new Response(new Uint8Array(bytes));
         }
         expect(new Headers(init?.headers).get("authorization")).toBe(
           "Bearer fixture-key",
@@ -143,12 +150,26 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           expect(init?.method).toBe("GET");
           expect(init?.body).toBeUndefined();
           expect(new URL(url).searchParams.get("webappId")).toBe(source);
-          return Response.json({ code: 0, data: demo });
+          return Response.json({
+            code: 0,
+            data: singleImageSource
+              ? {
+                  ...demo,
+                  nodeInfoList: demo.nodeInfoList.filter(
+                    (field) => String(field.nodeId) === "39",
+                  ),
+                }
+              : demo,
+          });
         }
         if (path.endsWith("getJsonApiFormat"))
           return Response.json({
             code: 0,
-            data: { prompt: JSON.stringify(graph) },
+            data: {
+              prompt: JSON.stringify(
+                singleImageSource ? { "10": graph["10"] } : graph,
+              ),
+            },
           });
         if (path.endsWith("/binary")) {
           uploads++;
@@ -181,22 +202,24 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
               ],
             ),
           ).toEqual(
-            isApp
-              ? [
-                  ["39", "uploaded.png"],
-                  ["40", "uploaded.png"],
-                  ["52", repaintNote ?? "A blue sky"],
-                  ["37", "pro"],
-                  [h3imageRatioField.nodeId, h3imageRatios[6]],
-                  ["53", "4"],
-                  ["53", "false"],
-                ]
-              : [
-                  ["10", "uploaded.png"],
-                  ["20", "uploaded.png"],
-                  ["30", repaintNote ?? "sky"],
-                  ...(repaintNote ? [["20", "red"]] : []),
-                ],
+            singleImageSource
+              ? [[isApp ? "39" : "10", "uploaded.png"]]
+              : isApp
+                ? [
+                    ["39", "uploaded.png"],
+                    ["40", "uploaded.png"],
+                    ["52", repaintNote ?? "A blue sky"],
+                    ["37", "pro"],
+                    [h3imageRatioField.nodeId, h3imageRatios[6]],
+                    ["53", "4"],
+                    ["53", "false"],
+                  ]
+                : [
+                    ["10", "uploaded.png"],
+                    ["20", "uploaded.png"],
+                    ["30", repaintNote ?? "sky"],
+                    ...(repaintNote ? [["20", "red"]] : []),
+                  ],
           );
           if (lost) throw new TypeError("connection lost");
           return Response.json({ code: 0, data: { taskId: source } });
@@ -214,10 +237,17 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           return Response.json({
             status: phase,
             ...(phase === "" ? { errorCode: "1004" } : {}),
-            results: [
-              "https://www.runninghub.cn/a.png",
-              "https://rh-comfyui01.tos-cn-beijing.volces.com/b.png?signature=fixture",
-            ].map((url) => ({ url, outputType: "png" })),
+            results: singleImageSource
+              ? [
+                  {
+                    url: "https://www.runninghub.cn/upscaled",
+                    outputType: upscaleFormat,
+                  },
+                ]
+              : [
+                  "https://www.runninghub.cn/a.png",
+                  "https://rh-comfyui01.tos-cn-beijing.volces.com/b.png?signature=fixture",
+                ].map((url) => ({ url, outputType: "png" })),
           });
         throw new Error(path);
       }),
@@ -1116,6 +1146,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
         (await post("run", { ...body, idempotency_key: randomUUID() }))
           .statusCode,
       ).toBe(409);
+      singleImageSource = true;
       const currentPreview = (
         await post("preview", {
           source,
@@ -1131,6 +1162,124 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       ).json<Definition>();
       expect(restored).toMatchObject({ revision: 1, archived: false });
       expect(restored.id).not.toBe(def.id);
+      const imageField = restored.fields.find(
+        (field) => field.kind === "image",
+      );
+      assert(imageField);
+      const upscaleBinding = {
+        type: "runninghub",
+        variant: sourceType,
+        definitionId: restored.id,
+        revision: restored.revision,
+        map: { image: imageField.slotId },
+      };
+      expect((await saveSources({ upscale: upscaleBinding })).statusCode).toBe(
+        200,
+      );
+      const layer = {
+        id: "layer",
+        name: "Layer",
+        assetId: asset,
+        x: 0,
+        y: 0,
+        width: 16,
+        height: 16,
+        naturalWidth: 16,
+        naturalHeight: 16,
+        zIndex: 0,
+        visible: true,
+      };
+      const frameData = {
+        label: "Frame",
+        assetId: asset,
+        canvasWidth: 16,
+        canvasHeight: 16,
+        layers: [layer],
+        compositeSignature: "stale",
+      };
+      const upscaleAction = {
+        kind: "upscale",
+        sourceNodeId: "frame",
+        imageAssetId: asset,
+        runKey: randomUUID(),
+        source: upscaleBinding,
+      };
+      const upscaleNode = {
+        ...resultNode,
+        id: "upscale-result",
+        data: { ...resultNode.data, imageAction: upscaleAction },
+      };
+      const upscaleContent = {
+        ...emptyWorkflowContent,
+        nodes: [
+          {
+            id: "frame",
+            type: "layer-frame",
+            position: { x: 0, y: 0 },
+            data: frameData,
+          },
+          {
+            id: "upscale-preview",
+            type: "image-preview",
+            position: { x: 200, y: 0 },
+            data: { label: "Preview" },
+          },
+          upscaleNode,
+        ],
+        edges: [
+          {
+            id: "frame-preview",
+            source: "frame",
+            target: "upscale-preview",
+            sourceHandle: "image",
+            targetHandle: "image",
+          },
+        ],
+      };
+      const saveUpscale = async () => {
+        const saved = await saveCanvas(upscaleContent);
+        expect(saved.statusCode, saved.body).toBe(200);
+      };
+      const submitUpscale = () =>
+        post("run", {
+          ...body,
+          definitionId: restored.id,
+          revision: restored.revision,
+          node_id: upscaleNode.id,
+          image_action: "upscale",
+          idempotency_key: upscaleAction.runKey,
+          inputs: { [imageField.slotId]: asset },
+        });
+      await saveUpscale();
+      expect((await submitUpscale()).statusCode).toBe(409);
+      frameData.compositeSignature =
+        computeLayerCompositionSignature(frameData);
+      layer.visible = false;
+      await saveUpscale();
+      expect((await submitUpscale()).statusCode).toBe(409);
+      layer.visible = true;
+      phase = "SUCCESS";
+      for (const sourceNodeId of ["frame", "upscale-preview"]) {
+        upscaleAction.sourceNodeId = sourceNodeId;
+        upscaleAction.runKey = randomUUID();
+        await saveUpscale();
+        const response = await submitUpscale();
+        expect(response.statusCode, response.body).toBe(200);
+        const upscaleJob = response.json().job;
+        expect((await submitUpscale()).json().job.id).toBe(upscaleJob.id);
+        const beforeUpload = uploads;
+        await service.markRunning(upscaleJob.id);
+        const result = await executeWorkflow(upscaleJob.id, {}, ctx);
+        expect(uploads).toBe(beforeUpload + 1);
+        expect(result.outputs).toEqual([
+          expect.objectContaining({
+            mime_type: isApp ? "image/webp" : "image/jpeg",
+            width: 4,
+            height: 4,
+          }),
+        ]);
+        await service.markSucceeded(upscaleJob.id, result);
+      }
       expect(
         (await app.inject(`/api/runninghub/definitions/${companion.id}/1`))
           .statusCode,

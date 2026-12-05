@@ -7,6 +7,7 @@ import {
   type RunningHubSource,
   imageActionSourceSchema,
   isMedia,
+  isSingleImageAction,
 } from "../workflow.js";
 import { FieldControl, inputClass } from "./field-control.js";
 import {
@@ -57,7 +58,7 @@ export function ImageActionSettings({
         !item.archived &&
         (item.sourceType ?? "workflow") === kind &&
         item.fields.filter((field) => field.kind === "image").length >=
-          (action === "cutout" ? 1 : 2) &&
+          (isSingleImageAction(action) ? 1 : 2) &&
         (action !== "repaint" ||
           item.fields.some((field) => field.kind === "text")),
     ) ?? [];
@@ -137,7 +138,7 @@ export function ImageActionSettings({
               {fieldOptions(imageFields)}
             </select>
           </label>
-          {action !== "cutout" && (
+          {!isSingleImageAction(action) && (
             <>
               <label className="grid gap-1">
                 蒙版字段

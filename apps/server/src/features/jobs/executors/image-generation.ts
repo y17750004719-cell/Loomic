@@ -36,11 +36,13 @@ import {
   eraseProvider,
   prepareEraseAssets,
   prepareExpandAssets,
+  prepareUpscaleAsset,
   readEraseAssets,
   readImageToolAsset,
 } from "../image-erase.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 import { buildRegionEditGenerateParams } from "../region-edit-request.js";
+import { buildUpscaleGenerateParams } from "../upscale-request.js";
 
 const MAX_PROVIDER_WAIT_MS = 30 * 60 * 1000;
 const PROVIDER_POLL_INTERVAL_MS = 5_000;
@@ -217,6 +219,7 @@ registerExecutor(
       erase: "擦除",
       repaint: "重绘",
       expand: "扩图",
+      upscale: "高清",
     }[edit?.operation ?? "erase"];
     if (!payload.prompt && !edit)
       throw new ImageJobError("invalid_input", `Job ${jobId} has no prompt`);
@@ -311,7 +314,33 @@ registerExecutor(
           );
         }
         const assetScope = { workspaceId, userId: createdBy ?? "" };
-        const regionEdit = edit?.operation === "cutout" ? undefined : edit;
+        const regionEdit =
+          edit?.operation === "cutout" || edit?.operation === "upscale"
+            ? undefined
+            : edit;
+        if (edit?.operation === "upscale") {
+          const original = await readImageToolAsset(
+            admin,
+            ctx.env,
+            edit.imageAssetId,
+            assetScope,
+          );
+          const image = await prepareUpscaleAsset(original);
+          params = buildUpscaleGenerateParams(
+            params,
+            image,
+            editProvider?.modelInfo.imageCapabilities,
+          );
+          structuredLogger.info("image_upscale_params_resolved", {
+            jobId,
+            model,
+            width: image.width,
+            height: image.height,
+            size: params.size,
+            resolution: params.resolution,
+            aspectRatio: params.aspectRatio,
+          });
+        }
         const region =
           regionEdit?.operation === "expand"
             ? await prepareExpandAssets(

@@ -4,7 +4,10 @@ import {
 } from "@loomic/addon-sdk/image-size";
 import { z } from "zod";
 
-import type { ImageModelCapabilities } from "./image-generation.js";
+import {
+  type ImageModelCapabilities,
+  isLayerDecompositionOnlyModel,
+} from "./image-generation.js";
 
 type ImageToolModel = {
   id: string;
@@ -29,10 +32,24 @@ export function resolveRegionEditStrategy(
     return "reference-images";
 }
 
+export function supportsImageUpscale(
+  capabilities: ImageModelCapabilities | undefined,
+): capabilities is ImageModelCapabilities {
+  return (
+    !!capabilities &&
+    !isLayerDecompositionOnlyModel(capabilities) &&
+    capabilities.inputModes.includes("image-to-image")
+  );
+}
+
 export function imageToolModelBindingFor(
   model: ImageToolModel,
-  operation: RegionEditOperation | "cutout" | "decompose",
+  operation: RegionEditOperation | "cutout" | "upscale" | "decompose",
 ) {
+  if (operation === "upscale")
+    return supportsImageUpscale(model.imageCapabilities)
+      ? imageToolConnection(model)
+      : undefined;
   if (operation === "decompose") {
     if (
       model.protocol === "openai-image" &&
@@ -137,6 +154,14 @@ export const imageExpandRequestSchema = imageEraseRequestSchema
   });
 export type ImageExpandRequest = z.infer<typeof imageExpandRequestSchema>;
 
+export const imageUpscaleRequestSchema = imageEraseRequestSchema
+  .omit({ selectionAssetId: true })
+  .extend({
+    operation: z.literal("upscale"),
+    nodeId: z.string().min(1).max(512).optional(),
+  });
+export type ImageUpscaleRequest = z.infer<typeof imageUpscaleRequestSchema>;
+
 const imageCutoutRequestSchema = imageEraseRequestSchema
   .omit({ selectionAssetId: true })
   .extend({
@@ -146,11 +171,13 @@ export const imageToolRequestSchema = z.union([
   imageRegionEditRequestSchema,
   imageCutoutRequestSchema,
   imageExpandRequestSchema,
+  imageUpscaleRequestSchema,
 ]);
 export const storedImageToolRequestSchema = z.union([
   storedImageRegionEditRequestSchema,
   imageCutoutRequestSchema,
   imageExpandRequestSchema,
+  imageUpscaleRequestSchema,
 ]);
 export type ImageToolRequest = z.infer<typeof imageToolRequestSchema>;
 
