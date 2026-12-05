@@ -1,4 +1,7 @@
-import { MAX_IMAGE_EXPAND_DIMENSION } from "@loomic/addon-sdk/image-size";
+import {
+  MAX_IMAGE_EXPAND_DIMENSION,
+  MAX_IMAGE_EXPAND_PADDING,
+} from "@loomic/addon-sdk/image-size";
 import { z } from "zod";
 
 import type { ImageModelCapabilities } from "./image-generation.js";
@@ -91,8 +94,8 @@ export type ImageRegionEditRequest = z.infer<
   typeof imageRegionEditRequestSchema
 >;
 
-export { MAX_IMAGE_EXPAND_DIMENSION };
-const expandSide = z.number().int().min(0).max(MAX_IMAGE_EXPAND_DIMENSION);
+export { MAX_IMAGE_EXPAND_DIMENSION, MAX_IMAGE_EXPAND_PADDING };
+const expandSide = z.number().int().min(0).max(MAX_IMAGE_EXPAND_PADDING);
 export const expandPaddingSchema = z
   .strictObject({
     left: expandSide,
@@ -103,11 +106,33 @@ export const expandPaddingSchema = z
   .refine(({ left, top, right, bottom }) => left + top + right + bottom > 0);
 export type ImageExpandPadding = z.infer<typeof expandPaddingSchema>;
 
+export const expandResolutionSchema = z.enum(["2k", "4k"]);
+export type ImageExpandResolution = z.infer<typeof expandResolutionSchema>;
+
+export function expandResolutionSupport(capabilities?: ImageModelCapabilities) {
+  const tiers = capabilities?.resolutions.filter((value) =>
+    /^\d+(?:\.\d+)?k$/i.test(value),
+  );
+  const bounds = capabilities?.customSize;
+  const supports4k = tiers?.length
+    ? tiers.some((value) => value.toLowerCase() === "4k")
+    : bounds
+      ? bounds.maxEdge >= 3840 && bounds.maxArea >= 8_294_400
+      : (capabilities?.exactSizes?.some((size) => {
+          const match = /^(\d+)x(\d+)$/i.exec(size);
+          return (
+            !!match && Math.max(Number(match[1]), Number(match[2])) >= 3072
+          );
+        }) ?? false);
+  return { supports2k: true, supports4k };
+}
+
 export const imageExpandRequestSchema = imageEraseRequestSchema
   .omit({ selectionAssetId: true })
   .extend({
     operation: z.literal("expand"),
     expand: expandPaddingSchema,
+    resolution: expandResolutionSchema.optional(),
     nodeId: z.string().min(1).max(512).optional(),
   });
 export type ImageExpandRequest = z.infer<typeof imageExpandRequestSchema>;

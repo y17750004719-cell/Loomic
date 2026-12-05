@@ -54,13 +54,11 @@ export async function registerLayerDecompositionRoutes(
         .maybeSingle();
       if (error) throw new Error(error.message);
       if (previous) {
-        if (
-          !isDeepStrictEqual(
-            (previous.payload as { layer_decomposition?: unknown } | null)
-              ?.layer_decomposition,
-            input,
-          )
-        )
+        const original = layerDecompositionRequestSchema.safeParse(
+          (previous.payload as { layer_decomposition?: unknown } | null)
+            ?.layer_decomposition,
+        );
+        if (!original.success || !isDeepStrictEqual(original.data, input))
           throw new JobServiceError(
             "job_create_failed",
             "运行请求与已有请求冲突。",
@@ -96,6 +94,7 @@ export async function registerLayerDecompositionRoutes(
         action.requestId !== input.requestId ||
         action.sourceNodeId !== input.sourceNodeId ||
         action.imageAssetId !== input.imageAssetId ||
+        (action.note ?? "").trim() !== (input.note ?? "").trim() ||
         !sourceNodes.some((node) =>
           ownsWorkflowImage(node, input.imageAssetId),
         ) ||

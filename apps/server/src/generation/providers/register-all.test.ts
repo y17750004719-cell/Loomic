@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  expandResolutionSupport,
   imageToolModelBindingFor,
   resolveRegionEditStrategy,
 } from "@loomic/shared";
@@ -351,19 +352,16 @@ describe("registerAllProviders OpenAI connections", () => {
       const imageAssetId = await upload(
         "original.png",
         await sharp({
-          create: { width: 2, height: 2, channels: 3, background: "blue" },
+          create: { width: 16, height: 16, channels: 3, background: "blue" },
         })
           .png()
           .toBuffer(),
       );
       const selectionAssetId = await upload(
         "selection.png",
-        await sharp(
-          Buffer.from([
-            255, 0, 255, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0,
-          ]),
-          { raw: { width: 2, height: 2, channels: 4 } },
-        )
+        await sharp(Buffer.alloc(16 * 16 * 4, 255).fill(0, 4), {
+          raw: { width: 16, height: 16, channels: 4 },
+        })
           .png()
           .toBuffer(),
       );
@@ -434,6 +432,31 @@ describe("registerAllProviders OpenAI connections", () => {
             model: model.id,
             region_edit: { operation: "expand", expand, binding },
           });
+          const highResolution = await app.inject({
+            method: "POST",
+            url: "/api/jobs/image-region-edit",
+            payload: {
+              canvasId,
+              sourceNodeId: "source",
+              imageAssetId,
+              binding,
+              expand,
+              operation: "expand",
+              resolution: "4k",
+              requestId: crypto.randomUUID(),
+            },
+          });
+          if (expandResolutionSupport(model.imageCapabilities).supports4k) {
+            expect(highResolution.statusCode, highResolution.body).toBe(201);
+            expect(
+              highResolution.json().job.payload.region_edit.resolution,
+            ).toBe("4k");
+          } else {
+            expect(highResolution.statusCode, highResolution.body).toBe(400);
+            expect(highResolution.json().error.message).toBe(
+              "当前扩图模型不支持 4K 清晰度。",
+            );
+          }
           expect(submission.json().job.payload).toMatchObject({
             model: model.id,
             region_edit: { operation: "repaint", binding },
@@ -558,6 +581,7 @@ describe("registerAllProviders OpenAI connections", () => {
         binding: expandBinding,
         operation: "expand",
         nodeId: "placeholder",
+        resolution: "2k",
         requestId: crypto.randomUUID(),
         expand: { left: 1, top: 0, right: 0, bottom: 3 },
       };
@@ -594,6 +618,7 @@ describe("registerAllProviders OpenAI connections", () => {
                     imageAssetId,
                     requestId: expandRequest.requestId,
                     expand: expandRequest.expand,
+                    resolution: expandRequest.resolution,
                   },
                 },
               },

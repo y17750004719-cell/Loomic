@@ -1,11 +1,11 @@
 import { Button } from "@/components/ui/button";
-import { MAX_IMAGE_EXPAND_DIMENSION } from "@loomic/shared";
-import { useLayoutEffect, useRef, useState } from "react";
+import type { ImageExpandResolution } from "@loomic/shared";
+import { Check, Scan, X } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   type ExpandFrame,
   type ExpandPresetId,
   expandPresets,
-  expandScale,
 } from "../utils/expand-geometry";
 
 const gap = 12;
@@ -15,7 +15,8 @@ export function ExpandControlPanel({
   boundary,
   outer,
   preset,
-  scale,
+  resolution,
+  supports4k,
   note,
   size,
   sourceLabel,
@@ -26,7 +27,7 @@ export function ExpandControlPanel({
   submitting,
   canSubmit,
   onPreset,
-  onScale,
+  onResolution,
   onNote,
   onSettings,
   onClose,
@@ -34,12 +35,11 @@ export function ExpandControlPanel({
 }: {
   boundary: HTMLElement | null;
   outer: ExpandFrame;
-  preset: ExpandPresetId;
-  scale: number;
+  preset: ExpandPresetId | undefined;
+  resolution: ImageExpandResolution | undefined;
+  supports4k: boolean;
   note: string;
-  size?:
-    | { outW: number; outH: number; hasPadding: boolean; tooBig: boolean }
-    | undefined;
+  size?: { hasPadding: boolean; tooBig: boolean } | undefined;
   sourceLabel?: string | undefined;
   sourceLoading: boolean;
   unbound: boolean;
@@ -48,7 +48,7 @@ export function ExpandControlPanel({
   submitting: boolean;
   canSubmit: boolean;
   onPreset: (preset: ExpandPresetId) => void;
-  onScale: (scale: number) => void;
+  onResolution: (resolution: ImageExpandResolution) => void;
   onNote: (note: string) => void;
   onSettings: (trigger: HTMLElement) => void;
   onClose: () => void;
@@ -56,7 +56,8 @@ export function ExpandControlPanel({
 }) {
   const panel = useRef<HTMLElement>(null);
   const [bounds, setBounds] = useState({ width: 0, height: 0, panelHeight: 0 });
-  const [held, setHeld] = useState<{ left: number; top: number }>();
+  const [group, setGroup] = useState("general");
+  const presetName = useId();
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
@@ -92,7 +93,7 @@ export function ExpandControlPanel({
   const right = outer.left + outer.width + gap;
   const left =
     right + width <= bounds.width - gap ? right : outer.left - width - gap;
-  const position = held ?? {
+  const position = {
     left: Math.max(gap, Math.min(left, bounds.width - width - gap)),
     top: Math.max(
       gap,
@@ -103,7 +104,7 @@ export function ExpandControlPanel({
     <section
       ref={panel}
       aria-label="扩图面板"
-      className="nodrag nopan nowheel pointer-events-auto absolute grid gap-3 overflow-auto overscroll-contain rounded-xl border border-border bg-card p-3 text-sm shadow-card"
+      className="nodrag nopan nowheel pointer-events-auto absolute grid gap-3 overflow-auto overscroll-contain rounded-2xl border border-border bg-card/95 p-4 text-sm shadow-card backdrop-blur-lg"
       style={{
         ...position,
         width,
@@ -116,7 +117,19 @@ export function ExpandControlPanel({
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div className="grid gap-1">
-        <h2 className="font-semibold">扩图</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">扩图改比例</h2>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="关闭扩图"
+            disabled={submitting}
+            onClick={onClose}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        </div>
         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           {sourceLoading && <span>正在读取来源…</span>}
           {sourceLabel && <span className="break-all">{sourceLabel}</span>}
@@ -130,111 +143,142 @@ export function ExpandControlPanel({
           </button>
         </div>
       </div>
-      {expandPresets.map((group, index) => {
-        const title = index === 0 ? "通用比例" : "社交媒体";
-        return (
-          <fieldset key={title} className="min-w-0">
-            <legend className="mb-1.5 text-xs text-muted-foreground">
-              {title}
-            </legend>
-            <div className="flex flex-wrap gap-1">
-              {group.map((item) => (
-                <Button
-                  key={item.id}
-                  type="button"
-                  size="xs"
-                  variant={preset === item.id ? "secondary" : "outline"}
-                  aria-pressed={preset === item.id}
-                  title={"detail" in item ? item.detail : undefined}
+      {resolution && (
+        <label className="grid gap-1">
+          <span className="font-medium">清晰度</span>
+          <select
+            className="w-full rounded-lg border border-border bg-background px-2 py-1.5"
+            value={resolution}
+            disabled={submitting}
+            onChange={(event) =>
+              onResolution(
+                event.currentTarget.value === "4k" && supports4k ? "4k" : "2k",
+              )
+            }
+          >
+            <option value="2k">2K</option>
+            <option value="4k" disabled={!supports4k}>
+              {supports4k ? "4K" : "4K（当前模型不支持）"}
+            </option>
+          </select>
+        </label>
+      )}
+      <div className="grid gap-1">
+        <div className="flex items-center justify-between">
+          <span className="font-medium" id={presetName}>
+            预设
+          </span>
+          <select
+            aria-label="预设分类"
+            className="rounded-lg border border-border bg-background px-2 py-1"
+            value={group}
+            disabled={submitting}
+            onChange={(event) => setGroup(event.currentTarget.value)}
+          >
+            <option value="general">通用</option>
+            <option value="social">社交媒体</option>
+          </select>
+        </div>
+        <div role="radiogroup" aria-labelledby={presetName} className="grid">
+          {expandPresets
+            .filter((item) => item.group === group)
+            .map((item) => (
+              <label
+                key={item.id}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 hover:bg-muted has-[:checked]:bg-muted has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
+              >
+                <input
+                  className="sr-only"
+                  type="radio"
+                  name={presetName}
+                  checked={preset === item.id}
                   disabled={!size || submitting}
-                  onClick={() => onPreset(item.id)}
+                  onChange={() => onPreset(item.id)}
+                  aria-label={
+                    "detail" in item
+                      ? `${item.label} ${item.detail}`
+                      : item.label
+                  }
+                />
+                <span
+                  className="grid size-4 place-items-center text-primary"
+                  aria-hidden="true"
                 >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-          </fieldset>
-        );
-      })}
+                  {preset === item.id && <Check className="size-3.5" />}
+                </span>
+                <span
+                  className="grid size-4 place-items-center text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  {item.ratio === 0 ? (
+                    <Scan className="size-4" />
+                  ) : (
+                    <span
+                      className="rounded-[2px] border border-current"
+                      style={{
+                        width: 14 * Math.min(1, item.ratio),
+                        height: 14 * Math.min(1, 1 / item.ratio),
+                      }}
+                    />
+                  )}
+                </span>
+                <span>{item.label}</span>
+                {"detail" in item && (
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {item.detail}
+                  </span>
+                )}
+              </label>
+            ))}
+        </div>
+      </div>
+      {loading && <output>正在读取原图…</output>}
+      {size?.tooBig ? (
+        <p role="alert" className="text-xs text-muted-foreground">
+          扩展范围过大，请缩小画布。
+        </p>
+      ) : (
+        size &&
+        !size.hasPadding && (
+          <p className="text-xs text-muted-foreground">
+            拖动四边或选择其他比例以扩展画面。
+          </p>
+        )
+      )}
       <label className="grid gap-1">
-        <span className="flex justify-between">
-          扩展倍数 <span className="tabular-nums">{scale.toFixed(1)}x</span>
-        </span>
-        <input
-          type="range"
-          aria-label="扩展倍数"
-          className="w-full accent-primary"
-          {...expandScale}
-          value={scale}
-          disabled={!size || submitting}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setHeld(position);
+        <span className="font-medium">提示词（选填）</span>
+        <textarea
+          placeholder="描述你想如何扩图"
+          rows={3}
+          maxLength={2000}
+          className="w-full resize-y rounded-lg border border-border bg-background px-2 py-1.5"
+          value={note}
+          disabled={submitting}
+          onChange={(event) => onNote(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229 &&
+              canSubmit
+            ) {
+              event.preventDefault();
+              onSubmit();
+            }
           }}
-          onPointerUp={() => setHeld(undefined)}
-          onPointerCancel={() => setHeld(undefined)}
-          onLostPointerCapture={() => setHeld(undefined)}
-          onChange={(event) => onScale(Number(event.currentTarget.value))}
         />
       </label>
-      {loading && <output>正在读取原图…</output>}
-      {size && (
-        <div className="grid gap-1">
-          <output
-            className={`font-medium tabular-nums ${size.tooBig ? "text-destructive" : ""}`}
-          >
-            {size.outW} × {size.outH}
-          </output>
-          {size.tooBig ? (
-            <p role="alert" className="text-xs text-destructive">
-              输出尺寸超过 {MAX_IMAGE_EXPAND_DIMENSION}px 上限，请缩小扩展范围。
-            </p>
-          ) : (
-            !size.hasPadding && (
-              <p className="text-xs text-muted-foreground">
-                拖动四边或选择比例和倍数以扩展画面。
-              </p>
-            )
-          )}
-        </div>
-      )}
-      <textarea
-        aria-label="扩图描述（选填）"
-        placeholder="描述扩展区域的内容（选填，留空将沿用原图自然外延）"
-        rows={2}
-        className="w-full resize-y rounded-md border border-border bg-background px-2 py-1.5"
-        value={note}
-        disabled={submitting}
-        onChange={(event) => onNote(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing &&
-            event.keyCode !== 229 &&
-            canSubmit
-          ) {
-            event.preventDefault();
-            onSubmit();
-          }
-        }}
-      />
-      {note.trim().length > 2000 && (
-        <p role="alert" className="text-xs text-destructive">
-          扩图描述最多 2000 字。
-        </p>
-      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <Button
           type="button"
           size="sm"
-          variant="ghost"
+          variant="outline"
           disabled={submitting}
           onClick={onClose}
         >

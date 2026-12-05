@@ -6,6 +6,7 @@ import { GenerationError } from "../utils.js";
 export interface LayerDecompositionProviderParams {
   model: string;
   image: string;
+  prompt?: string | undefined;
 }
 
 const coordinate = z.union([
@@ -132,7 +133,9 @@ export async function requestLayerDecomposition(
 ): Promise<RawDecomposedLayer[]> {
   const body = {
     ...params,
-    prompt: "Decompose the image into separate transparent layers.",
+    prompt:
+      params.prompt?.trim() ||
+      "Decompose the image into separate transparent layers.",
     output_format: "png",
     ...(mode === "parameter"
       ? { layer_decomposition: true }

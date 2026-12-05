@@ -184,7 +184,7 @@ registerExecutor(
             workspaceId: jobRow.workspace_id,
           }),
           input.imageAssetId,
-          (image) => decompose({ model, image }),
+          (image) => decompose({ model, image, prompt: input.note }),
         );
       } finally {
         clearInterval(heartbeat);
@@ -322,6 +322,7 @@ registerExecutor(
                   assetScope,
                 ),
                 regionEdit.expand,
+                regionEdit.resolution,
               )
             : regionEdit
               ? await prepareEraseAssets(
@@ -389,6 +390,9 @@ registerExecutor(
             params,
             region,
             editProvider?.modelInfo.imageCapabilities,
+            regionEdit.operation === "expand"
+              ? regionEdit.resolution
+              : undefined,
           );
         }
 

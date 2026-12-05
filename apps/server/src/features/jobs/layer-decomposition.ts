@@ -104,7 +104,9 @@ export async function normalizeDecomposedLayer(
     crop.top + crop.height >= height * 0.98;
   const cropped =
     box &&
-    ((Math.abs(width - box.width) <= 4 && Math.abs(height - box.height) <= 4) ||
+    ((fillsImage &&
+      Math.abs(width - box.width) <= 4 &&
+      Math.abs(height - box.height) <= 4) ||
       (fitsBoxRatio &&
         (Math.abs(width / height - canvasWidth / canvasHeight) > 0.02 ||
           (fillsImage && (width !== canvasWidth || height !== canvasHeight)))));
@@ -160,29 +162,65 @@ export async function executeLayerDecompositionJob(
   decompose: (image: string) => Promise<RawDecomposedLayer[]>,
 ) {
   const start = Date.now();
-  const { data, info } = await sharp(await assets.read(sourceId), {
+  const source = sharp(await assets.read(sourceId), {
     limitInputPixels: LAYER_IMAGE_PIXEL_LIMIT,
-  })
-    .rotate()
-    .png()
-    .toBuffer({ resolveWithObject: true });
-  const { width: canvasWidth, height: canvasHeight } = info;
+  }).rotate();
+  const {
+    hasAlpha,
+    autoOrient: { width: canvasWidth, height: canvasHeight },
+  } = await source.metadata();
   if (Math.max(canvasWidth, canvasHeight) > MAX_LAYER_FRAME_EDGE)
     throw new JobServiceError(
       "job_create_failed",
       "源图尺寸超过拆图层上限。",
       400,
     );
+  const hasTransparency =
+    hasAlpha &&
+    (await source.clone().extractChannel("alpha").raw().toBuffer()).some(
+      (alpha) => alpha < 255,
+    );
+  const resized = source.resize(2048, 2048, {
+    fit: "inside",
+    withoutEnlargement: true,
+  });
+  const inputMime = hasTransparency ? "image/png" : "image/jpeg";
+  const { data, info } = await (hasTransparency
+    ? resized.png({ compressionLevel: 9 })
+    : resized.jpeg({ quality: 90 })
+  ).toBuffer({ resolveWithObject: true });
+  structuredLogger.info("layer_decomposition_input", {
+    sourceId,
+    inputMime,
+    inputBytes: data.length,
+    modelInputWidth: info.width,
+    modelInputHeight: info.height,
+  });
   const raw = await decompose(
-    `data:image/png;base64,${data.toString("base64")}`,
+    `data:${inputMime};base64,${data.toString("base64")}`,
   );
   const layers: LayerFrameItem[] = [];
   for (let offset = 0; offset < raw.length; offset += 4) {
     const batch = await Promise.all(
       raw.slice(offset, offset + 4).map(async (layer) => {
+        const absolute = layer.boundingBox?.absolute;
+        const mappedLayer: RawDecomposedLayer =
+          absolute && !layer.boundingBox?.normalized
+            ? {
+                ...layer,
+                boundingBox: {
+                  normalized: [
+                    absolute[0] / info.width,
+                    absolute[1] / info.height,
+                    absolute[2] / info.width,
+                    absolute[3] / info.height,
+                  ],
+                },
+              }
+            : layer;
         const normalized = await normalizeDecomposedLayer(
           await readLayer(layer),
-          layer,
+          mappedLayer,
           canvasWidth,
           canvasHeight,
         );

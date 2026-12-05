@@ -115,6 +115,7 @@ export type WorkflowCanvasContextValue = {
     sourceNodeId: string,
     imageAssetId: string,
     aspectRatio: string,
+    note?: string,
   ) => Promise<void>;
   runImageAction?: (
     action: NonNullable<WorkflowNodeData["imageAction"]>,

@@ -840,12 +840,13 @@ export async function createLayerDecompositionJob(
   accessToken: string,
   input: ReturnType<typeof layerDecompositionRequestSchema.parse>,
 ): Promise<JobResponse> {
+  const { note, ...request } = layerDecompositionRequestSchema.parse(input);
   const response = await fetch(
     `${getServerBaseUrl()}/api/jobs/layer-decomposition`,
     {
       method: "POST",
       headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(layerDecompositionRequestSchema.parse(input)),
+      body: JSON.stringify(note ? { ...request, note } : request),
     },
   );
   if (!response.ok) return handleErrorResponse(response);

@@ -4,32 +4,28 @@ import {
   emptyExpandPads,
   expandOutputSize,
   expandPresets,
-  expandScale,
   expandedImageRect,
 } from "@/components/workflow/utils/expand-geometry";
 import { expect, it } from "vitest";
 
-it("fits all 12 presets with symmetric padding and keeps the source at 1x in free mode", () => {
-  expect(expandPresets.map((group) => group.length)).toEqual([7, 5]);
-  expect(expandScale).toEqual({ min: 1, max: 3, step: 0.1 });
-  expect(computeExpandPads(820, 312, 0, 3)).toEqual(emptyExpandPads);
-  expect(computeExpandPads(820, 312, -1, 1)).toEqual(emptyExpandPads);
-  for (const preset of expandPresets.flat().filter((item) => item.ratio > 0)) {
-    const padding = computeExpandPads(820, 312, preset.ratio, 1.6);
+it("fits all 15 presets with symmetric padding and keeps the original ratio flush", () => {
+  expect(expandPresets.filter((item) => item.group === "general")).toHaveLength(
+    10,
+  );
+  expect(expandPresets.filter((item) => item.group === "social")).toHaveLength(
+    5,
+  );
+  expect(computeExpandPads(820, 312, 0)).toEqual(emptyExpandPads);
+  for (const preset of expandPresets.filter((item) => item.ratio > 0)) {
+    const padding = computeExpandPads(820, 312, preset.ratio);
     expect(padding.left).toBe(padding.right);
     expect(padding.top).toBe(padding.bottom);
     const { outW, outH } = expandOutputSize(820, 312, padding);
     expect(outW / outH).toBeCloseTo(preset.ratio, 2);
   }
-  expect(computeExpandPads(820, 312, -1, 3)).toEqual({
-    left: 820,
-    top: 312,
-    right: 820,
-    bottom: 312,
-  });
 });
 
-it("uses the object-contain rectangle for screen scaling and flags only dimensions beyond 4096 px", () => {
+it("uses the object-contain rectangle for screen scaling", () => {
   const image = computeContainedImageRect(
     { left: 30, top: 50, width: 400, height: 400 },
     2000,
@@ -49,10 +45,28 @@ it("uses the object-contain rectangle for screen scaling and flags only dimensio
     width: 420,
     height: 212,
   });
+});
+
+it("allows large preset compositions and flags only extreme padding or ratios", () => {
+  for (const [width, height] of [
+    [2496, 1664],
+    [4096, 2732],
+  ] as const) {
+    for (const ratio of [9 / 16, 820 / 312]) {
+      const size = expandOutputSize(
+        width,
+        height,
+        computeExpandPads(width, height, ratio),
+      );
+      expect(size).toMatchObject({ hasPadding: true, tooBig: false });
+      expect(size.outW / size.outH).toBeCloseTo(ratio, 2);
+    }
+  }
+
   expect(
-    expandOutputSize(4066, 4000, { ...emptyExpandPads, left: 30 }),
-  ).toMatchObject({ outW: 4096, hasPadding: true, tooBig: false });
+    expandOutputSize(4000, 4000, { ...emptyExpandPads, left: 16385 }).tooBig,
+  ).toBe(true);
   expect(
-    expandOutputSize(4067, 4000, { ...emptyExpandPads, left: 30 }).tooBig,
+    expandOutputSize(800, 400, { ...emptyExpandPads, right: 3201 }).tooBig,
   ).toBe(true);
 });

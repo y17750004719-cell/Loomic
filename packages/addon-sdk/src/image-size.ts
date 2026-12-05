@@ -1,4 +1,5 @@
 export const MAX_IMAGE_EXPAND_DIMENSION = 4096;
+export const MAX_IMAGE_EXPAND_PADDING = 16384;
 
 export interface ImageCustomSizeBounds {
   maxEdge: number;

@@ -1,34 +1,57 @@
 import {
   type ImageExpandPadding,
-  MAX_IMAGE_EXPAND_DIMENSION,
+  MAX_IMAGE_EXPAND_PADDING,
 } from "@loomic/shared";
 
 export const expandPresets = [
-  [
-    { id: "free", label: "自由", ratio: 0 },
-    { id: "original", label: "原始比例", ratio: -1 },
-    { id: "square", label: "正方形", ratio: 1, detail: "1:1" },
-    { id: "landscape", label: "横版", ratio: 16 / 9, detail: "16:9" },
-    { id: "portrait", label: "竖版", ratio: 9 / 16, detail: "9:16" },
-    { id: "4:3", label: "4:3", ratio: 4 / 3 },
-    { id: "3:4", label: "3:4", ratio: 3 / 4 },
-  ],
-  [
-    { id: "social-post", label: "帖子", ratio: 4 / 5, detail: "4:5" },
-    { id: "social-story", label: "快拍", ratio: 9 / 16, detail: "9:16" },
-    {
-      id: "social-cover",
-      label: "封面照片",
-      ratio: 820 / 312,
-      detail: "820:312",
-    },
-    { id: "social-avatar", label: "头像", ratio: 1, detail: "1:1" },
-    { id: "social-thumbnail", label: "封面图", ratio: 16 / 9, detail: "16:9" },
-  ],
+  { group: "general", id: "original", label: "原始比例", ratio: 0 },
+  { group: "general", id: "1:1", label: "1:1", ratio: 1 },
+  { group: "general", id: "3:4", label: "3:4", ratio: 3 / 4 },
+  { group: "general", id: "2:3", label: "2:3", ratio: 2 / 3 },
+  { group: "general", id: "9:16", label: "9:16", ratio: 9 / 16 },
+  { group: "general", id: "4:3", label: "4:3", ratio: 4 / 3 },
+  { group: "general", id: "3:2", label: "3:2", ratio: 3 / 2 },
+  { group: "general", id: "16:9", label: "16:9", ratio: 16 / 9 },
+  { group: "general", id: "4:5", label: "4:5", ratio: 4 / 5 },
+  { group: "general", id: "5:4", label: "5:4", ratio: 5 / 4 },
+  {
+    group: "social",
+    id: "social-post",
+    label: "4:5",
+    ratio: 4 / 5,
+    detail: "帖子",
+  },
+  {
+    group: "social",
+    id: "social-story",
+    label: "9:16",
+    ratio: 9 / 16,
+    detail: "快拍",
+  },
+  {
+    group: "social",
+    id: "social-cover",
+    label: "820:312",
+    ratio: 820 / 312,
+    detail: "封面照片",
+  },
+  {
+    group: "social",
+    id: "social-avatar",
+    label: "1:1",
+    ratio: 1,
+    detail: "头像",
+  },
+  {
+    group: "social",
+    id: "social-thumbnail",
+    label: "16:9",
+    ratio: 16 / 9,
+    detail: "封面图",
+  },
 ] as const;
-export type ExpandPresetId = (typeof expandPresets)[number][number]["id"];
+export type ExpandPresetId = (typeof expandPresets)[number]["id"];
 export type ExpandSide = keyof ImageExpandPadding;
-export const expandScale = { min: 1, max: 3, step: 0.1 };
 export const emptyExpandPads: ImageExpandPadding = {
   left: 0,
   top: 0,
@@ -46,12 +69,10 @@ export function computeExpandPads(
   width: number,
   height: number,
   ratio: number,
-  scale: number,
 ): ImageExpandPadding {
-  if (width <= 0 || height <= 0 || ratio === 0) return emptyExpandPads;
-  const target = ratio < 0 ? width / height : ratio;
-  const x = Math.round((Math.max(width, height * target) * scale - width) / 2);
-  const y = Math.round((Math.max(height, width / target) * scale - height) / 2);
+  if (width <= 0 || height <= 0 || ratio <= 0) return emptyExpandPads;
+  const x = Math.round((Math.max(width, height * ratio) - width) / 2);
+  const y = Math.round((Math.max(height, width / ratio) - height) / 2);
   return { left: x, right: x, top: y, bottom: y };
 }
 
@@ -96,6 +117,8 @@ export function expandOutputSize(
     outW,
     outH,
     hasPadding: outW > width || outH > height,
-    tooBig: Math.max(outW, outH) > MAX_IMAGE_EXPAND_DIMENSION,
+    tooBig:
+      Object.values(pads).some((pad) => pad > MAX_IMAGE_EXPAND_PADDING) ||
+      Math.max(outW / outH, outH / outW) > 10,
   };
 }

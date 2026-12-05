@@ -934,17 +934,11 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           [text.slotId]: DEFAULT_EXPAND_PROMPT,
         },
       };
-      const sizeTooBig = { ...expand, right: 4096 };
-      expandNode.data.imageAction.expand = sizeTooBig;
-      expect((await saveCanvas(content)).statusCode).toBe(200);
-      const oversized = await post("run", {
-        ...expandBody,
-        expand: sizeTooBig,
-      });
-      expect(oversized.statusCode, oversized.body).toBe(400);
-      expect(oversized.json().message).toContain("4096");
-      expandNode.data.imageAction.expand = expand;
-      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const expandSource = await sharp({
+        create: { width: 16, height: 16, channels: 3, background: "white" },
+      })
+        .png()
+        .toBuffer();
       const writeOriginal = (bytes: Buffer) =>
         writeLocalAsset(
           env.localStorageRoot,
@@ -953,6 +947,18 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
           bytes,
           true,
         );
+      await writeOriginal(expandSource);
+      const sizeTooBig = { ...expand, right: 4096 };
+      expandNode.data.imageAction.expand = sizeTooBig;
+      expect((await saveCanvas(content)).statusCode).toBe(200);
+      const oversized = await post("run", {
+        ...expandBody,
+        expand: sizeTooBig,
+      });
+      expect(oversized.statusCode, oversized.body).toBe(400);
+      expect(oversized.json().message).toContain("10:1");
+      expandNode.data.imageAction.expand = expand;
+      expect((await saveCanvas(content)).statusCode).toBe(200);
       const corrupt = Buffer.from("not a decodable image");
       const invalidImage = {
         code: "invalid_input",
@@ -962,7 +968,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       const invalidExpand = await post("run", expandBody);
       expect(invalidExpand.statusCode, invalidExpand.body).toBe(400);
       expect(invalidExpand.json()).toEqual(invalidImage);
-      await writeOriginal(png);
+      await writeOriginal(expandSource);
       const expanded = await post("run", expandBody);
       expect(expanded.statusCode, expanded.body).toBe(200);
       const expandJob = expanded.json().job;
@@ -988,7 +994,7 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
         executeWorkflow(expandJob.id, {}, ctx),
       ).rejects.toMatchObject(invalidImage);
       expect(submits).toBe(beforeInvalidExpand);
-      await writeOriginal(png);
+      await writeOriginal(expandSource);
       repaintNote = DEFAULT_EXPAND_PROMPT;
       phase = "RUNNING";
       await expect(
@@ -1003,20 +1009,20 @@ testWithInstalledAddon.each(["workflow", "app"] as const)(
       const [expandedBase, mask] = repaintUploads;
       assert(expandedBase && mask);
       expect(await sharp(expandedBase).metadata()).toMatchObject({
-        width: 8,
-        height: 7,
+        width: 20,
+        height: 19,
       });
       const { data: pixels, info } = await sharp(mask)
         .raw()
         .toBuffer({ resolveWithObject: true });
-      expect(info).toMatchObject({ width: 8, height: 7, channels: 4 });
+      expect(info).toMatchObject({ width: 20, height: 19, channels: 4 });
       expect([...pixels]).toEqual(
-        Array.from({ length: 56 }, (_, i) => {
+        Array.from({ length: 20 * 19 }, (_, i) => {
           const inside =
-            i % 8 >= 1 &&
-            i % 8 < 5 &&
-            Math.floor(i / 8) >= 2 &&
-            Math.floor(i / 8) < 6;
+            i % 20 >= 1 &&
+            i % 20 < 17 &&
+            Math.floor(i / 20) >= 2 &&
+            Math.floor(i / 20) < 18;
           const color = inside ? 0 : 255;
           return [color, color, color, 255];
         }).flat(),
