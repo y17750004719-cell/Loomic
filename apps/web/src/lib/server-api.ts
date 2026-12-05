@@ -1,3 +1,8 @@
+import {
+  type layerCompositeRequestSchema,
+  layerCompositeResponseSchema,
+  layerDecompositionRequestSchema,
+} from "@loomic/shared";
 import type { ImageModelCapabilities, ImageToolRequest } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
@@ -505,16 +510,21 @@ export type ImageModelInfo = {
   iconUrl?: string;
 };
 
-export async function fetchImageModels(): Promise<{
+export async function fetchImageModels(imageTools = false): Promise<{
   models: ImageModelInfo[];
 }> {
-  return dedupeRequest("image-models", async () => {
-    const response = await fetch(`${getServerBaseUrl()}/api/image-models`);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch image models: ${response.status}`);
-    }
-    return (await response.json()) as { models: ImageModelInfo[] };
-  });
+  return dedupeRequest(
+    imageTools ? "image-tool-models" : "image-models",
+    async () => {
+      const response = await fetch(
+        `${getServerBaseUrl()}/api/image-models${imageTools ? "?imageTools=true" : ""}`,
+      );
+      if (!response.ok) {
+        throw new Error(`Failed to fetch image models: ${response.status}`);
+      }
+      return (await response.json()) as { models: ImageModelInfo[] };
+    },
+  );
 }
 
 export type VideoModelInfo = {
@@ -824,4 +834,38 @@ export async function importSkillFromUrl(
   });
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as SkillDetailResponse;
+}
+
+export async function createLayerDecompositionJob(
+  accessToken: string,
+  input: ReturnType<typeof layerDecompositionRequestSchema.parse>,
+): Promise<JobResponse> {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/jobs/layer-decomposition`,
+    {
+      method: "POST",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify(layerDecompositionRequestSchema.parse(input)),
+    },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return (await response.json()) as JobResponse;
+}
+
+export async function compositeLayerFrameApi(
+  accessToken: string,
+  input: ReturnType<typeof layerCompositeRequestSchema.parse>,
+  signal?: AbortSignal,
+) {
+  const response = await fetch(
+    `${getServerBaseUrl()}/api/layer-frames/composite`,
+    {
+      method: "POST",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify(input),
+      ...(signal ? { signal } : {}),
+    },
+  );
+  if (!response.ok) return handleErrorResponse(response);
+  return layerCompositeResponseSchema.parse(await response.json());
 }

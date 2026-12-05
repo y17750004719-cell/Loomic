@@ -4,6 +4,10 @@ import type {
   ImageOutputFormat,
   ImageOutputOptions,
 } from "@loomic/shared";
+import type {
+  LayerDecompositionProviderParams,
+  RawDecomposedLayer,
+} from "./providers/layer-decomposition.js";
 export type {
   ImageQuality,
   ImageResolution,
@@ -66,6 +70,9 @@ export interface AsyncImagePrediction {
 }
 
 export interface ImageProvider {
+  decomposeLayers?(
+    params: LayerDecompositionProviderParams,
+  ): Promise<RawDecomposedLayer[]>;
   readonly name: string;
   readonly models: readonly ModelInfo[];
   validateParams?(params: ImageGenerateParams): void;

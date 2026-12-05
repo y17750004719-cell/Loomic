@@ -1,4 +1,7 @@
-import { workflowCanvasContentSchema } from "@loomic/shared";
+import {
+  isLayerFrameCompositeFresh,
+  workflowCanvasContentSchema,
+} from "@loomic/shared";
 import type { CatalogImage } from "./image-catalog.js";
 
 export function workflowImages(
@@ -13,13 +16,16 @@ export function workflowImages(
       (output) => output.assetId === node.data.assetId,
     );
     const candidates =
-      node.type === "image-input" && node.data.assetId
+      (node.type === "image-input" ||
+        (node.type === "layer-frame" &&
+          isLayerFrameCompositeFresh(node.data))) &&
+      node.data.assetId
         ? [
             {
               assetId: node.data.assetId,
               createdAt: source?.createdAt ?? updatedAt,
-              width: source?.width ?? node.width,
-              height: source?.height ?? node.height,
+              width: source?.width ?? node.data.canvasWidth ?? node.width,
+              height: source?.height ?? node.data.canvasHeight ?? node.height,
             },
           ]
         : node.type === "image-generator"

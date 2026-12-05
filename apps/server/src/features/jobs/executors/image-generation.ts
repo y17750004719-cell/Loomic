@@ -1,10 +1,13 @@
 import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
+import { layerDecompositionRequestSchema } from "@loomic/shared";
 import { storedImageToolRequestSchema } from "@loomic/shared";
 import sharp from "sharp";
 import { regionEditInstruction } from "../../../agent/erase-instruction.js";
 import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
+import { executeLayerDecompositionJob } from "../layer-decomposition.js";
+import { layerFrameAssets } from "../layer-frame-assets.js";
 
 import { getImageAddon } from "../../../addons/registry.js";
 import { fromImageJobPayload } from "../../../generation/image-request-service.js";
@@ -133,6 +136,60 @@ registerExecutor(
       node_id?: string;
       input_images?: string[];
     };
+    if (payload.layer_decomposition !== undefined) {
+      const input = layerDecompositionRequestSchema.parse(
+        payload.layer_decomposition,
+      );
+      const { model, provider } = eraseProvider(
+        ctx.env,
+        input.binding,
+        "decompose",
+      );
+      const decompose = provider.decomposeLayers?.bind(provider);
+      if (
+        !decompose ||
+        model !== payload.model ||
+        input.nodeId !== payload.node_id ||
+        !jobRow.created_by ||
+        !jobRow.workspace_id ||
+        jobRow.generation_started_at ||
+        jobRow.attempt_count > 1
+      )
+        throw new ImageJobError(
+          "invalid_input",
+          "拆图层任务归属无效或已开始执行。",
+        );
+      const { data, error } = await admin
+        .from("background_jobs")
+        .update({
+          generation_started_at: new Date().toISOString(),
+          vendor_name: provider.name,
+        })
+        .eq("id", jobId)
+        .is("generation_started_at", null)
+        .select("id")
+        .maybeSingle();
+      if (error || !data)
+        throw new ImageJobError(
+          "job_state_persist_failed",
+          "无法认领拆图层任务。",
+        );
+      const heartbeat = setInterval(() => {
+        void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
+      }, IMAGE_VISIBILITY_TIMEOUT_SECONDS * 500);
+      try {
+        return await executeLayerDecompositionJob(
+          layerFrameAssets(admin, ctx.env, {
+            userId: jobRow.created_by,
+            workspaceId: jobRow.workspace_id,
+          }),
+          input.imageAssetId,
+          (image) => decompose({ model, image }),
+        );
+      } finally {
+        clearInterval(heartbeat);
+      }
+    }
     if (payload.input_images?.length) {
       payload.input_images = await restoreJobMedia(
         payload.input_images,

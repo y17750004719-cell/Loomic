@@ -6,8 +6,14 @@ import { useState } from "react";
 export function WorkflowOriginalImageButton({
   assetId,
   alt,
-}: { assetId: string; alt: string }) {
-  const [open, setOpen] = useState(false);
+  resolveAssetId,
+}: {
+  assetId: string;
+  alt: string;
+  resolveAssetId?: (() => Promise<string | undefined>) | undefined;
+}) {
+  const [openAssetId, setOpenAssetId] = useState<string>();
+  const [loading, setLoading] = useState(false);
   return (
     <>
       <button
@@ -15,16 +21,28 @@ export function WorkflowOriginalImageButton({
         title="查看原图"
         aria-label="查看原图"
         className="nodrag nowheel inline-flex items-center rounded-lg bg-card/95 p-2 text-muted-foreground shadow-card hover:text-foreground"
-        onClick={() => setOpen(true)}
+        disabled={loading}
+        onClick={async () => {
+          if (!resolveAssetId) {
+            setOpenAssetId(assetId);
+            return;
+          }
+          setLoading(true);
+          try {
+            setOpenAssetId(await resolveAssetId());
+          } finally {
+            setLoading(false);
+          }
+        }}
       >
         <Scan size={12} aria-hidden="true" />
       </button>
-      {open && (
+      {openAssetId && (
         <ImageLightbox
-          src={localMediaUrl("", assetId)}
+          src={localMediaUrl("", openAssetId)}
           alt={alt}
           pixelInspection
-          onClose={() => setOpen(false)}
+          onClose={() => setOpenAssetId(undefined)}
         />
       )}
     </>

@@ -23,18 +23,37 @@ export function useNodeExecution(
   graph: WorkflowGraph,
   persistNow: () => Promise<void>,
   addonHost: unknown,
+  ensureFresh?: (nodeId: string) => Promise<string>,
 ) {
   const { nodesRef, edgesRef, updateNodeData, resolveIncomingImages } = graph;
   const activeRunsRef = useRef(new Set<string>());
   const runNode = useCallback(
     async (nodeId: string) => {
       const node = nodesRef.current.find((item) => item.id === nodeId);
+      const refreshUpstream = () =>
+        Promise.all(
+          edgesRef.current
+            .filter(
+              (edge) =>
+                edge.target === nodeId &&
+                nodesRef.current.some(
+                  (source) =>
+                    source.id === edge.source && source.type === "layer-frame",
+                ),
+            )
+            .map((edge) => ensureFresh?.(edge.source)),
+        );
       const addonNode = node?.type ? getAddonNode(node.type) : undefined;
       if (addonNode) {
         if (activeRunsRef.current.has(nodeId)) return;
         activeRunsRef.current.add(nodeId);
         try {
+          await refreshUpstream();
           await addonNode.canvasExtension?.runNode?.(addonHost as never, node);
+        } catch (error) {
+          updateNodeData(nodeId, {
+            error: sanitizeErrorMessage(error, "上游图层画板无法合成。"),
+          });
         } finally {
           activeRunsRef.current.delete(nodeId);
         }
@@ -66,7 +85,6 @@ export function useNodeExecution(
       activeRunsRef.current.add(nodeId);
       updateNodeData(nodeId, { status: "queued", error: undefined });
       try {
-        await persistNow();
         const videoModel = videoModels.find(
           (item) => item.id === (node.data.model ?? videoModels[0]?.id),
         );
@@ -76,6 +94,8 @@ export function useNodeExecution(
           !videoAddon ||
           !videoModel ||
           videoAddon.usesVideoFrames(videoModel.id);
+        if (useImages) await refreshUpstream();
+        await persistNow();
         const connected = useImages ? resolveIncomingImages(nodeId) : [];
         if (
           useImages &&
@@ -289,6 +309,7 @@ export function useNodeExecution(
       nodesRef,
       edgesRef,
       addonHost,
+      ensureFresh,
       accessToken,
       canvas.id,
       canvas.projectId,

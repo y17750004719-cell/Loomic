@@ -7,6 +7,7 @@ export function constrainGenerationDimensions(
 ): WorkflowNode {
   if (
     node.type !== "image-input" &&
+    node.type !== "layer-frame" &&
     node.type !== "image-generator" &&
     node.type !== "video-generator" &&
     getAddonNode(node.type ?? "")?.canvasFrame !== "generation"
@@ -25,6 +26,12 @@ export function constrainGenerationDimensions(
   } catch {
     // Incomplete custom ratio input keeps the node at its default ratio.
   }
+  if (
+    node.type === "layer-frame" &&
+    node.data.canvasWidth &&
+    node.data.canvasHeight
+  )
+    ratio = node.data.canvasWidth / node.data.canvasHeight;
   if (
     output &&
     output.width > 0 &&

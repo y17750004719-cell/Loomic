@@ -76,6 +76,7 @@ export const imageGenerationPayloadSchema = z
     ...imageOutputPayloadFields,
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),
+    layer_decomposition: z.unknown().optional(),
     region_edit: z.unknown().optional(),
   })
   .strict();

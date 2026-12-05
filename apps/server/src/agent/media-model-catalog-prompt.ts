@@ -1,4 +1,5 @@
 import type { ZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
+import { isLayerDecompositionOnlyModel } from "@loomic/shared";
 import { z } from "zod";
 import { getVideoAddon } from "../addons/registry.js";
 import type {
@@ -26,6 +27,7 @@ export function formatImageModelCatalogForAgent(
   models: readonly AvailableModel[],
 ) {
   return models
+    .filter((model) => !isLayerDecompositionOnlyModel(model.imageCapabilities))
     .map(
       ({
         id,

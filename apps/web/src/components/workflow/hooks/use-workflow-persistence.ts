@@ -24,6 +24,7 @@ export function useWorkflowPersistence(
   }: Pick<WorkflowCanvasProps, "canvas" | "accessToken" | "beforeLeaveRef">,
   graph: WorkflowGraph,
   acceptExternal?: (snapshot: GraphSnapshot) => void,
+  layerHistoryAssetIds?: string[],
 ) {
   const {
     nodes,
@@ -39,12 +40,21 @@ export function useWorkflowPersistence(
     setViewport,
     setBackgroundColor,
   } = graph;
+  const layerHistoryRef = useRef(layerHistoryAssetIds);
+  layerHistoryRef.current = layerHistoryAssetIds;
   const snapshotKey = useMemo(
     () =>
       workflowContentKey(
-        serializeGraph(nodes, edges, viewport, backgroundColor),
+        serializeGraph(
+          nodes,
+          edges,
+          viewport,
+          backgroundColor,
+          undefined,
+          layerHistoryAssetIds,
+        ),
       ),
-    [nodes, edges, viewport, backgroundColor],
+    [nodes, edges, viewport, backgroundColor, layerHistoryAssetIds],
   );
   const [savedSnapshot, setSavedSnapshot] = useState(snapshotKey);
   const [pendingSaves, setPendingSaves] = useState(0);
@@ -75,6 +85,7 @@ export function useWorkflowPersistence(
         viewportRef.current,
         backgroundColorRef.current,
         baseRef.current.actions,
+        layerHistoryRef.current,
       ),
     [nodesRef, edgesRef, viewportRef, backgroundColorRef],
   );

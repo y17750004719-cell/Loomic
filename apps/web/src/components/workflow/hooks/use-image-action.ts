@@ -1,5 +1,8 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
-import { createImageRegionEditJob } from "@/lib/server-api";
+import {
+  createImageRegionEditJob,
+  createLayerDecompositionJob,
+} from "@/lib/server-api";
 import { imageActionAdapters } from "@/providers/addons";
 import { imageEraseBindingSchema } from "@loomic/shared";
 import { useCallback, useRef } from "react";
@@ -44,12 +47,15 @@ export function useImageAction(
       }
       submitting.current.add(lock);
       let nodeId = retryId;
-      const source = action.source ?? actions?.[action.kind];
+      const source =
+        (action.kind === "decompose" ? actions?.decompose : action.source) ??
+        actions?.[action.kind];
       const adapter = imageActionAdapters.find(
         (item) => item.sourceType === source?.type,
       );
       const binding =
-        action.kind === "expand" && source?.type === "model"
+        (action.kind === "expand" || action.kind === "decompose") &&
+        source?.type === "model"
           ? imageEraseBindingSchema.safeParse(source).data
           : undefined;
       const idempotencyField = binding
@@ -60,6 +66,7 @@ export function useImageAction(
         if (
           !source ||
           !idempotencyField ||
+          (action.kind === "decompose" && !binding) ||
           (action.kind === "expand" && !action.expand)
         )
           throw new Error("图片工具来源不可用，请重新配置。");
@@ -78,37 +85,52 @@ export function useImageAction(
         };
         if (nodeId) updateNodeData(nodeId, patch);
         else
-          nodeId = appendImage(action.sourceNodeId, {
-            ...patch,
-            label: `${actionLabels[action.kind]}结果`,
-          });
-        options?.onQueued();
+          nodeId = appendImage(
+            action.sourceNodeId,
+            {
+              ...patch,
+              label: `${actionLabels[action.kind]}结果`,
+            },
+            action.kind === "decompose" ? "layer-frame" : undefined,
+          );
+        options?.onQueued?.();
         await persistNow();
         const jobId =
-          binding && action.expand
+          binding && action.kind === "decompose"
             ? (
-                await createImageRegionEditJob(accessToken, {
-                  operation: "expand",
+                await createLayerDecompositionJob(accessToken, {
                   canvasId: canvas.id,
                   sourceNodeId: action.sourceNodeId,
                   nodeId,
                   imageAssetId: action.imageAssetId,
-                  expand: action.expand,
                   binding,
-                  note: action.note ?? "",
                   requestId: idempotencyKey,
                 })
               ).job.id
-            : await prepared?.submit({
-                projectId: canvas.projectId,
-                canvasId: canvas.id,
-                nodeId,
-                imageAssetId: action.imageAssetId,
-                maskAssetId: action.maskAssetId,
-                expand: action.expand,
-                note: action.note,
-                idempotencyKey,
-              });
+            : binding && action.expand
+              ? (
+                  await createImageRegionEditJob(accessToken, {
+                    operation: "expand",
+                    canvasId: canvas.id,
+                    sourceNodeId: action.sourceNodeId,
+                    nodeId,
+                    imageAssetId: action.imageAssetId,
+                    expand: action.expand,
+                    binding,
+                    note: action.note ?? "",
+                    requestId: idempotencyKey,
+                  })
+                ).job.id
+              : await prepared?.submit({
+                  projectId: canvas.projectId,
+                  canvasId: canvas.id,
+                  nodeId,
+                  imageAssetId: action.imageAssetId,
+                  maskAssetId: action.maskAssetId,
+                  expand: action.expand,
+                  note: action.note,
+                  idempotencyKey,
+                });
         if (!jobId) throw new Error("图片工具未返回任务编号。");
         updateNodeData(nodeId, { jobId, imageAction: pending });
         await persistNow().catch(() => undefined);

@@ -69,6 +69,8 @@ import { registerHomeAssetRoute } from "./http/home-assets.js";
 import { registerImageModelRoutes } from "./http/image-models.js";
 import { registerImageProxyRoute } from "./http/image-proxy.js";
 import { registerJobRoutes } from "./http/jobs.js";
+import { registerLayerDecompositionRoutes } from "./http/layer-decomposition.js";
+import { registerLayerFrameRoutes } from "./http/layer-frames.js";
 import { registerModelRoutes } from "./http/models.js";
 import { registerProjectRoutes } from "./http/projects.js";
 import { registerProviderSettingsRoutes } from "./http/provider-settings.js";
@@ -354,7 +356,22 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     viewerService,
     ...(jobService ? { jobService } : {}),
   });
+  void registerLayerFrameRoutes(app, {
+    auth,
+    viewerService,
+    env,
+    createUserClient,
+  });
   if (jobService) {
+    void registerLayerDecompositionRoutes(app, {
+      auth,
+      jobService,
+      viewerService,
+      env,
+      createUserClient,
+      canvasService: workflowCanvasService,
+      settingsService,
+    });
     void registerJobRoutes(app, {
       auth,
       jobService,

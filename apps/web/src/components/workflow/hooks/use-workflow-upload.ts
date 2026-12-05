@@ -173,7 +173,7 @@ export function useWorkflowUpload(
     [accessToken, canvas.projectId, canvas.id],
   );
   const appendImage = useCallback(
-    (sourceId: string, data: WorkflowNode["data"]) => {
+    (sourceId: string, data: WorkflowNode["data"], type = "image-input") => {
       const source = nodesRef.current.find((node) => node.id === sourceId);
       if (!source) throw new Error("原图节点已不存在。");
       if (nodesRef.current.length >= 500)
@@ -206,7 +206,7 @@ export function useWorkflowUpload(
       const id = crypto.randomUUID();
       const next = [
         ...nodesRef.current,
-        { id, type: "image-input", position, data },
+        { id, type, position, data, ...(type === "layer-frame" ? size : {}) },
       ];
       nodesRef.current = next;
       setNodes(next);

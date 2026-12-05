@@ -29,3 +29,5 @@ export * from "./tool-permissions.js";
 export * from "./ws-protocol.js";
 export * from "./types/message-queue.js";
 export * from "./image-erase.js";
+export * from "./layer-frame.js";
+export * from "./providers/seedream-layer-decomposition.js";

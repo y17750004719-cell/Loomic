@@ -11,7 +11,12 @@ export interface ProtocolDescriptor {
   requiresModels: boolean;
   capabilities: readonly ("chat" | "image" | "video" | "workflow")[];
 }
-export type ImageActionKind = "cutout" | "erase" | "repaint" | "expand";
+export type ImageActionKind =
+  | "cutout"
+  | "erase"
+  | "repaint"
+  | "expand"
+  | "decompose";
 export type ImageExpandPadding = {
   left: number;
   top: number;

@@ -8,6 +8,7 @@ type ImageToolModel = {
   providerId?: string;
   connectionId?: string;
   model?: string;
+  protocol?: string | undefined;
   imageCapabilities?: ImageModelCapabilities;
 };
 
@@ -27,8 +28,16 @@ export function resolveRegionEditStrategy(
 
 export function imageToolModelBindingFor(
   model: ImageToolModel,
-  operation: RegionEditOperation | "cutout",
+  operation: RegionEditOperation | "cutout" | "decompose",
 ) {
+  if (operation === "decompose") {
+    if (
+      model.protocol === "openai-image" &&
+      model.imageCapabilities?.layerDecomposition
+    )
+      return imageToolConnection(model);
+    return;
+  }
   if (operation !== "cutout") {
     if (resolveRegionEditStrategy(model.imageCapabilities))
       return imageToolConnection(model);

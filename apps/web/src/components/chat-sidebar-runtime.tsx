@@ -53,7 +53,9 @@ type ChatSidebarProps = {
   onToggle: () => void;
   onImageGenerated?: (artifact: ImageArtifact) => void | Promise<void>;
   onVideoGenerated?: (artifact: VideoArtifact) => void | Promise<void>;
-  beforeSend?: () => Promise<void>;
+  beforeSend?: () =>
+    | Promise<void>
+    | Promise<ReadonlyMap<string, string | null>>;
   selectedCanvasImageIds?: string[];
   onCanvasSync?: () => void | Promise<void>;
   /** Called for every stream event. */

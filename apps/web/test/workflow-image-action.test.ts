@@ -154,7 +154,7 @@ for (const sourceType of ["workflow", "app"] as const) {
   });
 }
 
-it("pins newly seen expand before download and preserves an explicit unpin", () => {
+it("pins newly seen image tools before download and preserves an explicit unpin", () => {
   const key = "loomic:selection-toolbar-preference";
   localStorage.setItem(
     key,
@@ -168,6 +168,7 @@ it("pins newly seen expand before download and preserves an explicit unpin", () 
     expect(first.result.current.preference.pinned).toEqual([
       "repaint",
       "expand",
+      "decompose",
       "download",
       "crop",
     ]);

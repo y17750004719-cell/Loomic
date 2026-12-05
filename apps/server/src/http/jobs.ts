@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { ownsWorkflowImage } from "../features/canvas/workflow-image-source.js";
 import { GenerationError } from "../generation/utils.js";
 import {
   fromVideoJobPayload,
@@ -138,15 +139,7 @@ export async function registerJobRoutes(
           bound.connectionId !== payload.binding.connectionId ||
           bound.modelId !== payload.binding.modelId ||
           !sourceNodes.some((node) =>
-            node?.type === "image-input"
-              ? node.data.assetId === payload.imageAssetId
-              : node?.type !== "video-generator" &&
-                node?.data.outputs?.some(
-                  (output) =>
-                    output.id === node.data.currentOutputId &&
-                    output.assetId === payload.imageAssetId &&
-                    output.mimeType.startsWith("image/"),
-                ),
+            ownsWorkflowImage(node, payload.imageAssetId),
           )
         ) {
           throw new JobServiceError(

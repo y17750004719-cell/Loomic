@@ -1,5 +1,8 @@
 import type { ToolRuntime } from "@langchain/core/tools";
-import { workflowCanvasContentSchema } from "@loomic/shared";
+import {
+  isLayerFrameCompositeFresh,
+  workflowCanvasContentSchema,
+} from "@loomic/shared";
 import { tool } from "langchain";
 import { z } from "zod";
 import type { LocalClient } from "../../database/user.js";
@@ -34,7 +37,17 @@ export async function runInspectCanvas(client: LocalClient, canvasId: string) {
       prompt: node.data.prompt,
       model: node.data.model,
       status: node.data.status,
-      assetId: node.data.assetId,
+      assetId:
+        node.type === "layer-frame" && !isLayerFrameCompositeFresh(node.data)
+          ? undefined
+          : node.data.assetId,
+      ...(node.type === "layer-frame"
+        ? {
+            layerCount: node.data.layers?.length ?? 0,
+            canvasWidth: node.data.canvasWidth,
+            canvasHeight: node.data.canvasHeight,
+          }
+        : {}),
       currentOutputId: node.data.currentOutputId,
       outputs: node.data.outputs?.map(({ id, assetId, mimeType }) => ({
         id,

@@ -1,5 +1,6 @@
 import type { CanvasImageItem } from "@/lib/canvas-transform";
 import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
+import { computeLayerCompositionSignature } from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import type { WorkflowNode } from "../types";
 
@@ -23,7 +24,10 @@ export function getWorkflowImageItems(
       ? fileName.split(".").at(-1)?.toLowerCase()
       : undefined;
     const outputs =
-      node.type === "image-input" && node.data.assetId
+      (node.type === "image-input" ||
+        (node.type === "layer-frame" &&
+          computeLayerCompositionSignature(node.data) !== "empty")) &&
+      node.data.assetId
         ? [
             {
               id: node.id,
@@ -63,7 +67,9 @@ export function selectedWorkflowImageIds(
   edges: Edge[],
 ): string[] {
   const assetFor = (node: WorkflowNode | undefined) =>
-    node?.type === "image-input"
+    node?.type === "image-input" ||
+    (node?.type === "layer-frame" &&
+      computeLayerCompositionSignature(node.data) !== "empty")
       ? node.data.assetId
       : node?.data.outputs
         ? node.data.outputs?.find(

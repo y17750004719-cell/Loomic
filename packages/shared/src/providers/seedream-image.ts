@@ -36,6 +36,12 @@ export function isSeedream55Model(model: string): boolean {
   return SEEDREAM_5_5_MODEL_RE.test(extractNativeModel(model));
 }
 
+export function isOfficialSeedream55Model(model: string): boolean {
+  return /^(?:doubao|dola)-seedream-5[.-]5(?:-(?:\d{6}|\d{8}|\d{4}-\d{2}-\d{2}))?$/.test(
+    extractNativeModel(model),
+  );
+}
+
 export function getSeedreamImageCapabilities(
   model: string,
 ): ImageModelCapabilities | undefined {
@@ -49,6 +55,9 @@ export function getSeedreamImageCapabilities(
     inputModes: ["text-to-image", "image-to-image"],
     maxInputImages: 10,
     maxOutputs: 1,
+    ...(isOfficialSeedream55Model(model)
+      ? { layerDecomposition: "parameter" }
+      : {}),
     transparentBackground: true,
     backgrounds: ["auto", "opaque", "transparent"],
     supportsCustomSize: true,

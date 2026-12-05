@@ -34,6 +34,7 @@ export function serializeGraph(
   viewport: Viewport,
   backgroundColor?: string,
   actions?: WorkflowActions,
+  layerHistoryAssetIds?: string[],
 ): WorkflowCanvasContent {
   const normalizedActions = normalizeWorkflowActions(actions);
   return {
@@ -56,6 +57,7 @@ export function serializeGraph(
       ...(edge.type ? { type: edge.type } : {}),
     })),
     viewport,
+    ...(layerHistoryAssetIds?.length ? { layerHistoryAssetIds } : {}),
     ...(normalizedActions ? { actions: normalizedActions } : {}),
     ...(backgroundColor !== undefined ? { backgroundColor } : {}),
   };

@@ -63,10 +63,11 @@ export function ImageActionSettings({
       model.connectionId === modelBinding?.connectionId &&
       model.modelId === modelBinding?.modelId,
   );
-  const allVariants = imageActionAdapters.flatMap(({ sourceType, variants }) =>
+  const adapters = action === "decompose" ? [] : imageActionAdapters;
+  const allVariants = adapters.flatMap(({ sourceType, variants }) =>
     variants.map((variant) => ({ sourceType, ...variant })),
   );
-  const adapter = imageActionAdapters.find(
+  const adapter = adapters.find(
     ({ sourceType }) => sourceType === choice?.type,
   );
   const Form = adapter?.Settings;
@@ -217,6 +218,12 @@ export function ImageActionSettings({
               ))}
             </select>
           </label>
+          {action === "decompose" && !compatibleModels.length && (
+            <p className="text-xs text-muted-foreground">
+              请接入支持 OpenAI Images 协议的官方 Seedream 5.5
+              或中转拆图层专用模型。
+            </p>
+          )}
           {renderSave({
             disabled: !selectedModel,
             onClick: () => modelBinding && save(modelBinding),

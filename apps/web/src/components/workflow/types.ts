@@ -3,6 +3,7 @@ import type { imageActionAdapters } from "@/providers/addons";
 import type { WorkflowImageSettings } from "@/providers/image-options";
 import type {
   ImageOutputOptions,
+  LayerFrameItem,
   WorkflowActions,
   WorkflowCanvasDetail,
   WorkflowCanvasNode,
@@ -50,6 +51,10 @@ export type WorkflowNodeData = Record<string, unknown> & {
   frameDurationMs?: ImageOutputOptions["frameDurationMs"];
   svg?: ImageOutputOptions["svg"];
   assetId?: string | undefined;
+  layers?: LayerFrameItem[] | undefined;
+  canvasWidth?: number | undefined;
+  canvasHeight?: number | undefined;
+  compositeSignature?: string | undefined;
   imageUrl?: string | undefined;
   fileName?: string | undefined;
   mimeType?: string | undefined;
@@ -106,12 +111,17 @@ export type WorkflowCanvasContextValue = {
     file: File,
     slot?: "first" | "last" | { portId: string },
   ) => void;
+  runLayerDecomposition?: (
+    sourceNodeId: string,
+    imageAssetId: string,
+    aspectRatio: string,
+  ) => Promise<void>;
   runImageAction?: (
     action: NonNullable<WorkflowNodeData["imageAction"]>,
     retryId?: string,
     options?: {
       targetAspectRatio: string;
-      onQueued: () => void;
+      onQueued?: () => void;
       prepared?: PreparedImageAction | undefined;
     },
   ) => Promise<void>;
@@ -121,11 +131,22 @@ export type WorkflowCanvasContextValue = {
   uploadAsset?: (file: File) => Promise<string>;
   persistNow?: () => Promise<void>;
   syncRemote?: () => Promise<void>;
-  appendImage?: (sourceId: string, data: WorkflowNodeData) => string;
+  appendImage?: (
+    sourceId: string,
+    data: WorkflowNodeData,
+    type?: string,
+  ) => string;
   updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
   resolveIncomingImages: (nodeId: string) => ImageReference[];
   runNode: (nodeId: string) => void;
   selectOutput: (nodeId: string, outputId: string) => void;
+  layerFrames?: ReturnType<
+    typeof import("./layer-frame/use-layer-frame-dnd").useLayerFrameDnd
+  > & {
+    compositeFailures?: Readonly<Record<string, string>>;
+    ensureFresh: (nodeId: string) => Promise<string>;
+    commit: () => void;
+  };
   addonHost: unknown;
   addonCanvasContexts: Record<string, unknown>;
 };

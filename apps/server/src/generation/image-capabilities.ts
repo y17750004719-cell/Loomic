@@ -1,6 +1,7 @@
 import {
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
   imageModelSupportsAspectRatio,
+  isLayerDecompositionOnlyModel,
   normalizeCanonicalAspectRatio,
 } from "@loomic/shared";
 import type { ImageModelCapabilities, ImageSvgOptions } from "@loomic/shared";
@@ -18,6 +19,8 @@ export function assertCapabilities(
     "prompt" | "model" | "inputImages" | "svg"
   > & { inputImages?: string[] | undefined; svg?: unknown },
 ) {
+  if (isLayerDecompositionOnlyModel(caps))
+    unsupportedImageOption("该模型仅支持拆图层。");
   if (input.editMask && caps?.supportsEditMask !== true)
     unsupportedImageOption("This model does not support edit masks.");
   if (
