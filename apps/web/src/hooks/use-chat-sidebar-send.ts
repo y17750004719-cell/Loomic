@@ -8,6 +8,7 @@ import {
 import { localMediaUrl } from "../lib/local-media-url";
 
 import type {
+  CanvasVisibleBounds,
   DraftMessage,
   ImageArtifact,
   ImageGenerationPreference,
@@ -51,6 +52,7 @@ type SendFailure = {
 export function useChatSidebarSend({
   messageQueue,
   beforeSend,
+  getCanvasVisibleBounds,
   accessTokenRef,
   activeImageGenerationPreferenceRef,
   activeSessionIdRef,
@@ -77,6 +79,7 @@ export function useChatSidebarSend({
   beforeSend?:
     | (() => Promise<void> | Promise<ReadonlyMap<string, string | null>>)
     | undefined;
+  getCanvasVisibleBounds?: (() => CanvasVisibleBounds | undefined) | undefined;
   accessTokenRef: RefObject<string>;
   activeImageGenerationPreferenceRef: RefObject<
     ImageGenerationPreference | undefined
@@ -326,6 +329,7 @@ export function useChatSidebarSend({
           t0Send: performance.now(),
           gotFirstToken: false,
         };
+        const canvasVisibleBounds = getCanvasVisibleBounds?.();
         const result = await runChatStream(
           ws,
           {
@@ -333,6 +337,7 @@ export function useChatSidebarSend({
             conversationId: canvasId,
             prompt: promptText,
             canvasId,
+            ...(canvasVisibleBounds ? { canvasVisibleBounds } : {}),
             accessToken: accessTokenRef.current,
             ...(currentAttachments.length > 0
               ? { attachments: currentAttachments }
@@ -470,6 +475,7 @@ export function useChatSidebarSend({
     [
       messageQueue,
       beforeSend,
+      getCanvasVisibleBounds,
       accessTokenRef,
       activeImageGenerationPreferenceRef,
       activeSessionIdRef,

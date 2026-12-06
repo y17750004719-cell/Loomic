@@ -136,10 +136,11 @@ export function runOperation(
     // The same agent request may be replayed after compaction or a process restart.
     if (args.p_idempotency_key) {
       const payload = (value: unknown) => {
-        const { title: _title, ...rest } = (value ?? {}) as Record<
-          string,
-          unknown
-        >;
+        const {
+          title: _title,
+          placement: _placement,
+          ...rest
+        } = (value ?? {}) as Record<string, unknown>;
         return rest;
       };
       const existing = tableRows(state, "background_jobs").find(

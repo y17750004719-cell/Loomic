@@ -18,6 +18,129 @@ import {
 } from "./workflow-canvas.fixtures";
 const api = getApi();
 
+it("samples visible flow bounds from the live viewport and chat inset", () => {
+  vi.stubGlobal("innerWidth", 1400);
+  vi.stubGlobal("innerHeight", 900);
+  getFlow().getViewport.mockReturnValue({ x: -200, y: -100, zoom: 0.5 });
+  show(canvas());
+  fireEvent.click(screen.getByRole("button", { name: "读取视口范围" }));
+  expect(document.querySelector("[data-visible-bounds]")?.textContent).toBe(
+    JSON.stringify({ x: 400, y: 200, width: 2000, height: 1800 }),
+  );
+});
+
+it("follows the latest newly synced Agent node and saves the settled viewport", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "performance",
+    ],
+  });
+  vi.stubGlobal("innerWidth", 1400);
+  const detail = canvas();
+  const existing = {
+    id: "agent-existing",
+    type: "image-input",
+    width: 200,
+    height: 100,
+    position: { x: 50, y: 50 },
+    data: { label: "Existing", origin: "agent" as const, aspectRatio: "2:1" },
+  };
+  const current = { x: 175, y: -80, zoom: 1.5 };
+  detail.content = {
+    ...detail.content,
+    nodes: [existing],
+    edges: [],
+    viewport: current,
+  };
+  const newest = {
+    ...existing,
+    id: "agent-newest",
+    position: { x: 800, y: 500 },
+  };
+  const remote = {
+    ...detail,
+    version: 2,
+    content: {
+      ...detail.content,
+      nodes: [
+        existing,
+        { ...existing, id: "agent-first" },
+        newest,
+        { ...newest, id: "other-origin-id", position: { x: 1800, y: 500 } },
+        {
+          ...newest,
+          id: "agent-manual",
+          data: { label: "Manual" },
+          position: { x: 2500, y: 500 },
+        },
+      ],
+      viewport: { x: -900, y: 300, zoom: 0.5 },
+    },
+  };
+  const flow = getFlow();
+  flow.getViewport.mockReturnValue(current);
+  api.fetchWorkflowCanvas.mockResolvedValueOnce({ canvas: remote });
+  api.saveWorkflowCanvas.mockResolvedValue({ version: 3 });
+  show(detail);
+  vi.spyOn(
+    screen.getByRole("region", { name: "工作流画布" }),
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(25, 30, 1400, 800));
+
+  const sync = () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "同步画布" }));
+    });
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  await sync();
+  expect(flow.props.nodes?.map(({ id }) => id)).toEqual(
+    remote.content.nodes.map(({ id }) => id),
+  );
+  expect(flow.props).not.toHaveProperty("focusNode");
+  expect(flow.setViewport).not.toHaveBeenCalled();
+  expect(screen.getByText("未保存")).toBeInTheDocument();
+
+  await advance(16);
+  const firstFrame = flow.getViewport();
+  expect(firstFrame.x).toBeLessThan(current.x);
+  expect(firstFrame.x).toBeGreaterThan(0);
+  expect(firstFrame.zoom).toBe(current.zoom);
+  await advance(1184);
+  const target = { x: -850, y: -425, zoom: 1.5 };
+  expect(flow.getViewport()).toEqual(target);
+  expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
+  await advance(1400);
+  expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
+  await advance(100);
+  expect(api.saveWorkflowCanvas).toHaveBeenCalledExactlyOnceWith(
+    "token",
+    detail.id,
+    expect.objectContaining({ viewport: target }),
+    remote.version,
+  );
+
+  const writes = flow.setViewport.mock.calls.length;
+  const saved = api.saveWorkflowCanvas.mock.calls[0]?.[2];
+  api.fetchWorkflowCanvas.mockResolvedValueOnce({
+    canvas: {
+      ...remote,
+      version: 4,
+      content: { ...saved, backgroundColor: "#aabbcc" },
+    },
+  });
+  await sync();
+  await advance(1500);
+  expect(flow.setViewport).toHaveBeenCalledTimes(writes);
+  expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
+});
+
 describe("workflow image loop", () => {
   it("shows and lets the user remove a node from an unavailable plugin", () => {
     const detail = canvas();

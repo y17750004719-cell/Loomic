@@ -6,7 +6,7 @@ import { sanitizeErrorMessage } from "@/lib/error-message";
 import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
 import type { Edge } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { WorkflowCanvasProps } from "../types";
+import type { WorkflowCanvasProps, WorkflowNode } from "../types";
 import type { GraphSnapshot } from "../utils/history";
 import { serializeGraph } from "../utils/serialization";
 import {
@@ -25,6 +25,7 @@ export function useWorkflowPersistence(
   graph: WorkflowGraph,
   acceptExternal?: (snapshot: GraphSnapshot) => void,
   layerHistoryAssetIds?: string[],
+  onAgentNodesAdded?: (nodes: WorkflowNode[]) => void,
 ) {
   const {
     nodes,
@@ -42,6 +43,8 @@ export function useWorkflowPersistence(
   } = graph;
   const layerHistoryRef = useRef(layerHistoryAssetIds);
   layerHistoryRef.current = layerHistoryAssetIds;
+  const onAgentNodesAddedRef = useRef(onAgentNodesAdded);
+  onAgentNodesAddedRef.current = onAgentNodesAdded;
   const snapshotKey = useMemo(
     () =>
       workflowContentKey(
@@ -105,20 +108,30 @@ export function useWorkflowPersistence(
       snapshot(),
       remote.content,
     );
+    const previousIds = new Set(nodesRef.current.map((node) => node.id));
     const nextNodes = reconcileWorkflowNodes(content.nodes, nodesRef.current);
+    const addedAgentNodes = nextNodes.filter(
+      (node) =>
+        !previousIds.has(node.id) &&
+        node.id.startsWith("agent-") &&
+        node.data.origin === "agent",
+    );
     const nextEdges = content.edges as Edge[];
     acceptExternal?.({ nodes: nextNodes, edges: nextEdges });
     nodesRef.current = nextNodes;
     edgesRef.current = nextEdges;
-    viewportRef.current = content.viewport;
     backgroundColorRef.current = content.backgroundColor;
     setNodes(nextNodes);
     setEdges(nextEdges);
-    setViewport(content.viewport);
+    if (!addedAgentNodes.length) {
+      viewportRef.current = content.viewport;
+      setViewport(content.viewport);
+    }
     setBackgroundColor(content.backgroundColor);
     baseRef.current = remote.content;
     versionRef.current = remote.version;
     setSavedSnapshot(workflowContentKey(remote.content));
+    if (addedAgentNodes.length) onAgentNodesAddedRef.current?.(addedAgentNodes);
   }, [
     accessToken,
     canvas.id,

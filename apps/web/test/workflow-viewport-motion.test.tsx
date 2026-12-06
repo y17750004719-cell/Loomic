@@ -59,23 +59,28 @@ function step(elapsed = 1000 / 60) {
 }
 
 function finish() {
-  for (let i = 0; frames.size && i < 30; i++) step();
+  for (let i = 0; frames.size && i < 75; i++) step();
   expect(frames.size).toBe(0);
 }
 
-function setup(reducedMotion = false) {
+function setup(reducedMotion = false, rightInset = 0) {
   const container = document.createElement("section");
   const pane = document.createElement("div");
   pane.className = "react-flow";
   container.append(pane);
   document.body.append(container);
-  vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
-    left: 50,
-    top: 30,
-  } as DOMRect);
+  vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(50, 30, 1200, 800),
+  );
   const onSettled = vi.fn();
   const hook = renderHook(() =>
-    useWorkflowViewportMotion({ current: container }, reducedMotion, onSettled),
+    useWorkflowViewportMotion(
+      { current: container },
+      reducedMotion,
+      onSettled,
+      undefined,
+      rightInset,
+    ),
   );
   flow.setViewport.mockImplementation((next: Viewport) => {
     hook.result.current.onMoveStart(null, viewport);
@@ -84,7 +89,7 @@ function setup(reducedMotion = false) {
     setTimeout(() => hook.result.current.onMoveEnd(null, next), 0);
     return Promise.resolve(true);
   });
-  return { ...hook, pane, onSettled };
+  return { ...hook, container, pane, onSettled };
 }
 
 function wheel(element: Element, deltaY = -100) {
@@ -191,6 +196,159 @@ it("uses elapsed time so 60 Hz and 120 Hz reach the same viewport", () => {
   const at120Hz = sample(120);
   expect(at60Hz.x).toBeCloseTo(at120Hz.x, 8);
   expect(at60Hz.zoom).toBeCloseTo(at120Hz.zoom, 8);
+});
+
+it("decelerates exponentially and reaches a custom target without overshoot", () => {
+  const target = { x: 600, y: -200, zoom: 1 };
+  const settle = vi.fn();
+  const motion = createViewportMotion({
+    read: () => viewport,
+    write: (next) => {
+      viewport = next;
+    },
+    settle,
+  });
+  motion.moveTo(target, { dampingMs: 165, maxDurationMs: 1150, epsilon: 0.25 });
+  let previousStep = Number.POSITIVE_INFINITY;
+  for (let elapsed = 50; elapsed <= 1100; elapsed += 50) {
+    const previous = viewport;
+    step(50);
+    const dx = viewport.x - previous.x;
+    expect(dx).toBeGreaterThan(0);
+    expect(dx).toBeLessThan(previousStep);
+    expect(viewport.x).toBeCloseTo(
+      target.x * (1 - Math.exp(-elapsed / 165)),
+      8,
+    );
+    expect(viewport.y).toBeGreaterThan(target.y);
+    previousStep = dx;
+  }
+  expect(settle).not.toHaveBeenCalled();
+  step(50);
+  expect(viewport).toEqual(target);
+  expect(settle).toHaveBeenCalledExactlyOnceWith(target);
+  expect(frames.size).toBe(0);
+
+  const near = { ...target, x: target.x + 0.2 };
+  motion.moveTo(near, { epsilon: 0.25 });
+  step(1);
+  expect(viewport).toEqual(near);
+  expect(frames.size).toBe(0);
+});
+
+it("redirects from the displayed position on the same frame loop and stops immediately", () => {
+  const settle = vi.fn();
+  const motion = createViewportMotion({
+    read: () => viewport,
+    write: (next) => {
+      viewport = next;
+    },
+    settle,
+  });
+  motion.moveTo({ x: 500, y: 0, zoom: 1 }, { dampingMs: 165 });
+  step(100);
+  const before = viewport;
+  const frame = nextFrame;
+  motion.moveTo({ x: -300, y: 0, zoom: 1 }, { dampingMs: 165 });
+  expect(viewport).toBe(before);
+  expect(nextFrame).toBe(frame);
+  step(20);
+  expect(viewport.x).toBeCloseTo(
+    before.x + (-300 - before.x) * (1 - Math.exp(-20 / 165)),
+    8,
+  );
+  const stopped = viewport;
+  motion.stop();
+  expect(frames.size).toBe(0);
+  step(400);
+  expect(viewport).toBe(stopped);
+  expect(settle).toHaveBeenCalledExactlyOnceWith(stopped);
+});
+
+const agentNode = {
+  position: { x: 1000, y: 600 },
+  width: 400,
+  measured: { width: 999, height: 200 },
+};
+
+it.each([0.75, 1.5])(
+  "centers an Agent node in the usable area throughout a %s zoom follow",
+  (zoom) => {
+    const { result, onSettled } = setup(false, 400);
+    viewport = { x: 80, y: -40, zoom };
+    act(() => result.current.focusNode(agentNode));
+    expect(flow.setViewport).not.toHaveBeenCalled();
+    step();
+    expect(viewport.x).toBeLessThan(80);
+    expect(onSettled).not.toHaveBeenCalled();
+    finish();
+    expect(viewport).toEqual({
+      x: 400 - 1200 * zoom,
+      y: 400 - 700 * zoom,
+      zoom,
+    });
+    expect(
+      flow.setViewport.mock.calls.every(([next]) => next.zoom === zoom),
+    ).toBe(true);
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith(viewport);
+  },
+);
+
+it("uses window dimensions for a reduced-motion focus when the container is unmeasured", () => {
+  const { result, container, onSettled } = setup(true, 400);
+  vi.mocked(container.getBoundingClientRect).mockReturnValue(new DOMRect());
+  act(() => result.current.focusNode(agentNode));
+  expect(viewport).toEqual({
+    x: (window.innerWidth - 400) / 2 - 1200,
+    y: window.innerHeight / 2 - 700,
+    zoom: 1,
+  });
+  expect(flow.setViewport).toHaveBeenCalledExactlyOnceWith(viewport);
+  expect(onSettled).toHaveBeenCalledExactlyOnceWith(viewport);
+  expect(frames.size).toBe(0);
+  act(() => result.current.focusNode(agentNode));
+  expect(flow.setViewport).toHaveBeenCalledTimes(1);
+});
+
+it.each(["pointerdown", "keydown", "onMoveStart"])(
+  "immediately interrupts camera follow on %s",
+  (event) => {
+    const { result, onSettled } = setup();
+    act(() => result.current.focusNode(agentNode));
+    step();
+    const stopped = viewport;
+    if (event === "onMoveStart") {
+      act(() =>
+        result.current.onMoveStart(new MouseEvent("mousedown"), viewport),
+      );
+      act(() => result.current.onMoveEnd(new MouseEvent("mouseup"), viewport));
+    } else {
+      fireEvent(window, new Event(event));
+    }
+    expect(frames.size).toBe(0);
+    step();
+    expect(viewport).toEqual(stopped);
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith(stopped);
+  },
+);
+
+it("hands camera follow over to the default wheel damping at the displayed viewport", () => {
+  const { pane, result, onSettled } = setup();
+  act(() => result.current.focusNode(agentNode));
+  step();
+  const stopped = viewport;
+  expect(wheel(pane).defaultPrevented).toBe(true);
+  expect(onSettled).toHaveBeenCalledExactlyOnceWith(stopped);
+  expect(viewport).toBe(stopped);
+  step(55);
+  const targetZoom = 2 ** 0.2;
+  expect(viewport.zoom).toBeCloseTo(
+    1 + (targetZoom - 1) * (1 - Math.exp(-1)),
+    8,
+  );
+  finish();
+  expect(viewport.zoom).toBe(targetZoom);
+  expect(onSettled).toHaveBeenLastCalledWith(viewport);
 });
 
 function panGesture(

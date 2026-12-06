@@ -204,6 +204,9 @@ async function authenticateAndBind(
             conversationId: p.conversationId,
             prompt: p.prompt,
             ...(p.canvasId !== undefined ? { canvasId: p.canvasId } : {}),
+            ...(p.canvasVisibleBounds !== undefined
+              ? { canvasVisibleBounds: p.canvasVisibleBounds }
+              : {}),
             ...(p.attachments !== undefined
               ? { attachments: p.attachments }
               : {}),

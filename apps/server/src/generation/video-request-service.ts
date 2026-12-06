@@ -1,5 +1,6 @@
 import {
   type CanonicalVideoRequest,
+  type MediaPlacementContext,
   type VideoGenerationPayload,
   canonicalVideoRequestSchema,
 } from "@loomic/shared";
@@ -30,7 +31,11 @@ export function fromVideoJobPayload(
 
 export function toVideoJobPayload(
   { params }: { params: VideoGenerateParams },
-  metadata: { node_id?: string; title?: string } = {},
+  metadata: {
+    node_id?: string;
+    title?: string;
+    placement?: MediaPlacementContext;
+  } = {},
 ) {
   return {
     ...metadata,

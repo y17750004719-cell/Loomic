@@ -72,6 +72,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   currentOutputId?: string | undefined;
   status?: "idle" | "queued" | "running" | "succeeded" | "failed" | undefined;
   originJobId?: string | undefined;
+  originRunId?: string | undefined;
   imageAction?: WorkflowCanvasNode["data"]["imageAction"];
   jobId?: string | undefined;
   error?: string | undefined;

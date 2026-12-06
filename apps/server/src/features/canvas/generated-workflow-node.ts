@@ -1,7 +1,10 @@
 import {
+  type CanvasVisibleBounds,
   IMAGE_RATIOS,
+  type MediaPlacementContext,
   type WorkflowCanvasContent,
   type WorkflowCanvasNode,
+  mediaPlacementContextSchema,
 } from "@loomic/shared";
 import type {
   ImageBackground,
@@ -23,6 +26,262 @@ const reasoningEfforts = [
   "xhigh",
   "max",
 ] as const;
+
+const GRID_GAP = 64;
+const COLLISION_PADDING = 24;
+const ERASE_GAP = 32;
+const BATCH_MAX_COLUMNS = 4;
+const BATCH_MAX_ROW_WIDTH = 1800;
+const FALLBACK_VIEWPORT_WIDTH = 960;
+const FALLBACK_VIEWPORT_HEIGHT = 640;
+
+function getNodeSize(node: WorkflowCanvasNode) {
+  return { width: node.width ?? 400, height: node.height ?? 400 };
+}
+
+type NodeRect = { x: number; y: number; width: number; height: number };
+
+function hasCollision(rect: NodeRect, node: NodeRect, padding: number) {
+  return (
+    rect.x < node.x + node.width + padding &&
+    rect.x + rect.width + padding > node.x &&
+    rect.y < node.y + node.height + padding &&
+    rect.y + rect.height + padding > node.y
+  );
+}
+
+type Point = Pick<NodeRect, "x" | "y">;
+type Size = Pick<NodeRect, "width" | "height">;
+
+function findNearestFreeSpot(
+  preferred: Point,
+  size: Size,
+  rects: readonly NodeRect[],
+  bounds?: CanvasVisibleBounds,
+): Point {
+  const blockers = rects.filter((rect) =>
+    hasCollision({ ...preferred, ...size }, rect, COLLISION_PADDING),
+  );
+  if (!blockers.length) return preferred;
+
+  const stepX = size.width + GRID_GAP;
+  const stepY = size.height + GRID_GAP;
+  const initialRings = bounds
+    ? Math.min(
+        8,
+        Math.max(
+          2,
+          Math.ceil(Math.max(bounds.width / stepX, bounds.height / stepY)),
+        ),
+      )
+    : 2;
+  type Candidate = Point & {
+    bucket: number;
+    distance: number;
+    direction: number;
+  };
+  const candidates: Candidate[] = [];
+  const add = (x: number, y: number, direction: number) => {
+    const point = { x: Math.round(x), y: Math.round(y) };
+    if (
+      !Number.isFinite(point.x) ||
+      !Number.isFinite(point.y) ||
+      rects.some((rect) =>
+        hasCollision({ ...point, ...size }, rect, COLLISION_PADDING),
+      )
+    )
+      return;
+
+    let bucket = 0;
+    if (bounds) {
+      const right = bounds.x + bounds.width;
+      const bottom = bounds.y + bounds.height;
+      const centerX = point.x + size.width / 2;
+      const centerY = point.y + size.height / 2;
+      if (
+        point.x < bounds.x ||
+        point.y < bounds.y ||
+        point.x + size.width > right ||
+        point.y + size.height > bottom
+      ) {
+        bucket =
+          centerX >= bounds.x &&
+          centerX <= right &&
+          centerY >= bounds.y &&
+          centerY <= bottom
+            ? 1
+            : 2;
+      }
+    }
+    candidates.push({
+      ...point,
+      bucket,
+      direction,
+      distance: Math.hypot(point.x - preferred.x, point.y - preferred.y),
+    });
+  };
+
+  for (const blocker of blockers) {
+    add(blocker.x + blocker.width + GRID_GAP, preferred.y, 0);
+    add(preferred.x, blocker.y + blocker.height + GRID_GAP, 1);
+    add(blocker.x - size.width - GRID_GAP, preferred.y, 2);
+    add(preferred.x, blocker.y - size.height - GRID_GAP, 3);
+  }
+
+  for (let ring = 1; ring <= 32; ring++) {
+    const addOffset = (gx: number, gy: number, direction: number) =>
+      add(preferred.x + gx * stepX, preferred.y + gy * stepY, direction);
+    addOffset(ring, 0, 0);
+    addOffset(0, ring, 1);
+    addOffset(-ring, 0, 2);
+    addOffset(0, -ring, 3);
+    for (let offset = 1; offset <= ring; offset++) {
+      addOffset(ring, offset, 4);
+      addOffset(-ring, offset, 5);
+      addOffset(ring, -offset, 6);
+      addOffset(-ring, -offset, 7);
+      if (offset === ring) continue;
+      addOffset(offset, ring, 4);
+      addOffset(-offset, ring, 5);
+      addOffset(offset, -ring, 6);
+      addOffset(-offset, -ring, 7);
+    }
+    if (ring < initialRings || !candidates.length) continue;
+    const bestBucket = Math.min(...candidates.map(({ bucket }) => bucket));
+    const closest = Math.min(
+      ...candidates
+        .filter(({ bucket }) => bucket === bestBucket)
+        .map(({ distance }) => distance),
+    );
+    const best = candidates
+      .filter(
+        ({ bucket, distance }) =>
+          bucket === bestBucket && distance - closest < 1,
+      )
+      .sort((a, b) => a.direction - b.direction || a.distance - b.distance)[0];
+    if (best) return { x: best.x, y: best.y };
+  }
+  return {
+    x: preferred.x,
+    y: Math.round(
+      Math.max(...rects.map((rect) => rect.y + rect.height)) + GRID_GAP,
+    ),
+  };
+}
+
+function generatedMediaPosition(
+  { nodes, viewport }: WorkflowCanvasContent,
+  size: Size,
+  placement: MediaPlacementContext | undefined,
+): Point {
+  const rects = nodes.map((node) => ({
+    ...node.position,
+    ...getNodeSize(node),
+    node,
+  }));
+  if (placement?.run_id) {
+    const batch = rects.filter(
+      ({ node }) => node.data.originRunId === placement.run_id,
+    );
+    const first = batch[0];
+    const anchor = batch.at(-1);
+    if (first && anchor) {
+      const baseX = first.x;
+      const rowRight =
+        baseX +
+        Math.max(
+          BATCH_MAX_ROW_WIDTH,
+          BATCH_MAX_COLUMNS * (size.width + GRID_GAP),
+        );
+      const row = batch.filter(
+        (rect) => rect.y <= anchor.y && rect.y + rect.height > anchor.y,
+      );
+      let rowBottom = Math.max(
+        anchor.y + anchor.height,
+        ...row.map((rect) => rect.y + rect.height),
+      );
+      let x = anchor.x + anchor.width + GRID_GAP;
+      let y = anchor.y;
+      let columns = row.length;
+      while (true) {
+        if (columns >= BATCH_MAX_COLUMNS || x + size.width > rowRight) {
+          x = baseX;
+          const nextY = rowBottom + GRID_GAP;
+          if (!Number.isFinite(nextY) || nextY <= y) break;
+          y = nextY;
+          rowBottom = y + size.height;
+          columns = 0;
+        }
+        const point = { x: Math.round(x), y: Math.round(y) };
+        const blocker = rects.find((rect) =>
+          hasCollision({ ...point, ...size }, rect, COLLISION_PADDING),
+        );
+        if (!blocker) return point;
+        x = blocker.x + blocker.width + GRID_GAP;
+        rowBottom = Math.max(
+          rowBottom,
+          y + size.height,
+          blocker.y + blocker.height,
+        );
+        columns++;
+      }
+    }
+  }
+
+  if (placement?.reference_asset_ids?.length) {
+    const recent = [...rects].reverse();
+    for (const id of placement.reference_asset_ids) {
+      const reference =
+        recent.find(
+          ({ node: { data } }) =>
+            data.assetId === id ||
+            data.outputs?.some(
+              (output) =>
+                output.id === data.currentOutputId && output.assetId === id,
+            ),
+        ) ??
+        recent.find(({ node }) =>
+          node.data.outputs?.some((output) => output.assetId === id),
+        );
+      if (reference) {
+        return findNearestFreeSpot(
+          {
+            x: Math.round(reference.x + reference.width + GRID_GAP),
+            y: Math.round(reference.y),
+          },
+          size,
+          rects,
+        );
+      }
+    }
+  }
+
+  const visibleBounds = placement?.visible_bounds;
+  if (
+    !visibleBounds &&
+    !nodes.length &&
+    viewport.x === 0 &&
+    viewport.y === 0 &&
+    viewport.zoom === 1
+  ) {
+    return { x: 160, y: 160 };
+  }
+  const bounds = visibleBounds ?? {
+    x: -viewport.x / viewport.zoom,
+    y: -viewport.y / viewport.zoom,
+    width: FALLBACK_VIEWPORT_WIDTH / viewport.zoom,
+    height: FALLBACK_VIEWPORT_HEIGHT / viewport.zoom,
+  };
+  return findNearestFreeSpot(
+    {
+      x: Math.round(bounds.x + bounds.width / 2 - size.width / 2),
+      y: Math.round(bounds.y + bounds.height / 2 - size.height / 2),
+    },
+    size,
+    rects,
+    bounds,
+  );
+}
 
 function isOneOf<T extends string>(
   value: unknown,
@@ -80,22 +339,20 @@ export function createGeneratedWorkflowNode(
               ? IMAGE_RATIOS[payload.ratio as keyof typeof IMAGE_RATIOS]
               : `${result.width}:${result.height}`;
   const scale = 400 / Math.max(result.width, result.height);
-  const rightmost = content.nodes.reduce<WorkflowCanvasNode | undefined>(
-    (right, node) =>
-      !right ||
-      node.position.x + (node.width ?? 400) >
-        right.position.x + (right.width ?? 400)
-        ? node
-        : right,
-    undefined,
-  );
+  const size = {
+    width: Math.round(result.width * scale),
+    height: Math.round(result.height * scale),
+  };
   const source =
     typeof payload.eraseSourceNodeId === "string"
       ? content.nodes.find((node) => node.id === payload.eraseSourceNodeId)
       : undefined;
+  const placement = mediaPlacementContextSchema.safeParse(
+    payload.placement,
+  ).data;
   const position = source
     ? {
-        x: source.position.x + (source.width ?? 400) + 32,
+        x: source.position.x + getNodeSize(source).width + ERASE_GAP,
         y: source.position.y,
       }
     : undefined;
@@ -103,31 +360,29 @@ export function createGeneratedWorkflowNode(
     for (const node of [...content.nodes].sort(
       (a, b) => a.position.y - b.position.y,
     )) {
+      const rect = { ...node.position, ...getNodeSize(node) };
       if (
-        node.position.x < position.x + result.width * scale &&
-        node.position.x + (node.width ?? 400) > position.x &&
-        node.position.y < position.y + result.height * scale &&
-        node.position.y + (node.height ?? 400) > position.y
-      ) {
-        position.y = node.position.y + (node.height ?? 400) + 32;
-      }
+        hasCollision(
+          {
+            ...position,
+            width: result.width * scale,
+            height: result.height * scale,
+          },
+          rect,
+          0,
+        )
+      )
+        position.y = rect.y + rect.height + ERASE_GAP;
     }
   const node: WorkflowCanvasNode = {
     id: nodeId,
     type: video ? "video-generator" : "image-input",
-    width: Math.round(result.width * scale),
-    height: Math.round(result.height * scale),
-    position:
-      position ??
-      (rightmost
-        ? {
-            x: rightmost.position.x + (rightmost.width ?? 400) + 64,
-            y: rightmost.position.y,
-          }
-        : { x: 160, y: 160 }),
+    ...size,
+    position: position ?? generatedMediaPosition(content, size, placement),
     data: {
       label: String(payload.title ?? (video ? "视频生成" : "图片生成")),
       origin: "agent",
+      ...(placement?.run_id ? { originRunId: placement.run_id } : {}),
       ...(!video ? { assetId: result.asset_id } : {}),
       ...(!video ? { mimeType: result.mime_type } : {}),
       prompt: String(payload.prompt ?? ""),

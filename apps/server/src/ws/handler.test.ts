@@ -181,11 +181,16 @@ describe("Agent WebSocket stream", () => {
           conversationId: "canvas",
           sessionId,
           prompt: "test",
+          canvasVisibleBounds: { x: 400, y: 200, width: 800, height: 600 },
           thinkingEffort: "xhigh",
         });
       await vi.waitFor(() => expect(ends.size).toBe(2));
       expect(agentRuns.createRun).toHaveBeenCalledWith(
-        expect.objectContaining({ sessionId: "a", thinkingEffort: "xhigh" }),
+        expect.objectContaining({
+          sessionId: "a",
+          thinkingEffort: "xhigh",
+          canvasVisibleBounds: { x: 400, y: 200, width: 800, height: 600 },
+        }),
         expect.objectContaining({ userId: LOCAL_USER_ID }),
       );
 

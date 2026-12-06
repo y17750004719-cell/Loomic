@@ -57,6 +57,7 @@ export function prepareCanonicalImageRequest(
     prompt,
     model: requestedModel,
     title: _title,
+    placement: _placement,
     node_id: _nodeId,
     region_edit: _regionEdit,
     project_id: _projectId,

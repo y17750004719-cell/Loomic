@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canvasVisibleBoundsSchema } from "./contracts.js";
 import { canonicalImageJobFields } from "./image-request.js";
 
 const imageDataUrlSchema = z
@@ -61,6 +62,15 @@ const imageOutputPayloadFields = {
 
 // --- Payloads ---
 
+export const mediaPlacementContextSchema = z
+  .object({
+    run_id: z.string().min(1).max(200).optional(),
+    reference_asset_ids: z.array(z.string().min(1).max(200)).max(32).optional(),
+    visible_bounds: canvasVisibleBoundsSchema.optional(),
+  })
+  .strict();
+export type MediaPlacementContext = z.infer<typeof mediaPlacementContextSchema>;
+
 export const imageGenerationPayloadSchema = z
   .object({
     project_id: z.string().uuid().optional(),
@@ -78,6 +88,7 @@ export const imageGenerationPayloadSchema = z
     node_id: z.string().min(1).max(200).optional(),
     layer_decomposition: z.unknown().optional(),
     region_edit: z.unknown().optional(),
+    placement: mediaPlacementContextSchema.optional(),
   })
   .strict();
 export type ImageGenerationPayload = z.infer<
@@ -85,6 +96,7 @@ export type ImageGenerationPayload = z.infer<
 >;
 
 export const videoGenerationPayloadSchema = z.object({
+  placement: mediaPlacementContextSchema.optional(),
   node_id: z.string().min(1).max(200).optional(),
   prompt: z.string(),
   model: z.string().optional(),

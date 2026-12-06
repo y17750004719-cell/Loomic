@@ -12,7 +12,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactFlowState } from "@xyflow/react";
+import type { ReactFlowState, Viewport } from "@xyflow/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -36,8 +36,14 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
   WorkflowWorkspaceChrome: ({
     actions,
+    syncRemote,
+    getCanvasVisibleBounds,
   }: {
     actions: CanvasMenuActions;
+    syncRemote: () => Promise<void>;
+    getCanvasVisibleBounds?: () =>
+      | { x: number; y: number; width: number; height: number }
+      | undefined;
   }) => (
     <>
       <output>
@@ -55,8 +61,25 @@ vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
       >
         保存画布
       </button>
+      <button
+        type="button"
+        onClick={() =>
+          document
+            .querySelector("[data-visible-bounds]")
+            ?.replaceChildren(JSON.stringify(getCanvasVisibleBounds?.()))
+        }
+      >
+        读取视口范围
+      </button>
+      <output data-visible-bounds />
       <button type="button" onClick={actions.addPreview}>
         图片预览
+      </button>
+      <button
+        type="button"
+        onClick={() => void syncRemote().catch(() => undefined)}
+      >
+        同步画布
       </button>
     </>
   ),
@@ -64,6 +87,8 @@ vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
 const flow = vi.hoisted(() => ({
   zoomTo: vi.fn(),
   fitView: vi.fn(),
+  getViewport: vi.fn<() => Viewport>(),
+  setViewport: vi.fn<(viewport: Viewport) => Promise<boolean>>(),
   resizer: vi.fn(),
   updateNodeInternals: vi.fn(),
   getIntersectingNodes: vi.fn(),
@@ -87,8 +112,8 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     useReactFlow: () => ({
       zoomTo: flow.zoomTo,
       fitView: flow.fitView,
-      getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
-      setViewport: () => Promise.resolve(true),
+      getViewport: flow.getViewport,
+      setViewport: flow.setViewport,
       screenToFlowPosition: flow.screenToFlowPosition,
       flowToScreenPosition: (point: unknown) => point,
       getIntersectingNodes: flow.getIntersectingNodes,
@@ -298,6 +323,11 @@ export function show(
 
 beforeEach(() => {
   vi.resetAllMocks();
+  flow.getViewport.mockReturnValue({ x: 0, y: 0, zoom: 1 });
+  flow.setViewport.mockImplementation(async (viewport) => {
+    flow.getViewport.mockReturnValue(viewport);
+    return true;
+  });
   flow.screenToFlowPosition.mockImplementation((point) => point);
   flow.deleteElements.mockImplementation(
     async ({

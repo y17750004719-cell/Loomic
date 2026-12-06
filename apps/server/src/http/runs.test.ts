@@ -95,6 +95,38 @@ describe("Agent run HTTP routes", () => {
     );
   });
 
+  it("passes validated visible canvas bounds into run creation", async () => {
+    const { app, agentRuns } = await setup();
+    const bounds = { x: 400, y: 200, width: 800, height: 600 };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs",
+      payload: {
+        conversationId: "conversation-1",
+        prompt: "Generate nearby",
+        sessionId: "session-1",
+        canvasVisibleBounds: bounds,
+      },
+    });
+    expect(response.statusCode).toBe(202);
+    expect(agentRuns.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ canvasVisibleBounds: bounds }),
+      {},
+    );
+    const invalid = await app.inject({
+      method: "POST",
+      url: "/api/agent/runs",
+      payload: {
+        conversationId: "conversation-1",
+        prompt: "Generate nearby",
+        sessionId: "session-1",
+        canvasVisibleBounds: { ...bounds, width: 0 },
+      },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(agentRuns.createRun).toHaveBeenCalledOnce();
+  });
+
   it("rejects malformed and unauthorized run requests", async () => {
     const { app, agentRuns } = await setup({
       auth: { authenticate: vi.fn(async () => null) },

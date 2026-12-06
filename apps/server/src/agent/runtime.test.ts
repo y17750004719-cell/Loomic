@@ -133,7 +133,12 @@ describe("agent runtime", () => {
       params: { duration: 8 },
     };
     const response = service.createRun(
-      { ...baseInput, imageGenerationPreference, videoGenerationPreference },
+      {
+        ...baseInput,
+        canvasVisibleBounds: { x: 400, y: 200, width: 900, height: 700 },
+        imageGenerationPreference,
+        videoGenerationPreference,
+      },
       {
         accessToken: "secret-token",
         model: "provider:model",
@@ -170,7 +175,11 @@ describe("agent runtime", () => {
       expect.objectContaining({
         imageGenerationPreference,
         videoGenerationPreference,
+        canvasVisibleBounds: { x: 400, y: 200, width: 900, height: 700 },
       }),
+    );
+    expect(streamEvents.mock.calls[0]?.[1]).not.toHaveProperty(
+      "configurable.canvasVisibleBounds",
     );
     expect(await collect(service.streamRun(response.runId))).toEqual([]);
     expect(dispose).toHaveBeenCalledOnce();

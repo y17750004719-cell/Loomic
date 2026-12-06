@@ -30,7 +30,12 @@ it("atomically reuses replayed and pending agent image jobs across service resta
       workspaceId: LOCAL_WORKSPACE_ID,
       jobType: "image_generation" as const,
       idempotencyKey: "run-1:request",
-      payload: { prompt: "red poster", model: "test", title: "Poster" },
+      payload: {
+        prompt: "red poster",
+        model: "test",
+        title: "Poster",
+        placement: { run_id: "run-1" },
+      },
     };
     const [first, concurrent] = await Promise.all([
       service().createJob(user, input),
@@ -40,9 +45,25 @@ it("atomically reuses replayed and pending agent image jobs across service resta
     const pending = await service().createJob(user, {
       ...input,
       idempotencyKey: "run-2:request",
-      payload: { ...input.payload, title: "New title" },
+      payload: {
+        ...input.payload,
+        title: "New title",
+        placement: { run_id: "run-2" },
+      },
     });
     expect(pending.id).toBe(first.id);
+    const strict = await service().createJob(user, {
+      ...input,
+      strictIdempotency: true,
+      payload: {
+        ...input.payload,
+        placement: {
+          run_id: "run-1",
+          visible_bounds: { x: 100, y: 100, width: 800, height: 600 },
+        },
+      },
+    });
+    expect(strict.id).toBe(first.id);
     await service().markSucceeded(first.id, { asset_id: "asset-1" });
     expect((await service().createJob(user, input)).id).toBe(first.id);
     expect(
