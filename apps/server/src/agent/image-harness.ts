@@ -1,0 +1,757 @@
+import type { BaseLanguageModel } from "@langchain/core/language_models/base";
+import { HumanMessage, ToolMessage } from "@langchain/core/messages";
+import type { BaseStore } from "@langchain/langgraph-checkpoint";
+import {
+  IMAGE_ASPECT_RATIO_AUTO,
+  imageModelSupportsAspectRatio,
+  mediaGenerationDetailsSchema,
+  nearestImageAspectRatio,
+  parseImageRatio,
+} from "@loomic/shared";
+import { createMiddleware } from "langchain";
+import { z } from "zod";
+import type { ResolvedContext } from "../config/model-profiles.js";
+import type { LocalClient } from "../database/user.js";
+import {
+  getAvailableImageModels,
+  getDefaultImageModelId,
+} from "../generation/providers/registry.js";
+import { structuredLogger } from "../utils/structured-logger.js";
+import {
+  type AgentMediaPreferences,
+  getAgentConfigurable,
+} from "./agent-config.js";
+import { contextBudget } from "./context-budget.js";
+import {
+  type CreativeRevision,
+  type CreativeTaskLedger,
+  type OriginalRefEntry,
+  activeCreativeTask,
+  canonicalImageRef,
+  changesConstraint,
+  createCreativeLedgerStore,
+  escapeTaskXml,
+  formatActiveCreativeTaskXml,
+  imageRefAssetId,
+  ledgerText,
+  reconcilePendingLedgerRevisions,
+  recordCreativeRevision,
+  requestedRollback,
+  startCreativeTask,
+} from "./creative-ledger.js";
+import { withContent } from "./image-reference.js";
+import { type ImageVision, contextKey, executionKey } from "./image-vision.js";
+import { runVisualCritic, skippedCritic } from "./visual-critic.js";
+
+const pendingTools = new Set([
+  "generate_image",
+  "list_images",
+  "view_images",
+  "task",
+]);
+const finishTools = new Set(["generate_image", "view_images"]);
+const continuation =
+  /重跑|重试|微调|调整|改一下|不对|太[大小]|角度|手[势型部]|光照|材质|保留|恢复|回到|第\s*\d+\s*版|\b(?:retry|adjust|tweak|fix|rev(?:ision)?|redo)\b/i;
+const resetTask =
+  /新任务|新主题|另一个主题|重新开始|另做一张|换个主题|\b(?:new (?:task|subject|image|theme)|start (?:over|fresh)|unrelated)\b/i;
+const explicitEdit =
+  /(?:就在|直接在|基于|用)(?:刚才|刚|这|上)?(?:才)?(?:生成的)?(?:这|那|上)?一?张(?:刚生成的?|生成的?|出的?|成)?图(?:上)?|(?:刚才|上一张)的?成图上|edit (?:the|this) generated image/i;
+const stopWords = new Set([
+  "a",
+  "an",
+  "and",
+  "the",
+  "to",
+  "of",
+  "in",
+  "is",
+  "with",
+  "on",
+  "it",
+  "为",
+  "的",
+  "和",
+  "在",
+  "是",
+]);
+const imageArgs = z.object({
+  prompt: z.string().min(1),
+  title: z.string().min(1),
+  inputImages: z.array(z.string()).optional(),
+  model: z.string().optional(),
+  aspectRatio: z.string().optional(),
+  size: z.string().optional(),
+  outputFormat: z.string().optional(),
+});
+const imageResult = z
+  .object({
+    jobPending: z.boolean().optional(),
+    jobId: z.string().optional(),
+    assetId: z.string().optional(),
+    imageRef: z.string().optional(),
+    imageUrl: z.string().optional(),
+    width: z.number().positive().optional(),
+    height: z.number().positive().optional(),
+    error: z.string().optional(),
+    errorCode: z.string().optional(),
+    generationDetails: z.unknown(),
+  })
+  .passthrough();
+
+type Turn = {
+  ledger?: CreativeTaskLedger;
+  userText: string;
+  attachments: Map<string, Partial<OriginalRefEntry>>;
+  dimensions: Map<string, Promise<Partial<OriginalRefEntry>>>;
+  newTaskIds: Map<string, string>;
+  rollback?: number | undefined;
+  rollbackTaskId?: string | undefined;
+  missingWarned: boolean;
+  driftWarned: boolean;
+  pending: CreativeRevision[];
+  outputs: CreativeRevision[];
+  submitted: boolean;
+  closed: boolean;
+  cleanup: () => void;
+};
+
+function requestOnly(content: string) {
+  return new HumanMessage({
+    content,
+    additional_kwargs: { loomic_request_only: true },
+  });
+}
+
+function promptTokens(text: string) {
+  const tokens = text.toLowerCase().match(/[\p{Script=Han}]+|[a-z\d]+/gu) ?? [];
+  return new Set(
+    tokens.flatMap((token) => {
+      if (!/^\p{Script=Han}/u.test(token))
+        return stopWords.has(token) ? [] : [token];
+      const chars = Array.from(token).filter((char) => !stopWords.has(char));
+      return chars.length < 2
+        ? chars
+        : chars.slice(1).map((char, index) => `${chars[index]}${char}`);
+    }),
+  );
+}
+
+function driftReport(
+  baseline: CreativeRevision,
+  prompt: string,
+  task: NonNullable<ReturnType<typeof activeCreativeTask>>,
+  userText: string,
+) {
+  const original = promptTokens(baseline.fullPrompt);
+  const candidate = promptTokens(prompt);
+  const retention = original.size
+    ? [...original].filter((token) => candidate.has(token)).length /
+      original.size
+    : 1;
+  const lengthRatio = prompt.length / baseline.fullPrompt.length;
+  const droppedConstraints = task.lockedConstraints
+    .filter(
+      (item) =>
+        item.active &&
+        item.sourceRev <= baseline.rev &&
+        !changesConstraint(userText, item) &&
+        item.keywords.some((word) =>
+          baseline.fullPrompt.toLowerCase().includes(word.toLowerCase()),
+        ) &&
+        !item.keywords.some((word) =>
+          prompt.toLowerCase().includes(word.toLowerCase()),
+        ),
+    )
+    .map(({ id, label }) => ({ id, label }));
+  const massiveRewrite = retention < 0.45 || lengthRatio < 0.55;
+  return massiveRewrite || droppedConstraints.length
+    ? { massiveRewrite, retention, lengthRatio, droppedConstraints }
+    : undefined;
+}
+
+function referenceRatio(width: number, height: number) {
+  let a = width;
+  let b = height;
+  while (b) [a, b] = [b, a % b];
+  return `${width / a}:${height / a}`;
+}
+
+export function createImageHarness(deps: {
+  store?: BaseStore | undefined;
+  imageVision: ImageVision;
+  model: BaseLanguageModel;
+  resolved: ResolvedContext;
+  supportsVision?: boolean | undefined;
+  createUserClient: (accessToken: string) => LocalClient;
+  mediaPreferences?: AgentMediaPreferences | undefined;
+}) {
+  const store = createCreativeLedgerStore(deps.store);
+  const turns = new Map<string, Turn>();
+  const budget = contextBudget(deps.resolved);
+  const scope = (runtime: unknown) => {
+    const config = getAgentConfigurable(runtime);
+    return {
+      threadId: config.thread_id,
+      sessionId: config.session_id,
+      contextKey: contextKey(runtime),
+    };
+  };
+  function readDimensions(
+    turn: Turn,
+    ref: string,
+    runtime: unknown,
+    signal?: AbortSignal,
+  ) {
+    let dimensions = turn.dimensions.get(ref);
+    if (!dimensions) {
+      dimensions = deps.imageVision
+        .readImageBuffer(ref, runtime, signal)
+        .then(({ width, height, mimeType }) => ({
+          width,
+          height,
+          mimeType,
+          aspectRatio:
+            width && height ? referenceRatio(width, height) : undefined,
+        }))
+        .catch(() => ({}));
+      turn.dimensions.set(ref, dimensions);
+    }
+    return dimensions;
+  }
+  const middleware = createMiddleware({
+    name: "loomicImageHarness",
+    beforeAgent: async (state, runtime) => {
+      const key = executionKey(runtime);
+      turns.get(key)?.cleanup();
+      const latest = [...state.messages]
+        .reverse()
+        .find((message) => message.getType() === "human");
+      const text = latest?.text ?? "";
+      const config = getAgentConfigurable(runtime);
+      const attachments: Turn["attachments"] = new Map();
+      for (const match of text.matchAll(
+        /<input_images\b[^>]*>([\s\S]*?)<\/input_images>/g,
+      )) {
+        for (const entry of (match[1] ?? "").matchAll(/<image\b([^>]+)\/>/g)) {
+          const attrs = entry[1] ?? "";
+          const id = attrs.match(/\basset_id="([^"]+)"/)?.[1];
+          const ref = id && canonicalImageRef(`asset:${id}`);
+          if (ref)
+            attachments.set(ref, {
+              name: attrs.match(/\bname="([^"]+)"/)?.[1],
+              mimeType: attrs.match(/\bmime_type="([^"]+)"/)?.[1],
+            });
+        }
+      }
+      for (const assetId of Object.keys(config.user_attachment_map ?? {})) {
+        const ref = canonicalImageRef(`asset:${assetId}`);
+        if (ref && !attachments.has(ref)) attachments.set(ref, {});
+      }
+      const turn: Turn = {
+        userText: ledgerText(
+          text.split(
+            /<(?:input_images|human_image_model_mentions|human_brand_kit_mentions|human_skill_mentions)\b/,
+          )[0] ?? text,
+        ),
+        attachments,
+        dimensions: new Map(),
+        newTaskIds: new Map(),
+        missingWarned: false,
+        driftWarned: false,
+        pending: [],
+        outputs: [],
+        submitted: false,
+        closed: false,
+        cleanup: () => {
+          runtime.signal?.removeEventListener("abort", turn.cleanup);
+          turns.delete(key);
+        },
+      };
+      turns.set(key, turn);
+      runtime.signal?.addEventListener("abort", turn.cleanup, { once: true });
+      try {
+        turn.ledger = await store.update(scope(runtime), async (ledger) => {
+          if (
+            !config.access_token ||
+            !config.session_id ||
+            runtime.signal?.aborted ||
+            !ledger.tasks.some(({ revisions }) =>
+              revisions.some(({ status }) => status === "pending"),
+            )
+          )
+            return false;
+          const client = deps.createUserClient(config.access_token);
+          return reconcilePendingLedgerRevisions(
+            ledger,
+            client,
+            config.session_id,
+            runtime.signal,
+          );
+        });
+      } catch {
+        structuredLogger.warn("image_harness_ledger_load_failed", {});
+      }
+      const task = activeCreativeTask(turn.ledger);
+      turn.rollback = requestedRollback(turn.userText, task);
+      turn.rollbackTaskId = task?.taskId;
+      await Promise.all(
+        [...attachments.keys()].map((ref) =>
+          readDimensions(turn, ref, runtime, runtime.signal),
+        ),
+      );
+    },
+    afterAgent: (_state, runtime) => {
+      turns.get(executionKey(runtime))?.cleanup();
+    },
+    wrapModelCall: (request, handler) => {
+      const turn = turns.get(executionKey(request.runtime));
+      if (!turn) return handler(request);
+      const messages = [...request.messages];
+      let tools = request.tools;
+      let toolChoice = request.toolChoice;
+      if (turn.submitted) turn.closed = true;
+      if (turn.pending.length) {
+        if (!turn.outputs.length) {
+          for (let i = messages.length - 1; i >= 0; i--) {
+            const message = messages[i];
+            if (!message || !Array.isArray(message.content)) continue;
+            const content = message.content.filter(
+              ({ type }) =>
+                type !== "image" &&
+                type !== "image_url" &&
+                type !== "input_image",
+            );
+            if (content.length === message.content.length) continue;
+            if (message.additional_kwargs.loomic_request_only === true)
+              messages.splice(i, 1);
+            else
+              messages[i] = withContent(
+                message,
+                content.length
+                  ? content
+                  : "[Image omitted while generation is pending]",
+              );
+          }
+        }
+        tools = tools.filter(({ name }) => !pendingTools.has(String(name)));
+        toolChoice = tools.length ? "none" : undefined;
+        messages.push(
+          requestOnly(`<pending_generation_guard>
+  Background image jobs still running with no image ready: ${turn.pending
+    .map(({ jobId, rev }) => jobId ?? `rev ${rev}`)
+    .map(escapeTaskXml)
+    .join(", ")}.
+  Give one or two concise factual sentences in the user's language. Say these jobs continue in the background and their results will appear on the canvas when ready. Never describe or diagnose pending images or any old image, suggest resubmitting, or call a tool.${turn.outputs.length ? " Only report visual observations from the supplied critic reports for the separately completed images." : ""}
+</pending_generation_guard>`),
+        );
+      } else {
+        const task = activeCreativeTask(turn.ledger);
+        if (task)
+          messages.push(
+            requestOnly(
+              formatActiveCreativeTaskXml(
+                task,
+                task.taskId === turn.rollbackTaskId ? turn.rollback : undefined,
+                budget.limit,
+              ),
+            ),
+          );
+        if (turn.closed)
+          tools = tools.filter(({ name }) => !finishTools.has(String(name)));
+      }
+      for (const output of turn.outputs) {
+        if (!output.criticReport) continue;
+        messages.push(
+          requestOnly(
+            `<latest_visual_critic rev="${output.rev}" status="${output.criticReport.status}">${escapeTaskXml(
+              JSON.stringify({
+                imageRef: output.outputImageRef,
+                ...output.criticReport,
+              }),
+            )}</latest_visual_critic>`,
+          ),
+        );
+      }
+      const { toolChoice: _previousToolChoice, ...nextRequest } = request;
+      return handler({
+        ...nextRequest,
+        messages,
+        tools,
+        ...(toolChoice ? { toolChoice } : {}),
+      });
+    },
+    wrapToolCall: async (request, handler) => {
+      const { runtime, toolCall } = request;
+      const turn = turns.get(executionKey(runtime));
+      if (!turn) return handler(request);
+      const refusal = (errorCode: string, summary: string, details = {}) =>
+        new ToolMessage({
+          status: "error",
+          name: toolCall.name,
+          tool_call_id: toolCall.id ?? "",
+          content: JSON.stringify({
+            error: errorCode,
+            errorCode,
+            summary,
+            ...details,
+          }),
+        });
+      if (turn.closed && turn.pending.length && pendingTools.has(toolCall.name))
+        return refusal(
+          "guard_generation_pending",
+          "Image generation is still running in the background. Do not inspect any older image or resubmit this request.",
+        );
+      if (turn.closed && finishTools.has(toolCall.name))
+        return refusal(
+          "guard_generation_finished",
+          "Report the completed tool result and wait for the user's decision before generating or opening a new visual review.",
+        );
+      if (toolCall.name !== "generate_image") return handler(request);
+      const parsed = imageArgs.safeParse(toolCall.args);
+      if (!parsed.success) return handler(request);
+      const args = parsed.data;
+      const task = activeCreativeTask(turn.ledger);
+      const rollback =
+        task?.taskId === turn.rollbackTaskId ? turn.rollback : undefined;
+      const originals = task?.originalRefs ?? [];
+      const originalSet = new Set(originals.map(({ imageRef }) => imageRef));
+      const generationSet = new Set(
+        task?.revisions.flatMap(({ outputImageRef }) =>
+          outputImageRef ? [outputImageRef] : [],
+        ) ?? [],
+      );
+      const known = new Set([
+        ...originalSet,
+        ...generationSet,
+        ...turn.attachments.keys(),
+      ]);
+      const inputs = [
+        ...new Set(
+          args.inputImages?.flatMap(
+            (raw) => canonicalImageRef(raw, known) ?? [],
+          ) ?? [],
+        ),
+      ];
+      const generatedEdit = inputs.some((ref) => generationSet.has(ref));
+      const rollbackOutput = task?.revisions.find(
+        ({ rev }) => rev === rollback,
+      )?.outputImageRef;
+      const explicitGeneratedEdit =
+        generatedEdit &&
+        (!rollbackOutput || inputs.includes(rollbackOutput)) &&
+        explicitEdit.test(turn.userText);
+      const newAttachments = [...turn.attachments.keys()].filter(
+        (ref) => !originalSet.has(ref) && !generationSet.has(ref),
+      );
+      const newReferenceTask =
+        newAttachments.length > 0 &&
+        newAttachments.every((ref) => inputs.includes(ref)) &&
+        !generatedEdit &&
+        inputs.every((ref) => !originalSet.has(ref));
+      const continuing =
+        rollback !== undefined || continuation.test(turn.userText);
+      const unrelatedReferenceTask =
+        !continuing &&
+        inputs.length > 0 &&
+        inputs.every((ref) => !originalSet.has(ref) && !generationSet.has(ref));
+      const missing = originals.filter(
+        ({ imageRef }) => !inputs.includes(imageRef),
+      );
+      const resetsToText =
+        !args.inputImages?.length && resetTask.test(turn.userText);
+      if (
+        missing.length &&
+        !turn.missingWarned &&
+        !newReferenceTask &&
+        !unrelatedReferenceTask &&
+        !explicitGeneratedEdit &&
+        (generatedEdit ||
+          missing.length < originals.length ||
+          (!args.inputImages?.length && (resetsToText || continuing)))
+      ) {
+        turn.missingWarned = true;
+        return refusal(
+          "guard_missing_original_refs",
+          "Image generation was not submitted. Preserve the complete original reference list for a revision. If the user explicitly wants an unrelated image or a small edit of a generated image, confirm the intended inputs and submit again.",
+          {
+            missingOriginalRefs: missing,
+            allOriginalRefs: originals,
+            passedInputImages: inputs,
+          },
+        );
+      }
+      const newTask =
+        !task ||
+        newReferenceTask ||
+        unrelatedReferenceTask ||
+        resetsToText ||
+        (!args.inputImages?.length && !continuing);
+      const parentRev = newTask ? null : (rollback ?? task.activeBaselineRev);
+      const baseline = task?.revisions.find(({ rev }) => rev === parentRev);
+      if (
+        !turn.driftWarned &&
+        !explicitGeneratedEdit &&
+        task &&
+        baseline &&
+        baseline.fullPrompt.length >= 120
+      ) {
+        const drift = driftReport(baseline, args.prompt, task, turn.userText);
+        if (drift) {
+          turn.driftWarned = true;
+          return refusal(
+            "guard_prompt_drift_warning",
+            `Image generation was not submitted. Use the full prompt from rev ${baseline.rev} in <active_creative_task> and change only the requested details. If the rewrite is intentional, submit again.`,
+            { baselineRev: baseline.rev, ...drift },
+          );
+        }
+      }
+
+      const config = getAgentConfigurable(runtime);
+      const preference =
+        deps.mediaPreferences?.imageGenerationPreference ??
+        config.imageGenerationPreference;
+      const manual = preference?.mode === "manual";
+      const model = manual
+        ? preference.models[0]
+        : (args.model ??
+          deps.mediaPreferences?.mentionedImageModels?.[0] ??
+          getDefaultImageModelId());
+      const caps = getAvailableImageModels().find(
+        ({ id }) => id === model,
+      )?.imageCapabilities;
+      let aspectRatio = args.aspectRatio;
+      if (
+        inputs.length &&
+        (!manual ||
+          preference.params?.aspectRatio === IMAGE_ASPECT_RATIO_AUTO) &&
+        !args.aspectRatio &&
+        !args.size &&
+        args.outputFormat !== "gif" &&
+        (!manual || preference.params?.outputFormat !== "gif") &&
+        imageModelSupportsAspectRatio(caps) &&
+        caps?.aspectRatios?.length
+      ) {
+        const first = inputs[0];
+        const primary = newTask
+          ? undefined
+          : (originals.find(({ role }) => role === "primary") ?? originals[0]);
+        const ref = primary?.imageRef ?? first;
+        const { width, height } =
+          primary?.width && primary.height
+            ? primary
+            : ref
+              ? await readDimensions(turn, ref, runtime, runtime.signal)
+              : {};
+        if (width && height) {
+          const candidate = nearestImageAspectRatio(
+            `${width}:${height}`,
+            caps.aspectRatios,
+          );
+          if (
+            candidate &&
+            Math.abs(Math.log(parseImageRatio(candidate) / (width / height))) <=
+              0.12
+          ) {
+            aspectRatio = candidate;
+            structuredLogger.info("image_harness_aspect_ratio_aligned", {
+              aspectRatio,
+              model,
+            });
+          }
+        }
+      }
+      const aligned = aspectRatio !== args.aspectRatio;
+      const response = await handler(
+        aligned
+          ? {
+              ...request,
+              toolCall: {
+                ...toolCall,
+                args: { ...toolCall.args, aspectRatio },
+              },
+            }
+          : request,
+      );
+      if (
+        !(response instanceof ToolMessage) ||
+        typeof response.content !== "string"
+      )
+        return response;
+      let output: z.infer<typeof imageResult>;
+      try {
+        output = imageResult.parse(JSON.parse(response.content));
+      } catch {
+        return response;
+      }
+      // Validation and pre-submit failures can be corrected. A submitted job is never retried by the model.
+      const pending = output.jobPending === true;
+      const ready =
+        !pending && !output.error && Boolean(output.assetId || output.imageUrl);
+      if (!pending && !ready && !output.error) return response;
+      const details = mediaGenerationDetailsSchema.safeParse(
+        output.generationDetails,
+      ).data;
+      if (
+        pending ||
+        ready ||
+        output.jobId ||
+        details?.submission === "submitted" ||
+        details?.submission === "unconfirmed"
+      )
+        turn.submitted = true;
+      if (pending) deps.imageVision.clearPreviews(runtime);
+      const now = new Date().toISOString();
+      const status = pending ? "pending" : ready ? "completed" : "failed";
+      const revision: CreativeRevision = {
+        rev: 1,
+        parentRev,
+        mode:
+          generatedEdit && !newTask
+            ? "generated_edit"
+            : !args.inputImages?.length
+              ? "text_to_image"
+              : newTask
+                ? "initial_from_refs"
+                : "original_refs_retry",
+        title: ledgerText(args.title),
+        fullPrompt: ledgerText(args.prompt),
+        inputImages: inputs,
+        model: details?.model ?? model,
+        aspectRatio: details?.effective.aspectRatio ?? aspectRatio,
+        size: details?.effective.size ?? args.size,
+        aspectRatioSource: aligned
+          ? "harness_primary_ref_fallback"
+          : args.aspectRatio ||
+              args.size ||
+              (manual &&
+                preference.params?.aspectRatio &&
+                preference.params.aspectRatio !== IMAGE_ASPECT_RATIO_AUTO)
+            ? "explicit"
+            : "provider_or_default",
+        status,
+        jobId: output.jobId,
+        assetId: output.assetId,
+        outputImageRef: output.assetId
+          ? canonicalImageRef(`asset:${output.assetId}`)
+          : canonicalImageRef(output.imageRef ?? ""),
+        width: output.width,
+        height: output.height,
+        changedDimensions: turn.userText
+          .split(/[\n。；;！？!?，,]/)
+          .map((clause) => clause.trim().slice(0, 100))
+          .filter(Boolean)
+          .slice(0, 8),
+        error: output.error && ledgerText(output.error),
+        errorCode: output.errorCode,
+        createdAt: now,
+        completedAt: pending ? undefined : now,
+        criticReport: pending ? skippedCritic("job_pending") : undefined,
+      };
+      if (pending) turn.pending.push(revision);
+      if (ready) turn.outputs.push(revision);
+
+      const sameTurnTask = newTask
+        ? JSON.stringify(inputs.filter((ref) => !generationSet.has(ref)).sort())
+        : undefined;
+      const additionalRefs = inputs.filter(
+        (ref) =>
+          !generationSet.has(ref) &&
+          (newTask || (turn.attachments.has(ref) && !originalSet.has(ref))),
+      );
+      const metadata = await Promise.all(
+        additionalRefs.map(async (ref) => ({
+          ...(await readDimensions(turn, ref, runtime, runtime.signal)),
+          ...turn.attachments.get(ref),
+          imageRef: ref,
+          assetId: imageRefAssetId(ref),
+          addedAt: now,
+        })),
+      );
+      let taskId: string | undefined;
+      try {
+        turn.ledger = await store.update(scope(runtime), (ledger) => {
+          const intendedTask =
+            sameTurnTask === undefined
+              ? task?.taskId
+              : turn.newTaskIds.get(sameTurnTask);
+          const target =
+            ledger.tasks.find(({ taskId }) => taskId === intendedTask) ??
+            startCreativeTask(ledger, now);
+          taskId = target.taskId;
+          if (sameTurnTask !== undefined)
+            turn.newTaskIds.set(sameTurnTask, target.taskId);
+          recordCreativeRevision(target, revision, metadata, turn.userText);
+          return true;
+        });
+      } catch {
+        structuredLogger.warn("image_harness_revision_save_failed", {
+          status,
+          jobId: revision.jobId,
+        });
+      }
+      if (pending)
+        return withContent(
+          response,
+          JSON.stringify({
+            ...output,
+            status: "pending",
+            imageReady: false,
+            ledgerRev: revision.rev,
+            summary: `Image generation job ${output.jobId ?? ""} is still running in the background and has not produced an image yet (imageReady=false). Do not call list_images, view_images or generate_image. Do not review any image for this job. Briefly tell the user generation continues in the background and will appear on the canvas once ready.`,
+          }),
+        );
+      if (!ready) return response;
+      const recordedTask = turn.ledger?.tasks.find(
+        (item) => item.taskId === taskId,
+      );
+      const read = async (ref: string, signal: AbortSignal) =>
+        (await deps.imageVision.readImageBuffer(ref, runtime, signal)).buffer;
+      const report = await runVisualCritic({
+        model: deps.model,
+        resolved: deps.resolved,
+        supportsVision: deps.supportsVision,
+        originalRefs: recordedTask?.originalRefs ?? originals,
+        lockedConstraints: recordedTask?.lockedConstraints ?? [],
+        revision,
+        userText: turn.userText,
+        signal: runtime.signal,
+        readImage: read,
+        readOutput: async (signal) => {
+          const uri = output.imageUrl;
+          if (uri?.startsWith("data:image/") && uri.includes(","))
+            return Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+          return revision.outputImageRef
+            ? read(revision.outputImageRef, signal)
+            : undefined;
+        },
+      });
+      if (runtime.signal?.aborted) return response;
+      revision.criticReport = report;
+      if (taskId) {
+        try {
+          turn.ledger = await store.update(scope(runtime), (ledger) => {
+            if (runtime.signal?.aborted) return false;
+            const saved = ledger.tasks
+              .find((item) => item.taskId === taskId)
+              ?.revisions.find(({ rev }) => rev === revision.rev);
+            if (!saved) return false;
+            saved.criticReport = report;
+            return true;
+          });
+        } catch {
+          structuredLogger.warn("image_harness_critic_save_failed", {
+            jobId: revision.jobId,
+          });
+        }
+      }
+      return response;
+    },
+  });
+  return {
+    middleware,
+    dispose: () => {
+      for (const turn of turns.values()) turn.cleanup();
+      store.dispose();
+    },
+  };
+}

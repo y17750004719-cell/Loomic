@@ -542,6 +542,24 @@ it("hands slow images back to the background worker after the existing wait budg
   expect(Date.now()).toBe(60_000);
 });
 
+it.each(["timeout", "status unavailable"])(
+  "keeps the handed-off image job running when the text reply is stopped after %s",
+  async (reason) => {
+    const f = fixture();
+    if (reason === "timeout")
+      f.getJobAdmin.mockResolvedValue({ status: "running" });
+    else
+      f.getJobAdmin.mockRejectedValue(
+        new Error("Status temporarily unavailable"),
+      );
+    expect(await f.tasks.submitImageJob?.(f.input)).toMatchObject({
+      pending: true,
+    });
+    f.controller.abort();
+    expect(f.cancelJob).not.toHaveBeenCalled();
+  },
+);
+
 it("waits through retriable video failures and retains the ten-minute timeout", async () => {
   const f = fixture();
   f.getJobAdmin.mockResolvedValue({

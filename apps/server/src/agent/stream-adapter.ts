@@ -29,7 +29,12 @@ import {
 } from "../utils/error-sanitizer.js";
 import { structuredLogger } from "../utils/structured-logger.js";
 import { PerformanceMetricsCollector } from "./performance-metrics.js";
-import { addUsage, extractUsage, sumReportedUsage } from "./token-usage.js";
+import {
+  INTERNAL_MODEL_TAGS,
+  addUsage,
+  extractUsage,
+  sumReportedUsage,
+} from "./token-usage.js";
 
 /**
  * Shape of a LangChain v2 stream event from `streamEvents()`.
@@ -120,7 +125,7 @@ export async function* adaptDeepAgentStream(
         continue;
       }
 
-      if (evt.tags?.includes("loomic:compaction")) continue;
+      if (evt.tags?.some((tag) => INTERNAL_MODEL_TAGS.has(tag))) continue;
 
       if (
         evt.event === "on_chat_model_stream" ||

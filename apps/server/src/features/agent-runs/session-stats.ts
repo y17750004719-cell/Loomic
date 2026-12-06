@@ -112,7 +112,7 @@ export function aggregateSessionStats(
     reportedRunCount: usageRecords.length,
     usageComplete,
     usageByKind: Object.fromEntries(
-      (["main", "subagent", "summary"] as const).flatMap((kind) => {
+      (["main", "subagent", "summary", "critic"] as const).flatMap((kind) => {
         const usage = sumReportedUsage(
           performances.flatMap((item) =>
             item.usageByKind?.[kind] ? [item.usageByKind[kind]] : [],

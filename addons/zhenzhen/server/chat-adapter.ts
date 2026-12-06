@@ -5,6 +5,7 @@ export function createZhenzhenChatModel(options: {
   apiKey: string;
   modelName: string;
   maxTokens: number;
+  maxRetries?: number;
   fetchImpl?: typeof fetch;
 }): ChatOpenAICompletions {
   return new ChatOpenAICompletions({
@@ -12,9 +13,12 @@ export function createZhenzhenChatModel(options: {
     model: options.modelName,
     maxTokens: options.maxTokens,
     streaming: true,
-    maxRetries: 1,
+    maxRetries: options.maxRetries ?? 1,
     configuration: {
       baseURL: ZHENZHEN_CHAT_CONFIG.baseUrl,
+      ...(options.maxRetries !== undefined
+        ? { maxRetries: options.maxRetries }
+        : {}),
       ...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
     },
   });

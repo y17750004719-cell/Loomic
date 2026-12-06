@@ -7,6 +7,7 @@ const usageByKindSchema = z.object({
   main: tokenUsageSchema.optional(),
   subagent: tokenUsageSchema.optional(),
   summary: tokenUsageSchema.optional(),
+  critic: tokenUsageSchema.optional(),
 });
 
 export const toolLatencySchema = z.object({
@@ -23,7 +24,7 @@ export const runPerformanceSchema = z.object({
   requests: z
     .array(
       z.object({
-        kind: z.enum(["main", "subagent", "summary"]),
+        kind: z.enum(["main", "subagent", "summary", "critic"]),
         latencyMs: milliseconds,
         timeToFirstTokenMs: milliseconds.optional(),
         outputTokens: count.optional(),

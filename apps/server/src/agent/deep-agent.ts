@@ -40,6 +40,7 @@ import {
   createReadOnlyBackendFactory,
 } from "./backends/index.js";
 import { createContextMiddleware } from "./compaction.js";
+import { createImageHarness } from "./image-harness.js";
 import { createImageVision } from "./image-vision.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
 import { readonlyToolsMiddleware } from "./readonly-tools.js";
@@ -98,6 +99,10 @@ export function createLoomicDeepAgent(options: {
     typeof modelSpec === "string"
       ? createStreamingChatModel(modelSpec, options.env)
       : modelSpec;
+  const criticModel =
+    typeof modelSpec === "string"
+      ? createStreamingChatModel(modelSpec, options.env, { maxRetries: 0 })
+      : resolvedModel;
 
   const createUserClient =
     options.createUserClient ??
@@ -155,12 +160,34 @@ export function createLoomicDeepAgent(options: {
     providerConnections: options.env.providerConnections,
     mediaPreferences: options.mediaPreferences,
   });
-  const route = typeof modelSpec === "string" ? modelSpec : "injected-model";
+  const route =
+    typeof modelSpec === "string"
+      ? resolveAgentModelSpecifier({ ...options.env, agentModel: modelSpec })
+      : "injected-model";
   const resolved = resolveModelContext(
     route,
     options.env,
     resolvedModel.profile,
   );
+  const separator = route.indexOf(":");
+  const chatModelId = route.slice(separator + 1);
+  const rule =
+    separator < 0
+      ? undefined
+      : resolveChatConnection(
+          route.slice(0, separator),
+          chatModelId,
+          options.env.providerConnections,
+        )?.modelRules?.[chatModelId];
+  const imageHarness = createImageHarness({
+    store: options.store,
+    imageVision,
+    model: criticModel,
+    resolved,
+    supportsVision: rule?.supportsVision,
+    createUserClient,
+    mediaPreferences: options.mediaPreferences,
+  });
   const makeMiddleware = (emitContext = false) => ({
     preSubAgent: [
       todoListMiddleware(),
@@ -170,6 +197,7 @@ export function createLoomicDeepAgent(options: {
       createPatchToolCallsMiddleware(),
       readonlyToolsMiddleware,
       imageVision.middleware,
+      ...(emitContext ? [imageHarness.middleware] : []),
       createContextMiddleware({
         model: resolvedModel,
         resolved,
@@ -177,6 +205,7 @@ export function createLoomicDeepAgent(options: {
       }),
     ] as const,
   });
+  const delegatedTools = tools.filter(({ name }) => name !== "generate_image");
   // Assemble the public DeepAgents middleware explicitly so there is one budget/summary owner.
   const middleware = makeMiddleware(true);
   const subAgentMiddleware = makeMiddleware();
@@ -188,7 +217,7 @@ export function createLoomicDeepAgent(options: {
       ...middleware.preSubAgent,
       createSubAgentMiddleware({
         defaultModel: resolvedModel,
-        defaultTools: tools,
+        defaultTools: delegatedTools,
         // shortcut: DeepAgents bundles older LangChain types; remove casts when versions align.
         defaultMiddleware: [
           ...subAgentMiddleware.preSubAgent,
@@ -208,9 +237,9 @@ export function createLoomicDeepAgent(options: {
           {
             name: "general-purpose",
             description:
-              "Analyze project files and canvas content, or generate new media under the same read-only restrictions as the main assistant.",
+              "Analyze project files and canvas content under the same read-only restrictions as the main assistant.",
             systemPrompt: LOOMIC_SYSTEM_PROMPT,
-            tools,
+            tools: delegatedTools,
           },
         ],
       }),
@@ -224,7 +253,12 @@ export function createLoomicDeepAgent(options: {
     metadata: { ls_integration: "deepagents" },
   });
 
-  return Object.assign(agent, { dispose: imageVision.dispose });
+  return Object.assign(agent, {
+    dispose: () => {
+      imageHarness.dispose();
+      imageVision.dispose();
+    },
+  });
 }
 
 /**
@@ -236,7 +270,9 @@ export function createLoomicDeepAgent(options: {
 export function createStreamingChatModel(
   specifier: string,
   env: ServerEnv,
+  { maxRetries }: { maxRetries?: number } = {},
 ): BaseLanguageModel {
+  const retryOptions = maxRetries === undefined ? {} : { maxRetries };
   const resolvedSpecifier = resolveAgentModelSpecifier({
     ...env,
     agentModel: specifier,
@@ -269,6 +305,7 @@ export function createStreamingChatModel(
         `${addon.manifest.displayName} API key is not configured.`,
       );
     return addon.createChatModel({
+      ...retryOptions,
       apiKey: connection.apiKey,
       modelName,
       maxTokens: outputReserve,
@@ -281,6 +318,7 @@ export function createStreamingChatModel(
     }
     if (connection.protocol === "chat-completions") {
       return createDeepSeekChatModel({
+        ...retryOptions,
         apiKey: connection.apiKey,
         modelName,
         maxTokens: outputReserve,
@@ -318,6 +356,7 @@ export function createStreamingChatModel(
           location: vertexLocation,
         });
         return new ChatVertexAI({
+          ...retryOptions,
           model: modelName,
           location: vertexLocation,
           authOptions: { projectId: vertexProject },
@@ -329,6 +368,7 @@ export function createStreamingChatModel(
         throw new Error("Google API key is not configured.");
       }
       return new ChatGoogleGenerativeAI({
+        ...retryOptions,
         model: modelName,
         apiKey: env.googleApiKey,
         streaming: true,
@@ -346,7 +386,7 @@ export function createStreamingChatModel(
         maxTokens: outputReserve,
         model: modelName,
         streaming: true,
-        maxRetries: 0,
+        maxRetries: maxRetries ?? 0,
         apiKey: connection.apiKey,
         configuration: {
           baseURL: connection.baseUrl,
@@ -354,6 +394,7 @@ export function createStreamingChatModel(
           fetch: createResponsesFetch({
             connectionId: connection.connectionId,
             model: modelName,
+            retry: maxRetries === undefined,
           }),
         },
       });
@@ -364,11 +405,12 @@ export function createStreamingChatModel(
         );
       }
       return new ChatOpenAICompletions({
+        ...retryOptions,
         maxTokens: outputReserve,
         model: modelName,
         streaming: true,
         apiKey: connection.apiKey,
-        configuration: { baseURL: connection.baseUrl },
+        configuration: { baseURL: connection.baseUrl, ...retryOptions },
       });
     case "gemini":
       if (!connection?.apiKey) {
@@ -377,6 +419,7 @@ export function createStreamingChatModel(
         );
       }
       return new ChatGoogleGenerativeAI({
+        ...retryOptions,
         model: modelName,
         apiKey: connection.apiKey,
         baseUrl: connection.baseUrl,

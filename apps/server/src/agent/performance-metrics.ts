@@ -1,6 +1,10 @@
 import type { RunPerformance, TokenUsage } from "@loomic/shared";
 import { tokenUsageSchema } from "@loomic/shared";
-import { extractUsage, sumReportedUsage } from "./token-usage.js";
+import {
+  INTERNAL_MODEL_TAGS,
+  extractUsage,
+  sumReportedUsage,
+} from "./token-usage.js";
 
 type Event = {
   event: string;
@@ -38,10 +42,14 @@ export class PerformanceMetricsCollector {
   private requests: RunPerformance["requests"] = [];
   private requestCount = 0;
   private usageSampleCount = 0;
-  private usageByKind: Record<"main" | "subagent" | "summary", TokenUsage[]> = {
+  private usageByKind: Record<
+    RunPerformance["requests"][number]["kind"],
+    TokenUsage[]
+  > = {
     main: [],
     subagent: [],
     summary: [],
+    critic: [],
   };
 
   constructor(private readonly now = () => performance.now()) {}
@@ -52,15 +60,16 @@ export class PerformanceMetricsCollector {
       event.event === "on_custom_event" &&
       event.name === "loomic.usage.recorded"
     ) {
-      const summaryId = event.data?.id;
-      if (typeof summaryId !== "string" || this.completed.has(summaryId))
+      const requestId = event.data?.id;
+      if (typeof requestId !== "string" || this.completed.has(requestId))
         return;
-      this.completed.add(summaryId);
+      this.completed.add(requestId);
       this.requestCount++;
+      const kind = event.data?.kind === "critic" ? "critic" : "summary";
       const usage = tokenUsageSchema.safeParse(event.data?.usage);
       if (usage.success) {
         this.usageSampleCount++;
-        this.usageByKind.summary.push(usage.data);
+        this.usageByKind[kind].push(usage.data);
       }
       const duration = event.data?.durationMs;
       if (
@@ -68,10 +77,10 @@ export class PerformanceMetricsCollector {
         Number.isFinite(duration) &&
         duration >= 0
       )
-        this.addRequest({ kind: "summary", latencyMs: duration });
+        this.addRequest({ kind, latencyMs: duration });
       return;
     }
-    if (!id || event.tags?.includes("loomic:compaction")) return;
+    if (!id || event.tags?.some((tag) => INTERNAL_MODEL_TAGS.has(tag))) return;
     const parents = event.parent_ids ?? [];
     const scope = String(event.metadata?.langgraph_checkpoint_ns ?? "");
     const kind =

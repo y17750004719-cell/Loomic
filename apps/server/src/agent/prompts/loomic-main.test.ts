@@ -84,4 +84,17 @@ describe("Loomic system prompt", () => {
     expect(LOOMIC_SYSTEM_PROMPT).toContain("唯一保留的画布写入流程");
     expect(LOOMIC_SYSTEM_PROMPT).toContain("不能用来编辑或删除已有画布元素");
   });
+  it("honors authoritative task state, pending status and critic results without a retry", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("<active_creative_task>");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      '<latest_visual_critic status="completed">',
+    );
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "Do not repeat the review with view_images or automatically call generate_image",
+    );
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("<pending_generation_guard>");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "Do not review older images or describe any pending image",
+    );
+  });
 });

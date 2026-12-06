@@ -3,6 +3,7 @@ import websocket from "@fastify/websocket";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { createMediaTaskAdapterFactory } from "./agent/media-task-adapter.js";
+import { clearVisionSupportCache } from "./agent/visual-critic.js";
 import { readImageToolAsset } from "./features/jobs/image-erase.js";
 import { createSkillService } from "./features/skills/skill-service.js";
 
@@ -278,6 +279,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const store = options.providerSettingsStore;
     const onChange = () => {
       env.providerConnections = store.getActiveConnections();
+      clearVisionSupportCache();
       clearProviders();
       registerAllProviders(env);
     };

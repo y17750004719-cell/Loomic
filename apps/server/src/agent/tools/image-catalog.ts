@@ -210,6 +210,7 @@ export async function readCatalogImage(
   image: CatalogImage,
   workspaceId: string,
   localStorageRoot?: string,
+  allowProviderUrl = true,
   visited = new Set<string>(),
 ): Promise<Buffer> {
   const reference = image.assetId
@@ -265,6 +266,7 @@ export async function readCatalogImage(
           { ...rest, url: asset.url, providerOutput: true },
           workspaceId,
           localStorageRoot,
+          allowProviderUrl,
           visited,
         );
       }
@@ -283,6 +285,7 @@ export async function readCatalogImage(
         { ...image, assetId: ref },
         workspaceId,
         localStorageRoot,
+        allowProviderUrl,
         visited,
       );
     return download(ref.slice(0, slash), ref.slice(slash + 1));
@@ -306,10 +309,15 @@ export async function readCatalogImage(
       { ...image, assetId: upload[1] },
       workspaceId,
       localStorageRoot,
+      allowProviderUrl,
       visited,
     );
   // Provider URLs are accepted only from generated artifacts already in scope.
-  if (image.providerOutput && parsed.protocol === "https:") {
+  if (
+    allowProviderUrl &&
+    image.providerOutput &&
+    parsed.protocol === "https:"
+  ) {
     return downloadImageBuffer(url, "Generated image is unavailable");
   }
   throw new Error("Image is not backed by an accessible stored file.");

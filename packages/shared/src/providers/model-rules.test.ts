@@ -197,6 +197,17 @@ describe("official model rules", () => {
       includeThoughts: true,
     });
   });
+  it("accepts an optional explicit vision capability on the connection model", () => {
+    expect(
+      modelRulesSchema.parse({
+        alias: { category: "chat", supportsVision: false },
+        legacy: {},
+      }),
+    ).toEqual({
+      alias: { category: "chat", supportsVision: false },
+      legacy: {},
+    });
+  });
   it("lets a relay alias select official rules without replacing the request model", () => {
     const rules = modelRulesSchema.parse({
       "vendor-premium": { baseModel: "gpt-image-2.6-flare", category: "image" },

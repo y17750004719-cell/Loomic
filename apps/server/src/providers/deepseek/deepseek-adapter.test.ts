@@ -9,6 +9,28 @@ import {
 } from "./deepseek-adapter.js";
 
 describe("DeepSeek adapter", () => {
+  it.each([422, 429, 503])(
+    "skips all retries for HTTP %i when configured",
+    async (status) => {
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        Response.json(
+          { error: { message: "Provider refused the request" } },
+          { status },
+        ),
+      );
+      const model = createDeepSeekChatModel({
+        apiKey: "secret",
+        modelName: "deepseek-flash",
+        maxTokens: 1024,
+        maxRetries: 0,
+        fetchImpl,
+      });
+      await expect(
+        model.invoke([new HumanMessage("Hi")]),
+      ).rejects.toMatchObject({ status });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
   it("fetches and validates the official model catalog", async () => {
     const fetchImpl = vi.fn<typeof fetch>(
       async () =>
