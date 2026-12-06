@@ -1,0 +1,6 @@
+interface:
+  display_name: "通用图像编辑与全局重绘英文提示词（v2.1）"
+  short_description: "三拍差量精控版：8+3 摄影反推 → 材质优先重打光与多图隔离差量编辑 → 去废话保具体结果态纯英文输出（带 3 行极简进度播报）"
+  default_prompt: "使用 $universal-image-edit-prompt 对参考图执行 8+3 深度反推、材质解构与多图差量编辑，按全局重绘最高指令输出 3 行极简进度与 1 个去废话保具体的纯英文结果态代码块。"
+policy:
+  allow_implicit_invocation: true

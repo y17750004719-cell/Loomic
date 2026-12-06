@@ -41,6 +41,44 @@ describe("Loomic system prompt", () => {
     expect(LOOMIC_SYSTEM_PROMPT).toContain("风格参考图不是编辑目标");
   });
 
+  it("executes the final skill prompt and follows the skill format", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "将技能产出的最终提示词直接传入 generate_image 的 prompt",
+    );
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "仅当用户明确要求「只要提示词」或「先不生成」时才只输出文本",
+    );
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "提示词组织范式（如全局重绘）以技能规范为准",
+    );
+  });
+
+  it("retries from original references and limits edits of generated images", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("默认回到最初的原始参考图集合重跑");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "通过 list_images 和 view_images 找回并确认原始参考图的 imageRef，完整传入 inputImages",
+    );
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "仅当成图大局已满意且只需修极小单点瑕疵，或用户明确要求「就在刚生成的这张图上改」时，才将对应生成图作为 inputImages",
+    );
+  });
+
+  it("reuses the full submitted prompt and changes only requested parts", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "以最近一次有效提交（或用户指定版本）的完整 prompt 为底稿，只对用户要求的内容做局部修改",
+    );
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "严禁整篇重写或私自删改用户未要求调整的段落",
+    );
+  });
+
+  it("prefers the main reference aspect ratio in automatic mode", () => {
+    expect(LOOMIC_SYSTEM_PROMPT).toContain("自动模式下，任务需要明确构图时");
+    expect(LOOMIC_SYSTEM_PROMPT).toContain(
+      "用户未明确指定画幅或像素尺寸时，若有主构图或主编辑目标参考图，优先沿用该主参考图的原始宽高比（模型支持时）",
+    );
+  });
+
   it("preserves automatic insertion only for newly generated media", () => {
     expect(LOOMIC_SYSTEM_PROMPT).toContain("自动把新结果作为一个媒体元素");
     expect(LOOMIC_SYSTEM_PROMPT).toContain("唯一保留的画布写入流程");
