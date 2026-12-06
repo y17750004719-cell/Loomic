@@ -11,21 +11,15 @@ import {
   useState,
 } from "react";
 import { useContenteditable } from "../hooks/use-contenteditable";
-import type { ImageAttachmentState } from "../hooks/use-image-attachments";
 import { serializeInlineBlocks } from "../hooks/use-inline-blocks";
 import { useMentionTrigger } from "../hooks/use-mention-trigger";
 import { useRichTextInputEvents } from "../hooks/use-rich-text-input-events";
 import {
   type DeletionSnapshot,
-  INLINE_NODE_SELECTOR,
-  type RichTextImage,
-  createImageNode,
   createMentionNode,
   deleteTriggerBeforeCaret,
-  findImageNode,
   findMentionNode,
   readPlainText,
-  updateImageNode,
 } from "./rich-text-dom";
 import { restoreInlineBlocks } from "./rich-text-draft";
 import { RichTextEditorContent } from "./rich-text-editor-content";
@@ -35,8 +29,6 @@ import {
   type RichTextLightboxState,
 } from "./rich-text-image-previews";
 import type { RichTextInputProps } from "./rich-text-input-props";
-
-export type { RichTextImage } from "./rich-text-dom";
 
 export interface RichTextInputHandle {
   restoreDraft: (blocks: ContentBlock[]) => void;
@@ -48,9 +40,7 @@ export interface RichTextInputHandle {
     mention: MessageMention,
     trigger: "@" | "/",
   ) => void;
-  insertImage: (image: RichTextImage) => void;
-  replaceTriggerWithImage: (image: RichTextImage, trigger: "@" | "/") => void;
-  removeImage: (imageId: string) => void;
+  clearTrigger: (trigger: "@" | "/") => void;
   removeMention: (mentionId: string) => void;
   getMentions: () => MessageMention[];
   getInlineBlocks: () => ContentBlock[];
@@ -68,9 +58,6 @@ export const RichTextInput = forwardRef<
     onKeyDown: externalOnKeyDown,
     onPaste: externalOnPaste,
     onMentionsChange,
-    attachments = [],
-    onRemoveAttachment,
-    onRetryAttachment,
     placeholder = "Start typing...",
     disabled = false,
     autoFocus = false,
@@ -156,30 +143,6 @@ export const RichTextInput = forwardRef<
     [insertNodeAtRange, notifyChange, rangeForInsertion, rootRef, setMentions],
   );
 
-  const insertImageAtCursor = useCallback(
-    (image: RichTextImage, trigger?: "@" | "/") => {
-      const range = rangeForInsertion();
-      if (!range) return;
-      if (trigger) deleteTriggerBeforeCaret(rootRef.current, range, trigger);
-      const existing = image.assetId
-        ? Array.from(
-            rootRef.current?.querySelectorAll<HTMLElement>(
-              '[data-inline-node="image"]',
-            ) ?? [],
-          ).find((node) => node.dataset.assetId === image.assetId)
-        : null;
-      if (existing && trigger) {
-        updateImageNode(existing, image);
-        existing.remove();
-        insertNodeAtRange(existing, range);
-      } else {
-        insertNodeAtRange(createImageNode(image), range);
-      }
-      notifyChange();
-    },
-    [insertNodeAtRange, notifyChange, rangeForInsertion, rootRef],
-  );
-
   useImperativeHandle(
     ref,
     () => ({
@@ -209,15 +172,16 @@ export const RichTextInput = forwardRef<
       insertMention: (mention) => insertMentionAtCursor(mention),
       replaceTriggerWithMention: (mention, trigger) =>
         insertMentionAtCursor(mention, trigger),
-      insertImage: (image) => insertImageAtCursor(image),
-      replaceTriggerWithImage: (image, trigger) =>
-        insertImageAtCursor(image, trigger),
-      removeImage: (imageId) => {
-        const node = findImageNode(rootRef.current, imageId);
-        const managed = node?.dataset.inlineManaged === "attachment";
-        node?.remove();
-        if (managed) onRemoveAttachment?.(imageId);
-        notifyChange();
+      clearTrigger: (trigger) => {
+        const range = rangeForInsertion();
+        if (
+          range &&
+          deleteTriggerBeforeCaret(rootRef.current, range, trigger)
+        ) {
+          contenteditable.focus(range);
+          notifyChange();
+        }
+        mentionTrigger.clear();
       },
       removeMention: (mentionId) => {
         findMentionNode(rootRef.current, mentionId)?.remove();
@@ -232,76 +196,20 @@ export const RichTextInput = forwardRef<
     [
       contenteditable,
       getInlineBlocks,
-      insertImageAtCursor,
       insertMentionAtCursor,
       mentionTrigger,
       notifyChange,
+      rangeForInsertion,
       onChange,
       onInlineBlocksChange,
       onMentionsChange,
-      onRemoveAttachment,
       rootRef,
       setMentions,
     ],
   );
 
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const activeElement = document.activeElement;
-    const keepFocus =
-      activeElement &&
-      activeElement !== document.body &&
-      !root.contains(activeElement);
-    const current = new Set(attachments.map((attachment) => attachment.id));
-    let changed = false;
-    for (const attachment of attachments) {
-      const image = {
-        id: attachment.id,
-        ...(attachment.assetId ? { assetId: attachment.assetId } : {}),
-        url: attachment.url ?? attachment.preview,
-        ...(attachment.source === "canvas-ref"
-          ? { preview: attachment.preview }
-          : {}),
-        mimeType: attachment.mimeType,
-        source: attachment.source,
-        ...(attachment.name ? { name: attachment.name } : {}),
-        uploading: attachment.uploading,
-        ...(attachment.error ? { error: attachment.error } : {}),
-        managed: true,
-      } satisfies RichTextImage;
-      const node = findImageNode(root, attachment.id);
-      if (node) updateImageNode(node, image);
-      else {
-        const range =
-          contenteditable.getSelectionRange() ?? document.createRange();
-        if (!root.contains(range.commonAncestorContainer)) {
-          range.selectNodeContents(root);
-          range.collapse(false);
-        }
-        insertNodeAtRange(createImageNode(image), range);
-        changed = true;
-      }
-    }
-    for (const node of Array.from(
-      root.querySelectorAll<HTMLElement>(INLINE_NODE_SELECTOR),
-    )) {
-      if (
-        node.dataset.inlineManaged === "attachment" &&
-        !current.has(node.dataset.inlineId ?? "")
-      ) {
-        node.remove();
-        changed = true;
-      }
-    }
-    if (keepFocus && activeElement instanceof HTMLElement)
-      activeElement.focus();
-    if (changed) notifyChange();
-  }, [attachments, contenteditable, insertNodeAtRange, notifyChange, rootRef]);
-
   const { handleClick, handleInput, handleKeyDown, showPreview } =
     useRichTextInputEvents({
-      attachments,
       breaksBeforeDeletionRef,
       composingRef,
       contenteditable,
@@ -311,8 +219,6 @@ export const RichTextInput = forwardRef<
       mentionTrigger,
       mentionsRef,
       notifyChange,
-      onRemoveAttachment,
-      onRetryAttachment,
       preview,
       rootRef,
       setLightbox,

@@ -923,20 +923,36 @@ describe("vision in the real agent graph", () => {
       {
         messages: [
           new HumanMessage(
-            '<input_images><image index="1" asset_id="upload-1" /></input_images>分析附件',
+            '<input_images><image index="1" asset_id="10" /><image index="2" asset_id="2" /></input_images>分析附件',
           ),
         ],
       },
       {
         configurable: {
           ...configurable,
-          user_attachment_map: { "upload-1": f.dataUri },
+          user_attachment_map: {
+            "2": "data:image/png;base64,c2Vjb25k",
+            "10": f.dataUri,
+          },
+          user_attachments: [
+            { assetId: "10", dataUri: f.dataUri },
+            { assetId: "2", dataUri: "data:image/png;base64,c2Vjb25k" },
+          ],
         },
         version: "v2",
       },
     )) {
     }
     expect(JSON.stringify(model.inputs[0])).toContain(f.dataUri);
+    expect(model.inputs[0]?.at(-1)?.content).toEqual([
+      { type: "text", text: expect.stringContaining("Attached image #1 (10)") },
+      { type: "image_url", image_url: { url: f.dataUri } },
+      { type: "text", text: expect.stringContaining("Attached image #2 (2)") },
+      {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,c2Vjb25k" },
+      },
+    ]);
     expect(
       JSON.stringify(await checkpointer.getTuple({ configurable })),
     ).not.toContain("base64");

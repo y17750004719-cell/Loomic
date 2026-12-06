@@ -3,13 +3,16 @@
 import { motion } from "framer-motion";
 import React, { useMemo } from "react";
 
-import type { ContentBlock, ToolArtifact, ToolBlock } from "@loomic/shared";
-import { AgentStatusBar } from "./chat/agent-status-bar";
+import type { ActivityMeta, ContentBlock, ToolArtifact } from "@loomic/shared";
+import {
+  type ActivityStep,
+  AssistantActivity,
+  canceledNotice,
+} from "./chat/assistant-activity";
 import { ImagePill } from "./chat/image-lightbox";
 import { MarkdownRenderer } from "./chat/markdown-renderer";
 import { MentionPill } from "./chat/mention-pill";
-import { ThinkingBlockView } from "./chat/thinking-block-view";
-import { ToolCallGroup } from "./chat/tool-call-group";
+import { isToolFailure } from "./chat/utils";
 
 // Re-export types for backward compatibility with existing consumers
 export type { ContentBlock, ToolArtifact };
@@ -24,6 +27,7 @@ type ChatMessageProps = {
   isStreaming?: boolean;
   accessToken?: string;
   startTime?: number; // Unix timestamp when run.started
+  activityMeta?: ActivityMeta;
 };
 
 /**
@@ -44,6 +48,7 @@ export const ChatMessage = React.memo(
     isStreaming,
     accessToken,
     startTime,
+    activityMeta,
   }: ChatMessageProps) {
     const isUser = role === "user";
 
@@ -62,6 +67,7 @@ export const ChatMessage = React.memo(
         isStreaming={isStreaming ?? false}
         {...(accessToken ? { accessToken } : {})}
         {...(startTime != null ? { startTime } : {})}
+        {...(activityMeta ? { activityMeta } : {})}
       />
     );
   },
@@ -73,7 +79,8 @@ export const ChatMessage = React.memo(
       prev.contentBlocks === next.contentBlocks &&
       prev.isStreaming === next.isStreaming &&
       prev.accessToken === next.accessToken &&
-      prev.startTime === next.startTime
+      prev.startTime === next.startTime &&
+      prev.activityMeta === next.activityMeta
     );
   },
 );
@@ -89,6 +96,10 @@ const UserMessage = React.memo(function UserMessage({
   contentBlocks: ContentBlock[];
   accessToken?: string;
 }) {
+  const attachments = contentBlocks.filter((block) => block.type === "image");
+  const editorBlocks = contentBlocks.filter(
+    (block) => block.type === "text" || block.type === "mention",
+  );
   return (
     <motion.div
       initial={{ opacity: 0, x: 12 }}
@@ -96,9 +107,25 @@ const UserMessage = React.memo(function UserMessage({
       transition={{ duration: 0.3, ease: "easeOut" }}
       className="flex w-full flex-col items-end gap-2 pl-10"
     >
-      {contentBlocks.length > 0 && (
+      {attachments.length > 0 && (
+        <div className="flex max-w-full flex-wrap justify-end gap-1.5">
+          {attachments.map((image, index) => (
+            <ImagePill
+              key={`${image.assetId}-${index}`}
+              name={image.name ?? `image-${index + 1}`}
+              src={image.url}
+              badge={index + 1}
+              {...(image.source !== "canvas-ref"
+                ? { assetId: image.assetId }
+                : {})}
+              {...(accessToken ? { accessToken } : {})}
+            />
+          ))}
+        </div>
+      )}
+      {editorBlocks.length > 0 && (
         <div className="inline-block max-w-full cursor-text select-text rounded-xl bg-muted px-3 py-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-foreground [word-break:break-word]">
-          {contentBlocks.map((block, idx) => {
+          {editorBlocks.map((block) => {
             if (block.type === "text") return block.text;
             if (block.type === "mention")
               return (
@@ -108,19 +135,6 @@ const UserMessage = React.memo(function UserMessage({
                   {...(accessToken ? { accessToken } : {})}
                 />
               );
-            if (block.type === "image") {
-              return (
-                <ImagePill
-                  key={`image-${block.assetId}-${idx}`}
-                  src={block.url}
-                  name={block.name ?? `image-${idx + 1}`}
-                  {...(block.source !== "canvas-ref"
-                    ? { assetId: block.assetId }
-                    : {})}
-                  {...(accessToken ? { accessToken } : {})}
-                />
-              );
-            }
             return null;
           })}
         </div>
@@ -138,11 +152,13 @@ const AssistantMessage = React.memo(function AssistantMessage({
   isStreaming,
   accessToken,
   startTime,
+  activityMeta,
 }: {
   contentBlocks: ContentBlock[];
   isStreaming: boolean;
   accessToken?: string;
   startTime?: number;
+  activityMeta?: ActivityMeta;
 }) {
   // Find the last text block index for streaming cursor placement
   const lastTextIdx = useMemo(() => {
@@ -153,27 +169,30 @@ const AssistantMessage = React.memo(function AssistantMessage({
     return -1;
   }, [contentBlocks]);
 
-  const blocksWithKeys = useMemo(() => {
+  const { items: blocksWithKeys, lastActivity } = useMemo(() => {
     const occurrences = new Map<ContentBlock["type"], number>();
+    let lastActivity = -1;
     const items: {
       block: ContentBlock;
       key: string;
       index: number;
-      tools?: ToolBlock[];
+      steps?: ActivityStep[];
     }[] = [];
 
     for (const [index, block] of contentBlocks.entries()) {
       if (block.type === "context_status") continue;
-      if (block.type === "tool") {
+      if (block.type === "thinking" || block.type === "tool") {
         const previous = items.at(-1);
-        if (previous?.tools) {
-          previous.tools.push(block);
-        } else {
+        if (previous?.steps) previous.steps.push(block);
+        else {
+          const ordinal = occurrences.get("thinking") ?? 0;
+          occurrences.set("thinking", ordinal + 1);
+          lastActivity = items.length;
           items.push({
             block,
-            key: `tool-${block.toolCallId}`,
+            key: `activity-${ordinal}`,
             index,
-            tools: [block],
+            steps: [block],
           });
         }
         continue;
@@ -191,8 +210,17 @@ const AssistantMessage = React.memo(function AssistantMessage({
       occurrences.set(block.type, occurrence + 1);
       items.push({ block, key: `${block.type}-${occurrence}`, index });
     }
-    return items;
+    return { items, lastActivity };
   }, [contentBlocks]);
+
+  const lastText = contentBlocks[lastTextIdx];
+  const terminalMeta =
+    activityMeta ??
+    (!isStreaming &&
+    lastText?.type === "text" &&
+    lastText.text.trimEnd().split("\n").at(-1) === canceledNotice
+      ? { status: "canceled" as const }
+      : undefined);
 
   return (
     <motion.div
@@ -201,13 +229,35 @@ const AssistantMessage = React.memo(function AssistantMessage({
       transition={{ duration: 0.3, ease: "easeOut" }}
       className="flex w-full flex-col gap-2 pr-10"
     >
-      {blocksWithKeys.map(({ block, key, index: idx, tools }) => {
-        if (tools) {
+      {blocksWithKeys.map(({ block, key, index: idx, steps }, position) => {
+        if (steps) {
+          const interrupted = steps.some(
+            (step) =>
+              step.type === "tool" &&
+              ((terminalMeta?.status === "canceled" &&
+                (step.status === "running" ||
+                  step.outputSummary === canceledNotice)) ||
+                (terminalMeta?.status === "failed" &&
+                  (step.status === "running" || isToolFailure(step)))),
+          );
+          const running =
+            isStreaming &&
+            !terminalMeta?.status &&
+            position === blocksWithKeys.length - 1;
           return (
-            <ToolCallGroup
+            <AssistantActivity
               key={key}
-              blocks={tools}
-              {...(accessToken ? { accessToken } : {})}
+              steps={steps}
+              running={running}
+              activityMeta={
+                position === lastActivity
+                  ? terminalMeta
+                  : interrupted
+                    ? { status: terminalMeta?.status }
+                    : undefined
+              }
+              startedAt={running ? startTime : undefined}
+              accessToken={accessToken}
             />
           );
         }
@@ -237,16 +287,6 @@ const AssistantMessage = React.memo(function AssistantMessage({
             </output>
           );
         }
-        if (block.type === "thinking") {
-          return (
-            <ThinkingBlockView
-              key={key}
-              thinking={block.thinking}
-              isStreaming={isStreaming && idx === contentBlocks.length - 1}
-            />
-          );
-        }
-
         if (block.type === "text") {
           const showCursor = isStreaming && idx === lastTextIdx;
           return (
@@ -261,8 +301,16 @@ const AssistantMessage = React.memo(function AssistantMessage({
         // ImageBlock -- skip in assistant messages (user-side only)
         return null;
       })}
-      {isStreaming && startTime && (
-        <AgentStatusBar startTime={startTime} contentBlocks={contentBlocks} />
+      {((isStreaming &&
+        !terminalMeta?.status &&
+        !blocksWithKeys.at(-1)?.steps) ||
+        (terminalMeta?.status && lastActivity < 0)) && (
+        <AssistantActivity
+          running={isStreaming && !terminalMeta?.status}
+          activityMeta={terminalMeta}
+          startedAt={startTime}
+          label={lastTextIdx >= 0 ? "正在生成回复" : "思考中"}
+        />
       )}
     </motion.div>
   );

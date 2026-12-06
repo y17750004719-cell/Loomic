@@ -120,12 +120,12 @@ it("uses each edge at the contained image scale, and keeps an unbound editor ope
   expect(panel.getByRole("heading", { name: "扩图改比例" })).toBeVisible();
   expect(panel.getAllByRole("radio")).toHaveLength(10);
   expect(panel.getByRole("radio", { name: "原始比例" })).toBeChecked();
-  const group = panel.getByRole("combobox", { name: "预设分类" });
-  fireEvent.change(group, { target: { value: "social" } });
+  const group = within(panel.getByRole("group", { name: "预设分类" }));
+  fireEvent.click(group.getByRole("button", { name: "社交媒体" }));
   expect(panel.getAllByRole("radio")).toHaveLength(5);
   fireEvent.click(panel.getByRole("radio", { name: "9:16 快拍" }));
   expect(panel.getByRole("radio", { name: "9:16 快拍" })).toBeChecked();
-  fireEvent.change(group, { target: { value: "general" } });
+  fireEvent.click(group.getByRole("button", { name: "通用" }));
   fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
   for (const [name, x, y, expected, release] of [
     ["向上扩图", 0, -50, "width: 400px; height: 450px", "pointerup"],
@@ -184,9 +184,7 @@ it("shows social ratios before their descriptions and submits a large story pres
   });
   api.createImageRegionEditJob.mockResolvedValue({ job: { id: "expand-job" } });
   const panel = await open();
-  fireEvent.change(panel.getByRole("combobox", { name: "预设分类" }), {
-    target: { value: "social" },
-  });
+  fireEvent.click(panel.getByRole("button", { name: "社交媒体" }));
   expect(
     panel
       .getAllByRole("radio")
@@ -248,12 +246,15 @@ it.each(["model", "workflow", "app"] as const)(
     const panel = await open();
     await panel.findByText("Fixture Expand");
     if (variant === "model") {
-      const clarity = panel.getByRole("combobox", { name: "清晰度" });
-      expect(clarity).toHaveValue("2k");
-      fireEvent.change(clarity, { target: { value: "4k" } });
+      const clarity = within(panel.getByRole("group", { name: "扩图清晰度" }));
+      expect(clarity.getByRole("button", { name: "2K" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      fireEvent.click(clarity.getByRole("button", { name: "4K" }));
     } else {
       expect(
-        panel.queryByRole("combobox", { name: "清晰度" }),
+        panel.queryByRole("group", { name: "扩图清晰度" }),
       ).not.toBeInTheDocument();
     }
     fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
@@ -343,9 +344,12 @@ it("keeps the padding and note when the global expand source changes", async () 
     imageActions: { expand: binding },
   });
   const panel = await open();
-  const clarity = panel.getByRole("combobox", { name: "清晰度" });
-  fireEvent.change(clarity, { target: { value: "4k" } });
-  expect(clarity).toHaveValue("4k");
+  const clarity = within(panel.getByRole("group", { name: "扩图清晰度" }));
+  fireEvent.click(clarity.getByRole("button", { name: "4K" }));
+  expect(clarity.getByRole("button", { name: "4K" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   const note = panel.getByRole("textbox", { name: "提示词（选填）" });
   const edge = button("向右扩图");
   pointer(edge, "pointerdown", 200, 200);
@@ -363,10 +367,15 @@ it("keeps the padding and note when the global expand source changes", async () 
     />,
   );
   expect(await panel.findByText("Next Expand")).toBeVisible();
-  expect(clarity).toHaveValue("2k");
-  expect(
-    panel.getByRole("option", { name: "4K（当前模型不支持）" }),
-  ).toBeDisabled();
+  expect(clarity.getByRole("button", { name: "2K" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(clarity.getByRole("button", { name: "4K" })).toBeDisabled();
+  expect(clarity.getByRole("button", { name: "4K" })).toHaveAttribute(
+    "title",
+    "当前模型不支持 4K",
+  );
   expect(edge.parentElement).toHaveStyle("width: 450px; height: 200px");
   expect(note).toHaveValue("保留扩图草稿");
   api.createImageRegionEditJob.mockResolvedValue({ job: { id: "expand-job" } });
@@ -424,10 +433,7 @@ it.each([
     });
     const panel = await open();
     await panel.findByText("Fixture Expand");
-    if (isModel)
-      fireEvent.change(panel.getByRole("combobox", { name: "清晰度" }), {
-        target: { value: "4k" },
-      });
+    if (isModel) fireEvent.click(panel.getByRole("button", { name: "4K" }));
     fireEvent.click(panel.getByRole("radio", { name: "1:1" }));
     // Do not advance the 1.5s autosave debounce when checking the immediate write.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

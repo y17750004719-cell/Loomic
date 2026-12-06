@@ -120,7 +120,7 @@ export function VideoGeneratorControls({
                 sideOffset={4}
                 className="z-[110]"
               >
-                <Popover.Popup className="w-[220px] max-w-[min(calc(100vw-24px),var(--available-width))] max-h-[min(350px,var(--available-height))] overflow-auto rounded-xl border-[0.5px] border-border bg-card p-3 shadow-card">
+                <Popover.Popup className="w-[264px] max-w-[min(calc(100vw-24px),var(--available-width))] max-h-[min(350px,var(--available-height))] overflow-auto rounded-xl border-[0.5px] border-border bg-card p-3 shadow-card">
                   <VideoGenerationSettingsForm
                     providerSettings={providerSettings}
                     aspectRatio={aspectRatio}

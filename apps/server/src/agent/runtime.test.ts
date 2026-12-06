@@ -528,6 +528,66 @@ describe("agent runtime", () => {
     }
   });
 
+  it("keeps the first slow HTTP attachment ahead of a fast canvas reference", async () => {
+    const slow = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return new Response("first", {
+        headers: { "content-type": "image/png" },
+      });
+    });
+    try {
+      const stream = vi.fn((_input: unknown, _options: unknown) =>
+        (async function* () {})(),
+      );
+      const { service } = createService(stream);
+      const { runId } = service.createRun({
+        ...baseInput,
+        attachments: [
+          {
+            assetId: "10",
+            url: "https://images.example/first.png",
+            mimeType: "image/png",
+            name: "first",
+          },
+          {
+            assetId: "2",
+            url: "data:image/png;base64,c2Vjb25k",
+            mimeType: "image/png",
+            name: "second",
+          },
+        ],
+      });
+      await collect(service.streamRun(runId));
+      expect(stream.mock.calls[0]?.[0]).toMatchObject({
+        messages: [
+          {
+            content: expect.stringMatching(
+              /index="1" asset_id="10"[\s\S]*index="2" asset_id="2"/,
+            ),
+          },
+        ],
+      });
+      expect(stream.mock.calls[0]?.[1]).toMatchObject({
+        configurable: {
+          user_attachments: [
+            {
+              assetId: "10",
+              name: "first",
+              dataUri: "data:image/png;base64,Zmlyc3Q=",
+            },
+            {
+              assetId: "2",
+              name: "second",
+              dataUri: "data:image/png;base64,c2Vjb25k",
+            },
+          ],
+        },
+      });
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
   it("persists failure when a requested thread has no persistence backend", async () => {
     const updateRun = vi.fn(async () => {});
     const { service } = createService(

@@ -39,7 +39,15 @@ import {
 import { useToast } from "./toast";
 import { useConfirmDialog } from "./ui/confirm-dialog";
 
-type ChatSidebarPanelProps = {
+type ChatSidebarPanelProps = Pick<
+  React.ComponentProps<typeof ChatInput>,
+  | "activeModelInfo"
+  | "thinkingEffort"
+  | "onThinkingEffortChange"
+  | "onReorderAttachments"
+  | "onRestoreAttachments"
+  | "highlightedAttachment"
+> & {
   messageQueue: MessageQueueAPI;
   queueRecovery: QueueRecovery;
   onQueued: () => void;
@@ -332,6 +340,12 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
           messageQueue={messageQueue}
           onQueued={onQueued}
           attachments={attachments}
+          activeModelInfo={props.activeModelInfo}
+          thinkingEffort={props.thinkingEffort}
+          onThinkingEffortChange={props.onThinkingEffortChange}
+          onReorderAttachments={props.onReorderAttachments}
+          onRestoreAttachments={props.onRestoreAttachments}
+          highlightedAttachment={props.highlightedAttachment}
           onAddFiles={onAddFiles}
           onRemoveAttachment={onRemoveAttachment}
           onRetryAttachment={onRetryAttachment}

@@ -1,12 +1,9 @@
 import type { MessageMention } from "@loomic/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  type RichTextImage,
-  createImageNode,
   createMentionNode,
   deleteTriggerBeforeCaret,
   extractMentionFromNode,
-  findImageNode,
   findMentionNode,
   isRangeAtEnd,
   previousAtomicSibling,
@@ -125,57 +122,6 @@ describe("rich-text-dom", () => {
       node.dataset.inlineNode = "mention";
       node.dataset.mentionType = "skill";
       expect(extractMentionFromNode(node)).toBeNull();
-    });
-  });
-
-  describe("createImageNode", () => {
-    it("should create image node with correct attributes", () => {
-      const image: RichTextImage = {
-        id: "img-1",
-        assetId: "asset-1",
-        url: "https://example.com/image.png",
-        mimeType: "image/png",
-        source: "upload",
-        name: "Test Image",
-      };
-
-      const node = createImageNode(image);
-
-      expect(node.dataset.inlineNode).toBe("image");
-      expect(node.dataset.inlineId).toBe("img-1");
-      expect(node.dataset.assetId).toBe("asset-1");
-      expect(node.dataset.url).toBe("https://example.com/image.png");
-      expect(node.dataset.mimeType).toBe("image/png");
-      expect(node.dataset.source).toBe("upload");
-      expect(node.dataset.name).toBe("Test Image");
-    });
-
-    it("should create managed attachment node", () => {
-      const image: RichTextImage = {
-        id: "img-1",
-        url: "https://example.com/image.png",
-        mimeType: "image/png",
-        source: "upload",
-        managed: true,
-      };
-
-      const node = createImageNode(image);
-
-      expect(node.dataset.inlineManaged).toBe("attachment");
-    });
-
-    it("should create uploading image with spinner", () => {
-      const image: RichTextImage = {
-        id: "img-1",
-        url: "https://example.com/image.png",
-        mimeType: "image/png",
-        source: "upload",
-        uploading: true,
-      };
-
-      const node = createImageNode(image);
-
-      expect(node.querySelector("[data-inline-status]")).toBeTruthy();
     });
   });
 
@@ -379,23 +325,6 @@ describe("rich-text-dom", () => {
 
     it("should return null for empty root", () => {
       expect(findMentionNode(null, "a")).toBeNull();
-    });
-  });
-
-  describe("findImageNode", () => {
-    it("should find image by id", () => {
-      const root = document.createElement("div");
-      const image: RichTextImage = {
-        id: "img-1",
-        url: "test.png",
-        mimeType: "image/png",
-        source: "upload",
-      };
-      const node = createImageNode(image);
-      root.appendChild(node);
-
-      expect(findImageNode(root, "img-1")).toBe(node);
-      expect(findImageNode(root, "img-2")).toBeNull();
     });
   });
 

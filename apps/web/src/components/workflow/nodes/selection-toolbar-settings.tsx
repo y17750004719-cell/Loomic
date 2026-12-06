@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import { saveGlobalImageAction } from "@/lib/save-image-action";
 import type { ImageModelInfo } from "@/lib/server-api";
 import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
@@ -79,24 +80,16 @@ export function SelectionToolbarSettings({
             固定或排列常用工具，或配置全局图片工具来源。
           </DialogDescription>
         </DialogHeader>
-        <div className="flex gap-1 border-b border-border" role="tablist">
-          <Button
-            type="button"
-            size="sm"
-            variant={tab === "layout" ? "secondary" : "ghost"}
-            onClick={() => setTab("layout")}
-          >
-            工具排列
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={tab === "sources" ? "secondary" : "ghost"}
-            onClick={() => setTab("sources")}
-          >
-            工具来源
-          </Button>
-        </div>
+        <SegmentedPlatePicker
+          aria-label="工具栏设置"
+          options={[
+            { value: "layout", label: "工具排列" },
+            { value: "sources", label: "工具来源" },
+          ]}
+          value={tab}
+          onChange={setTab}
+          size="sm"
+        />
         {tab === "layout" ? (
           <ToolArrangement
             preference={preference}

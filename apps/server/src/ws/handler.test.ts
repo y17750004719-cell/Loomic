@@ -126,6 +126,7 @@ describe("Agent WebSocket stream", () => {
         "session-1",
         expect.objectContaining({
           content: hasToken ? "Partial reply\n\n已停止生成。" : "已停止生成。",
+          activityMeta: expect.objectContaining({ status: "canceled" }),
           contentBlocks: [
             ...(hasToken ? [{ type: "text", text: "Partial reply" }] : []),
             { type: "text", text: "已停止生成。" },
@@ -180,8 +181,13 @@ describe("Agent WebSocket stream", () => {
           conversationId: "canvas",
           sessionId,
           prompt: "test",
+          thinkingEffort: "xhigh",
         });
       await vi.waitFor(() => expect(ends.size).toBe(2));
+      expect(agentRuns.createRun).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: "a", thinkingEffort: "xhigh" }),
+        expect.objectContaining({ userId: LOCAL_USER_ID }),
+      );
 
       send("canvas.resume", { canvasId: "canvas", sessionId: "a" });
       send("canvas.resume", { canvasId: "canvas" });
@@ -190,6 +196,12 @@ describe("Agent WebSocket stream", () => {
           ["run-a", "run-b"],
         ),
       );
+      const startedAt = connectionManager.getActiveRun(
+        "canvas",
+        "a",
+      )?.startedAt;
+      expect(startedAt).toEqual(expect.any(Number));
+      expect(acks[2]?.payload.activeRunStartedAt).toBe(startedAt);
 
       ends.get("run-b")?.();
       await vi.waitFor(() =>
@@ -204,6 +216,7 @@ describe("Agent WebSocket stream", () => {
       });
       expect(acks[5]?.payload).toMatchObject({
         activeRunId: "run-a",
+        activeRunStartedAt: startedAt,
         activeSessionId: "a",
       });
     } finally {
@@ -523,6 +536,12 @@ describe("Agent WebSocket stream", () => {
         {
           role: "assistant",
           content: "Hello",
+          activityMeta: {
+            startedAt: expect.any(Number),
+            completedAt: expect.any(Number),
+            durationMs: expect.any(Number),
+            status: "completed",
+          },
           contentBlocks: [
             { type: "context_status", status },
             {
@@ -544,6 +563,9 @@ describe("Agent WebSocket stream", () => {
               toolCallId: "image-tool",
               toolName: "generate_image",
               status: "completed",
+              startedAt: expect.any(Number),
+              completedAt: expect.any(Number),
+              durationMs: expect.any(Number),
               input: {
                 prompt: "Cloud",
                 inputImageCount: 0,
@@ -557,6 +579,9 @@ describe("Agent WebSocket stream", () => {
               toolCallId: "orphaned-tool",
               toolName: "web_search",
               status: "completed",
+              startedAt: expect.any(Number),
+              completedAt: expect.any(Number),
+              durationMs: expect.any(Number),
               input: { query: "DeepSeek" },
               outputSummary: "处理失败：Agent 已结束，但未收到工具结果。",
             },

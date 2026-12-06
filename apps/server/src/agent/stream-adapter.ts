@@ -206,19 +206,18 @@ export async function* adaptDeepAgentStream(
             if (
               part &&
               typeof part === "object" &&
-              "type" in part &&
-              part.type === "thinking" &&
-              "thinking" in part &&
-              typeof part.thinking === "string" &&
-              part.thinking
+              (part.type === "thinking" || part.type === "reasoning")
             ) {
-              yield {
-                type: "thinking.delta" as const,
-                runId: options.runId,
-                messageId,
-                delta: part.thinking,
-                timestamp: now(),
-              };
+              const delta: unknown = part[part.type];
+              if (typeof delta === "string" && delta) {
+                yield {
+                  type: "thinking.delta" as const,
+                  runId: options.runId,
+                  messageId,
+                  delta,
+                  timestamp: now(),
+                };
+              }
             } else {
               const text =
                 typeof part === "string"

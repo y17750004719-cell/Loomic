@@ -10,7 +10,7 @@ function normalize(value: unknown): unknown {
 }
 
 function emit(
-  level: "info" | "warn" | "error",
+  level: "debug" | "info" | "warn" | "error",
   event: string,
   context?: LogContext,
 ) {
@@ -25,6 +25,7 @@ function emit(
 }
 
 export const structuredLogger = {
+  debug: (event: string, context?: LogContext) => emit("debug", event, context),
   info: (event: string, context?: LogContext) => emit("info", event, context),
   warn: (event: string, context?: LogContext) => emit("warn", event, context),
   error: (event: string, context?: LogContext) => emit("error", event, context),

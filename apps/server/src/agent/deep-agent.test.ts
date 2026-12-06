@@ -1,16 +1,30 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
+import { ChatVertexAI } from "@langchain/google-vertexai";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
+import type { ThinkingEffort } from "@loomic/shared";
+import { createSubAgentMiddleware } from "deepagents";
 import { createAgent } from "langchain";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ProviderConnection, ServerEnv } from "../config/env.js";
+import { createContextMiddleware } from "./compaction.js";
 import {
   createDefaultModelSpecifier,
   createLoomicDeepAgent,
   createStreamingChatModel,
 } from "./deep-agent.js";
+import { createImageHarness } from "./image-harness.js";
 
 vi.mock("langchain", { spy: true });
+vi.mock("deepagents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("deepagents")>();
+  return {
+    ...actual,
+    createSubAgentMiddleware: vi.fn(actual.createSubAgentMiddleware),
+  };
+});
+vi.mock("./compaction.js", { spy: true });
+vi.mock("./image-harness.js", { spy: true });
 
 function deepSeekConnection(
   apiKey?: string,
@@ -41,6 +55,331 @@ function testEnv(providerConnections: ProviderConnection[]): ServerEnv {
     webOrigin: "http://localhost:3000",
   };
 }
+
+const efforts: readonly ThinkingEffort[] = [
+  "default",
+  "off",
+  "on",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+];
+
+function relay(
+  protocol: ProviderConnection["protocol"],
+  model: string,
+  overrides: Partial<ProviderConnection> = {},
+): ProviderConnection {
+  return {
+    providerId: "relay",
+    connectionId: "chat",
+    protocol,
+    models: [model],
+    enabled: true,
+    apiKey: "test-key",
+    capabilities: ["chat"],
+    baseUrl: "https://relay.test",
+    ...overrides,
+  };
+}
+
+function connectedModel(
+  connection: ProviderConnection,
+  thinkingEffort: ThinkingEffort,
+) {
+  const spec = `${connection.providerId}/${connection.connectionId}:${connection.models[0]}`;
+  return createStreamingChatModel(spec, testEnv([connection]), {
+    thinkingEffort,
+  });
+}
+
+describe("thinking parameters in real SDK models", () => {
+  it.each([
+    relay("responses", "gpt-5.2"),
+    relay("responses", "openai/gpt-5.2"),
+    relay("responses", "gpt-6.2-sol", { providerId: "change2pro" }),
+    relay("responses", "gpt-6.1-sol", { providerId: "change2pro" }),
+    deepSeekConnection("key"),
+    { ...deepSeekConnection("key"), models: ["deepseek-v4-pro"] },
+  ])(
+    "maps Responses efforts for $providerId/$connectionId $models",
+    (connection) => {
+      const expected = [
+        undefined,
+        { effort: "none" },
+        undefined,
+        { effort: "low", summary: "auto" },
+        { effort: "medium", summary: "auto" },
+        { effort: "high", summary: "auto" },
+        { effort: "xhigh", summary: "auto" },
+      ];
+      for (const [index, effort] of efforts.entries()) {
+        const model = connectedModel(connection, effort) as ChatOpenAIResponses;
+        expect(model).toBeInstanceOf(ChatOpenAIResponses);
+        expect(model.invocationParams({}).reasoning, effort).toEqual(
+          expected[index],
+        );
+      }
+    },
+  );
+
+  it.each([
+    [
+      "gpt-5.2",
+      [undefined, "none", undefined, "low", "medium", "high", "xhigh"],
+    ],
+    [
+      "gpt-6.1-sol",
+      [undefined, "none", undefined, "low", "medium", "high", "xhigh"],
+    ],
+    [
+      "openai/o3",
+      [undefined, undefined, undefined, "low", "medium", "high", undefined],
+    ],
+    ["gpt-4o", []],
+    ["gpt-5.2-chat-latest", []],
+    ["o1-preview", []],
+  ] as const)("maps Chat Completions efforts for %s", (name, expected) => {
+    const connection = relay("chat-completions", name);
+    for (const [index, effort] of efforts.entries()) {
+      const model = connectedModel(connection, effort) as ChatOpenAICompletions;
+      expect(model).toBeInstanceOf(ChatOpenAICompletions);
+      expect(model.invocationParams({}).reasoning_effort, effort).toBe(
+        expected[index],
+      );
+    }
+  });
+
+  it("routes DeepSeek Chat Completions and ZHENZHEN through their adapters", () => {
+    const name = "deepseek/deepseek-v4.1-flash";
+    const zhenzhen = relay("chat-completions", name, {
+      providerId: "ZHENZHEN",
+      connectionId: "z-chat",
+      baseUrl: "https://api.seedance.nz/v1",
+    });
+    for (const effort of efforts) {
+      const completions = connectedModel(
+        deepSeekConnection("key", "chat-completions"),
+        effort,
+      ) as ChatOpenAICompletions;
+      const addon = connectedModel(zhenzhen, effort) as ChatOpenAICompletions;
+      const level =
+        effort === "default" || effort === "on" || effort === "off"
+          ? undefined
+          : effort;
+      const thinking =
+        effort === "off"
+          ? { type: "disabled" }
+          : level
+            ? { type: "enabled" }
+            : undefined;
+      for (const params of [
+        completions.invocationParams({}),
+        addon.invocationParams({}),
+      ]) {
+        expect(Reflect.get(params, "thinking"), effort).toEqual(thinking);
+      }
+      expect(completions.invocationParams({}).reasoning_effort, effort).toBe(
+        level,
+      );
+      expect(addon.invocationParams({}).reasoning_effort, effort).toBe(
+        effort === "off" ? "none" : level,
+      );
+    }
+  });
+
+  it("keeps the configured DeepSeek toggle behavior", () => {
+    const connection = {
+      ...deepSeekConnection("key", "chat-completions"),
+      modelRules: { "deepseek-flash": { thinkingMode: "toggle" } },
+    } as const satisfies ProviderConnection;
+    for (const effort of ["on", "xhigh"] as const) {
+      const model = connectedModel(connection, effort) as ChatOpenAICompletions;
+      const params = model.invocationParams({});
+      expect(Reflect.get(params, "thinking"), effort).toEqual(
+        effort === "on" ? { type: "enabled" } : undefined,
+      );
+      expect(params.reasoning_effort).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["gemini-2.5-flash", [-1, 0, -1, 1024, 8192, 24576, -1], []],
+    [
+      "gemini-3-flash-preview",
+      [],
+      [undefined, "MINIMAL", undefined, "LOW", "MEDIUM", "HIGH"],
+    ],
+    [
+      "gemini-3-pro-preview",
+      [],
+      [undefined, undefined, undefined, "LOW", undefined, "HIGH"],
+    ],
+    ["gemini-2.0-flash", [], []],
+  ] as const)(
+    "maps Gemini Developer API, relay and Vertex efforts for %s",
+    (name, budgets, levels) => {
+      for (const [index, thinkingEffort] of efforts.entries()) {
+        const budget = budgets[index];
+        const level = levels[index];
+        const official = createStreamingChatModel(
+          `google:${name}`,
+          {
+            ...testEnv([]),
+            googleApiKey: "test-key",
+          },
+          { thinkingEffort },
+        ) as ChatGoogleGenerativeAI;
+        const relayModel = connectedModel(
+          relay("gemini", name),
+          thinkingEffort,
+        ) as ChatGoogleGenerativeAI;
+        const vertex = createStreamingChatModel(
+          `google:${name}`,
+          {
+            ...testEnv([]),
+            googleVertexProject: "test-project",
+            googleVertexLocation: "us-central1",
+          },
+          { thinkingEffort },
+        ) as ChatVertexAI;
+        expect(vertex).toBeInstanceOf(ChatVertexAI);
+        const params = vertex.invocationParams({});
+        expect(params.maxReasoningTokens, thinkingEffort).toBe(budget);
+        expect(params.thinkingLevel, thinkingEffort).toBe(
+          level === "MINIMAL" ? "LOW" : level,
+        );
+        for (const model of [official, relayModel]) {
+          expect(model).toBeInstanceOf(ChatGoogleGenerativeAI);
+          expect(model.invocationParams({})).toEqual({});
+          expect(model.thinkingConfig?.thinkingBudget, thinkingEffort).toBe(
+            budget,
+          );
+          expect(model.thinkingConfig?.thinkingLevel, thinkingEffort).toBe(
+            level,
+          );
+          if (budget !== undefined && budget > 0) {
+            expect(model.maxOutputTokens).toBe(8192 + budget);
+            expect(params.maxOutputTokens).toBe(8192 + budget);
+          }
+        }
+      }
+    },
+  );
+
+  it.each([
+    [12_000, 3808],
+    [8192, 128],
+    [128, -1],
+  ] as const)(
+    "clamps relay thinking within a configured %s-token output cap",
+    (maxOutputTokens, thinkingBudget) => {
+      const connection = relay("gemini", "alias", {
+        modelRules: { alias: { baseModel: "gemini-2.5-pro" } },
+        modelContexts: { alias: { maxOutputTokens } },
+      });
+      const model = connectedModel(
+        connection,
+        "high",
+      ) as ChatGoogleGenerativeAI;
+      expect(model.maxOutputTokens).toBe(maxOutputTokens);
+      expect(model.thinkingConfig?.thinkingBudget).toBe(thinkingBudget);
+      expect(maxOutputTokens).toBeGreaterThan(thinkingBudget);
+    },
+  );
+
+  it("applies a Gemini relay rule declaring levels without a base model", () => {
+    const connection = relay("gemini", "alias", {
+      modelRules: { alias: { thinkingEfforts: ["low", "high"] } },
+    });
+    const high = connectedModel(connection, "high") as ChatGoogleGenerativeAI;
+    const invalid = connectedModel(
+      connection,
+      "medium",
+    ) as ChatGoogleGenerativeAI;
+    expect(high.thinkingConfig).toEqual({
+      includeThoughts: true,
+      thinkingLevel: "HIGH",
+    });
+    expect(invalid.thinkingConfig).toEqual({ includeThoughts: true });
+  });
+
+  it.each([
+    ["medium", 8192],
+    ["high", 24576],
+  ] as const)(
+    "preserves the answer budget in the Gemini %s request body",
+    async (thinkingEffort, thinkingBudget) => {
+      const fetchMock = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(
+          async () =>
+            new Response(
+              `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] } }] })}\n\n`,
+              { headers: { "content-type": "text/event-stream" } },
+            ),
+        );
+      try {
+        const name = "gemini-2.5-flash";
+        const official = createStreamingChatModel(
+          `google:${name}`,
+          { ...testEnv([]), googleApiKey: "test-key" },
+          { thinkingEffort },
+        );
+        const custom = connectedModel(relay("gemini", name), thinkingEffort);
+        await official.invoke("test");
+        await custom.invoke("test");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        for (const [url, request] of fetchMock.mock.calls) {
+          expect(String(url)).toMatch(/streamGenerateContent/);
+          expect(JSON.parse(String(request?.body))).toMatchObject({
+            generationConfig: {
+              maxOutputTokens: 8192 + thinkingBudget,
+              thinkingConfig: { includeThoughts: true, thinkingBudget },
+            },
+          });
+        }
+      } finally {
+        fetchMock.mockRestore();
+      }
+    },
+  );
+
+  it("isolates the main Agent's xhigh effort from the critic, summary and delegated agents", () => {
+    const model = "relay/chat:gpt-6.2-sol";
+    const agent = createLoomicDeepAgent({
+      env: testEnv([relay("responses", "gpt-6.2-sol")]),
+      model,
+      canvasId: "test-canvas",
+      thinkingEffort: "xhigh",
+    });
+    try {
+      const main = vi.mocked(createAgent).mock.lastCall?.[0]
+        .model as ChatOpenAIResponses;
+      const critic = vi.mocked(createImageHarness).mock.lastCall?.[0]
+        .model as ChatOpenAIResponses;
+      const summary = vi.mocked(createContextMiddleware).mock.lastCall?.[0]
+        .model as ChatOpenAIResponses;
+      const subagents = vi.mocked(createSubAgentMiddleware).mock.lastCall?.[0];
+      expect(main.invocationParams({}).reasoning).toEqual({
+        effort: "xhigh",
+        summary: "auto",
+      });
+      expect(critic.invocationParams({}).reasoning).toBeUndefined();
+      expect(critic.caller).toHaveProperty("maxRetries", 0);
+      expect(summary.invocationParams({}).reasoning).toBeUndefined();
+      expect(subagents?.defaultModel).toBe(summary);
+      expect(subagents?.subagents).toHaveLength(2);
+      for (const subagent of subagents?.subagents ?? []) {
+        expect(subagent).not.toHaveProperty("model");
+        expect(subagent).not.toHaveProperty("thinkingEffort");
+      }
+    } finally {
+      agent.dispose?.();
+    }
+  });
+});
 
 it("lists workspace skills after the main media execution guidance", () => {
   const agent = createLoomicDeepAgent({
@@ -174,6 +513,7 @@ describe("DeepSeek Agent routing", () => {
     const model = createStreamingChatModel(
       "relay/chat:image-named-chat",
       testEnv([connection]),
+      { thinkingEffort: "high" },
     ) as ChatGoogleGenerativeAI;
     expect(model.model).toBe("image-named-chat");
     expect(model.thinkingConfig).toBeUndefined();

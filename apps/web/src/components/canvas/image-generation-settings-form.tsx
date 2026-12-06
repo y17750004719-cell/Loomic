@@ -1,5 +1,9 @@
 "use client";
 import { ImageProviderSettings } from "../../providers/image-settings";
+import {
+  ResolutionPicker,
+  SegmentedPlatePicker,
+} from "../ui/motif/resolution-picker";
 import type { ImageGeneratorControlsProps } from "./image-generator-controls";
 import { ImageSizeControls } from "./image-size-controls";
 
@@ -61,105 +65,80 @@ export function ImageGenerationSettingsForm({
   | "handleOutputFormatChange"
   | "handleOutputOptionsChange"
 > & { surface?: "canvas" | "preference"; disabled?: boolean }) {
-  const formatGrid =
-    choices.formats.length === 2
-      ? "grid-cols-2"
-      : choices.formats.length >= 5
-        ? "grid-cols-5"
-        : choices.formats.length === 4
-          ? "grid-cols-4"
-          : "grid-cols-3";
   return (
     <>
       {choices.resolutions.length > 0 && (
         <fieldset className="mb-5">
           <legend className="mb-2 text-xs font-medium">清晰度</legend>
-          <div className="grid grid-cols-4 gap-2">
-            {choices.resolutions.map((value) => {
+          <ResolutionPicker
+            aria-label="清晰度"
+            value={resolution}
+            disabled={disabled}
+            size={choices.resolutions.length >= 5 ? "sm" : "md"}
+            options={choices.resolutions.map((value) => {
               const label = value === "auto" ? "自动" : value.toUpperCase();
-              return (
-                <button
-                  disabled={disabled}
-                  key={value}
-                  type="button"
-                  aria-label={`清晰度 ${label}`}
-                  aria-pressed={resolution === value}
-                  onClick={() => handleResolutionChange(value)}
-                  className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${resolution === value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                >
-                  {label}
-                </button>
-              );
+              return {
+                value,
+                label,
+                showDot: value !== "auto",
+                ariaLabel: `清晰度 ${label}`,
+              };
             })}
-          </div>
+            onChange={handleResolutionChange}
+          />
         </fieldset>
       )}
       {currentModel?.optionsProvider !== "zhenzhen" &&
         choices.qualities.length > 0 && (
           <fieldset>
             <legend className="mb-2 text-xs font-medium">质量</legend>
-            <div className="grid grid-cols-4 gap-2">
-              {QUALITIES.filter((option) =>
+            <SegmentedPlatePicker
+              aria-label="质量"
+              value={quality}
+              disabled={disabled}
+              options={QUALITIES.filter((option) =>
                 choices.qualities.includes(option.value),
-              ).map((option) => (
-                <button
-                  disabled={disabled}
-                  key={option.value}
-                  type="button"
-                  aria-pressed={quality === option.value}
-                  onClick={() => handleQualityChange(option.value)}
-                  className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${quality === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+              )}
+              onChange={handleQualityChange}
+            />
           </fieldset>
         )}
       {!!currentModel?.imageCapabilities?.thinkingLevels?.length && (
         <fieldset className="mb-5">
           <legend className="mb-2 text-xs font-medium">思考等级</legend>
-          <div className="grid grid-cols-3 gap-2">
-            {THINKING_LEVELS.filter((option) =>
+          <SegmentedPlatePicker
+            aria-label="思考等级"
+            value={thinkingLevel}
+            disabled={disabled}
+            options={THINKING_LEVELS.filter((option) =>
               currentModel.imageCapabilities?.thinkingLevels?.includes(
                 option.value,
               ),
-            ).map((option) => (
-              <button
-                disabled={disabled}
-                key={option.value}
-                type="button"
-                aria-pressed={thinkingLevel === option.value}
-                onClick={() => handleThinkingLevelChange(option.value)}
-                className={`h-8 rounded-md border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${thinkingLevel === option.value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+            )}
+            onChange={handleThinkingLevelChange}
+          />
         </fieldset>
       )}
       {choices.formats.length > 0 && (
         <fieldset className="mt-5">
           <legend className="mb-2 text-xs font-medium">输出格式</legend>
-          <div className={`grid ${formatGrid} gap-1 rounded-lg bg-muted p-1`}>
-            {choices.formats.map((format) => (
-              <button
-                disabled={disabled}
-                key={format}
-                type="button"
-                aria-pressed={(outputFormat ?? "png") === format}
-                onClick={() => handleOutputFormatChange(format)}
-                className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${(outputFormat ?? "png") === format ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                {format === "jpg"
+          <SegmentedPlatePicker
+            aria-label="输出格式"
+            value={outputFormat ?? "png"}
+            disabled={disabled}
+            size={choices.formats.length >= 5 ? "sm" : "md"}
+            maxSegments={5}
+            options={choices.formats.map((value) => ({
+              value,
+              label:
+                value === "jpg"
                   ? "JPEG"
-                  : format === "webp"
+                  : value === "webp"
                     ? "WebP"
-                    : format.toUpperCase()}
-              </button>
-            ))}
-          </div>
+                    : value.toUpperCase(),
+            }))}
+            onChange={handleOutputFormatChange}
+          />
         </fieldset>
       )}
       <ImageProviderSettings

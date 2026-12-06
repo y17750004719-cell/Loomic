@@ -126,7 +126,7 @@ describe("RichTextInput", () => {
   });
 });
 
-it("restores an inert draft with exact inline order and full mention data", () => {
+it("restores inert text and mentions in order while keeping attachments out of the editor", () => {
   const ref = createRef<RichTextInputHandle>();
   const mention = {
     mentionType: "skill" as const,
@@ -150,7 +150,12 @@ it("restores an inert draft with exact inline order and full mention data", () =
   ];
   render(<RichTextInput ref={ref} onChange={vi.fn()} />);
   act(() => ref.current?.restoreDraft(blocks));
-  expect(ref.current?.getInlineBlocks()).toEqual(blocks);
+  expect(ref.current?.getInlineBlocks()).toEqual(
+    blocks.filter((block) => block.type !== "image"),
+  );
+  expect(
+    screen.getByRole("textbox").querySelector('[data-inline-node="image"]'),
+  ).toBeNull();
   expect(ref.current?.getMentions()).toEqual([mention]);
   expect(screen.getByRole("textbox")).toHaveFocus();
   expect(screen.getByRole("textbox").querySelector("script")).toBeNull();

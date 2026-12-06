@@ -24,6 +24,10 @@ import { AgentModelSelector } from "./agent-model-selector";
 import { HomePromptSeedPreview } from "./home-prompt-seed-preview";
 import { ImageAttachmentBar } from "./image-attachment-bar";
 import { ImageModelPreferencePopover } from "./image-model-preference";
+import {
+  PromptInputHeader,
+  PromptInputShell,
+} from "./ui/motif/prompt-input-shell";
 
 export type HomePromptHandle = {
   /** Programmatically set the textarea value (e.g. from an example pill). */
@@ -42,6 +46,8 @@ type HomePromptProps = {
   attachments?: ImageAttachmentState[];
   onAddFiles?: (files: File[]) => void;
   onRemoveAttachment?: (id: string) => void;
+  onRetryAttachment?: (id: string) => void;
+  onReorderAttachments?: (from: number, to: number) => void;
   isUploading?: boolean;
   readyAttachments?: ReadyAttachment[];
   selectedSeed?: HomeExampleSelection | null;
@@ -74,6 +80,8 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
       attachments,
       onAddFiles,
       onRemoveAttachment,
+      onRetryAttachment,
+      onReorderAttachments,
       isUploading,
       readyAttachments,
       selectedSeed,
@@ -202,13 +210,17 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
     }, []);
 
     return (
-      <div className="overflow-hidden rounded-xl border-[0.5px] border-border bg-muted shadow-[0_4px_8px_rgba(0,0,0,0.04)] sm:rounded-2xl">
-        {attachments && onRemoveAttachment && (
-          <ImageAttachmentBar
-            attachments={attachments}
-            onRemove={onRemoveAttachment}
-          />
-        )}
+      <PromptInputShell className="overflow-hidden rounded-xl border-[0.5px] border-border bg-muted shadow-[0_4px_8px_rgba(0,0,0,0.04)] sm:rounded-2xl">
+        <PromptInputHeader className="px-3 pt-2">
+          {attachments?.length ? (
+            <ImageAttachmentBar
+              attachments={attachments}
+              onRemove={onRemoveAttachment}
+              onRetry={onRetryAttachment}
+              onReorder={onReorderAttachments}
+            />
+          ) : null}
+        </PromptInputHeader>
         {selectedSeed ? (
           <HomePromptSeedPreview
             selectedSeed={selectedSeed}
@@ -340,7 +352,7 @@ export const HomePrompt = forwardRef<HomePromptHandle, HomePromptProps>(
             </button>
           </div>
         </div>
-      </div>
+      </PromptInputShell>
     );
   },
 );

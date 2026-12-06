@@ -1,9 +1,7 @@
 import { cn } from "@/lib/utils";
 import { ImageUp, Plus } from "lucide-react";
-import { type ComponentProps, useCallback, useRef } from "react";
+import { type ComponentProps, type ReactNode, useRef } from "react";
 import { imageReferenceSize } from "./generator-composer";
-
-export type VideoFrame = { dataUrl: string; file: File };
 
 export function ImageInputThumbnail({
   label,
@@ -49,57 +47,68 @@ export function ImageInputThumbnail({
   );
 }
 
-export function VideoGeneratorFrames(props: {
-  firstFrame: VideoFrame | null;
-  lastFrame: VideoFrame | null;
-  onFirstFrame: (frame: VideoFrame | null) => void;
-  onLastFrame: (frame: VideoFrame | null) => void;
+function UploadVideoFrame({
+  slot,
+  onUpload,
+  disabled,
+}: {
+  slot: "first" | "last";
+  onUpload: (file: File, slot: "first" | "last") => void;
+  disabled: boolean;
 }) {
-  const firstInput = useRef<HTMLInputElement>(null);
-  const lastInput = useRef<HTMLInputElement>(null);
-  const upload = useCallback(
-    (onFrame: (frame: VideoFrame | null) => void) =>
-      (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === "string") {
-            onFrame({ dataUrl: reader.result, file });
-          }
-        };
-        reader.readAsDataURL(file);
-        event.target.value = "";
-      },
-    [],
-  );
-
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="flex gap-2 p-2 pb-0">
+    <>
       <input
-        ref={firstInput}
+        ref={input}
         type="file"
         accept="image/png,image/jpeg,image/webp"
         className="hidden"
-        onChange={upload(props.onFirstFrame)}
+        disabled={disabled}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) onUpload(file, slot);
+          event.currentTarget.value = "";
+        }}
       />
       <ImageInputThumbnail
-        label="首帧"
-        imageUrl={props.firstFrame?.dataUrl}
-        onClick={() => firstInput.current?.click()}
+        label={slot === "first" ? "首帧" : "尾帧"}
+        disabled={disabled}
+        className="nodrag nopan nowheel disabled:opacity-50"
+        onPointerDown={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={() => input.current?.click()}
       />
-      <input
-        ref={lastInput}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="hidden"
-        onChange={upload(props.onLastFrame)}
-      />
-      <ImageInputThumbnail
-        label="尾帧"
-        imageUrl={props.lastFrame?.dataUrl}
-        onClick={() => lastInput.current?.click()}
-      />
+    </>
+  );
+}
+
+export function VideoGeneratorFrames({
+  firstFrame,
+  lastFrame,
+  references,
+  disabled,
+  onUpload,
+}: {
+  firstFrame: boolean;
+  lastFrame: boolean;
+  references: ReactNode;
+  disabled: boolean;
+  onUpload: (file: File, slot: "first" | "last") => void;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-2 p-2 pb-0">
+      {!firstFrame && (
+        <UploadVideoFrame
+          slot="first"
+          onUpload={onUpload}
+          disabled={disabled}
+        />
+      )}
+      {references}
+      {!lastFrame && (
+        <UploadVideoFrame slot="last" onUpload={onUpload} disabled={disabled} />
+      )}
     </div>
   );
 }

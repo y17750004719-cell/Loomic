@@ -110,7 +110,7 @@ export function GeneratorComposer({
         top: position.y,
         transform: "translateX(-50%)",
       }}
-      className={`nodrag nowheel pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
+      className={`nodrag nopan nowheel pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
       onKeyDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >
@@ -118,7 +118,7 @@ export function GeneratorComposer({
         (isVideo ? (
           references
         ) : (
-          <div className="mb-1 flex gap-2 overflow-x-auto px-1 py-1">
+          <div className="mb-1 flex min-w-0 items-center gap-2 overflow-x-auto px-1 py-1">
             {references}
           </div>
         ))}

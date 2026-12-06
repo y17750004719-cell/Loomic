@@ -261,6 +261,7 @@ describe("adaptDeepAgentStream", () => {
               chunk: new AIMessageChunk({
                 content: [
                   { type: "thinking", thinking: "plan" },
+                  { type: "reasoning", reasoning: "response summary" },
                   { type: "text", text: "answer" },
                 ],
                 id: "m-array",
@@ -315,6 +316,10 @@ describe("adaptDeepAgentStream", () => {
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: "thinking.delta", delta: "plan" }),
+        expect.objectContaining({
+          type: "thinking.delta",
+          delta: "response summary",
+        }),
         expect.objectContaining({
           type: "message.delta",
           delta: "answer",

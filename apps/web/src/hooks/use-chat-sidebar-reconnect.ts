@@ -100,6 +100,7 @@ export function useChatSidebarReconnect({
           }
           const {
             activeRunId,
+            activeRunStartedAt,
             activeSessionId: runSessionId,
             replayedTerminalRunIds,
           } = ack.payload;
@@ -144,6 +145,11 @@ export function useChatSidebarReconnect({
                 id: assistantId,
                 role: "assistant",
                 contentBlocks: [],
+                startTime:
+                  typeof activeRunStartedAt === "number" &&
+                  Number.isFinite(activeRunStartedAt)
+                    ? activeRunStartedAt
+                    : Date.now(),
                 pending: true,
               },
             ];

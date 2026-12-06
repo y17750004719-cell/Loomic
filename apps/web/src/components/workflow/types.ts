@@ -38,6 +38,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   enableAudio?: boolean | undefined;
   firstFrameAssetId?: string | undefined;
   lastFrameAssetId?: string | undefined;
+  referenceImageOrder?: string[] | undefined;
   firstFrameUrl?: string | undefined;
   lastFrameUrl?: string | undefined;
   uploading?: boolean | undefined;
@@ -78,9 +79,13 @@ export type WorkflowNodeData = Record<string, unknown> & {
 
 export type WorkflowNode = Node<WorkflowNodeData, WorkflowNodeType>;
 export type ImageReference = {
+  key: string;
   assetId: string;
   imageUrl?: string;
   label: string;
+  edgeId?: string;
+  sourceNodeId?: string;
+  slot?: "first" | "last";
 };
 
 export type PreparedImageAction = Awaited<
@@ -104,7 +109,7 @@ export type WorkflowCanvasContextValue = {
     ports: string[];
     finish(portId?: string): void;
   } | null;
-  availableImages: ImageReference[];
+  availableImages: Pick<ImageReference, "assetId" | "imageUrl" | "label">[];
   startImageSelection: (nodeId: string, portId?: string) => void;
   uploadImage: (
     nodeId: string,
@@ -139,6 +144,12 @@ export type WorkflowCanvasContextValue = {
   ) => string;
   updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
   resolveIncomingImages: (nodeId: string) => ImageReference[];
+  reorderNodeReferences?: (
+    nodeId: string,
+    fromKey: string,
+    toKey: string,
+  ) => void;
+  removeNodeReference?: (nodeId: string, key: string) => void;
   runNode: (nodeId: string) => void;
   selectOutput: (nodeId: string, outputId: string) => void;
   layerFrames?: ReturnType<

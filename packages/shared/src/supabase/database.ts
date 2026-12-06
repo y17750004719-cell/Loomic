@@ -548,6 +548,7 @@ export type Database = {
       }
       chat_messages: {
         Row: {
+          activity_meta?: Json | null
           content: string
           content_blocks: Json | null
           created_at: string
@@ -557,6 +558,7 @@ export type Database = {
           tool_activities: Json | null
         }
         Insert: {
+          activity_meta?: Json | null
           content?: string
           content_blocks?: Json | null
           created_at?: string
@@ -566,6 +568,7 @@ export type Database = {
           tool_activities?: Json | null
         }
         Update: {
+          activity_meta?: Json | null
           content?: string
           content_blocks?: Json | null
           created_at?: string

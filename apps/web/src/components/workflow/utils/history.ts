@@ -132,6 +132,9 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
   );
   if (graph.edges.length + internalEdges.length > 2000) return graph;
   const ids = new Map(selected.map((node) => [node.id, crypto.randomUUID()]));
+  const edgeIds = new Map(
+    internalEdges.map((edge) => [edge.id, crypto.randomUUID()]),
+  );
   const clones = selected.map((node) => {
     const readyFrame =
       node.type === "layer-frame" && node.data.status === "succeeded";
@@ -143,6 +146,17 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
       uploading: undefined,
       origin: undefined,
     };
+    if (node.data.referenceImageOrder) {
+      data.referenceImageOrder = node.data.referenceImageOrder.flatMap(
+        (key) => {
+          if (key === "slot:first" || key === "slot:last") return [key];
+          const newId = key.startsWith("edge:")
+            ? edgeIds.get(key.slice(5))
+            : undefined;
+          return newId ? [`edge:${newId}`] : [];
+        },
+      );
+    }
     if (readyFrame) {
       data.imageAction = undefined;
       data.originJobId = undefined;
@@ -174,7 +188,7 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
       ...graph.edges,
       ...internalEdges.map((edge) => ({
         ...edge,
-        id: crypto.randomUUID(),
+        id: edgeIds.get(edge.id) as string,
         source: ids.get(edge.source) as string,
         target: ids.get(edge.target) as string,
         selected: false,

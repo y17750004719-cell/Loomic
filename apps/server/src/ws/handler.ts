@@ -215,6 +215,9 @@ async function authenticateAndBind(
               : {}),
             ...(p.mentions !== undefined ? { mentions: p.mentions } : {}),
             ...(p.model !== undefined ? { model: p.model } : {}),
+            ...(p.thinkingEffort !== undefined
+              ? { thinkingEffort: p.thinkingEffort }
+              : {}),
           },
           agentRuns,
           connectionManager,
@@ -268,6 +271,7 @@ async function authenticateAndBind(
             canvasId: p.canvasId,
             latestSeq: options.eventBuffer?.getLatestSeq(p.canvasId) ?? 0,
             activeRunId: activeRun?.runId ?? null,
+            activeRunStartedAt: activeRun?.startedAt ?? null,
             activeSessionId: activeRun?.sessionId ?? null,
             replayed: missed.length,
             replayedTerminalRunIds: [
@@ -405,7 +409,13 @@ async function handleRunCommand(
     action: "agent.run",
     payload: response,
   };
-  connectionManager.setActiveRun(canvasId, runId, payload.sessionId);
+  const runStartedAt = Date.now();
+  connectionManager.setActiveRun(
+    canvasId,
+    runId,
+    payload.sessionId,
+    runStartedAt,
+  );
   let ackSent = connectionManager.sendTo(connectionId, ackMessage);
   if (!ackSent) {
     for (let i = 0; i < 5; i++) {
@@ -465,6 +475,17 @@ async function handleRunCommand(
       connectionManager.pushToCanvas(canvasId, normalizedEvent, seq);
 
       // Accumulate content for server-side persistence
+      const lastBlock = assistantBlocks.at(-1);
+      const eventTime = Date.parse(normalizedEvent.timestamp);
+      if (
+        lastBlock?.type === "thinking" &&
+        lastBlock.startedAt !== undefined &&
+        ["message.delta", "tool.started", "tool.completed"].includes(
+          normalizedEvent.type,
+        )
+      ) {
+        lastBlock.durationMs = Math.max(0, eventTime - lastBlock.startedAt);
+      }
       if (normalizedEvent.type === "context.updated") {
         const block = {
           type: "context_status" as const,
@@ -478,7 +499,6 @@ async function handleRunCommand(
       } else if (normalizedEvent.type === "context.compacted") {
         assistantBlocks.push(compactionNotice(normalizedEvent));
       } else if (normalizedEvent.type === "message.delta") {
-        const lastBlock = assistantBlocks[assistantBlocks.length - 1];
         if (lastBlock && lastBlock.type === "text") {
           (lastBlock as { type: "text"; text: string }).text +=
             normalizedEvent.delta;
@@ -486,12 +506,22 @@ async function handleRunCommand(
           assistantBlocks.push({ type: "text", text: normalizedEvent.delta });
         }
         assistantText.push(normalizedEvent.delta);
+      } else if (normalizedEvent.type === "thinking.delta") {
+        if (lastBlock?.type === "thinking")
+          lastBlock.thinking += normalizedEvent.delta;
+        else
+          assistantBlocks.push({
+            type: "thinking",
+            thinking: normalizedEvent.delta,
+            startedAt: eventTime,
+          });
       } else if (normalizedEvent.type === "tool.started") {
         assistantBlocks.push({
           type: "tool",
           toolCallId: normalizedEvent.toolCallId,
           toolName: normalizedEvent.toolName,
           status: "running" as const,
+          startedAt: eventTime,
           ...(normalizedEvent.input ? { input: normalizedEvent.input } : {}),
         });
       } else if (normalizedEvent.type === "tool.completed") {
@@ -501,9 +531,14 @@ async function handleRunCommand(
             (b as ToolBlock).toolCallId === normalizedEvent.toolCallId,
         );
         if (idx >= 0) {
+          const tool = assistantBlocks[idx] as ToolBlock;
           assistantBlocks[idx] = {
-            ...(assistantBlocks[idx] as ToolBlock),
+            ...tool,
             status: "completed" as const,
+            completedAt: eventTime,
+            ...(tool.startedAt !== undefined
+              ? { durationMs: Math.max(0, eventTime - tool.startedAt) }
+              : {}),
             ...(normalizedEvent.output
               ? { output: normalizedEvent.output }
               : {}),
@@ -518,11 +553,43 @@ async function handleRunCommand(
       }
     }
     log.lap("stream_done", { runId });
-
+  } catch (error) {
+    const message = sanitizeErrorForClient(error);
+    log.error("stream_error", { runId, error: message });
+    terminalEvent = {
+      type: "run.failed",
+      runId,
+      error: {
+        code: "run_failed",
+        message,
+        details: { errorCode: classifyRunError(error) },
+      },
+      timestamp: new Date().toISOString(),
+    };
+  } finally {
+    const completedAt = terminalEvent
+      ? Date.parse(terminalEvent.timestamp)
+      : Date.now();
+    const status =
+      terminalEvent?.type === "run.canceled"
+        ? "canceled"
+        : terminalEvent?.type === "run.completed"
+          ? "completed"
+          : "failed";
     // The stream has ended; missing tool results must not persist as running.
     for (const block of assistantBlocks) {
+      if (
+        block.type === "thinking" &&
+        block.durationMs === undefined &&
+        block.startedAt !== undefined
+      ) {
+        block.durationMs = Math.max(0, completedAt - block.startedAt);
+      }
       if (block.type === "tool" && block.status === "running") {
         block.status = "completed";
+        block.completedAt = completedAt;
+        if (block.startedAt !== undefined)
+          block.durationMs = Math.max(0, completedAt - block.startedAt);
         block.outputSummary =
           terminalEvent?.type === "run.canceled"
             ? "已停止生成。"
@@ -549,6 +616,12 @@ async function handleRunCommand(
             role: "assistant",
             content: assistantText.join(""),
             contentBlocks: assistantBlocks,
+            activityMeta: {
+              startedAt: runStartedAt,
+              completedAt,
+              durationMs: Math.max(0, completedAt - runStartedAt),
+              status,
+            },
           },
         );
         if (
@@ -566,28 +639,6 @@ async function handleRunCommand(
         });
       }
     }
-  } catch (error) {
-    const message = sanitizeErrorForClient(error);
-    log.error("stream_error", {
-      runId,
-      error: message,
-    });
-    const failedEvent = normalizeStreamEvent({
-      type: "run.failed" as const,
-      runId,
-      error: {
-        code: "run_failed" as const,
-        message,
-        details: { errorCode: classifyRunError(error) },
-      },
-      timestamp: new Date().toISOString(),
-    });
-    if (failedEvent?.type !== "run.failed") {
-      log.error("failed_event_contract_error", { runId });
-      return;
-    }
-    terminalEvent = failedEvent;
-  } finally {
     clearInterval(keepAlive);
     connectionManager.clearActiveRun(canvasId, runId, payload.sessionId);
     if (terminalEvent) {

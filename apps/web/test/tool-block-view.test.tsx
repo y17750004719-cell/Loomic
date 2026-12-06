@@ -233,6 +233,39 @@ describe("compact tool calls", () => {
       screen.getByRole("button", { name: "生成图片，已完成" }),
     ).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("closes image details from the same card when rendered outside the timeline", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToolBlockView
+        showSummary={false}
+        block={{
+          type: "tool",
+          toolCallId: "image-outside-timeline",
+          toolName: "generate_image",
+          status: "completed",
+          artifacts: [
+            {
+              type: "image",
+              url: "https://example.com/image.png",
+              mimeType: "image/png",
+              width: 200,
+              height: 200,
+            },
+          ],
+        }}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: "查看详情" });
+    await user.click(toggle);
+    expect(toggle).toHaveAccessibleName("收起详情");
+    const region = screen.getByRole("region", { name: "生成图片详情" });
+    expect(toggle).toHaveAttribute("aria-controls", region.id);
+    await user.click(toggle);
+    expect(toggle).toHaveAccessibleName("查看详情");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(region).not.toBeInTheDocument();
+  });
 });
 
 it("shows safe historical media details and does not infer missing preferences", async () => {

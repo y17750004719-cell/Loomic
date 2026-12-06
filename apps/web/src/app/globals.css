@@ -5,6 +5,39 @@
 
 @custom-variant dark (&:is(.dark *));
 
+:root {
+    --motif-flow-a: oklch(0.72 0.14 252);
+    --motif-flow-b: oklch(0.68 0.11 285);
+    --edge-track: var(--muted-foreground);
+    --edge-core: oklch(0.55 0.16 125);
+    --edge-glow: oklch(0.78 0.18 118);
+}
+
+.dark {
+    --motif-flow-a: oklch(0.81 0.12 252);
+    --motif-flow-b: oklch(0.78 0.08 280);
+    --edge-core: var(--primary);
+    --edge-glow: oklch(0.90 0.17 115);
+}
+
+@keyframes strength-mote {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+}
+
+@keyframes generation-flow-spin {
+    from { transform: translate(-50%, -50%) rotate(var(--flow-start)); }
+    to { transform: translate(-50%, -50%) rotate(var(--flow-end)); }
+}
+
+.motif-flow-spin {
+    animation: generation-flow-spin linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .motif-flow-spin, .motif-mote { animation-play-state: paused; }
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: var(--font-sans);

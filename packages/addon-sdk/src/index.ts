@@ -89,6 +89,31 @@ export interface AddonConnection {
   enabled: boolean;
   apiKey?: string;
 }
+export type ThinkingEffort =
+  | "default"
+  | "off"
+  | "on"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh";
+export type ThinkingControlMode = "none" | "toggle" | "levels";
+
+export interface ChatModelThinkingCapability {
+  supported: boolean;
+  mode: ThinkingControlMode;
+  efforts: readonly ThinkingEffort[];
+  defaultEffort: "default";
+}
+
+export interface AddonChatModelCreateOptions {
+  apiKey: string;
+  modelName: string;
+  maxTokens: number;
+  maxRetries?: number | undefined;
+  thinkingEffort?: ThinkingEffort | undefined;
+}
+
 export interface ProviderPlugin {
   manifest: AddonManifest;
   settingsRequires?: "addon-request";
@@ -103,6 +128,10 @@ export interface ProviderPlugin {
     connection: Pick<AddonConnection, "providerId" | "connectionId">,
   ): boolean;
   classifyModel?(model: string): "chat" | "image" | "video";
+  createChatModel?(options: AddonChatModelCreateOptions): unknown;
+  getChatModelThinkingCapability?(
+    model: string,
+  ): ChatModelThinkingCapability | undefined;
 }
 /** Node extensions are a separate contract; a provider never registers canvas components. */
 export interface NodePlugin<TComponent> {

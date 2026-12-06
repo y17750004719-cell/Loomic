@@ -136,6 +136,7 @@ export const ToolBlockView = React.memo(function ToolBlockView({
       {showPreview && isMediaTool && !completed && (
         <MediaShimmer
           isVideoTool={isVideoTool}
+          toolCallId={block.toolCallId}
           aspectRatio={aspectRatio}
           {...(modelName ? { modelName } : {})}
           {...(block.output?.jobStatus && statusText ? { statusText } : {})}
@@ -156,7 +157,9 @@ export const ToolBlockView = React.memo(function ToolBlockView({
           {...(modelName ? { modelName } : {})}
           aspectRatio={aspectRatio}
           hasDetails={hasDetails}
-          onOpenPanel={() => setExpanded(true)}
+          expanded={expanded}
+          detailsId={detailsId}
+          onOpenPanel={() => setExpanded((value) => !value)}
           {...(accessToken ? { accessToken } : {})}
         />
       ) : null}

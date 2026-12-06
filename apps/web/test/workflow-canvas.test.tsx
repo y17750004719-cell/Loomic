@@ -496,7 +496,10 @@ describe("workflow image loop", () => {
         files: [new File(["image"], "input.png", { type: "image/png" })],
       },
     });
-    expect(screen.getByRole("button", { name: "正在上传" })).toBeDisabled();
+    expect(screen.getByRole("status", { name: "正在上传" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     const beforeLeave = beforeLeaveRef.current;
     assert(beforeLeave);
     await act(async () => {
@@ -606,7 +609,11 @@ describe("workflow image loop", () => {
     );
     const video = screen.getByLabelText("生成视频预览");
     expect(video.closest(".nodrag")).toBeNull();
-    expect(video).toHaveAttribute("controls");
+    expect(screen.getByRole("slider", { name: "视频进度" })).toHaveClass(
+      "nodrag",
+      "nopan",
+      "nowheel",
+    );
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() => expect(screen.getByText("已保存")).toBeInTheDocument());
     const stored = api.saveWorkflowCanvas.mock.calls.at(-1)?.[2];

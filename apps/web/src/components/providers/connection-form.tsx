@@ -12,6 +12,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import {
   type FetchModelsResponse,
   type ProviderSettingsConnection,
@@ -391,28 +392,27 @@ export function ConnectionForm({
                 className="space-y-1 rounded-lg border border-border p-2"
               >
                 <p className="break-all font-mono text-xs">{id}</p>
-                <div className="flex gap-2">
-                  <select
+                <div className="grid gap-2">
+                  <SegmentedPlatePicker
                     aria-label={`${id} 模型类别`}
                     value={data.modelRules?.[id]?.category ?? ""}
-                    onChange={(event) =>
+                    options={[
+                      { value: "", label: "自动分类" },
+                      { value: "chat", label: "聊天" },
+                      { value: "image", label: "图片" },
+                      { value: "video", label: "视频" },
+                    ]}
+                    size="sm"
+                    onChange={(category) =>
                       set("modelRules", {
                         ...data.modelRules,
                         [id]: {
                           ...data.modelRules?.[id],
-                          category: event.target.value
-                            ? (event.target.value as "chat" | "image" | "video")
-                            : undefined,
+                          category: category || undefined,
                         },
                       })
                     }
-                    className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
-                  >
-                    <option value="">自动分类</option>
-                    <option value="chat">聊天</option>
-                    <option value="image">图片</option>
-                    <option value="video">视频</option>
-                  </select>
+                  />
                   <Input
                     aria-label={`${id} 参考模型`}
                     value={data.modelRules?.[id]?.baseModel ?? ""}
@@ -430,35 +430,39 @@ export function ConnectionForm({
                     className="h-8 min-w-0 flex-1 font-mono text-xs"
                   />
                 </div>
-                {data.protocol === "gemini" && (
-                  <label className="block text-xs">
-                    思考能力
-                    <select
+                {[
+                  "gemini",
+                  "responses",
+                  "chat-completions",
+                  "openai-image",
+                ].includes(data.protocol) && (
+                  <fieldset>
+                    <legend className="mb-1 text-xs">思考能力</legend>
+                    <SegmentedPlatePicker
                       aria-label={`${id} 思考能力`}
                       value={
                         data.modelRules?.[id]?.supportsThinking === undefined
                           ? ""
                           : String(data.modelRules[id]?.supportsThinking)
                       }
-                      onChange={(event) =>
+                      size="sm"
+                      options={[
+                        { value: "", label: "自动识别" },
+                        { value: "true", label: "支持" },
+                        { value: "false", label: "不支持" },
+                      ]}
+                      onChange={(choice) =>
                         set("modelRules", {
                           ...data.modelRules,
                           [id]: {
                             ...data.modelRules?.[id],
                             supportsThinking:
-                              event.target.value === ""
-                                ? undefined
-                                : event.target.value === "true",
+                              choice === "" ? undefined : choice === "true",
                           },
                         })
                       }
-                      className="ml-2 h-8 rounded-md border border-input bg-transparent px-2"
-                    >
-                      <option value="">自动识别</option>
-                      <option value="true">支持</option>
-                      <option value="false">不支持</option>
-                    </select>
-                  </label>
+                    />
+                  </fieldset>
                 )}
               </div>
             ))}

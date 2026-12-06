@@ -16,6 +16,7 @@ import {
 import { useCallback, useRef } from "react";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
+import { resolveOrderedNodeReferences } from "../utils/reference-order";
 import type { WorkflowGraph } from "./use-workflow-graph";
 
 export function useNodeExecution(
@@ -25,7 +26,7 @@ export function useNodeExecution(
   addonHost: unknown,
   ensureFresh?: (nodeId: string) => Promise<string>,
 ) {
-  const { nodesRef, edgesRef, updateNodeData, resolveIncomingImages } = graph;
+  const { nodesRef, edgesRef, updateNodeData } = graph;
   const activeRunsRef = useRef(new Set<string>());
   const runNode = useCallback(
     async (nodeId: string) => {
@@ -96,45 +97,28 @@ export function useNodeExecution(
           videoAddon.usesVideoFrames(videoModel.id);
         if (useImages) await refreshUpstream();
         await persistNow();
-        const connected = useImages ? resolveIncomingImages(nodeId) : [];
+        const persistedNode = nodesRef.current.find(
+          (item) => item.id === nodeId,
+        );
+        if (!persistedNode) return;
+        const references = useImages
+          ? resolveOrderedNodeReferences(
+              persistedNode,
+              nodesRef.current,
+              edgesRef.current,
+            )
+          : [];
         if (
           useImages &&
-          connected.length !==
+          references.filter((image) => image.edgeId).length !==
             edgesRef.current.filter((edge) => edge.target === nodeId).length
-        )
+        ) {
           throw new Error(
             "有上游节点尚未提供图片，请先上传素材或运行上游节点。",
           );
-        const references = [
-          ...(useImages && isVideo && node.data.firstFrameAssetId
-            ? [
-                {
-                  assetId: node.data.firstFrameAssetId,
-
-                  label: "首帧",
-                },
-              ]
-            : []),
-          ...connected,
-          ...(useImages && isVideo && node.data.lastFrameAssetId
-            ? [
-                {
-                  assetId: node.data.lastFrameAssetId,
-
-                  label: "尾帧",
-                },
-              ]
-            : []),
-        ];
+        }
         if (isVideo && !videoModel)
           throw new Error("尚未配置可用的视频模型，请先配置视频 Provider。");
-        if (
-          useImages &&
-          isVideo &&
-          node.data.lastFrameAssetId &&
-          references.length < 2
-        )
-          throw new Error("请先设置首帧，再设置尾帧。");
         const imageModel = imageModels.find(
           (item) => item.id === (node.data.model ?? imageModels[0]?.id),
         );
@@ -159,7 +143,7 @@ export function useNodeExecution(
           throw new Error("当前模型需要参考图片。");
         const inputImages: string[] = [];
         let totalLength = 0;
-        for (const image of useImages ? references : []) {
+        for (const image of references) {
           const imageData = await loadAssetImage(accessToken, image.assetId);
           totalLength += imageData.length;
           if (totalLength > 24 * 1024 * 1024)
@@ -314,7 +298,6 @@ export function useNodeExecution(
       canvas.id,
       canvas.projectId,
       persistNow,
-      resolveIncomingImages,
       updateNodeData,
       imageModels,
       videoModels,

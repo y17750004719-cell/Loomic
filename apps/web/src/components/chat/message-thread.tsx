@@ -34,6 +34,7 @@ const MessageGroup = React.memo(
           isStreaming={isStreaming}
           {...(accessToken ? { accessToken } : {})}
           {...(last?.startTime != null ? { startTime: last.startTime } : {})}
+          {...(last?.activityMeta ? { activityMeta: last.activityMeta } : {})}
         />
       </MessageErrorBoundary>
     );
