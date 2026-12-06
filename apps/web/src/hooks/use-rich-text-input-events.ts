@@ -5,7 +5,6 @@ import {
   type DeletionSnapshot,
   INLINE_NODE_SELECTOR,
   extractMentionFromNode,
-  findImageNode,
   isRangeAtEnd,
   previousAtomicSibling,
   removeDeletionPlaceholder,
@@ -17,11 +16,9 @@ import type {
   RichTextLightboxState,
 } from "../components/rich-text-image-previews";
 import type { UseContenteditableReturn } from "./use-contenteditable";
-import type { ImageAttachmentState } from "./use-image-attachments";
 import type { UseMentionTriggerReturn } from "./use-mention-trigger";
 
 export function useRichTextInputEvents({
-  attachments,
   breaksBeforeDeletionRef,
   composingRef,
   contenteditable,
@@ -31,15 +28,12 @@ export function useRichTextInputEvents({
   mentionTrigger,
   mentionsRef,
   notifyChange,
-  onRemoveAttachment,
-  onRetryAttachment,
   preview,
   rootRef,
   setLightbox,
   setMentions,
   setPreview,
 }: {
-  attachments: ImageAttachmentState[];
   breaksBeforeDeletionRef: React.MutableRefObject<Set<Element> | null>;
   composingRef: React.MutableRefObject<boolean>;
   contenteditable: UseContenteditableReturn;
@@ -51,8 +45,6 @@ export function useRichTextInputEvents({
   mentionTrigger: UseMentionTriggerReturn;
   mentionsRef: React.MutableRefObject<MessageMention[]>;
   notifyChange: () => void;
-  onRemoveAttachment?: ((id: string) => void) | undefined;
-  onRetryAttachment?: ((id: string) => void) | undefined;
   preview: RichTextHoverPreview | null;
   rootRef: React.RefObject<HTMLDivElement | null>;
   setLightbox: (value: RichTextLightboxState | null) => void;
@@ -111,10 +103,6 @@ export function useRichTextInputEvents({
           ? snapshotDeletion(rootRef.current)
           : null;
       }
-      for (const attachment of attachments) {
-        if (!findImageNode(rootRef.current, attachment.id))
-          onRemoveAttachment?.(attachment.id);
-      }
       const root = rootRef.current;
       if (root) {
         const nodes = Array.from(
@@ -136,7 +124,6 @@ export function useRichTextInputEvents({
       notifyChange();
     },
     [
-      attachments,
       breaksBeforeDeletionRef,
       composingRef,
       contenteditable,
@@ -144,7 +131,6 @@ export function useRichTextInputEvents({
       lastInputRef,
       mentionsRef,
       notifyChange,
-      onRemoveAttachment,
       rootRef,
       setMentions,
     ],
@@ -174,16 +160,11 @@ export function useRichTextInputEvents({
         if (previous) {
           event.preventDefault();
           const mentionId = previous.dataset.mentionId;
-          const attachmentId =
-            previous.dataset.inlineManaged === "attachment"
-              ? previous.dataset.inlineId
-              : undefined;
           previous.remove();
           if (mentionId)
             setMentions(
               mentionsRef.current.filter((mention) => mention.id !== mentionId),
             );
-          if (attachmentId) onRemoveAttachment?.(attachmentId);
           notifyChange();
           return;
         }
@@ -198,7 +179,6 @@ export function useRichTextInputEvents({
       mentionTrigger,
       mentionsRef,
       notifyChange,
-      onRemoveAttachment,
       rootRef,
       setMentions,
       setPreview,
@@ -207,24 +187,6 @@ export function useRichTextInputEvents({
 
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      const target = (event.target as HTMLElement).closest<HTMLElement>(
-        "[data-inline-action]",
-      );
-      if (target) {
-        const id = target.dataset.inlineId;
-        if (!id) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (target.dataset.inlineAction === "remove") {
-          findImageNode(rootRef.current, id)?.remove();
-          onRemoveAttachment?.(id);
-          notifyChange();
-        } else if (target.dataset.inlineAction === "retry") {
-          onRetryAttachment?.(id);
-        }
-        return;
-      }
-
       const image = (event.target as HTMLElement).closest<HTMLElement>(
         "[data-inline-preview-src]",
       );
@@ -236,14 +198,7 @@ export function useRichTextInputEvents({
         label: image.dataset.inlinePreviewLabel ?? "Image",
       });
     },
-    [
-      notifyChange,
-      onRemoveAttachment,
-      onRetryAttachment,
-      rootRef,
-      setLightbox,
-      setPreview,
-    ],
+    [setLightbox, setPreview],
   );
 
   const showPreview = useCallback(
@@ -255,7 +210,7 @@ export function useRichTextInputEvents({
       const target = (event.target as HTMLElement).closest<HTMLElement>(
         "[data-inline-preview-src]",
       );
-      if (!target || target.closest("[data-inline-action]")) return;
+      if (!target) return;
       const rect = target.getBoundingClientRect();
       const above = rect.top >= window.innerHeight - rect.bottom;
       setPreview({

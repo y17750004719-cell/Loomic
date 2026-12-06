@@ -4,6 +4,7 @@ import type {
   ImageActionDescriptor,
   NodeDescriptor,
   ProtocolDescriptor,
+  ProviderPlugin,
 } from "@loomic/addon-sdk";
 import { classifyConnectionModel } from "@loomic/shared";
 import type { FastifyInstance } from "fastify";
@@ -92,7 +93,7 @@ export function registerProviderAddonExecutors() {
 
 export function getProviderAddon(
   connection: Pick<AddonConnection, "providerId" | "connectionId">,
-) {
+): ((typeof providerAddons)[number] & ProviderPlugin) | undefined {
   return providerAddons.find((addon) => addon.ownsConnection(connection));
 }
 const mediaAddons = providerAddons.filter((addon) => "ownsImage" in addon);

@@ -61,9 +61,11 @@ import {
 import { SelectedGenerationComposer, nodeTypes } from "./utils/node-registry";
 import { createPreviewQualityController } from "./utils/preview-quality";
 import { WorkflowCanvasContext } from "./workflow-context";
-import { WorkflowEdgeDeleteButton } from "./workflow-edge";
+import { WorkflowEdgeDeleteButton, WorkflowFlowEdge } from "./workflow-edge";
 import { WorkflowViewportControls } from "./workflow-viewport-controls";
 import { WorkflowWorkspaceChrome } from "./workflow-workspace-chrome";
+
+const EDGE_TYPES = { default: WorkflowFlowEdge };
 
 function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const {
@@ -114,6 +116,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     availableImages,
     updateNodeData,
     resolveIncomingImages,
+    reorderNodeReferences,
+    removeNodeReference,
   } = graph;
   const nodesInitialized = useNodesInitialized();
   const [previewQuality] = useState(createPreviewQualityController);
@@ -446,6 +450,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       appendImage,
       updateNodeData,
       resolveIncomingImages,
+      reorderNodeReferences,
+      removeNodeReference,
       runNode,
       selectOutput,
       addonHost,
@@ -486,6 +492,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       appendImage,
       updateNodeData,
       resolveIncomingImages,
+      reorderNodeReferences,
+      removeNodeReference,
       runNode,
       selectOutput,
       chatOpen,
@@ -519,6 +527,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
             onNodeDragStart={(_, node) => {
               frameDnd.startDrag(node);

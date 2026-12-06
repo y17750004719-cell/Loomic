@@ -1,3 +1,4 @@
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import {
   type ImageBackground,
   type ImageComplexity,
@@ -105,80 +106,63 @@ export function OpenAIImageSettings({
           </label>
         )}
       {!!imageCapabilities.moderationLevels?.length && (
-        <label className="mt-5 block text-xs font-medium">
-          内容审核
-          <select
-            disabled={disabled}
+        <fieldset className="mt-5">
+          <legend className="mb-2 text-xs font-medium">内容审核</legend>
+          <SegmentedPlatePicker
             aria-label="OpenAI 内容审核"
-            value={value.moderation ?? imageCapabilities.moderationLevels[0]}
-            onChange={(event) =>
-              update({
-                moderation: event.target
-                  .value as ImageSettingsValue["moderation"],
-              })
+            disabled={disabled}
+            value={
+              value.moderation ??
+              imageCapabilities.moderationLevels[0] ??
+              "auto"
             }
-            className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs"
-          >
-            {imageCapabilities.moderationLevels.map((level) => (
-              <option key={level} value={level}>
-                {level === "auto" ? "自动" : "较宽松"}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={imageCapabilities.moderationLevels.map((value) => ({
+              value,
+              label: value === "auto" ? "自动" : "较宽松",
+            }))}
+            onChange={(moderation) => update({ moderation })}
+          />
+        </fieldset>
       )}
       {mode === "image-to-image" && inputFidelities.length > 0 && (
-        <label className="mt-5 block text-xs font-medium">
-          参考图保真度（仅图片编辑）
-          <select
-            disabled={disabled}
+        <fieldset className="mt-5">
+          <legend className="mb-2 text-xs font-medium">
+            参考图保真度（仅图片编辑）
+          </legend>
+          <SegmentedPlatePicker
             aria-label="参考图保真度"
+            disabled={disabled}
             value={value.inputFidelity ?? ""}
-            onChange={(event) =>
-              update({
-                inputFidelity: event.target.value
-                  ? (event.target.value as "high" | "low")
-                  : undefined,
-              })
+            options={[
+              { value: "", label: "默认" },
+              ...inputFidelities.map((value) => ({
+                value,
+                label: value === "high" ? "高" : "低",
+              })),
+            ]}
+            onChange={(inputFidelity) =>
+              update({ inputFidelity: inputFidelity || undefined })
             }
-            className="mt-2 h-8 w-full rounded-md border border-border bg-transparent px-2 text-xs"
-          >
-            <option value="">默认</option>
-            {inputFidelities.map((level) => (
-              <option key={level} value={level}>
-                {level === "high" ? "高" : "低"}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </fieldset>
       )}
       {!!imageCapabilities.backgrounds?.length && (
         <fieldset className="mt-5">
           <legend className="mb-2 text-xs font-medium">背景</legend>
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
-            {(
+          <SegmentedPlatePicker
+            disabled={disabled}
+            value={background}
+            options={(
               [
-                ["auto", "自动"],
-                ["transparent", "透明"],
-                ["opaque", "不透明"],
+                { value: "auto", label: "自动" },
+                { value: "transparent", label: "透明" },
+                { value: "opaque", label: "不透明" },
               ] as const
-            )
-              .filter(([value]) =>
-                imageCapabilities.backgrounds?.includes(value),
-              )
-              .map(([value, label]) => (
-                <button
-                  disabled={disabled}
-                  key={value}
-                  type="button"
-                  aria-pressed={background === value}
-                  onClick={() => handleBackgroundChange(value)}
-                  className={`h-8 rounded-md text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${background === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                >
-                  {label}
-                </button>
-              ))}
-          </div>
+            ).filter(({ value }) =>
+              imageCapabilities.backgrounds?.includes(value),
+            )}
+            onChange={handleBackgroundChange}
+          />
         </fieldset>
       )}
       {imageCapabilities.supportsOutputCompression === true &&
@@ -206,26 +190,20 @@ export function OpenAIImageSettings({
       {!!imageCapabilities.complexityLevels?.length && (
         <fieldset className="mt-5">
           <legend className="mb-2 text-xs font-medium">复杂度</legend>
-          <div className="grid grid-cols-3 gap-2">
-            {(
+          <SegmentedPlatePicker
+            disabled={disabled}
+            value={complexity}
+            options={(
               [
-                ["low", "低"],
-                ["medium", "中"],
-                ["high", "高"],
+                { value: "low", label: "低" },
+                { value: "medium", label: "中" },
+                { value: "high", label: "高" },
               ] as const
-            ).map(([value, label]) => (
-              <button
-                disabled={disabled}
-                key={value}
-                type="button"
-                aria-pressed={complexity === value}
-                onClick={() => handleComplexityChange(value)}
-                className={`h-8 rounded-full border text-xs transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${complexity === value ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            ).filter(({ value }) =>
+              imageCapabilities.complexityLevels?.includes(value),
+            )}
+            onChange={handleComplexityChange}
+          />
         </fieldset>
       )}
       {outputFormat === "gif" && (

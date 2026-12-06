@@ -1,4 +1,8 @@
 "use client";
+import {
+  ResolutionPicker,
+  SegmentedPlatePicker,
+} from "../ui/motif/resolution-picker";
 import type { VideoGeneratorControlsProps } from "./video-generator-controls";
 
 export const VIDEO_ASPECT_RATIOS = ["16:9", "9:16"] as const;
@@ -37,85 +41,58 @@ export function VideoGenerationSettingsForm({
     <>
       {providerSettings ?? (
         <>
-          <div className="mb-3">
-            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          <fieldset className="mb-3">
+            <legend className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               {surface === "preference" ? "宽高比" : "Aspect Ratio"}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {(
+            </legend>
+            <SegmentedPlatePicker
+              value={aspectRatio}
+              options={
                 currentModel?.limits?.allowedAspectRatios ?? VIDEO_ASPECT_RATIOS
-              ).map((r) => (
-                <button
+              }
+              onChange={handleAspectRatioChange}
+              disabled={disabled}
+              size="sm"
+            />
+          </fieldset>
+          {currentModel?.limits?.durationMode !== "auto" &&
+            durationOptions.length > 0 && (
+              <fieldset>
+                <legend className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                  {surface === "preference" ? "时长" : "Duration"}
+                </legend>
+                <SegmentedPlatePicker
+                  value={String(duration)}
+                  options={durationOptions.map((seconds) => ({
+                    value: String(seconds),
+                    label: `${seconds}s`,
+                  }))}
+                  onChange={(seconds) => handleDurationChange(Number(seconds))}
                   disabled={disabled}
-                  key={r}
-                  type="button"
-                  aria-pressed={r === aspectRatio}
-                  onClick={() => handleAspectRatioChange(r)}
-                  className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                    r === aspectRatio
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:bg-muted/60"
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              {surface === "preference" ? "时长" : "Duration"}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {(currentModel?.limits?.durationMode === "auto"
-                ? []
-                : durationOptions
-              ).map((d) => (
-                <button
-                  disabled={disabled}
-                  key={d}
-                  type="button"
-                  aria-pressed={d === duration}
-                  onClick={() => handleDurationChange(d)}
-                  className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                    d === duration
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:bg-muted/60"
-                  }`}
-                >
-                  {d}s
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mt-3">
-            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              {surface === "preference" ? "清晰度" : "Resolution"}
-            </div>
-            <div className="flex gap-1">
-              {resolutionOptions.map((value) => {
-                const providerLabel = currentModel?.pricing?.rates.find(
-                  (rate) => rate.resolution === value,
-                )?.displayResolution;
-                return (
-                  <button
-                    disabled={disabled}
-                    key={value}
-                    type="button"
-                    aria-pressed={value === resolution}
-                    onClick={() => handleResolutionChange(value)}
-                    className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-                      value === resolution
-                        ? "bg-muted text-foreground"
-                        : "text-muted-foreground hover:bg-muted/60"
-                    }`}
-                  >
-                    {providerLabel ?? value}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                  size="sm"
+                />
+              </fieldset>
+            )}
+          {resolutionOptions.length > 0 && (
+            <fieldset className="mt-3">
+              <legend className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                {surface === "preference" ? "清晰度" : "Resolution"}
+              </legend>
+              <ResolutionPicker
+                value={resolution}
+                options={resolutionOptions.map((value) => ({
+                  value,
+                  label:
+                    currentModel?.pricing?.rates.find(
+                      (rate) => rate.resolution === value,
+                    )?.displayResolution ?? value,
+                }))}
+                onChange={handleResolutionChange}
+                disabled={disabled}
+                size="sm"
+              />
+            </fieldset>
+          )}
           {currentModel?.capabilities?.audio &&
             currentModel.capabilities.audioToggle !== false &&
             handleAudioChange && (

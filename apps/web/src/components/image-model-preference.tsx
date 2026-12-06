@@ -1,5 +1,6 @@
 "use client";
 
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
@@ -133,20 +134,16 @@ export function ImageModelPreferencePopover({
             </span>
           </button>
         </div>
-        <fieldset className="flex rounded-lg bg-muted p-0.5">
-          <legend className="sr-only">媒体类型</legend>
-          {(["image", "video"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              aria-pressed={activeTab === tab}
-              onClick={() => setActiveTab(tab)}
-              className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${activeTab === tab ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-            >
-              {tab === "image" ? "生图偏好" : "视频偏好"}
-            </button>
-          ))}
-        </fieldset>
+        <SegmentedPlatePicker
+          aria-label="媒体类型"
+          value={activeTab}
+          options={[
+            { value: "image", label: "生图偏好" },
+            { value: "video", label: "视频偏好" },
+          ]}
+          onChange={setActiveTab}
+          size="sm"
+        />
       </div>
       <div className="min-h-0 overflow-y-auto p-3">
         {automatic && (

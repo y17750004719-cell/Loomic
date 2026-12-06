@@ -36,6 +36,10 @@ import { useJobFallbackPolling } from "../hooks/use-job-fallback-polling";
 import { useMessageQueue } from "../hooks/use-message-queue";
 import { useSessionStats } from "../hooks/use-session-stats";
 import { useSidebarResize } from "../hooks/use-sidebar-resize";
+import {
+  effectiveThinkingEffort,
+  useThinkingEffort,
+} from "../hooks/use-thinking-effort";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
 import type { WebSocketHandle } from "../hooks/use-websocket";
 import type { CanvasSelectedElement } from "../lib/canvas-transform";
@@ -171,6 +175,9 @@ export function ChatSidebar({
     attachments: imageAttachments,
     addFiles,
     retryUpload,
+    reorderAttachments,
+    restoreComposerAttachments,
+    highlightedAttachment,
     isUploading,
     atQuery,
     setAtQuery,
@@ -216,12 +223,28 @@ export function ChatSidebar({
   const {
     model: selectedAgentModel,
     activeModel,
+    models,
+    defaultModel,
     validateModel,
     catalogStatus: agentCatalogStatus,
     retryCatalog: retryAgentCatalog,
   } = useAgentModel();
   const agentModelRef = useRef(activeModel);
   agentModelRef.current = activeModel;
+  const [thinkingEffort, setThinkingEffort] = useThinkingEffort();
+  const activeModelInfo = models?.find(
+    (entry) => entry.id === (activeModel ?? defaultModel),
+  );
+  const thinkingEffortRef = useRef({
+    selected: thinkingEffort,
+    models,
+    defaultModel,
+  });
+  thinkingEffortRef.current = {
+    selected: thinkingEffort,
+    models,
+    defaultModel,
+  };
   const validateModelRef = useRef(validateModel);
   validateModelRef.current = validateModel;
 
@@ -414,6 +437,7 @@ export function ChatSidebar({
     activeSessionIdRef,
     activeVideoGenerationPreferenceRef,
     agentModelRef,
+    thinkingEffortRef,
     applyStreamEvent,
     autoTitleSession,
     canvasId,
@@ -457,7 +481,9 @@ export function ChatSidebar({
     const needsImageCatalog = explicitImage?.mode === "manual";
     const needsVideoCatalog = explicitVideo?.mode === "manual";
     const status = [
-      ...(needsAgentCatalog ? [agentCatalogStatus] : []),
+      ...(needsAgentCatalog || thinkingEffort !== "default"
+        ? [agentCatalogStatus]
+        : []),
       ...(needsImageCatalog ? [imageCatalogStatus] : []),
       ...(needsVideoCatalog ? [videoCatalogStatus] : []),
     ];
@@ -518,6 +544,7 @@ export function ChatSidebar({
     imagePreference,
     videoPreference,
     initialCatalogTimedOut,
+    thinkingEffort,
   ]);
 
   const retryInitialSend = useCallback(() => {
@@ -586,6 +613,12 @@ export function ChatSidebar({
       connected={ws.connected}
       inputRef={chatInputRef}
       attachments={imageAttachments}
+      activeModelInfo={activeModelInfo}
+      thinkingEffort={effectiveThinkingEffort(thinkingEffort, activeModelInfo)}
+      onThinkingEffortChange={setThinkingEffort}
+      onReorderAttachments={reorderAttachments}
+      onRestoreAttachments={restoreComposerAttachments}
+      highlightedAttachment={highlightedAttachment}
       isUploading={isUploading}
       mentionItems={mentionPickerItems}
       skillItems={skillCommandItems}

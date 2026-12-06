@@ -1,12 +1,11 @@
-import {
-  GeneratorComposer,
-  imageReferenceSize,
-} from "@/components/canvas/generator-composer";
+import { GeneratorComposer } from "@/components/canvas/generator-composer";
 import { ImageGeneratorControls } from "@/components/canvas/image-generator-controls";
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
 import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
+import { ImageLightbox } from "@/components/chat/image-lightbox";
+import { SortableAttachmentStrip } from "@/components/ui/motif/sortable-attachment-strip";
 import { sanitizeErrorMessage } from "@/lib/error-message";
-import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
+import { localMediaUrl } from "@/lib/local-media-url";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
 import { getVideoAddon, mediaAddons } from "@/providers/addons";
 import {
@@ -23,8 +22,9 @@ import {
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
 } from "@loomic/shared";
 import { useState } from "react";
-import type { WorkflowNodeData } from "../types";
+import type { ImageReference, WorkflowNodeData } from "../types";
 import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
+import { resolveOrderedNodeReferences } from "../utils/reference-order";
 import { useWorkflowCanvas } from "../workflow-context";
 import { ReferenceImageMenu } from "./reference-image-menu";
 
@@ -43,7 +43,10 @@ export function GenerationComposer({
     imageModels: allImageModels,
     videoModels,
     updateNodeData,
-    resolveIncomingImages,
+    nodesRef,
+    edgesRef,
+    reorderNodeReferences,
+    removeNodeReference,
     runNode,
     uploadImage,
     imageConnection,
@@ -72,7 +75,44 @@ export function GenerationComposer({
     data,
     pendingConnection,
   );
-  const incoming = resolveIncomingImages(id);
+  const node = nodesRef.current.find((item) => item.id === id);
+  const incoming = node
+    ? resolveOrderedNodeReferences(node, nodesRef.current, edgesRef.current)
+    : [];
+  const [preview, setPreview] = useState<ImageReference | null>(null);
+  const referenceLimit = isVideo
+    ? (videoModel?.limits?.maxInputImages ?? 2)
+    : (imageCapabilities?.maxInputImages ?? 14);
+  const orderedReferences = (
+    <SortableAttachmentStrip
+      label="参考图片"
+      items={incoming.map((image, index) => ({
+        id: image.key,
+        name: image.label,
+        src: image.imageUrl,
+        size: "md",
+        badge:
+          isVideo && index === 0
+            ? "首帧"
+            : isVideo && referenceLimit === 2 && index === 1
+              ? "尾帧"
+              : index + 1,
+        onPreview: () => setPreview(image),
+        ...(!blocked && removeNodeReference
+          ? { onRemove: () => removeNodeReference(id, image.key) }
+          : {}),
+      }))}
+      onReorder={
+        !blocked && reorderNodeReferences
+          ? (from, to) => {
+              const fromKey = incoming[from]?.key;
+              const toKey = incoming[to]?.key;
+              if (fromKey && toKey) reorderNodeReferences(id, fromKey, toKey);
+            }
+          : undefined
+      }
+    />
+  );
   const imageMode = incoming.length ? "image-to-image" : "text-to-image";
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showParamsPopover, setShowParamsPopover] = useState(false);
@@ -244,53 +284,17 @@ export function GenerationComposer({
       references={
         isVideo ? (
           videoAddon && !videoAddon.usesVideoFrames(model) ? null : (
-            <fieldset disabled={blocked}>
-              <VideoGeneratorFrames
-                firstFrame={
-                  data.firstFrameAssetId || data.firstFrameUrl
-                    ? {
-                        dataUrl: data.firstFrameAssetId
-                          ? assetPreviewUrl(data.firstFrameAssetId, 256)
-                          : (data.firstFrameUrl ?? ""),
-                        file: new File([], "first-frame.png"),
-                      }
-                    : null
-                }
-                lastFrame={
-                  data.lastFrameAssetId || data.lastFrameUrl
-                    ? {
-                        dataUrl: data.lastFrameAssetId
-                          ? assetPreviewUrl(data.lastFrameAssetId, 256)
-                          : (data.lastFrameUrl ?? ""),
-                        file: new File([], "last-frame.png"),
-                      }
-                    : null
-                }
-                onFirstFrame={(frame) => {
-                  if (frame) uploadImage(id, frame.file, "first");
-                }}
-                onLastFrame={(frame) => {
-                  if (frame) uploadImage(id, frame.file, "last");
-                }}
-              />
-            </fieldset>
+            <VideoGeneratorFrames
+              references={orderedReferences}
+              firstFrame={Boolean(data.firstFrameAssetId)}
+              lastFrame={Boolean(data.lastFrameAssetId)}
+              disabled={blocked || incoming.length >= referenceLimit}
+              onUpload={(file, slot) => uploadImage(id, file, slot)}
+            />
           )
         ) : (
           <>
-            {[
-              ...new Map(
-                incoming.map((image) => [image.assetId, image]),
-              ).values(),
-            ].map((image) => (
-              <img
-                key={image.assetId}
-                src={assetPreviewUrl(image.assetId, 256)}
-                alt={image.label}
-                loading="lazy"
-                decoding="async"
-                className={`${imageReferenceSize} shrink-0 object-cover`}
-              />
-            ))}
+            {orderedReferences}
             <ReferenceImageMenu
               nodeId={id}
               label="上传图片"
@@ -307,6 +311,13 @@ export function GenerationComposer({
       }
       notice={
         <>
+          {preview && (
+            <ImageLightbox
+              src={localMediaUrl("", preview.assetId)}
+              alt={preview.label}
+              onClose={() => setPreview(null)}
+            />
+          )}
           {data.uploading && (
             <output className="block px-2 py-1 text-xs text-muted-foreground">
               正在上传参考图…
@@ -356,7 +367,7 @@ export function GenerationComposer({
               ))}
             </div>
           )}
-          {data.error && (
+          {data.error && data.status !== "failed" && (
             <p
               role="alert"
               className="mb-2 rounded-lg bg-destructive/10 px-2 py-1.5 text-xs text-destructive"

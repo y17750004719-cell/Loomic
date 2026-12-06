@@ -22,6 +22,7 @@ export type AgentConfigurable = AgentMediaPreferences & {
   workspace_id?: string;
   project_id?: string;
   user_attachment_map?: Record<string, string>;
+  user_attachments?: Array<{ assetId: string; dataUri: string; name?: string }>;
   createUserClient?: (accessToken: string) => LocalClient;
 };
 
@@ -56,13 +57,30 @@ export function getAgentConfigurable(config: unknown): AgentConfigurable {
     result.project_id = configurable.project_id;
   }
   if (isRecord(configurable.user_attachment_map)) {
-    const attachmentMap: Record<string, string> = {};
-    for (const [key, value] of Object.entries(
-      configurable.user_attachment_map,
-    )) {
-      if (typeof value === "string") attachmentMap[key] = value;
-    }
-    result.user_attachment_map = attachmentMap;
+    result.user_attachment_map = Object.fromEntries(
+      Object.entries(configurable.user_attachment_map).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  }
+  if (Array.isArray(configurable.user_attachments)) {
+    result.user_attachments = configurable.user_attachments.flatMap(
+      (item: unknown) => {
+        if (
+          !isRecord(item) ||
+          typeof item.assetId !== "string" ||
+          typeof item.dataUri !== "string"
+        )
+          return [];
+        return [
+          {
+            assetId: item.assetId,
+            dataUri: item.dataUri,
+            ...(typeof item.name === "string" ? { name: item.name } : {}),
+          },
+        ];
+      },
+    );
   }
   if (typeof configurable.createUserClient === "function") {
     result.createUserClient = configurable.createUserClient as (

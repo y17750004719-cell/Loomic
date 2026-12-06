@@ -1,4 +1,8 @@
 import { Button } from "@/components/ui/button";
+import {
+  ResolutionPicker,
+  SegmentedPlatePicker,
+} from "@/components/ui/motif/resolution-picker";
 import type { ImageExpandResolution } from "@loomic/shared";
 import { Check, Scan, X } from "lucide-react";
 import { useId, useState } from "react";
@@ -92,41 +96,41 @@ export function ExpandControlPanel({
         </div>
       </div>
       {resolution && (
-        <label className="grid gap-1">
-          <span className="font-medium">清晰度</span>
-          <select
-            className="w-full rounded-lg border border-border bg-background px-2 py-1.5"
+        <fieldset className="grid gap-1">
+          <legend className="mb-1 font-medium">清晰度</legend>
+          <ResolutionPicker
+            aria-label="扩图清晰度"
+            size="sm"
             value={resolution}
             disabled={submitting}
-            onChange={(event) =>
-              onResolution(
-                event.currentTarget.value === "4k" && supports4k ? "4k" : "2k",
-              )
-            }
-          >
-            <option value="2k">2K</option>
-            <option value="4k" disabled={!supports4k}>
-              {supports4k ? "4K" : "4K（当前模型不支持）"}
-            </option>
-          </select>
-        </label>
+            options={[
+              { value: "2k", label: "2K" },
+              {
+                value: "4k",
+                label: "4K",
+                disabled: !supports4k,
+                title: supports4k ? undefined : "当前模型不支持 4K",
+              },
+            ]}
+            onChange={onResolution}
+          />
+        </fieldset>
       )}
       <div className="grid gap-1">
-        <div className="flex items-center justify-between">
-          <span className="font-medium" id={presetName}>
-            预设
-          </span>
-          <select
-            aria-label="预设分类"
-            className="rounded-lg border border-border bg-background px-2 py-1"
-            value={group}
-            disabled={submitting}
-            onChange={(event) => setGroup(event.currentTarget.value)}
-          >
-            <option value="general">通用</option>
-            <option value="social">社交媒体</option>
-          </select>
-        </div>
+        <span className="font-medium" id={presetName}>
+          预设
+        </span>
+        <SegmentedPlatePicker
+          aria-label="预设分类"
+          size="sm"
+          value={group}
+          disabled={submitting}
+          options={[
+            { value: "general", label: "通用" },
+            { value: "social", label: "社交媒体" },
+          ]}
+          onChange={setGroup}
+        />
         <div role="radiogroup" aria-labelledby={presetName} className="grid">
           {expandPresets
             .filter((item) => item.group === group)

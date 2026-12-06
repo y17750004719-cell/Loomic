@@ -17,6 +17,10 @@ import {
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
+import {
+  chatModelThinkingCapabilitySchema,
+  thinkingEffortSchema,
+} from "./providers/thinking.js";
 
 import {
   imageGenerationPreferenceSchema,
@@ -92,6 +96,7 @@ export const runCreateRequestSchema = z.object({
   mentions: z.array(messageMentionSchema).optional(),
   accessToken: z.string().optional(),
   model: z.string().optional(),
+  thinkingEffort: thinkingEffortSchema.optional(),
 });
 
 export const runCreateResponseSchema = z.object({
@@ -199,6 +204,7 @@ export const workflowCanvasNodeSchema = z.object({
       enableAudio: z.boolean().optional(),
       firstFrameAssetId: identifierSchema.optional(),
       lastFrameAssetId: identifierSchema.optional(),
+      referenceImageOrder: z.array(identifierSchema).optional(),
       n: z.number().int().min(1).max(10).optional(),
       imageSettingsByModel: z
         .record(z.string().min(1).max(512), workflowImageSettings)
@@ -575,6 +581,7 @@ export const workspaceSettingsSchema = z.object({
 
 export const modelInfoSchema = z.object({
   context: modelContextSchema.optional(),
+  thinking: chatModelThinkingCapabilitySchema.optional(),
   id: z.string().min(1),
   name: z.string().min(1),
   displayName: z.string().min(1).optional(),
@@ -602,6 +609,8 @@ export const textBlockSchema = z.object({
 export const thinkingBlockSchema = z.object({
   type: z.literal("thinking"),
   thinking: z.string(),
+  startedAt: z.number().nonnegative().optional(),
+  durationMs: z.number().nonnegative().optional(),
 });
 
 export const systemNoticeBlockSchema = z.object({
@@ -617,6 +626,9 @@ export const toolBlockSchema = z.object({
   toolCallId: z.string().min(1),
   toolName: z.string().min(1),
   status: z.enum(["running", "completed"]),
+  startedAt: z.number().nonnegative().optional(),
+  completedAt: z.number().nonnegative().optional(),
+  durationMs: z.number().nonnegative().optional(),
   input: z.record(z.unknown()).optional(),
   output: z.record(z.unknown()).optional(),
   outputSummary: z.string().optional(),
@@ -673,12 +685,22 @@ export const contentBlockSchema = z.union([
   mentionBlockSchema,
 ]);
 
+export const activityMetaSchema = z.object({
+  startedAt: z.number().nonnegative().optional(),
+  completedAt: z.number().nonnegative().optional(),
+  durationMs: z.number().nonnegative().optional(),
+  status: z.enum(["completed", "canceled", "failed"]).optional(),
+});
+
+export type ActivityMeta = z.infer<typeof activityMetaSchema>;
+
 export const chatMessageSchema = z.object({
   id: identifierSchema,
   role: z.enum(["user", "assistant"]),
   content: z.string(),
   contentBlocks: z.array(contentBlockSchema).nullable().optional(),
   createdAt: timestampSchema,
+  activityMeta: activityMetaSchema.optional(),
 });
 
 export const chatMessageCreateRequestSchema = z.object({

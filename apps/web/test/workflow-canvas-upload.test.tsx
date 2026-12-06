@@ -37,6 +37,125 @@ async function save() {
 }
 
 describe("workflow image uploads and references", () => {
+  it.each(["image-generator", "video-generator", "image-input"])(
+    "leaves an unused %s idle without a media error",
+    (type) => {
+      const detail = inputCanvas();
+      detail.content.nodes[0] = {
+        id: "empty",
+        type,
+        position: { x: 0, y: 0 },
+        data: { label: "空节点", status: "idle", outputs: [] },
+      };
+      const { container } = show(detail);
+      const preview = container.querySelector(
+        '.workflow-generator-preview[data-empty="true"]',
+      );
+      expect(preview).toBeInTheDocument();
+      expect(preview?.querySelector("[aria-busy]")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      expect(preview?.querySelector("[inert]")).toBeNull();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("places a new first-frame upload before a previously ordered edge and submits that order", async () => {
+    const detail = inputCanvas();
+    const source = detail.content.nodes[0];
+    assert(source);
+    source.data.assetId = "connected-frame";
+    detail.content.nodes = [
+      {
+        id: "video",
+        type: "video-generator",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "视频",
+          prompt: "Animate this",
+          model: "video-model",
+          resolution: "720p",
+          aspectRatio: "16:9",
+          duration: 4,
+          referenceImageOrder: ["edge:video-edge"],
+        },
+      },
+      source,
+    ];
+    detail.content.edges = [
+      {
+        id: "video-edge",
+        source: source.id,
+        target: "video",
+        sourceHandle: "image",
+        targetHandle: "image",
+      },
+    ];
+    api.uploadFile.mockResolvedValue({
+      asset: { id: "uploaded-frame", mimeType: "image/png" },
+    });
+    api.createVideoGenerationJob.mockResolvedValue({
+      job: { id: "video", status: "queued" },
+    });
+    const models = [
+      {
+        id: "video-model",
+        displayName: "视频模型",
+        description: "",
+        provider: "test",
+        capabilities: {
+          textToVideo: true,
+          imageToVideo: true,
+          videoToVideo: false,
+          audio: false,
+        },
+        limits: {
+          maxDuration: 4,
+          allowedDurations: [4],
+          maxResolution: "720p" as const,
+          maxInputImages: 2,
+        },
+      },
+    ];
+    const view = show(detail, models);
+    const first = screen.getByRole("button", { name: "首帧" });
+    const slot = first.previousElementSibling;
+    assert(slot instanceof HTMLInputElement);
+    fireEvent.change(slot, {
+      target: {
+        files: [new File(["image"], "first.png", { type: "image/png" })],
+      },
+    });
+    await screen.findByRole("button", { name: "预览 视频首帧素材" });
+    const order = ["slot:first", "edge:video-edge"];
+    function expectOrder() {
+      const strip = within(screen.getByRole("list", { name: "参考图片" }));
+      const items = strip.getAllByRole("listitem");
+      expect(items.map((item) => item.dataset.attachmentId)).toEqual(order);
+      expect(items[0]).toHaveTextContent("首帧");
+      expect(items[1]).toHaveTextContent("尾帧");
+    }
+    expectOrder();
+    const stored = await save();
+    expect(stored.nodes[0].data.referenceImageOrder).toEqual(order);
+    view.unmount();
+    show({ ...detail, content: stored }, models);
+    expectOrder();
+    fireEvent.click(screen.getByRole("button", { name: "生成视频" }));
+    await waitFor(() =>
+      expect(api.createVideoGenerationJob).toHaveBeenCalledWith(
+        "token",
+        expect.objectContaining({
+          input_images: ["uploaded-frame", "connected-frame"].map(
+            (id) =>
+              `data:image/png;base64,${Buffer.from(`http://localhost:3001/assets/${id}`).toString("base64")}`,
+          ),
+        }),
+      ),
+    );
+  });
+
   it("opens the toolbar file picker without creating a node when cancelled", () => {
     const detail = canvas();
     detail.content.nodes = [];

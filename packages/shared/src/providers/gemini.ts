@@ -99,18 +99,7 @@ export function resolveGeminiImageOptions(
   };
 }
 
-export function getGeminiThinkingConfig(
-  model: string,
-  supportsThinking?: boolean,
-) {
-  const native = model.toLowerCase().replace(/^models\//, "");
-  if (supportsThinking === false) return undefined;
-  if (/^gemini-(?:3|4)(?:[.-]|$)/.test(native))
-    return { includeThoughts: true };
-  if (/^gemini-2\.5-(?:pro|flash)(?:-|$)/.test(native))
-    return { includeThoughts: true, thinkingBudget: -1 };
-  return supportsThinking ? { includeThoughts: true } : undefined;
-}
+export { getGeminiThinkingConfig } from "./thinking.js";
 
 // Official generateContent output dimensions; the returned media remains authoritative.
 const GEMINI_IMAGE_1K: Record<string, readonly [number, number]> = {

@@ -1,5 +1,6 @@
 "use client";
 
+import type { DraftMessage } from "@loomic/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadFile } from "../lib/server-api";
 
@@ -25,13 +26,26 @@ export type CanvasImageRef = {
 };
 
 /** A fully-uploaded attachment ready to be sent, including its origin source. */
-export type ReadyAttachment = {
-  assetId: string;
-  url: string;
-  mimeType: string;
-  source: "upload" | "canvas-ref";
-  name?: string;
-};
+export type ReadyAttachment = DraftMessage["attachments"][number];
+
+export function getReadyAttachments(
+  attachments: readonly ImageAttachmentState[],
+) {
+  return attachments.flatMap(
+    ({
+      assetId,
+      url,
+      mimeType,
+      source,
+      name,
+      uploading,
+      error,
+    }): ReadyAttachment[] =>
+      assetId && url && !uploading && !error
+        ? [{ assetId, url, mimeType, source, ...(name ? { name } : {}) }]
+        : [],
+  );
+}
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const ALLOWED_TYPES = new Set([
@@ -76,7 +90,7 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
           const id = crypto.randomUUID();
           newAttachments.push({
             id,
-            file,
+            name: file.name,
             preview: "",
             uploading: false,
             error: "File exceeds 10MB limit",
@@ -181,7 +195,7 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
     (id: string) => {
       // Read from ref to get the latest attachments state, avoiding stale closure
       const att = attachmentsRef.current.find((a) => a.id === id);
-      if (!att?.file) return;
+      if (!att?.file || att.uploading) return;
 
       setAttachments((prev) =>
         prev.map((a) =>
@@ -246,24 +260,43 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
     setAttachments([]);
   }, []);
 
-  const isUploading = attachments.some((a) => a.uploading);
+  const reorderAttachments = useCallback((from: number, to: number) => {
+    const items = [...attachmentsRef.current];
+    const moved = items[from];
+    if (!moved || !items[to] || from === to) return;
+    items.splice(from, 1);
+    items.splice(to, 0, moved);
+    attachmentsRef.current = items;
+    setAttachments((current) => {
+      const byId = new Map(current.map((item) => [item.id, item]));
+      return items.flatMap(({ id }) => {
+        const item = byId.get(id);
+        return item ? [item] : [];
+      });
+    });
+  }, []);
 
-  const readyAttachments = attachments
-    .filter(
-      (
-        attachment,
-      ): attachment is typeof attachment & {
-        assetId: string;
-        url: string;
-      } => Boolean(attachment.assetId && attachment.url && !attachment.error),
-    )
-    .map((attachment) => ({
-      assetId: attachment.assetId,
-      url: attachment.url,
-      mimeType: attachment.mimeType,
-      source: attachment.source,
-      ...(attachment.name ? { name: attachment.name } : {}),
-    }));
+  const restoreAttachments = useCallback(
+    (items: readonly ReadyAttachment[]) => {
+      clearAll();
+      const restored = items.map((item) => ({
+        assetId: item.assetId,
+        url: item.url,
+        mimeType: item.mimeType,
+        source: item.source,
+        ...(item.name ? { name: item.name } : {}),
+        id: crypto.randomUUID(),
+        preview: item.url,
+        uploading: false,
+      }));
+      attachmentsRef.current = restored;
+      setAttachments(restored);
+    },
+    [clearAll],
+  );
+
+  const isUploading = attachments.some((a) => a.uploading);
+  const readyAttachments = getReadyAttachments(attachments);
 
   return {
     attachments,
@@ -272,6 +305,8 @@ export function useImageAttachments(accessToken: string, projectId?: string) {
     retryUpload,
     removeAttachment,
     clearAll,
+    reorderAttachments,
+    restoreAttachments,
     isUploading,
     readyAttachments,
   };

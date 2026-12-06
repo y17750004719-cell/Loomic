@@ -10,7 +10,10 @@ import type { ChatInputHandle } from "../components/chat-input";
 import type { SkillCommandItem } from "../components/skill-command-picker";
 import type { CanvasSelectedElement } from "../lib/canvas-transform";
 import { fetchWorkspaceSkills } from "../lib/server-api";
-import { useImageAttachments } from "./use-image-attachments";
+import {
+  type ReadyAttachment,
+  useImageAttachments,
+} from "./use-image-attachments";
 
 export function useChatSidebarResources({
   accessToken,
@@ -27,6 +30,10 @@ export function useChatSidebarResources({
 }) {
   const [atQuery, setAtQuery] = useState<string | null>(null);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
+  const [highlightedAttachment, setHighlightedAttachment] = useState<{
+    id: string;
+    revision: number;
+  }>();
   const [skillMentionItems, setSkillMentionItems] = useState<
     SkillMentionItem[]
   >([]);
@@ -42,6 +49,8 @@ export function useChatSidebarResources({
     clearAll,
     isUploading,
     readyAttachments,
+    reorderAttachments,
+    restoreAttachments,
   } = useImageAttachments(accessToken);
   const canvasImageItems = onRequestCanvasImages?.() ?? [];
 
@@ -118,6 +127,20 @@ export function useChatSidebarResources({
     clearAll();
   }, [clearAll]);
 
+  const restoreComposerAttachments = useCallback(
+    (items: ReadyAttachment[]) => {
+      for (const assetId of canvasSelectionRef.current)
+        suppressedCanvasRefsRef.current.add(assetId);
+      for (const item of items) {
+        if (item.source === "canvas-ref")
+          suppressedCanvasRefsRef.current.delete(item.assetId);
+      }
+      automaticCanvasRefsRef.current.clear();
+      restoreAttachments(items);
+    },
+    [restoreAttachments],
+  );
+
   useEffect(() => {
     if (!accessToken) return;
     let cancelled = false;
@@ -156,17 +179,15 @@ export function useChatSidebarResources({
           mimeType: item.mimeType,
           name: item.name,
         });
-        chatInputRef.current?.replaceTriggerWithImage(
-          {
-            id,
-            assetId: item.assetId,
-            url: item.url,
-            preview: item.thumbnailUrl,
-            mimeType: item.mimeType,
-            source: "canvas-ref",
-            name: item.name,
-            managed: true,
-          },
+        chatInputRef.current?.clearTrigger("@");
+        setHighlightedAttachment((previous) => ({
+          id,
+          revision: (previous?.revision ?? 0) + 1,
+        }));
+      } else if (item.kind === "brand-kit-asset") {
+        const { kind: _kind, ...asset } = item;
+        chatInputRef.current?.replaceTriggerWithMention(
+          { ...asset, mentionType: "brand-kit-asset" },
           "@",
         );
       }
@@ -209,6 +230,9 @@ export function useChatSidebarResources({
     clearAll,
     isUploading,
     readyAttachments,
+    reorderAttachments,
+    restoreComposerAttachments,
+    highlightedAttachment,
     atQuery,
     setAtQuery,
     slashQuery,

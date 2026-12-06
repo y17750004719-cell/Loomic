@@ -125,6 +125,8 @@ export default function HomePage() {
     attachments: imageAttachments,
     addFiles,
     removeAttachment,
+    retryUpload,
+    reorderAttachments,
     clearAll: clearAttachments,
     isUploading,
     readyAttachments,
@@ -291,6 +293,8 @@ export default function HomePage() {
             attachments={imageAttachments}
             onAddFiles={addFiles}
             onRemoveAttachment={removeAttachment}
+            onRetryAttachment={retryUpload}
+            onReorderAttachments={reorderAttachments}
             isUploading={isUploading}
             readyAttachments={readyAttachments}
             selectedSeed={selectedExample}

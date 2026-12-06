@@ -7,6 +7,7 @@ import type {
   WorkflowCanvasProps,
   WorkflowNode,
 } from "../types";
+import { orderUploadedVideoFrame } from "../utils/reference-order";
 import {
   type WorkflowGraph,
   connectWorkflowImageReference,
@@ -70,14 +71,20 @@ export function useWorkflowUpload(
           canvas.projectId,
           canvas.id,
         );
-        if (!nodesRef.current.some((item) => item.id === nodeId)) return;
+        const currentNode = nodesRef.current.find((item) => item.id === nodeId);
+        if (!currentNode) return;
         const mimeType =
           normalizeImageMimeType(uploaded.asset.mimeType) ??
           normalizeImageMimeType(file.type);
         if (typeof slot === "string") {
-          updateNodeData(
-            nodeId,
-            slot === "first"
+          updateNodeData(nodeId, {
+            referenceImageOrder: orderUploadedVideoFrame(
+              currentNode,
+              nodesRef.current,
+              edgesRef.current,
+              slot,
+            ),
+            ...(slot === "first"
               ? {
                   firstFrameAssetId: uploaded.asset.id,
                   firstFrameUrl: undefined,
@@ -85,8 +92,8 @@ export function useWorkflowUpload(
               : {
                   lastFrameAssetId: uploaded.asset.id,
                   lastFrameUrl: undefined,
-                },
-          );
+                }),
+          });
         } else if (slot || node.type === "image-generator") {
           const input: WorkflowNode = {
             id: crypto.randomUUID(),

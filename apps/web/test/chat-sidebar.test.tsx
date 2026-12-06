@@ -15,7 +15,12 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { BackgroundJob, ImageArtifact, StreamEvent } from "@loomic/shared";
+import type {
+  BackgroundJob,
+  ImageArtifact,
+  ModelInfo,
+  StreamEvent,
+} from "@loomic/shared";
 import type { CanvasImageItem } from "../src/components/canvas-image-picker";
 import { ChatSidebar } from "../src/components/chat-sidebar";
 import type { CanvasSelectedElement } from "../src/lib/canvas-transform";
@@ -142,6 +147,19 @@ async function typeAtEnd(input: HTMLElement, text: string) {
   await userEvent.type(input, text, { skipClick: true });
 }
 
+function attachmentCards() {
+  const list = screen.queryByRole("list", { name: "图片附件" });
+  return list ? within(list).getAllByRole("listitem") : [];
+}
+
+function attachmentCard(name: string) {
+  return (
+    attachmentCards().find((item) =>
+      within(item).queryByRole("button", { name: `预览 ${name}` }),
+    ) ?? null
+  );
+}
+
 describe("ChatSidebar", () => {
   let mockWs: WebSocketHandle;
   const jobPolls = new Map<
@@ -224,6 +242,193 @@ describe("ChatSidebar", () => {
     localStorage.clear();
   });
 
+  const effortKey = "loomic:agent-thinking-effort";
+  const fourLevelModel: ModelInfo = {
+    id: "relay/chat:gpt-6.1-sol",
+    name: "GPT-6.1 Sol",
+    provider: "relay",
+    thinking: {
+      supported: true,
+      mode: "levels",
+      efforts: ["default", "off", "low", "medium", "high", "xhigh"],
+      defaultEffort: "default",
+    },
+  };
+  const threeLevelModel: ModelInfo = {
+    id: "relay/chat:gpt-5.2",
+    name: "GPT-5.2",
+    provider: "relay",
+    thinking: {
+      supported: true,
+      mode: "levels",
+      efforts: ["default", "low", "medium", "high"],
+      defaultEffort: "default",
+    },
+  };
+  const nonThinkingModel: ModelInfo = {
+    id: "relay/chat:gpt-4.1",
+    name: "GPT-4.1",
+    provider: "relay",
+    thinking: {
+      supported: false,
+      mode: "none",
+      efforts: [],
+      defaultEffort: "default",
+    },
+  };
+
+  function renderThinkingChat(defaultModel: ModelInfo, ...models: ModelInfo[]) {
+    fetchModelsMock.mockResolvedValue({
+      defaultModel: defaultModel.id,
+      models: [defaultModel, ...models],
+    });
+    render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      </ToastProvider>,
+    );
+  }
+
+  it.each([null, "default", "off"])(
+    "shows and sends medium when the four-level model's stored effort is %s",
+    async (stored) => {
+      if (stored) localStorage.setItem(effortKey, stored);
+      const user = userEvent.setup();
+      renderThinkingChat(fourLevelModel);
+      await user.click(
+        await screen.findByRole("button", { name: "思考强度：中" }),
+      );
+      const popup = within(screen.getByRole("dialog", { name: "思考强度" }));
+      expect(
+        popup.getAllByRole("button").map((button) => button.textContent),
+      ).toEqual(["", "低", "中", "高", "极高"]);
+      expect(popup.getByRole("slider")).toHaveAttribute("aria-valuetext", "中");
+      expect(popup.getByText("平衡推理深度与响应速度。")).toBeVisible();
+      await user.click(popup.getByRole("button", { name: "关闭思考强度" }));
+      await typeAtEnd(screen.getByRole("textbox"), "test effort");
+      await user.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() =>
+        expect(mockWs.startRun).toHaveBeenCalledWith(
+          expect.objectContaining({ thinkingEffort: "medium" }),
+          expect.any(Function),
+        ),
+      );
+    },
+  );
+
+  it.each(["medium", "high"] as const)(
+    "sends %s after switching to a three-level model",
+    async (sentEffort) => {
+      localStorage.setItem(effortKey, "xhigh");
+      const user = userEvent.setup();
+      renderThinkingChat(fourLevelModel, threeLevelModel);
+      await screen.findByRole("button", { name: "思考强度：极高" });
+      await user.click(screen.getByRole("button", { name: "Agent" }));
+      await user.click(
+        screen.getByRole("button", { name: threeLevelModel.name }),
+      );
+      await user.click(
+        await screen.findByRole("button", { name: "思考强度：中" }),
+      );
+      const popup = within(screen.getByRole("dialog", { name: "思考强度" }));
+      expect(
+        popup.getAllByRole("button").map((button) => button.textContent),
+      ).toEqual(["", "低", "中", "高"]);
+      const slider = popup.getByRole("slider");
+      expect(slider).toHaveAttribute("aria-valuetext", "中");
+      expect(localStorage.getItem(effortKey)).toBe("xhigh");
+      if (sentEffort === "high") {
+        fireEvent.keyDown(slider, { key: "End" });
+        expect(localStorage.getItem(effortKey)).toBe("high");
+        expect(slider).toHaveAttribute("aria-valuetext", "高");
+        expect(popup.getByText("更深入推理，适合复杂步骤规划。")).toBeVisible();
+      }
+      await user.click(popup.getByRole("button", { name: "关闭思考强度" }));
+      expect(
+        screen.getByRole("button", {
+          name: `思考强度：${sentEffort === "high" ? "高" : "中"}`,
+        }),
+      ).toBeInTheDocument();
+      const input = screen.getByRole("textbox");
+      await typeAtEnd(input, "test effort");
+      await user.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() =>
+        expect(mockWs.startRun).toHaveBeenCalledWith(
+          expect.objectContaining({
+            prompt: "test effort",
+            model: threeLevelModel.id,
+            thinkingEffort: sentEffort,
+          }),
+          expect.any(Function),
+        ),
+      );
+    },
+  );
+
+  it("hides the effort control and omits the effort after switching to a non-thinking model", async () => {
+    localStorage.setItem(effortKey, "xhigh");
+    const user = userEvent.setup();
+    renderThinkingChat(fourLevelModel, nonThinkingModel);
+    await screen.findByRole("button", { name: "思考强度：极高" });
+    await user.click(screen.getByRole("button", { name: "Agent" }));
+    await user.click(
+      screen.getByRole("button", { name: nonThinkingModel.name }),
+    );
+    expect(screen.queryByRole("button", { name: /^思考强度：/ })).toBeNull();
+    await typeAtEnd(screen.getByRole("textbox"), "no effort");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
+    expect(vi.mocked(mockWs.startRun).mock.calls[0]?.[0]).toMatchObject({
+      model: nonThinkingModel.id,
+      prompt: "no effort",
+    });
+    expect(vi.mocked(mockWs.startRun).mock.calls[0]?.[0]).not.toHaveProperty(
+      "thinkingEffort",
+    );
+  });
+
+  it("defaults a toggle model to on and sends off when explicitly selected", async () => {
+    const user = userEvent.setup();
+    renderThinkingChat({
+      ...fourLevelModel,
+      thinking: {
+        supported: true,
+        mode: "toggle",
+        efforts: ["default", "off", "on"],
+        defaultEffort: "default",
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "思考强度：开启" }),
+    );
+    const popup = within(screen.getByRole("dialog", { name: "思考强度" }));
+    expect(
+      popup.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["", "关闭", "开启"]);
+    const slider = popup.getByRole("slider");
+    expect(slider).toHaveAttribute("aria-valuetext", "开启");
+    await user.click(popup.getByRole("button", { name: "关闭" }));
+    expect(slider).toHaveAttribute("aria-valuetext", "关闭");
+    await user.click(popup.getByRole("button", { name: "关闭思考强度" }));
+    expect(
+      screen.getByRole("button", { name: "思考强度：关闭" }),
+    ).toBeVisible();
+    await typeAtEnd(screen.getByRole("textbox"), "toggle off");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(mockWs.startRun).toHaveBeenCalledWith(
+        expect.objectContaining({ thinkingEffort: "off" }),
+        expect.any(Function),
+      ),
+    );
+  });
+
   const snapshot = {
     version: 1,
     medium: "image",
@@ -237,9 +442,12 @@ describe("ChatSidebar", () => {
   };
 
   async function expectLockedSnapshot() {
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: /^生成图片：image 1/ }));
+    if (!screen.queryByRole("button", { name: /^生成图片：image 1/ })) {
+      await userEvent.click(screen.getByRole("button", { name: /^已中断/ }));
+    }
+    await userEvent.click(
+      screen.getByRole("button", { name: /^生成图片：image 1/ }),
+    );
     const details = screen.getByRole("region", { name: "生成图片详情" });
     expect(details).toHaveTextContent("手动偏好");
     expect(details).toHaveTextContent("2:3");
@@ -586,9 +794,7 @@ describe("ChatSidebar", () => {
       new File(["image"], "upload.png", { type: "image/png" }),
     );
     await waitFor(() =>
-      expect(
-        input.querySelector('[data-asset-id="upload1"]'),
-      ).toBeInTheDocument(),
+      expect(attachmentCard("upload.png")).toBeInTheDocument(),
     );
     await typeAtEnd(input, "after");
     fireEvent.keyDown(input, { key: "Tab" });
@@ -607,9 +813,7 @@ describe("ChatSidebar", () => {
     );
     expect(input).toHaveFocus();
     expect(input).toHaveTextContent("before Polish");
-    expect(
-      input.querySelector('[data-asset-id="upload1"]'),
-    ).toBeInTheDocument();
+    expect(attachmentCard("upload.png")).toBeInTheDocument();
     expect(
       input.querySelector('[data-mention-id="skill"]'),
     ).toBeInTheDocument();
@@ -656,34 +860,21 @@ describe("ChatSidebar", () => {
     const input = await screen.findByRole("textbox");
     await userEvent.click(screen.getByRole("button", { name: "Canvas focus" }));
     view.select(canvasSelection("canvas-hero", "canvas-logo"));
-    const images = Array.from(
-      input.querySelectorAll<HTMLElement>('[data-inline-node="image"]'),
-    );
-    expect(images.map((node) => node.dataset.assetId)).toEqual([
-      "canvas-logo",
-      "canvas-hero",
-    ]);
+    const images = attachmentCards();
+    expect(
+      images.map((node) => within(node).getByRole("img").getAttribute("alt")),
+    ).toEqual(["Canvas logo", "Canvas hero"]);
+    expect(input.querySelector('[data-inline-node="image"]')).toBeNull();
     expect(images[0]?.querySelector("img")?.getAttribute("src")).toBe(
       "https://example.test/logo-thumb.webp",
     );
-    expect(images[0]?.dataset.url).toBe("https://example.test/logo.webp");
-    expect(images.map((node) => node.dataset.mimeType)).toEqual([
-      "image/webp",
-      "image/jpeg",
-    ]);
     expect(screen.queryByText(/selected on canvas/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Canvas focus" })).toHaveFocus();
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
-    expect(
-      Array.from(input.querySelectorAll('[data-inline-node="image"]')),
-    ).toEqual(images);
+    expect(attachmentCards()).toEqual(images);
     view.select(canvasSelection("canvas-hero"));
-    expect(
-      input.querySelector('[data-asset-id="canvas-logo"]'),
-    ).not.toBeInTheDocument();
-    expect(input.querySelector('[data-asset-id="canvas-hero"]')).toBe(
-      images[1],
-    );
+    expect(attachmentCard("Canvas logo")).not.toBeInTheDocument();
+    expect(attachmentCard("Canvas hero")).toBe(images[1]);
     view.select([
       { id: "shape", type: "rectangle", x: 0, y: 0, width: 100, height: 100 },
     ]);
@@ -719,19 +910,13 @@ describe("ChatSidebar", () => {
       new File(["image"], "upload.png", { type: "image/png" }),
     );
     await waitFor(() =>
-      expect(
-        input.querySelector('[data-asset-id="upload1"]'),
-      ).toBeInTheDocument(),
+      expect(attachmentCard("upload.png")).toBeInTheDocument(),
     );
     view.select([]);
     expect(input).toHaveTextContent("keep");
     expect(input.querySelector('[data-mention-id="s1"]')).toBeInTheDocument();
-    expect(
-      input.querySelector('[data-asset-id="upload1"]'),
-    ).toBeInTheDocument();
-    expect(
-      input.querySelector('[data-asset-id="canvas-logo"]'),
-    ).not.toBeInTheDocument();
+    expect(attachmentCard("upload.png")).toBeInTheDocument();
+    expect(attachmentCard("Canvas logo")).not.toBeInTheDocument();
   });
 
   it.each(["before", "after"])(
@@ -741,83 +926,56 @@ describe("ChatSidebar", () => {
         when === "after" ? canvasSelection("canvas-logo") : [],
       );
       const input = await screen.findByRole("textbox");
-      const automaticPill = input.querySelector(
-        '[data-asset-id="canvas-logo"]',
-      );
+      const automaticPill = attachmentCard("Canvas logo");
       await typeAtEnd(input, "before @logo");
       await userEvent.click(
         await screen.findByRole("button", { name: /^Canvas logo/ }),
       );
-      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
-        1,
-      );
+      expect(attachmentCards()).toHaveLength(1);
       if (automaticPill) {
-        expect(input.querySelector('[data-asset-id="canvas-logo"]')).toBe(
-          automaticPill,
-        );
+        expect(attachmentCard("Canvas logo")).toBe(automaticPill);
         expect(input.firstChild?.textContent).not.toContain("Canvas logo");
       }
       expect(input).toHaveFocus();
       await userEvent.keyboard("continued");
-      expect(input).toHaveTextContent(/before Canvas logo× continued/);
+      expect(input).toHaveTextContent("before continued");
       expect(input).not.toHaveTextContent("@logo");
       view.select(canvasSelection("canvas-logo"));
       view.select([]);
-      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
-        1,
-      );
+      expect(attachmentCards()).toHaveLength(1);
       expect(input).toHaveTextContent("continued");
     },
   );
 
-  it.each(["button", "Backspace", "selection"])(
-    "suppresses a pill removed with %s until deselection and never sends the hidden image",
-    async (method) => {
-      const view = renderSelection(canvasSelection("canvas-logo"));
-      const input = await screen.findByRole("textbox");
-      if (method === "button")
-        await userEvent.click(
-          screen.getByRole("button", { name: "Remove Canvas logo" }),
-        );
-      else if (method === "Backspace") {
-        const range = document.createRange();
-        const pill = input.querySelector('[data-asset-id="canvas-logo"]');
-        expect(pill).not.toBeNull();
-        if (!pill) return;
-        range.setStartAfter(pill);
-        range.collapse(true);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(range);
-        fireEvent.keyDown(input, { key: "Backspace" });
-      } else {
-        input.replaceChildren();
-        fireEvent.input(input, { inputType: "deleteContentBackward" });
-      }
-      view.updateImages(
-        canvasImages.map((item) => ({ ...item, url: `${item.url}?refreshed` })),
-      );
-      view.select(canvasSelection("canvas-logo"));
-      expect(
-        input.querySelector('[data-inline-node="image"]'),
-      ).not.toBeInTheDocument();
-      await typeAtEnd(input, "text only{Enter}");
-      await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
-      expect(mockWs.startRun).toHaveBeenCalledWith(
-        expect.not.objectContaining({ attachments: expect.anything() }),
-        expect.any(Function),
-      );
-      expect(
-        saveMessageMock.mock.calls[0]?.[2].contentBlocks.some(
-          (block: { type: string }) => block.type === "image",
-        ),
-      ).toBe(false);
-      view.select([]);
-      view.select(canvasSelection("canvas-logo"));
-      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
-        1,
-      );
-    },
-  );
+  it("keeps attachments independent of editor deletion and suppresses removed selections", async () => {
+    const view = renderSelection(canvasSelection("canvas-logo"));
+    const input = await screen.findByRole("textbox");
+    await typeAtEnd(input, "draft");
+    input.replaceChildren();
+    fireEvent.input(input, { inputType: "deleteContentBackward" });
+    fireEvent.keyDown(input, { key: "Backspace" });
+    expect(attachmentCard("Canvas logo")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "移除 Canvas logo" }),
+    );
+    view.updateImages(
+      canvasImages.map((item) => ({ ...item, url: `${item.url}?refreshed` })),
+    );
+    view.select(canvasSelection("canvas-logo"));
+    expect(attachmentCards()).toHaveLength(0);
+    await typeAtEnd(input, "text only{Enter}");
+    await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
+    expect(mockWs.startRun).toHaveBeenCalledWith(
+      expect.not.objectContaining({ attachments: expect.anything() }),
+      expect.any(Function),
+    );
+    expect(saveMessageMock.mock.calls[0]?.[2].contentBlocks).toEqual([
+      { type: "text", text: "text only" },
+    ]);
+    view.select([]);
+    view.select(canvasSelection("canvas-logo"));
+    expect(attachmentCards()).toHaveLength(1);
+  });
 
   it("adds a still-selected image when its URL recovers and updates the same node without moving the caret", async () => {
     const view = renderSelection(canvasSelection("canvas-logo"), []);
@@ -829,9 +987,7 @@ describe("ChatSidebar", () => {
     if (!selection) return;
     const before = selection.getRangeAt(0).cloneRange();
     view.updateImages(canvasImages);
-    const pill = input.querySelector<HTMLElement>(
-      '[data-asset-id="canvas-logo"]',
-    );
+    const pill = attachmentCard("Canvas logo");
     expect(pill).not.toBeNull();
     if (!pill) return;
     expect(pill).toBeInTheDocument();
@@ -844,12 +1000,14 @@ describe("ChatSidebar", () => {
         url: "https://example.test/new.jpg",
         name: "Renamed canvas image",
         mimeType: "image/jpeg",
+        thumbnailUrl: "https://example.test/new-thumb.jpg",
       },
     ]);
-    expect(input.querySelector('[data-asset-id="canvas-logo"]')).toBe(pill);
-    expect(pill).toHaveAttribute("data-url", "https://example.test/new.jpg");
-    expect(pill).toHaveAttribute("data-mime-type", "image/jpeg");
-    expect(pill).toHaveTextContent("Renamed canvas image");
+    expect(attachmentCard("Renamed canvas image")).toBe(pill);
+    expect(within(pill).getByRole("img")).toHaveAttribute(
+      "src",
+      "https://example.test/new-thumb.jpg",
+    );
     expect(screen.getByRole("button", { name: "Canvas focus" })).toHaveFocus();
     expect(window.getSelection()?.getRangeAt(0).startContainer).toBe(
       before.startContainer,
@@ -859,24 +1017,30 @@ describe("ChatSidebar", () => {
     );
   });
 
-  it("sends inline images in their displayed order and does not refill the cleared composer", async () => {
+  it("sends reordered attachments in their displayed order and does not refill the cleared composer", async () => {
     const view = renderSelection();
     const input = await screen.findByRole("textbox");
     await typeAtEnd(input, "before ");
     view.select(canvasSelection("canvas-logo"));
     await typeAtEnd(input, "between ");
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "预览 Canvas hero" }),
+      { key: "ArrowLeft", altKey: true },
+    );
     await typeAtEnd(input, "after{Enter}");
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalled());
     expect(mockWs.startRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        attachments: canvasImages.map(({ assetId, url, mimeType, name }) => ({
-          assetId,
-          url,
-          mimeType,
-          name,
-          source: "canvas-ref",
-        })),
+        attachments: [...canvasImages]
+          .reverse()
+          .map(({ assetId, url, mimeType, name }) => ({
+            assetId,
+            url,
+            mimeType,
+            name,
+            source: "canvas-ref",
+          })),
       }),
       expect.any(Function),
     );
@@ -890,7 +1054,7 @@ describe("ChatSidebar", () => {
         .map((block: { type: string; text?: string; name?: string }) =>
           block.type === "text" ? block.text?.trim() : block.name,
         ),
-    ).toEqual(["before", "Canvas logo", "between", "Canvas hero", "after"]);
+    ).toEqual(["Canvas hero", "Canvas logo", "before", "between", "after"]);
     await waitFor(() =>
       expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument(),
     );
@@ -899,6 +1063,7 @@ describe("ChatSidebar", () => {
     );
     view.select(canvasSelection("canvas-logo", "canvas-hero"));
     expect(input.querySelector("[data-inline-node]")).not.toBeInTheDocument();
+    expect(attachmentCards()).toHaveLength(0);
   });
 
   it.each([false, true])(
@@ -1275,8 +1440,8 @@ describe("ChatSidebar", () => {
       expect.any(Function),
     );
     expect(saveMessageMock.mock.calls[0]?.[2].contentBlocks).toEqual([
-      { type: "text", text: "initial prompt" },
       { type: "image", ...attachment },
+      { type: "text", text: "initial prompt" },
     ]);
   });
 
@@ -1654,9 +1819,7 @@ describe("ChatSidebar", () => {
           new File(["image"], "upload.png", { type: "image/png" }),
         );
         await waitFor(() =>
-          expect(
-            input.querySelector('[data-asset-id="upload1"]'),
-          ).toBeInTheDocument(),
+          expect(attachmentCard("upload.png")).toBeInTheDocument(),
         );
       } else {
         await user.keyboard(kind === "skill" ? "/" : "@");
@@ -1670,9 +1833,10 @@ describe("ChatSidebar", () => {
       }
       expect(input).toHaveFocus();
       await user.keyboard("继续");
-      expect(input.textContent?.replace("×", "")).toBe(
-        `${label} 继续帮我设计海报`,
+      expect(input.textContent).toBe(
+        kind === "skill" ? `${label} 继续帮我设计海报` : "继续帮我设计海报",
       );
+      if (kind !== "skill") expect(attachmentCard(label)).toBeInTheDocument();
       if (kind === "skill") {
         await user.keyboard(" /zzzz");
         expect(
@@ -1684,7 +1848,7 @@ describe("ChatSidebar", () => {
   );
 
   it.each([false, true])(
-    "preserves inline order and runtime fields after asset selection (delete prefix: %s)",
+    "preserves mention order and attachment runtime fields after asset selection (delete prefix: %s)",
     async (deletePrefix) => {
       const user = userEvent.setup();
       fetchWorkspaceSkillsMock.mockResolvedValue({
@@ -1738,9 +1902,7 @@ describe("ChatSidebar", () => {
         await screen.findByRole("button", { name: /Canvas logo/ }),
       );
       expect(input).not.toHaveTextContent(/@brand|@canvas|\/pol/);
-      expect(input.querySelectorAll('[data-inline-node="image"]')).toHaveLength(
-        1,
-      );
+      expect(attachmentCards()).toHaveLength(1);
       await typeAtEnd("upload ");
       const uploadInput =
         document.querySelector<HTMLInputElement>('input[type="file"]');
@@ -1751,9 +1913,7 @@ describe("ChatSidebar", () => {
         new File(["image"], "upload.png", { type: "image/png" }),
       );
       await waitFor(() =>
-        expect(
-          input.querySelector('[data-asset-id="upload1"]'),
-        ).toBeInTheDocument(),
+        expect(attachmentCard("upload.png")).toBeInTheDocument(),
       );
       await typeAtEnd("end");
       if (deletePrefix) {
@@ -1822,12 +1982,12 @@ describe("ChatSidebar", () => {
                 : (block.label ?? block.name),
           ),
       ).toEqual([
+        "Canvas logo",
+        "upload.png",
         ...(deletePrefix ? [] : ["start"]),
         "Polish",
         "middle",
-        "Canvas logo",
         "upload",
-        "upload.png",
         "end",
       ]);
       expect(

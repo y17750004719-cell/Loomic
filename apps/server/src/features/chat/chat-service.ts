@@ -1,4 +1,5 @@
 import type {
+  ActivityMeta,
   ChatMessage,
   ChatMessageCreateRequest,
   ChatSessionSummary,
@@ -6,6 +7,7 @@ import type {
   Json,
   SessionStats,
 } from "@loomic/shared";
+import { activityMetaSchema } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import { aggregateSessionStats } from "../agent-runs/session-stats.js";
@@ -55,7 +57,7 @@ export type ChatService = {
   createMessage(
     user: AuthenticatedUser,
     sessionId: string,
-    input: ChatMessageCreateRequest,
+    input: ChatMessageCreateRequest & { activityMeta?: ActivityMeta },
   ): Promise<ChatMessage>;
 };
 
@@ -179,7 +181,7 @@ export function createChatService(options: {
       const client = options.createUserClient(user.accessToken);
       const { data, error } = await client
         .from("chat_messages")
-        .select("id, role, content, content_blocks, created_at")
+        .select("id, role, content, content_blocks, created_at, activity_meta")
         .eq("session_id", sessionId)
         .order("created_at", { ascending: true });
 
@@ -213,12 +215,14 @@ export function createChatService(options: {
 
       return (data ?? []).map((row) => {
         const contentBlocks = row.content_blocks as ContentBlock[] | null;
+        const activity = activityMetaSchema.safeParse(row.activity_meta);
         return {
           id: row.id,
           role: row.role as "user" | "assistant",
           content: row.content,
           contentBlocks: reconcileImageJobBlocks(contentBlocks, imageJobs),
           createdAt: row.created_at,
+          ...(activity.success ? { activityMeta: activity.data } : {}),
         };
       });
     },
@@ -231,12 +235,15 @@ export function createChatService(options: {
           session_id: sessionId,
           role: input.role,
           content: input.content,
+          ...(input.activityMeta
+            ? { activity_meta: input.activityMeta as Json }
+            : {}),
           content_blocks: (input.contentBlocks ??
             (input.content
               ? [{ type: "text", text: input.content }]
               : [])) as unknown as Json,
         })
-        .select("id, role, content, content_blocks, created_at")
+        .select("id, role, content, content_blocks, created_at, activity_meta")
         .single();
 
       if (error || !data) {
@@ -259,6 +266,7 @@ export function createChatService(options: {
         content: data.content,
         contentBlocks: data.content_blocks as ContentBlock[] | null,
         createdAt: data.created_at,
+        ...(input.activityMeta ? { activityMeta: input.activityMeta } : {}),
       };
     },
   };

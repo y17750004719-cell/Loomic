@@ -8,7 +8,6 @@ import {
 } from "@/providers/addon-nodes";
 import {
   type WorkflowCanvasDetail,
-  computeLayerCompositionSignature,
   isValidWorkflowConnection,
 } from "@loomic/shared";
 import {
@@ -22,12 +21,16 @@ import {
 } from "@xyflow/react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type {
-  ImageReference,
   WorkflowNode,
   WorkflowNodeData,
   WorkflowNodeType,
 } from "../types";
 import { constrainGenerationDimensions } from "../utils/generation-dimensions";
+import {
+  resolveIncomingNodeReferences,
+  resolveNodeReferenceImage,
+  resolveOrderedNodeReferences,
+} from "../utils/reference-order";
 
 export const groupedImageHandle = "__canvas_image_input__";
 
@@ -111,52 +114,66 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     [setNodes],
   );
 
-  const imageForNode = useCallback((node: WorkflowNode): ImageReference[] => {
-    if (
-      node.type === "image-input" ||
-      (node.type === "layer-frame" &&
-        computeLayerCompositionSignature(node.data) !== "empty")
-    ) {
-      return typeof node.data.assetId === "string"
-        ? [
-            {
-              assetId: node.data.assetId,
-              imageUrl: assetPreviewUrl(node.data.assetId, 256),
-              label: node.data.fileName ?? node.data.label ?? "图片素材",
-            },
-          ]
-        : [];
-    }
-    const output = node.data.outputs?.find(
-      (item) => item.id === node.data.currentOutputId,
-    );
-    return output?.mimeType.startsWith("image/")
-      ? [
-          {
-            assetId: output.assetId,
-            imageUrl: assetPreviewUrl(output.assetId, 256),
-            label: "生成结果",
-          },
-        ]
-      : [];
-  }, []);
+  const resolveIncomingImages = (nodeId: string) =>
+    resolveIncomingNodeReferences(nodeId, nodesRef.current, edgesRef.current);
 
-  const resolveIncomingImages = (nodeId: string) => {
-    const incomingIds = edgesRef.current
-      .filter((edge) => edge.target === nodeId)
-      .map((edge) => edge.source);
-    return incomingIds.flatMap((id) => {
-      const node = nodesRef.current.find((item) => item.id === id);
-      return node ? imageForNode(node) : [];
-    });
-  };
+  const reorderNodeReferences = useCallback(
+    (nodeId: string, fromKey: string, toKey: string) => {
+      const node = nodesRef.current.find(({ id }) => id === nodeId);
+      if (!node) return;
+      const keys = resolveOrderedNodeReferences(
+        node,
+        nodesRef.current,
+        edgesRef.current,
+      ).map(({ key }) => key);
+      const from = keys.indexOf(fromKey);
+      const to = keys.indexOf(toKey);
+      if (from < 0 || to < 0 || from === to) return;
+      keys.splice(from, 1);
+      keys.splice(to, 0, fromKey);
+      updateNodeData(nodeId, { referenceImageOrder: keys });
+    },
+    [updateNodeData],
+  );
+
+  const removeNodeReference = useCallback(
+    (nodeId: string, key: string) => {
+      const node = nodesRef.current.find(({ id }) => id === nodeId);
+      if (!node) return;
+      const reference = resolveOrderedNodeReferences(
+        node,
+        nodesRef.current,
+        edgesRef.current,
+      ).find((item) => item.key === key);
+      if (!reference) return;
+      const { edgeId, slot } = reference;
+      if (edgeId) {
+        edgesRef.current = edgesRef.current.filter(
+          (edge) => edge.id !== edgeId,
+        );
+        setEdges((edges) => edges.filter((edge) => edge.id !== edgeId));
+      }
+      updateNodeData(nodeId, {
+        referenceImageOrder: node.data.referenceImageOrder?.filter(
+          (item) => item !== key,
+        ),
+        ...(slot === "first"
+          ? { firstFrameAssetId: undefined, firstFrameUrl: undefined }
+          : {}),
+        ...(slot === "last"
+          ? { lastFrameAssetId: undefined, lastFrameUrl: undefined }
+          : {}),
+      });
+    },
+    [setEdges, updateNodeData],
+  );
 
   const availableImages = useMemo(
     () =>
       Array.from(
         new Map(
           nodes
-            .flatMap((node): ImageReference[] =>
+            .flatMap((node) =>
               node.data.outputs
                 ? node.data.outputs.map((output, index) => ({
                     assetId: output.assetId,
@@ -165,12 +182,14 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
                     }),
                     label: `生成结果 ${index + 1}`,
                   }))
-                : imageForNode(node),
+                : [resolveNodeReferenceImage(node)].filter(
+                    (image) => image !== undefined,
+                  ),
             )
             .map((image) => [image.assetId, image]),
         ).values(),
       ),
-    [nodes, imageForNode],
+    [nodes],
   );
 
   const [pendingImageConnection, setPendingImageConnection] =
@@ -359,6 +378,8 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     onEdgesChange,
     updateNodeData,
     resolveIncomingImages,
+    reorderNodeReferences,
+    removeNodeReference,
     availableImages,
     onConnect,
     imageConnection: pendingImageConnection

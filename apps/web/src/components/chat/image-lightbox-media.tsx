@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { localMediaUrl } from "../../lib/local-media-url";
 import { getAssetUrl } from "../../lib/server-api";
+import { Attachment } from "../ui/motif/attachment";
 import { ImageLightbox } from "./image-lightbox-viewer";
 
 /* ------------------------------------------------------------------ */
@@ -105,7 +106,7 @@ export const ChatImage = React.memo(function ChatImage({
 });
 
 /* ------------------------------------------------------------------ */
-/*  ImagePill — inline pill for user-attached images                    */
+/*  ImagePill — read-only user attachment thumbnail                    */
 /* ------------------------------------------------------------------ */
 
 export const ImagePill = React.memo(function ImagePill({
@@ -113,9 +114,11 @@ export const ImagePill = React.memo(function ImagePill({
   name,
   assetId,
   accessToken,
+  badge,
 }: {
   src: string;
   name: string;
+  badge?: number;
   assetId?: string;
   accessToken?: string;
 }) {
@@ -125,7 +128,7 @@ export const ImagePill = React.memo(function ImagePill({
     y: number;
     above: boolean;
   } | null>(null);
-  const pillRef = useRef<HTMLButtonElement>(null);
+  const pillRef = useRef<HTMLSpanElement>(null);
   const sourceUrl = localMediaUrl(src, assetId);
   const [displaySrc, setDisplaySrc] = useState(sourceUrl);
   const [loadError, setLoadError] = useState(false);
@@ -176,34 +179,27 @@ export const ImagePill = React.memo(function ImagePill({
 
   return (
     <>
-      <button
-        type="button"
+      <span
         ref={pillRef}
-        aria-label={name}
-        onClick={() => setLightbox(true)}
+        className="inline-flex shrink-0"
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onFocus={handleMouseEnter}
         onBlur={handleMouseLeave}
-        className="inline-flex h-[22px] items-center gap-1 rounded-md border-[0.5px] border-muted-foreground px-1 align-middle text-foreground hover:bg-muted cursor-pointer mx-0.5"
       >
-        <span className="inline-block relative h-3.5 w-3.5 shrink-0 overflow-hidden rounded-sm">
-          {loadError ? (
-            <ImageUnavailable />
-          ) : (
-            <img
-              src={displaySrc}
-              alt=""
-              draggable={false}
-              className="h-full w-full object-cover"
-              onError={handleImageError}
-            />
-          )}
-        </span>
-        <span className="max-w-[100px] truncate text-[11px] leading-none text-foreground">
-          {name}
-        </span>
-      </button>
+        <Attachment
+          name={name}
+          badge={badge}
+          src={loadError ? undefined : displaySrc}
+          status={loadError ? "error" : "ready"}
+          previewLabel={name}
+          onPreview={() => {
+            setPreview(null);
+            setLightbox(true);
+          }}
+          onImageError={handleImageError}
+        />
+      </span>
 
       {/* Hover preview portal */}
       {preview &&
@@ -241,23 +237,3 @@ export const ImagePill = React.memo(function ImagePill({
     </>
   );
 });
-
-function ImageUnavailable() {
-  return (
-    <span
-      className="flex h-full w-full items-center justify-center bg-muted text-muted-foreground"
-      aria-label="Image unavailable"
-    >
-      <svg
-        aria-hidden="true"
-        className="h-3.5 w-3.5 opacity-50"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      >
-        <path d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Z" />
-      </svg>
-    </span>
-  );
-}

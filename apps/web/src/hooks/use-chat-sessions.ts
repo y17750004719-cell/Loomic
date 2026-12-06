@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ChatSessionSummary, ContentBlock } from "@loomic/shared";
+import type {
+  ActivityMeta,
+  ChatSessionSummary,
+  ContentBlock,
+} from "@loomic/shared";
 import type { ChatMessage as ChatMessageData } from "@loomic/shared";
 import {
   createSession,
@@ -20,6 +24,7 @@ export type Message = {
   contentBlocks: ContentBlock[];
   pending?: boolean;
   startTime?: number; // Unix timestamp when run.started
+  activityMeta?: ActivityMeta;
 };
 
 // ── LRU message cache ────────────────────────────────────────
@@ -90,7 +95,12 @@ export function mapServerMessages(
           }
         : block,
     );
-    return { id: m.id, role: m.role, contentBlocks };
+    return {
+      id: m.id,
+      role: m.role,
+      contentBlocks,
+      ...(m.activityMeta ? { activityMeta: m.activityMeta } : {}),
+    };
   });
 }
 

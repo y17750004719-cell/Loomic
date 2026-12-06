@@ -93,13 +93,18 @@ export class ConnectionManager {
     canvasSet.add(connectionId);
   }
 
-  setActiveRun(canvasId: string, runId: string, sessionId?: string): void {
+  setActiveRun(
+    canvasId: string,
+    runId: string,
+    sessionId?: string,
+    startedAt = Date.now(),
+  ): void {
     const runs = this.activeRuns.get(canvasId) ?? new Map<string, ActiveRun>();
     // Keep insertion order so legacy resume requests pick the latest run.
     runs.delete(sessionId ?? "");
     runs.set(sessionId ?? "", {
       runId,
-      startedAt: Date.now(),
+      startedAt,
       ...(sessionId ? { sessionId } : {}),
     });
     this.activeRuns.set(canvasId, runs);

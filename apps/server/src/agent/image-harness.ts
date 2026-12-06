@@ -243,7 +243,10 @@ export function createImageHarness(deps: {
             });
         }
       }
-      for (const assetId of Object.keys(config.user_attachment_map ?? {})) {
+      const attachmentIds =
+        config.user_attachments?.map(({ assetId }) => assetId) ??
+        Object.keys(config.user_attachment_map ?? {});
+      for (const assetId of attachmentIds) {
         const ref = canonicalImageRef(`asset:${assetId}`);
         if (ref && !attachments.has(ref)) attachments.set(ref, {});
       }

@@ -1,10 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatInput } from "../src/components/chat-input";
 import { ToastProvider } from "../src/components/toast";
 import { useMessageQueue } from "../src/hooks/use-message-queue";
+import { useThinkingEffort } from "../src/hooks/use-thinking-effort";
 
 vi.mock("../src/components/agent-model-selector", () => ({
   AgentModelSelector: () => null,
@@ -42,6 +44,101 @@ function setup(streaming = true, isUploading = false) {
 }
 
 describe("ChatInput queue shortcuts", () => {
+  it("keeps the 300px toolbar compact with attachment, thinking, Stop and Send controls", () => {
+    const { container } = render(
+      <div style={{ width: 300 }}>
+        <ToastProvider>
+          <ChatInput
+            onSend={vi.fn()}
+            onStop={vi.fn()}
+            onAddFiles={vi.fn()}
+            streaming
+            activeModelInfo={{
+              id: "gpt-5.2",
+              name: "GPT-5.2",
+              provider: "openai",
+              thinking: {
+                supported: true,
+                mode: "levels",
+                efforts: ["default", "high"],
+                defaultEffort: "default",
+              },
+            }}
+            thinkingEffort="default"
+            onThinkingEffortChange={vi.fn()}
+          />
+        </ToastProvider>
+      </div>,
+    );
+    const input = screen.getByRole("textbox");
+    input.textContent = "next question";
+    fireEvent.input(input);
+    const effort = screen.getByRole("button", { name: "思考强度：高" });
+    const ring = screen.getByRole("button", { name: "上下文用量：暂无统计" });
+    expect(
+      container.querySelector('[class~="@container/chat-input"]'),
+    ).toContainElement(effort);
+    expect(effort).toHaveAttribute("title", "思考强度：高");
+    expect(effort).toHaveClass("border-border");
+    expect(effort.querySelector("span")).toHaveClass(
+      "@max-xs/chat-input:hidden",
+    );
+    expect(ring.parentElement).toHaveClass("@max-xs/chat-input:gap-0.5");
+    expect(screen.getByTitle("Attach images")).toHaveClass("shrink-0");
+    expect(
+      screen.getByRole("button", { name: "设置偏好" }).parentElement,
+    ).toHaveClass("shrink-0");
+    expect(effort.nextElementSibling).toBe(ring);
+    expect(ring.nextElementSibling).toBe(
+      screen.getByRole("button", { name: "Stop current task" }),
+    );
+    expect(
+      screen.getByRole("button", { name: /^(?:Queue|Send) message$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts the stored effort at medium on the client and server", () => {
+    function Preference() {
+      const [value] = useThinkingEffort();
+      return <output>{value}</output>;
+    }
+    expect(renderToString(<Preference />)).toContain("<output>medium</output>");
+    render(<Preference />);
+    expect(screen.getByRole("status")).toHaveTextContent("medium");
+  });
+
+  it("uses the selected effort after a failed storage write even when the old value is readable", () => {
+    const key = "loomic:agent-thinking-effort";
+    localStorage.setItem(key, "low");
+    function Harness() {
+      const [value, choose] = useThinkingEffort();
+      return (
+        <button type="button" onClick={() => choose("high")}>
+          {value}
+        </button>
+      );
+    }
+    const { unmount } = render(<Harness />);
+    const set = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "low" }));
+      expect(localStorage.getItem(key)).toBe("low");
+      expect(screen.getByRole("button", { name: "high" })).toBeInTheDocument();
+      unmount();
+      render(<Harness />);
+      expect(screen.getByRole("button", { name: "high" })).toBeInTheDocument();
+    } finally {
+      set.mockRestore();
+      const current = screen.queryByRole("button", { name: "high" });
+      if (current) fireEvent.click(current);
+      localStorage.removeItem(key);
+    }
+  });
+
   it("keeps the context ring beside Send without submitting or changing the draft", async () => {
     const user = userEvent.setup();
     const { input, onSend } = setup(false);

@@ -9,6 +9,29 @@ import {
 } from "./deepseek-adapter.js";
 
 describe("DeepSeek adapter", () => {
+  it.each([
+    ["default", undefined, undefined],
+    ["off", "disabled", undefined],
+    ["on", "enabled", undefined],
+    ["low", "enabled", "low"],
+    ["medium", "enabled", "medium"],
+    ["high", "enabled", "high"],
+    ["xhigh", "enabled", "xhigh"],
+  ] as const)("serializes the %s effort", (thinkingEffort, type, effort) => {
+    const model = createDeepSeekChatModel({
+      apiKey: "test-key",
+      modelName: "deepseek-v4-pro",
+      maxTokens: 8192,
+      thinkingEffort,
+    });
+    const params = model.invocationParams({});
+    expect(Reflect.get(params, "thinking")).toEqual(
+      type ? { type } : undefined,
+    );
+    expect(params.reasoning_effort).toBe(effort);
+    expect(params).not.toHaveProperty("reasoning");
+  });
+
   it.each([422, 429, 503])(
     "skips all retries for HTTP %i when configured",
     async (status) => {

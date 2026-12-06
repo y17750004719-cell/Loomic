@@ -20,6 +20,22 @@ export interface ContextBudget {
   limitedByUser: boolean;
 }
 
+export function geminiOutputBudget(
+  outputReserve: number,
+  maxOutputTokens: number,
+  thinkingBudget: number,
+  minimumThinkingBudget: number,
+) {
+  const total = Math.min(maxOutputTokens, outputReserve + thinkingBudget);
+  const available = total - outputReserve;
+  // A fixed budget below the model's minimum is invalid. Use dynamic thinking if no minimum fits.
+  const reasoning =
+    total > minimumThinkingBudget
+      ? Math.min(thinkingBudget, Math.max(minimumThinkingBudget, available))
+      : -1;
+  return { maxOutputTokens: total, thinkingBudget: reasoning };
+}
+
 export function contextBudget(
   resolved: ResolvedContext,
   config = contextConfig(),

@@ -29,6 +29,65 @@ describe("ChatMessage inline content", () => {
     output: { results: [] },
   };
 
+  it.each(["canceled", "failed"] as const)(
+    "applies %s only to the terminal segment and includes overlapping tool time",
+    (status) => {
+      render(
+        <ChatMessage
+          role={assistantRole}
+          activityMeta={{ status, durationMs: 9000 }}
+          contentBlocks={[
+            {
+              ...search,
+              toolCallId: "slow",
+              startedAt: 1000,
+              durationMs: 4000,
+            },
+            {
+              ...search,
+              toolCallId: "fast",
+              startedAt: 2000,
+              durationMs: 1000,
+            },
+            { type: "text", text: "中间结果" },
+            { type: "thinking", thinking: "继续" },
+          ]}
+        />,
+      );
+      expect(screen.getByText("已完成 · 用时 4s")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          `${status === "canceled" ? "已取消" : "已中断"} · 用时 9s`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("identifies a historical cancellation and limits its status to the relevant segments", () => {
+    render(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          { ...search, startedAt: 1000, durationMs: 1000 },
+          { type: "text", text: "已有结果" },
+          {
+            ...search,
+            toolCallId: "interrupted",
+            outputSummary: "已停止生成。",
+            startedAt: 3000,
+            completedAt: 5000,
+          },
+          { type: "text", text: "部分回复" },
+          { type: "thinking", thinking: "留下的思考" },
+          { type: "text", text: "已停止生成。" },
+        ]}
+      />,
+    );
+    expect(screen.getByText("已完成 · 用时 1s")).toBeInTheDocument();
+    expect(screen.getByText("已取消 · 用时 2s")).toBeInTheDocument();
+    expect(screen.getByText("已取消")).toBeInTheDocument();
+    expect(screen.getByText("已停止生成。")).toBeInTheDocument();
+  });
   it("collapses consecutive calls, keeps failures visible in the summary and lets the keyboard open details", async () => {
     const user = userEvent.setup();
     render(
@@ -51,7 +110,7 @@ describe("ChatMessage inline content", () => {
       />,
     );
     const group = screen.getByRole("button", {
-      name: "工具调用，3 次，1 次失败",
+      name: "已完成 1 次失败",
     });
     expect(group).toHaveAttribute("aria-expanded", "false");
     expect(
@@ -127,8 +186,11 @@ describe("ChatMessage inline content", () => {
         ]}
       />,
     );
-    const firstGroup = screen.getByRole("button", { name: "工具调用，2 次" });
-    const secondGroup = screen.getByRole("button", { name: "工具调用，4 次" });
+    const [firstGroup, secondGroup] = screen.getAllByRole("button", {
+      name: "已完成",
+    });
+    if (!firstGroup || !secondGroup)
+      throw new Error("Expected two activity segments");
     const explanation = screen.getByText("已经找到信息，再核对来源。");
     expect(
       firstGroup.compareDocumentPosition(explanation) &
@@ -165,10 +227,10 @@ describe("ChatMessage inline content", () => {
         <ChatMessage role={assistantRole} isStreaming contentBlocks={blocks} />,
       );
     renderBlocks([search, pending]);
-    const group = screen.getByRole("button", {
-      name: "工具调用，2 次，运行中：网页搜索",
-    });
-    expect(group).toHaveAttribute("aria-busy", "true");
+    const group = screen.getByRole("button", { name: "正在调用工具" });
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    await user.click(group);
+    expect(group).toHaveAttribute("aria-expanded", "false");
     await user.click(group);
     expect(
       screen.getByRole("button", { name: "网页搜索：DeepSeek，已完成" }),
@@ -178,17 +240,21 @@ describe("ChatMessage inline content", () => {
       pending,
       { ...search, toolCallId: "search-3", status: "running" },
     ]);
-    expect(
-      screen.getByRole("button", { name: "工具调用，3 次，运行中：网页搜索" }),
-    ).toHaveAttribute("aria-expanded", "true");
-    renderBlocks([
-      search,
-      { ...pending, output: {} },
-      { ...search, toolCallId: "search-3" },
-    ]);
-    expect(
-      screen.getByRole("button", { name: "工具调用，3 次" }),
-    ).toHaveAttribute("aria-busy", "false");
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    rerender(
+      <ChatMessage
+        role={assistantRole}
+        contentBlocks={[
+          search,
+          { ...pending, output: {} },
+          { ...search, toolCallId: "search-3" },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "已完成" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(container.querySelector(".lucide-loader-circle")).toBeNull();
     expect(screen.getByRole("region", { name: "网页搜索详情" })).toBeVisible();
   });
@@ -281,14 +347,11 @@ describe("ChatMessage inline content", () => {
       );
 
       const pill = screen.getByRole("button", { name: "Image 3" });
-      const thumbnail = pill.querySelector("img");
+      const thumbnail = pill.closest("[data-state]")?.querySelector("img");
       if (!thumbnail) throw new Error("Expected a canvas image thumbnail");
       expect(thumbnail).toHaveAttribute("src", expectedUrl);
       fireEvent.mouseEnter(pill);
-      expect(screen.getByRole("img", { name: "Image 3" })).toHaveAttribute(
-        "src",
-        expectedUrl,
-      );
+      expect(screen.getAllByRole("img", { name: "Image 3" })).toHaveLength(2);
       fireEvent.mouseLeave(pill);
       fireEvent.click(pill);
       const viewer = screen.getByRole("dialog", { name: "Image viewer" });
@@ -296,11 +359,14 @@ describe("ChatMessage inline content", () => {
 
       fireEvent.error(thumbnail);
       expect(getAssetUrl).not.toHaveBeenCalled();
-      expect(screen.getByLabelText("Image unavailable")).toBeInTheDocument();
+      expect(screen.getByLabelText("Image 3")).toHaveAttribute(
+        "data-state",
+        "error",
+      );
     },
   );
 
-  it("renders text, skill, asset, and image in content block order", async () => {
+  it("renders read-only attachments above the text and inline mentions", async () => {
     const { container } = render(
       <ChatMessage
         role={userRole}
@@ -338,22 +404,21 @@ describe("ChatMessage inline content", () => {
     expect(screen.getByText("Colorize")).toBeInTheDocument();
     const skillMention = screen.getByRole("button", { name: "Colorize" });
     await userEvent.tab();
+    expect(screen.getByRole("button", { name: "upload.png" })).toHaveFocus();
+    await userEvent.tab();
     expect(skillMention).toHaveFocus();
     expect(screen.getByText("Vogue Cover")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /upload\.png/ }),
     ).toBeInTheDocument();
     const bubble = container.querySelector(".bg-muted");
-    expect(bubble?.textContent).toContain(
-      "before Colorize after Vogue Coverupload.png",
-    );
+    expect(bubble?.textContent).toContain("before Colorize after Vogue Cover");
     expect(bubble?.querySelector('[title="Vogue Cover"]')).toBeInTheDocument();
-    expect(
-      bubble?.querySelector('[aria-label="upload.png"]'),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "upload.png" }).querySelector("img"),
-    ).toHaveAttribute("src", "http://localhost:3001/api/uploads/image-1/file");
+    expect(bubble?.querySelector('[aria-label="upload.png"]')).toBeNull();
+    expect(screen.getByRole("img", { name: "upload.png" })).toHaveAttribute(
+      "src",
+      "http://localhost:3001/api/uploads/image-1/file",
+    );
   });
 
   it("shows an accessible image loading state until the image is ready", () => {
@@ -374,7 +439,7 @@ describe("ChatMessage inline content", () => {
 
     const status = screen.getByRole("status", { name: "图片生成中" });
     expect(status).toHaveAttribute("aria-busy", "true");
-    expect(status).toHaveTextContent("图片生成中...");
+    expect(screen.getByText("图片生成中...")).toHaveClass("sr-only");
     expect(screen.getAllByText("Nano Banana Pro")).toHaveLength(1);
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
 

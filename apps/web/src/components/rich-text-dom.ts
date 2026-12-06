@@ -1,25 +1,12 @@
 import type { ContentBlock, MessageMention } from "@loomic/shared";
 
-export type RichTextImage = {
-  id: string;
-  assetId?: string;
-  url: string;
-  preview?: string;
-  mimeType: string;
-  source: "upload" | "canvas-ref";
-  name?: string;
-  uploading?: boolean;
-  error?: string;
-  managed?: boolean;
-};
-
 export type DeletionSnapshot = {
   pill: HTMLElement;
   linePrefix: string;
   breaks: Set<Element>;
 };
 
-export const INLINE_NODE_SELECTOR = "[data-inline-node]";
+export const INLINE_NODE_SELECTOR = '[data-inline-node="mention"]';
 
 export function createMentionNode(mention: MessageMention): HTMLSpanElement {
   const node = document.createElement("span");
@@ -60,119 +47,6 @@ export function createMentionNode(mention: MessageMention): HTMLSpanElement {
   return node;
 }
 
-export function createImageNode(image: RichTextImage): HTMLSpanElement {
-  const node = document.createElement("span");
-  node.contentEditable = "false";
-  node.tabIndex = 0;
-  node.setAttribute("aria-label", image.name ?? "Image");
-  node.dataset.inlineNode = "image";
-  node.dataset.inlineId = image.id;
-  node.dataset.inlineManaged = image.managed ? "attachment" : "direct";
-  node.className =
-    "group relative inline-flex h-[23px] max-w-[170px] items-center gap-1 rounded-md border border-muted-foreground/70 bg-card px-1 align-middle text-[12px] text-foreground";
-  setImageData(node, image);
-
-  const thumb = document.createElement("img");
-  thumb.dataset.inlineThumb = "true";
-  const preview = image.preview ?? image.url;
-  if (preview) thumb.src = preview;
-  thumb.alt = image.name ?? "Image";
-  thumb.draggable = false;
-  thumb.className = "h-[18px] w-[18px] shrink-0 rounded-sm object-cover";
-  node.appendChild(thumb);
-  attachImageErrorHandler(thumb);
-
-  const label = document.createElement("span");
-  label.dataset.inlineLabel = "true";
-  label.textContent = image.name ?? "Image";
-  label.className = "max-w-[120px] truncate leading-none";
-  node.appendChild(label);
-
-  if (image.uploading) appendSpinner(node);
-  else if (image.error) appendRetryButton(node, image);
-
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.dataset.inlineAction = "remove";
-  remove.dataset.inlineId = image.id;
-  remove.setAttribute("aria-label", `Remove ${image.name ?? "image"}`);
-  remove.textContent = "×";
-  remove.className =
-    "absolute -right-2 -top-2 hidden h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-primary text-[11px] leading-none text-primary-foreground group-hover:inline-flex";
-  node.appendChild(remove);
-  return node;
-}
-
-export function updateImageNode(node: HTMLElement, image: RichTextImage) {
-  setImageData(node, image);
-  node.dataset.inlineManaged = image.managed ? "attachment" : "direct";
-  node.setAttribute("aria-label", image.name ?? "Image");
-  node
-    .querySelector('[data-inline-action="remove"]')
-    ?.setAttribute("aria-label", `Remove ${image.name ?? "image"}`);
-  const thumb = node.querySelector<HTMLImageElement>("[data-inline-thumb]");
-  if (thumb) {
-    delete thumb.dataset.inlineImageError;
-    thumb.classList.remove("bg-muted");
-    const preview = image.preview ?? image.url;
-    if (preview) thumb.src = preview;
-    else thumb.removeAttribute("src");
-    thumb.alt = image.name ?? "Image";
-  }
-  const label = node.querySelector<HTMLElement>("[data-inline-label]");
-  if (label) label.textContent = image.name ?? "Image";
-  const status = node.querySelector<HTMLElement>("[data-inline-status]");
-  if (image.uploading && !status) appendSpinner(node);
-  else if (!image.uploading) status?.remove();
-  const retry = node.querySelector<HTMLElement>('[data-inline-action="retry"]');
-  if (image.error && !retry) appendRetryButton(node, image);
-  if (!image.error) retry?.remove();
-}
-
-function appendSpinner(node: HTMLElement) {
-  const spinner = document.createElement("span");
-  spinner.dataset.inlineStatus = "true";
-  spinner.className =
-    "ml-0.5 h-3 w-3 animate-spin rounded-full border border-muted-foreground/30 border-t-foreground";
-  node.appendChild(spinner);
-}
-
-function appendRetryButton(node: HTMLElement, image: RichTextImage) {
-  const retry = document.createElement("button");
-  retry.type = "button";
-  retry.dataset.inlineAction = "retry";
-  retry.dataset.inlineId = image.id;
-  if (image.error) retry.title = image.error;
-  retry.textContent = "↻";
-  retry.className = "ml-0.5 cursor-pointer text-[13px] text-destructive";
-  node.appendChild(retry);
-}
-
-function attachImageErrorHandler(image: HTMLImageElement) {
-  image.addEventListener("error", () => {
-    image.dataset.inlineImageError = "true";
-    image.removeAttribute("src");
-    image.classList.add("bg-muted");
-  });
-}
-
-function setImageData(node: HTMLElement, image: RichTextImage) {
-  if (image.assetId) node.dataset.assetId = image.assetId;
-  else delete node.dataset.assetId;
-  node.dataset.url = image.url;
-  node.dataset.mimeType = image.mimeType;
-  node.dataset.source = image.source;
-  node.dataset.name = image.name ?? "Image";
-  const preview = image.preview ?? image.url;
-  if (preview) {
-    node.dataset.inlinePreviewSrc = preview;
-    node.dataset.inlinePreviewLabel = image.name ?? "Image";
-  } else {
-    delete node.dataset.inlinePreviewSrc;
-    delete node.dataset.inlinePreviewLabel;
-  }
-}
-
 function createSkillIcon(): SVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -208,28 +82,6 @@ export function appendBlocks(
         item.mentionType === node.dataset.mentionType,
     );
     if (mention) blocks.push({ type: "mention", ...mention });
-    return;
-  }
-  if (inlineType === "image") {
-    const assetId = node.dataset.assetId;
-    const url = node.dataset.url;
-    const mimeType = node.dataset.mimeType;
-    const source = node.dataset.source;
-    if (
-      assetId &&
-      url &&
-      mimeType &&
-      (source === "upload" || source === "canvas-ref")
-    ) {
-      blocks.push({
-        type: "image",
-        assetId,
-        url,
-        mimeType,
-        source,
-        ...(node.dataset.name ? { name: node.dataset.name } : {}),
-      });
-    }
     return;
   }
   if (node.tagName === "BR") {
@@ -469,17 +321,6 @@ export function findMentionNode(
     ? (Array.from(
         root.querySelectorAll<HTMLElement>('[data-inline-node="mention"]'),
       ).find((node) => node.dataset.mentionId === id) ?? null)
-    : null;
-}
-
-export function findImageNode(
-  root: HTMLDivElement | null,
-  id: string,
-): HTMLElement | null {
-  return root
-    ? (Array.from(
-        root.querySelectorAll<HTMLElement>('[data-inline-node="image"]'),
-      ).find((node) => node.dataset.inlineId === id) ?? null)
     : null;
 }
 

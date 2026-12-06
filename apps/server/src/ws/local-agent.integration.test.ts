@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import websocket from "@fastify/websocket";
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import { AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
@@ -31,10 +32,31 @@ class MeteredModel extends FakeListChatModel {
   override bindTools() {
     return this;
   }
-  override async *_streamResponseChunks(_messages: BaseMessage[]) {
+  override async *_streamResponseChunks(
+    _messages: BaseMessage[],
+    _options: unknown,
+    runManager?: CallbackManagerForLLMRun,
+  ) {
     await this.beforeResponse();
+    for (const reasoning of ["Check ", "the local history"]) {
+      const chunk = new ChatGenerationChunk({
+        text: "",
+        message: new AIMessageChunk({
+          content: [{ type: "reasoning", reasoning }],
+        }),
+      });
+      yield chunk;
+      await runManager?.handleLLMNewToken(
+        "",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { chunk },
+      );
+    }
     for (const [index, text] of ["Local persisted ", "reply"].entries()) {
-      yield new ChatGenerationChunk({
+      const chunk = new ChatGenerationChunk({
         text,
         message: new AIMessageChunk({
           content: text,
@@ -50,6 +72,15 @@ class MeteredModel extends FakeListChatModel {
               : {},
         }),
       });
+      yield chunk;
+      await runManager?.handleLLMNewToken(
+        text,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { chunk },
+      );
     }
   }
 }
@@ -117,6 +148,7 @@ it.each([1, 12])(
           getPersistence: async () => ({ checkpointer, store }),
         },
         agentFactory: (options) => {
+          expect(options.thinkingEffort).toBe("high");
           const model = new MeteredModel({ responses: [] });
           model.beforeResponse = async () => {
             if (++started === concurrency) release();
@@ -180,6 +212,7 @@ it.each([1, 12])(
                       canvasId,
                       sessionId: session.id,
                       prompt: "Say hello",
+                      thinkingEffort: "high",
                     },
                   }),
                 ),
@@ -232,6 +265,11 @@ it.each([1, 12])(
               .map((event) => event.delta)
               .join(""),
           ).toBe(reply);
+          expect(
+            events
+              .filter((event) => event.type === "thinking.delta")
+              .map((event) => event.delta),
+          ).toEqual(["Check ", "the local history"]);
           await expect
             .poll(async () =>
               (await chatService.listMessages(user, session.id)).map(
@@ -264,8 +302,20 @@ it.each([1, 12])(
             user,
             session.id,
           );
+          expect(savedMessages.at(-1)?.activityMeta).toEqual({
+            status: "completed",
+            startedAt: expect.any(Number),
+            completedAt: expect.any(Number),
+            durationMs: expect.any(Number),
+          });
           expect(savedMessages.at(-1)?.contentBlocks).toEqual(
             expect.arrayContaining([
+              {
+                type: "thinking",
+                thinking: "Check the local history",
+                startedAt: expect.any(Number),
+                durationMs: expect.any(Number),
+              },
               expect.objectContaining({
                 type: "context_status",
                 status: expect.objectContaining({
@@ -278,9 +328,7 @@ it.each([1, 12])(
             configurable: { thread_id: threadId },
           });
           expect(checkpoint?.checkpoint.channel_values.messages).toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({ content: reply }),
-            ]),
+            expect.arrayContaining([expect.objectContaining({ text: reply })]),
           );
         }),
       );

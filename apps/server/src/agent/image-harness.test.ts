@@ -349,17 +349,20 @@ async function fixture(
       text: string,
       replies: ReplayModel["replies"],
       attachments: Record<string, string> = {},
+      orderedAttachments?: Array<{ assetId: string; dataUri: string }>,
     ) {
       const ids = Object.keys(attachments);
-      const enriched = buildUserMessage(
-        text,
-        ids.map((assetId) => ({
-          assetId,
-          url: uri,
-          name: `${assetId}.png`,
-          mimeType: "image/png",
-        })),
-      ).text;
+      const enriched = orderedAttachments
+        ? text
+        : buildUserMessage(
+            text,
+            ids.map((assetId) => ({
+              assetId,
+              url: uri,
+              name: `${assetId}.png`,
+              mimeType: "image/png",
+            })),
+          ).text;
       model.replies = replies;
       model.calls = [];
       const events: StreamEvent[] = [];
@@ -373,7 +376,13 @@ async function fixture(
           },
           {
             version: "v2",
-            configurable: { ...base, user_attachment_map: attachments },
+            configurable: {
+              ...base,
+              user_attachment_map: attachments,
+              ...(orderedAttachments
+                ? { user_attachments: orderedAttachments }
+                : {}),
+            },
           },
         ),
       }))
@@ -465,6 +474,61 @@ it("replays four-reference revisions, first-call guards, explicit generated edit
   expect(
     activeCreativeTask(ledger)?.originalRefs.map(({ imageRef }) => imageRef),
   ).toEqual(["asset:new-reference"]);
+});
+
+it("records the first attachment in the supplied order as the primary reference", async () => {
+  const f = await fixture();
+  const ordered = [...f.refs].reverse();
+  await f.turn(
+    "合成这四张图",
+    [toolReply(generate("ordered", ordered))],
+    f.urls(ordered),
+  );
+  const originals = activeCreativeTask(await f.snapshots())?.originalRefs;
+  expect(originals?.map(({ imageRef }) => imageRef)).toEqual(
+    ordered.map((id) => `asset:${id}`),
+  );
+  expect(originals?.[0]).toMatchObject({ index: 1, role: "primary" });
+});
+
+it("uses the attachment array in the absence of XML, even with integer asset IDs", async () => {
+  const f = await fixture({ vision: true });
+  const ordered = ["10", "2"];
+  const second = "data:image/png;base64,c2Vjb25k";
+  await f.turn(
+    "合成这两张图",
+    [
+      (messages) => {
+        const visual = messages.find((message) =>
+          message.text.includes("Attached image #1"),
+        );
+        expect(visual?.content).toEqual([
+          {
+            type: "text",
+            text: expect.stringContaining("Attached image #1 (10)"),
+          },
+          { type: "image_url", image_url: { url: f.uri } },
+          {
+            type: "text",
+            text: expect.stringContaining("Attached image #2 (2)"),
+          },
+          { type: "image_url", image_url: { url: second } },
+        ]);
+        return toolReply(generate("ordered-without-xml", ordered))(messages);
+      },
+    ],
+    { "2": second, "10": f.uri },
+    [
+      { assetId: "10", dataUri: f.uri },
+      { assetId: "2", dataUri: second },
+    ],
+  );
+  const originals = activeCreativeTask(await f.snapshots())?.originalRefs;
+  expect(originals?.map(({ imageRef }) => imageRef)).toEqual([
+    "asset:10",
+    "asset:2",
+  ]);
+  expect(originals?.[0]).toMatchObject({ index: 1, role: "primary" });
 });
 
 it.each(["新任务，画一只橘猫", "新任务，画一只橘猫，保留自然光"])(

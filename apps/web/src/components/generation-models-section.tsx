@@ -1,5 +1,6 @@
 "use client";
 
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import { RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
@@ -108,25 +109,17 @@ export function GenerationModelsSection() {
         models.
       </p>
 
-      <fieldset className="inline-flex rounded-md border border-border p-0.5">
-        <legend className="sr-only">Generation model type</legend>
-        <button
-          type="button"
-          aria-pressed={kind === "image"}
-          onClick={() => selectKind("image")}
-          className={kindButtonClass(kind === "image")}
-        >
-          Image generation
-        </button>
-        <button
-          type="button"
-          aria-pressed={kind === "video"}
-          onClick={() => selectKind("video")}
-          className={kindButtonClass(kind === "video")}
-        >
-          Video generation
-        </button>
-      </fieldset>
+      <SegmentedPlatePicker
+        aria-label="Generation model type"
+        className="w-fit min-w-[270px]"
+        options={[
+          { value: "image", label: "Image generation" },
+          { value: "video", label: "Video generation" },
+        ]}
+        value={kind}
+        onChange={selectKind}
+        size="sm"
+      />
 
       <output aria-live="polite" className="sr-only">
         {selectedModel
@@ -201,14 +194,6 @@ export function GenerationModelsSection() {
       </div>
     </section>
   );
-}
-
-function kindButtonClass(selected: boolean) {
-  return `min-h-9 rounded px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-    selected
-      ? "bg-muted font-medium text-foreground"
-      : "text-muted-foreground hover:text-foreground"
-  }`;
 }
 
 function ModelList({

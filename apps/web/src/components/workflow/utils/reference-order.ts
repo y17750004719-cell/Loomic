@@ -1,0 +1,113 @@
+import { assetPreviewUrl } from "@/lib/local-media-url";
+import { computeLayerCompositionSignature } from "@loomic/shared";
+import type { Edge } from "@xyflow/react";
+import type { ImageReference, WorkflowNode } from "../types";
+
+type ImageSource = Pick<ImageReference, "assetId" | "imageUrl" | "label">;
+
+export function resolveNodeReferenceImage(
+  node: WorkflowNode,
+): ImageSource | undefined {
+  if (
+    node.type === "image-input" ||
+    (node.type === "layer-frame" &&
+      computeLayerCompositionSignature(node.data) !== "empty")
+  ) {
+    const { assetId, fileName, label } = node.data;
+    return assetId
+      ? {
+          assetId,
+          imageUrl: assetPreviewUrl(assetId, 256),
+          label: fileName ?? label,
+        }
+      : undefined;
+  }
+  const output = node.data.outputs?.find(
+    (item) => item.id === node.data.currentOutputId,
+  );
+  return output?.mimeType.startsWith("image/")
+    ? {
+        assetId: output.assetId,
+        imageUrl: assetPreviewUrl(output.assetId, 256),
+        label: "生成结果",
+      }
+    : undefined;
+}
+
+export function resolveIncomingNodeReferences(
+  nodeId: string,
+  nodes: readonly WorkflowNode[],
+  edges: readonly Edge[],
+): ImageReference[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  return edges.flatMap((edge) => {
+    if (edge.target !== nodeId) return [];
+    const source = byId.get(edge.source);
+    const image = source && resolveNodeReferenceImage(source);
+    return image
+      ? [
+          {
+            ...image,
+            key: `edge:${edge.id}`,
+            edgeId: edge.id,
+            sourceNodeId: edge.source,
+          },
+        ]
+      : [];
+  });
+}
+
+export function resolveOrderedNodeReferences(
+  node: WorkflowNode,
+  nodes: readonly WorkflowNode[],
+  edges: readonly Edge[],
+): ImageReference[] {
+  const connected = resolveIncomingNodeReferences(node.id, nodes, edges);
+  const candidates: ImageReference[] = [];
+  const { firstFrameAssetId, lastFrameAssetId, referenceImageOrder } =
+    node.data;
+  const video = node.type === "video-generator";
+  if (video && firstFrameAssetId)
+    candidates.push({
+      key: "slot:first",
+      assetId: firstFrameAssetId,
+      slot: "first",
+      label: "视频首帧素材",
+      imageUrl: assetPreviewUrl(firstFrameAssetId, 256),
+    });
+  candidates.push(...connected);
+  if (video && lastFrameAssetId)
+    candidates.push({
+      key: "slot:last",
+      assetId: lastFrameAssetId,
+      slot: "last",
+      label: "视频尾帧素材",
+      imageUrl: assetPreviewUrl(lastFrameAssetId, 256),
+    });
+  if (!referenceImageOrder?.length) return candidates;
+  const byKey = new Map(candidates.map((image) => [image.key, image]));
+  const ordered: ImageReference[] = [];
+  for (const key of referenceImageOrder) {
+    const image = byKey.get(key);
+    if (!image) continue;
+    ordered.push(image);
+    byKey.delete(key);
+  }
+  return [...ordered, ...byKey.values()];
+}
+
+export function orderUploadedVideoFrame(
+  node: WorkflowNode,
+  nodes: readonly WorkflowNode[],
+  edges: readonly Edge[],
+  slot: "first" | "last",
+) {
+  const slotKey = `slot:${slot}`;
+  const keys = [
+    ...new Set([
+      ...(node.data.referenceImageOrder ?? []),
+      ...resolveOrderedNodeReferences(node, nodes, edges).map(({ key }) => key),
+    ]),
+  ].filter((key) => key !== slotKey);
+  return slot === "first" ? [slotKey, ...keys] : [...keys, slotKey];
+}

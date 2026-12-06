@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { classifyProviderModel } from "../addons/registry.js";
 import { createDefaultModelSpecifier } from "../agent/deep-agent.js";
+import { resolveAgentThinking } from "../agent/model-thinking.js";
 import { resolveModelContext } from "../config/model-profiles.js";
 
 import {
@@ -60,7 +61,17 @@ export async function registerModelRoutes(
 ) {
   app.get("/api/models", async (request, reply) => {
     const models: ModelInfo[] = [];
-    if (hasGoogleAgentCredentials(env)) models.push(...GOOGLE_MODELS);
+    if (hasGoogleAgentCredentials(env)) {
+      models.push(
+        ...GOOGLE_MODELS.map((model) => ({
+          ...model,
+          thinking: resolveAgentThinking(
+            model.id.slice("google:".length),
+            "google",
+          ),
+        })),
+      );
+    }
     for (const connection of env.providerConnections) {
       if (!connection.enabled || !connection.apiKey) continue;
       models.push(
@@ -78,6 +89,11 @@ export async function registerModelRoutes(
             connectionId: connection.connectionId,
             protocol: connection.protocol,
             capabilities: connection.capabilities,
+            thinking: resolveAgentThinking(
+              model,
+              connection.protocol,
+              connection,
+            ),
           })),
       );
     }

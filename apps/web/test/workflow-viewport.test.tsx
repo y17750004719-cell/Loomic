@@ -490,7 +490,11 @@ it("plays the active video and restores its center button on pause, end or outpu
     expect(
       screen.queryByRole("button", { name: "播放视频" }),
     ).not.toBeInTheDocument();
-  expect(video.controls).toBe(true);
+  expect(screen.getByRole("slider", { name: "视频进度" })).toHaveClass(
+    "nodrag",
+    "nopan",
+    "nowheel",
+  );
   expect(screen.getByRole("toolbar", { name: "视频工具" })).toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "裁剪" }),

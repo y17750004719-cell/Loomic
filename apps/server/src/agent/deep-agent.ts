@@ -7,8 +7,10 @@ import type {
 } from "@langchain/langgraph-checkpoint";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
 import {
+  type ThinkingEffort,
   classifyConnectionModel,
   getGeminiThinkingConfig,
+  getVertexThinkingOptions,
 } from "@loomic/shared";
 import {
   createFilesystemMiddleware,
@@ -22,7 +24,7 @@ import {
 } from "langchain";
 import { resolveModelContext } from "../config/model-profiles.js";
 import type { AgentMediaPreferences } from "./agent-config.js";
-import { contextBudget } from "./context-budget.js";
+import { contextBudget, geminiOutputBudget } from "./context-budget.js";
 
 import { getProviderAddon } from "../addons/registry.js";
 import {
@@ -42,6 +44,10 @@ import {
 import { createContextMiddleware } from "./compaction.js";
 import { createImageHarness } from "./image-harness.js";
 import { createImageVision } from "./image-vision.js";
+import {
+  openAIReasoningEffort,
+  resolveAgentThinking,
+} from "./model-thinking.js";
 import { LOOMIC_SYSTEM_PROMPT } from "./prompts/loomic-main.js";
 import { readonlyToolsMiddleware } from "./readonly-tools.js";
 import { createResponsesFetch } from "./responses-fetch.js";
@@ -66,6 +72,7 @@ export type LoomicAgentFactory = (options: {
   createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
+  thinkingEffort?: ThinkingEffort | undefined;
   mediaPreferences?: AgentMediaPreferences;
   persistImage?: PersistImageFn;
 
@@ -82,6 +89,7 @@ export function createLoomicDeepAgent(options: {
   createUserClient?: (accessToken: string) => LocalClient;
   env: ServerEnv;
   model?: BaseLanguageModel | string;
+  thinkingEffort?: ThinkingEffort | undefined;
   mediaPreferences?: AgentMediaPreferences;
   persistImage?: PersistImageFn;
 
@@ -97,11 +105,17 @@ export function createLoomicDeepAgent(options: {
   const modelSpec = options.model ?? createDefaultModelSpecifier(options.env);
   const resolvedModel =
     typeof modelSpec === "string"
-      ? createStreamingChatModel(modelSpec, options.env)
+      ? createStreamingChatModel(modelSpec, options.env, {
+          thinkingEffort: options.thinkingEffort,
+        })
       : modelSpec;
   const criticModel =
     typeof modelSpec === "string"
       ? createStreamingChatModel(modelSpec, options.env, { maxRetries: 0 })
+      : resolvedModel;
+  const summaryModel =
+    typeof modelSpec === "string"
+      ? createStreamingChatModel(modelSpec, options.env)
       : resolvedModel;
 
   const createUserClient =
@@ -199,7 +213,7 @@ export function createLoomicDeepAgent(options: {
       imageVision.middleware,
       ...(emitContext ? [imageHarness.middleware] : []),
       createContextMiddleware({
-        model: resolvedModel,
+        model: summaryModel,
         resolved,
         emitContext,
       }),
@@ -216,7 +230,7 @@ export function createLoomicDeepAgent(options: {
     middleware: [
       ...middleware.preSubAgent,
       createSubAgentMiddleware({
-        defaultModel: resolvedModel,
+        defaultModel: summaryModel,
         defaultTools: delegatedTools,
         // shortcut: DeepAgents bundles older LangChain types; remove casts when versions align.
         defaultMiddleware: [
@@ -270,16 +284,21 @@ export function createLoomicDeepAgent(options: {
 export function createStreamingChatModel(
   specifier: string,
   env: ServerEnv,
-  { maxRetries }: { maxRetries?: number } = {},
+  {
+    maxRetries,
+    thinkingEffort,
+  }: {
+    maxRetries?: number;
+    thinkingEffort?: ThinkingEffort | undefined;
+  } = {},
 ): BaseLanguageModel {
   const retryOptions = maxRetries === undefined ? {} : { maxRetries };
   const resolvedSpecifier = resolveAgentModelSpecifier({
     ...env,
     agentModel: specifier,
   });
-  const { outputReserve } = contextBudget(
-    resolveModelContext(resolvedSpecifier, env),
-  );
+  const resolvedContext = resolveModelContext(resolvedSpecifier, env);
+  const { outputReserve } = contextBudget(resolvedContext);
   const colonIdx = resolvedSpecifier.indexOf(":");
   const route = resolvedSpecifier.slice(0, colonIdx);
   const modelName = resolvedSpecifier.slice(colonIdx + 1);
@@ -292,12 +311,27 @@ export function createStreamingChatModel(
     throw new Error("The selected chat model connection is not configured.");
   }
   const provider = connection?.protocol ?? route;
+  const capability = resolveAgentThinking(modelName, provider, connection);
+  const effort =
+    thinkingEffort &&
+    thinkingEffort !== "default" &&
+    capability.supported &&
+    capability.efforts.includes(thinkingEffort)
+      ? thinkingEffort
+      : undefined;
+  if (!effort && thinkingEffort && thinkingEffort !== "default") {
+    structuredLogger.debug("agent_thinking_effort_ignored", {
+      model: modelName,
+      protocol: provider,
+      effort: thinkingEffort,
+    });
+  }
+  const effortOptions = effort ? { thinkingEffort: effort } : {};
 
   const addon = connection ? getProviderAddon(connection) : undefined;
   if (
     connection &&
-    addon &&
-    "createChatModel" in addon &&
+    addon?.createChatModel &&
     connection.protocol === "chat-completions"
   ) {
     if (!connection.apiKey)
@@ -306,10 +340,11 @@ export function createStreamingChatModel(
       );
     return addon.createChatModel({
       ...retryOptions,
+      ...effortOptions,
       apiKey: connection.apiKey,
       modelName,
       maxTokens: outputReserve,
-    });
+    }) as BaseLanguageModel;
   }
 
   if (connection && isDeepSeekConnection(connection)) {
@@ -319,6 +354,7 @@ export function createStreamingChatModel(
     if (connection.protocol === "chat-completions") {
       return createDeepSeekChatModel({
         ...retryOptions,
+        ...effortOptions,
         apiKey: connection.apiKey,
         modelName,
         maxTokens: outputReserve,
@@ -336,10 +372,36 @@ export function createStreamingChatModel(
     );
   }
 
-  const geminiThinking = getGeminiThinkingConfig(
-    connection?.modelRules?.[modelName]?.baseModel ?? modelName,
-    connection?.modelRules?.[modelName]?.supportsThinking,
-  );
+  const rule = connection?.modelRules?.[modelName];
+  let geminiThinking =
+    provider === "gemini" || provider === "google"
+      ? getGeminiThinkingConfig(modelName, undefined, effort, rule)
+      : undefined;
+  let maxGeminiOutput = outputReserve;
+  if (geminiThinking?.thinkingBudget && geminiThinking.thinkingBudget > 0) {
+    const nativeModel = (rule?.baseModel ?? modelName).toLowerCase();
+    const minimum = nativeModel.includes("2.5-flash-lite")
+      ? 512
+      : nativeModel.includes("2.5-pro")
+        ? 128
+        : 0;
+    const budget = geminiOutputBudget(
+      outputReserve,
+      resolvedContext.profile.maxOutputTokens ?? 65_536,
+      geminiThinking.thinkingBudget,
+      minimum,
+    );
+    maxGeminiOutput = budget.maxOutputTokens;
+    geminiThinking = {
+      includeThoughts: budget.thinkingBudget !== 0,
+      thinkingBudget: budget.thinkingBudget,
+    };
+  }
+  // The SDK serializes MINIMAL even though this version omits it from its type.
+  const developerThinking = geminiThinking as ConstructorParameters<
+    typeof ChatGoogleGenerativeAI
+  >[0]["thinkingConfig"];
+  const reasoningEffort = openAIReasoningEffort(effort);
 
   switch (provider) {
     case "google":
@@ -357,11 +419,14 @@ export function createStreamingChatModel(
         });
         return new ChatVertexAI({
           ...retryOptions,
+          ...(geminiThinking?.thinkingBudget !== undefined
+            ? { thinkingBudget: geminiThinking.thinkingBudget }
+            : getVertexThinkingOptions(modelName, undefined, effort, rule)),
           model: modelName,
           location: vertexLocation,
           authOptions: { projectId: vertexProject },
           streaming: true,
-          maxOutputTokens: outputReserve,
+          maxOutputTokens: maxGeminiOutput,
         });
       }
       if (!env.googleApiKey) {
@@ -372,8 +437,8 @@ export function createStreamingChatModel(
         model: modelName,
         apiKey: env.googleApiKey,
         streaming: true,
-        maxOutputTokens: outputReserve,
-        ...(geminiThinking ? { thinkingConfig: geminiThinking } : {}),
+        maxOutputTokens: maxGeminiOutput,
+        ...(developerThinking ? { thinkingConfig: developerThinking } : {}),
       });
     case "openai-image":
     case "responses":
@@ -388,6 +453,19 @@ export function createStreamingChatModel(
         streaming: true,
         maxRetries: maxRetries ?? 0,
         apiKey: connection.apiKey,
+        ...(reasoningEffort
+          ? {
+              // LangChain filters its reasoning option by the literal model ID.
+              modelKwargs: {
+                reasoning: {
+                  effort: reasoningEffort,
+                  ...(effort !== "off" && effort !== "on"
+                    ? { summary: "auto" }
+                    : {}),
+                },
+              },
+            }
+          : {}),
         configuration: {
           baseURL: connection.baseUrl,
           maxRetries: 0,
@@ -410,6 +488,9 @@ export function createStreamingChatModel(
         model: modelName,
         streaming: true,
         apiKey: connection.apiKey,
+        ...(reasoningEffort
+          ? { modelKwargs: { reasoning_effort: reasoningEffort } }
+          : {}),
         configuration: { baseURL: connection.baseUrl, ...retryOptions },
       });
     case "gemini":
@@ -423,10 +504,10 @@ export function createStreamingChatModel(
         model: modelName,
         apiKey: connection.apiKey,
         baseUrl: connection.baseUrl,
-        maxOutputTokens: outputReserve,
+        maxOutputTokens: maxGeminiOutput,
         apiVersion: "v1beta",
         streaming: true,
-        ...(geminiThinking ? { thinkingConfig: geminiThinking } : {}),
+        ...(developerThinking ? { thinkingConfig: developerThinking } : {}),
       });
     default:
       throw new Error(`Unsupported model route: ${provider}`);

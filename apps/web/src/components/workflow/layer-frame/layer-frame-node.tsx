@@ -1,4 +1,5 @@
 import { useToast } from "@/components/toast";
+import { GenerationOverlay } from "@/components/ui/motif/generation-overlay";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { LayerFrameItem } from "@loomic/shared";
@@ -210,30 +211,43 @@ export function LayerFrameNode({
               </div>
             );
           })}
-        {(!ready || !data.layers?.length) && (
-          <div className="grid h-full place-content-center gap-2 p-3 text-center text-sm text-muted-foreground">
-            {ready ? (
-              "暂无图层，可从画布拖入图片"
-            ) : data.status === "failed" ? (
-              <>
-                <span>{data.error}</span>
-                <button
-                  type="button"
-                  className="rounded bg-card p-2"
-                  onClick={() => {
-                    if (data.imageAction)
-                      void runImageAction?.(data.imageAction, id);
-                  }}
-                >
-                  重试
-                </button>
-              </>
-            ) : (
-              <output>
-                {data.status === "running" ? "正在拆图层…" : "拆图层排队中…"}
-              </output>
-            )}
-          </div>
+        {!ready ? (
+          <GenerationOverlay
+            pending={data.status === "queued" || data.status === "running"}
+            seed={id}
+            loadingLabel={
+              data.status === "running" ? "正在拆图层…" : "拆图层排队中…"
+            }
+            failed={data.status === "failed"}
+            className="absolute inset-0"
+            overlay={
+              data.status === "failed" ? (
+                <div className="absolute inset-0 grid place-content-center gap-2 p-3 text-center text-xs">
+                  <p role="alert" className="text-destructive">
+                    {data.error ?? "拆图层失败"}
+                  </p>
+                  <button
+                    type="button"
+                    className="nodrag nopan rounded bg-card p-2"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (data.imageAction)
+                        void runImageAction?.(data.imageAction, id);
+                    }}
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : null
+            }
+          />
+        ) : (
+          !data.layers?.length && (
+            <div className="grid h-full place-content-center gap-2 p-3 text-center text-sm text-muted-foreground">
+              暂无图层，可从画布拖入图片
+            </div>
+          )
         )}
       </div>
       <div className="layer-frame-drag-overlay z-10 pointer-events-none absolute inset-0 overflow-visible">

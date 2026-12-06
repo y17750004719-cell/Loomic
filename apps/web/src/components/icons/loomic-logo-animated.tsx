@@ -14,7 +14,10 @@ interface LoomicLogoAnimatedProps {
  */
 export function LoomicLogoAnimated({ className }: LoomicLogoAnimatedProps) {
   return (
-    <div className={cn("animate-logo-float", className)}>
+    <span
+      className={cn("inline-block animate-logo-float", className)}
+      aria-hidden="true"
+    >
       <svg
         aria-hidden="true"
         viewBox="0 0 100 100"
@@ -48,6 +51,6 @@ export function LoomicLogoAnimated({ className }: LoomicLogoAnimatedProps) {
           strokeDashoffset="28"
         />
       </svg>
-    </div>
+    </span>
   );
 }

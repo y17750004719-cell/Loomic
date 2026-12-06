@@ -12,26 +12,42 @@ import type {
   ContextStatus,
   DraftMessage,
   MessageMention,
+  ModelInfo,
   SessionStats,
+  ThinkingEffort,
 } from "@loomic/shared";
-import type { ImageAttachmentState } from "../hooks/use-image-attachments";
+import {
+  type ImageAttachmentState,
+  type ReadyAttachment,
+  getReadyAttachments,
+} from "../hooks/use-image-attachments";
 import { useImageModelPreference } from "../hooks/use-image-model-preference";
 import type { MessageQueueAPI } from "../hooks/use-message-queue";
 import { useVideoModelPreference } from "../hooks/use-video-model-preference";
+import { buildChatDraft } from "../lib/chat-message-draft";
 import { AgentModelSelector } from "./agent-model-selector";
 import { ContextRing } from "./chat/context-ring";
+import { ThinkingEffortPopover } from "./chat/thinking-effort-popover";
+import { ImageAttachmentBar } from "./image-attachment-bar";
 import { ImageModelPreferencePopover } from "./image-model-preference";
-import {
-  type RichTextImage,
-  RichTextInput,
-  type RichTextInputHandle,
-} from "./rich-text-input";
+import { RichTextInput, type RichTextInputHandle } from "./rich-text-input";
 import { useToast } from "./toast";
+import {
+  PromptInputFooter,
+  PromptInputHeader,
+  PromptInputShell,
+} from "./ui/motif/prompt-input-shell";
 
 type ChatInputProps = {
   contextStatus?: ContextStatus | undefined;
   sessionStats?: SessionStats | undefined;
   onSend: (message: string) => void;
+  activeModelInfo?: ModelInfo | undefined;
+  thinkingEffort?: ThinkingEffort | undefined;
+  onThinkingEffortChange?: ((value: ThinkingEffort) => void) | undefined;
+  onReorderAttachments?: ((from: number, to: number) => void) | undefined;
+  onRestoreAttachments?: ((attachments: ReadyAttachment[]) => void) | undefined;
+  highlightedAttachment?: { id: string; revision: number } | undefined;
   onStop?: (() => void) | undefined;
   disabled?: boolean;
   streaming?: boolean;
@@ -54,9 +70,8 @@ export type ChatInputHandle = {
     mention: MessageMention,
     trigger: "@" | "/",
   ) => void;
-  insertImage: (image: RichTextImage) => void;
-  replaceTriggerWithImage: (image: RichTextImage, trigger: "@" | "/") => void;
-  removeImage: (imageId: string) => void;
+  clearTrigger: (trigger: "@" | "/") => void;
+  getReadyAttachments: () => ReadyAttachment[];
   /** Get all mentions from the rich text input */
   getMentions: () => MessageMention[];
   getInlineBlocks: () => import("@loomic/shared").ContentBlock[];
@@ -68,6 +83,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   function ChatInput(
     {
       onSend,
+      activeModelInfo,
+      thinkingEffort = "default",
+      onThinkingEffortChange,
+      onReorderAttachments,
+      onRestoreAttachments,
+      highlightedAttachment,
       onStop,
       contextStatus,
       sessionStats,
@@ -108,11 +129,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           );
           return false;
         }
-        editor.restoreDraft(
-          draft.contentBlocks.length
-            ? draft.contentBlocks
-            : [{ type: "text", text: draft.text }],
+        const restored = buildChatDraft(
+          draft.text,
+          draft.contentBlocks,
+          draft.attachments.length ? draft.attachments : undefined,
         );
+        if (restored.attachments.length && !onRestoreAttachments) return false;
+        onRestoreAttachments?.(restored.attachments);
+        editor.restoreDraft(restored.contentBlocks);
         return true;
       },
       insertMention(mention: MessageMention) {
@@ -121,14 +145,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       replaceTriggerWithMention(mention: MessageMention, trigger: "@" | "/") {
         richTextInputRef.current?.replaceTriggerWithMention(mention, trigger);
       },
-      insertImage(image: RichTextImage) {
-        richTextInputRef.current?.insertImage(image);
+      clearTrigger(trigger) {
+        richTextInputRef.current?.clearTrigger(trigger);
       },
-      replaceTriggerWithImage(image: RichTextImage, trigger: "@" | "/") {
-        richTextInputRef.current?.replaceTriggerWithImage(image, trigger);
-      },
-      removeImage(imageId: string) {
-        richTextInputRef.current?.removeImage(imageId);
+      getReadyAttachments() {
+        return getReadyAttachments(attachments ?? []);
       },
       getMentions() {
         return richTextInputRef.current?.getMentions() || [];
@@ -148,30 +169,21 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       const hasInlineContent = blocks.some(
         (block) => block.type !== "text" || block.text.trim(),
       );
-      if ((!trimmed && !hasInlineContent) || disabled || isUploading) return;
+      const ready = getReadyAttachments(attachments ?? []);
+      if (
+        (!trimmed && !hasInlineContent && !ready.length) ||
+        disabled ||
+        isUploading
+      )
+        return;
       if (attachments?.some((attachment) => attachment.error)) {
         toast("Retry or remove failed uploads before sending", "error");
         return;
       }
       if (streaming || (messageQueue && !messageQueue.isEmpty)) {
         if (!messageQueue) return;
-        const contentBlocks = blocks;
         try {
-          messageQueue.enqueue({
-            text: trimmed,
-            contentBlocks,
-            attachments: contentBlocks.flatMap((block) => {
-              if (block.type !== "image") return [];
-              const { type: _type, source, ...attachment } = block;
-              return [
-                {
-                  ...attachment,
-                  source: source === "generated" ? "canvas-ref" : source,
-                },
-              ];
-            }),
-            mentions: richTextInputRef.current?.getMentions() ?? [],
-          });
+          messageQueue.enqueue(buildChatDraft(trimmed, blocks, ready));
         } catch (error) {
           toast(
             error instanceof Error ? error.message : "Unable to queue message",
@@ -181,10 +193,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         }
         onQueued?.();
         toast("Message queued", "success");
+        richTextInputRef.current?.clear();
       } else {
         onSend(trimmed);
       }
-      richTextInputRef.current?.clear();
     }, [
       value,
       disabled,
@@ -211,45 +223,31 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           !e.altKey
         ) {
           // Empty Tab keeps normal keyboard focus navigation available.
-          if (e.key === "Tab" && !value.trim() && inlineBlockCount === 0)
+          if (
+            e.key === "Tab" &&
+            !value.trim() &&
+            inlineBlockCount === 0 &&
+            !getReadyAttachments(attachments ?? []).length
+          )
             return;
           e.preventDefault();
           handleSubmit();
         }
       },
-      [handleSubmit, value, inlineBlockCount],
-    );
-
-    const insertAttachments = useCallback(
-      (next: ImageAttachmentState[] | undefined) => {
-        for (const attachment of next ?? []) {
-          richTextInputRef.current?.insertImage({
-            id: attachment.id,
-            ...(attachment.assetId ? { assetId: attachment.assetId } : {}),
-            url: attachment.url ?? attachment.preview,
-            mimeType: attachment.mimeType,
-            source: attachment.source,
-            ...(attachment.name ? { name: attachment.name } : {}),
-            uploading: attachment.uploading,
-            ...(attachment.error ? { error: attachment.error } : {}),
-            managed: true,
-          });
-        }
-      },
-      [],
+      [handleSubmit, value, inlineBlockCount, attachments],
     );
 
     const handleFileChange = useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = e.target.files;
         if (files && files.length > 0 && onAddFiles) {
-          insertAttachments(onAddFiles(Array.from(files)));
+          onAddFiles(Array.from(files));
           // The file dialog restores focus after change handlers finish.
           queueMicrotask(() => richTextInputRef.current?.focus());
         }
         e.target.value = "";
       },
-      [insertAttachments, onAddFiles],
+      [onAddFiles],
     );
 
     const handleDrop = useCallback(
@@ -260,10 +258,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           f.type.startsWith("image/"),
         );
         if (files.length > 0) {
-          insertAttachments(onAddFiles(files));
+          onAddFiles(files);
         }
       },
-      [insertAttachments, onAddFiles],
+      [onAddFiles],
     );
 
     const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -279,10 +277,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           .filter((file): file is File => file !== null);
         if (files.length > 0) {
           e.preventDefault();
-          insertAttachments(onAddFiles(files));
+          onAddFiles(files);
         }
       },
-      [insertAttachments, onAddFiles],
+      [onAddFiles],
     );
 
     const hasContent =
@@ -297,11 +295,22 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     return (
       <div className="px-2 pb-2">
-        <div
-          className="flex min-h-[120px] flex-col justify-between gap-2 rounded-xl border-[0.5px] border-border bg-card p-2 transition-[border] focus-within:border-border"
+        <PromptInputShell
+          className="@container/chat-input min-h-[120px] flex-col justify-between gap-2 rounded-xl border-[0.5px] border-border bg-card p-2 transition-[border] focus-within:border-border"
           onDrop={handleDrop}
           onDragOver={handleDragOver}
         >
+          <PromptInputHeader>
+            {attachments?.length ? (
+              <ImageAttachmentBar
+                attachments={attachments}
+                highlighted={highlightedAttachment}
+                onRemove={onRemoveAttachment}
+                onRetry={onRetryAttachment}
+                onReorder={onReorderAttachments}
+              />
+            ) : null}
+          </PromptInputHeader>
           <RichTextInput
             ref={richTextInputRef}
             disabled={Boolean(disabled)}
@@ -313,14 +322,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             }
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            {...(attachments ? { attachments } : {})}
-            {...(onRemoveAttachment ? { onRemoveAttachment } : {})}
-            {...(onRetryAttachment ? { onRetryAttachment } : {})}
             placeholder='Start with an idea, or type "@" for resources, "/" for skills'
             className="min-h-[48px]"
           />
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1">
+          <PromptInputFooter className="@max-xs/chat-input:gap-1">
+            <div className="flex min-w-0 items-center gap-1 @max-xs/chat-input:gap-0.5">
               {onAddFiles && (
                 <>
                   <input
@@ -335,7 +341,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                     type="button"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => fileInputRef.current?.click()}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border-[0.5px] border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full border-[0.5px] border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     title="Attach images"
                   >
                     <svg
@@ -352,7 +358,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               {/* Agent model selector */}
               <AgentModelSelector compact />
               {/* Model preference button */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   ref={modelBtnRef}
                   type="button"
@@ -384,7 +390,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 />
               </div>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1 @max-xs/chat-input:gap-0.5">
+              {onThinkingEffortChange && (
+                <ThinkingEffortPopover
+                  capability={activeModelInfo?.thinking}
+                  value={thinkingEffort}
+                  onChange={onThinkingEffortChange}
+                />
+              )}
               <ContextRing status={contextStatus} stats={sessionStats} />
               {onStop && (
                 <button
@@ -423,8 +436,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 </button>
               )}
             </div>
-          </div>
-        </div>
+          </PromptInputFooter>
+        </PromptInputShell>
         <p className="px-1 pt-1 text-[11px] text-muted-foreground">
           Press <kbd>Enter</kbd> / <kbd>Tab</kbd> to{" "}
           {streaming || (messageQueue && !messageQueue.isEmpty)

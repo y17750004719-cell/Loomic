@@ -75,26 +75,24 @@ it("groups mixed tool calls between prose across stored assistant messages and s
     onSend: vi.fn(),
   };
   const { rerender } = render(<MessageThread {...props} />);
+  const timelines = screen.getAllByRole("button", { name: "已完成" });
+  expect(timelines).toHaveLength(3);
+  for (const timeline of timelines)
+    expect(timeline).toHaveAttribute("aria-expanded", "false");
   expect(
-    screen.getByRole("button", { name: "工具调用，3 次" }),
-  ).toHaveAttribute("aria-expanded", "false");
-  expect(
-    screen.getByRole("button", { name: "工具调用，2 次" }),
-  ).toHaveAttribute("aria-expanded", "false");
+    screen.queryByRole("button", { name: "网页搜索：official docs，已完成" }),
+  ).toBeNull();
+  const first = timelines[0];
+  if (!first) throw new Error("Expected the first timeline");
+  await user.click(first);
   expect(
     screen.getAllByRole("button", { name: "网页搜索：official docs，已完成" }),
-  ).toHaveLength(1);
-  await user.click(screen.getByRole("button", { name: "工具调用，3 次" }));
-  expect(
-    screen.getAllByRole("button", { name: "网页搜索：official docs，已完成" }),
-  ).toHaveLength(3);
+  ).toHaveLength(2);
   const originalBlockCounts = messages.map(
     (message) => message.contentBlocks.length,
   );
   rerender(<MessageThread {...props} messages={[...messages]} />);
-  expect(
-    screen.getByRole("button", { name: "工具调用，3 次" }),
-  ).toHaveAttribute("aria-expanded", "true");
+  expect(first).toHaveAttribute("aria-expanded", "true");
   expect(messages.map((message) => message.contentBlocks.length)).toEqual(
     originalBlockCounts,
   );

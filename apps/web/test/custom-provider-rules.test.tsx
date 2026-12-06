@@ -1,6 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { ZhenzhenImageSettings } from "@loomic/addon-zhenzhen/web/image-settings";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelsList } from "../src/components/models-list";
@@ -236,9 +242,12 @@ describe("custom provider rules in settings", () => {
       target: { value: "1536x864" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ size: "1536x864" });
-    fireEvent.change(screen.getByLabelText("OpenAI 内容审核"), {
-      target: { value: "low" },
-    });
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "OpenAI 内容审核" })).getByRole(
+        "button",
+        { name: "较宽松" },
+      ),
+    );
     expect(onChange).toHaveBeenLastCalledWith({ moderation: "low" });
     expect(screen.queryByLabelText("参考图保真度")).not.toBeInTheDocument();
   });
@@ -351,9 +360,14 @@ it.each(["openai", "zhenzhen"] as const)(
       expect.objectContaining({ size: "1536x1024" }),
     );
     if (provider === "openai") {
-      const fidelity = screen.getByLabelText("参考图保真度");
-      expect(fidelity).toHaveValue("high");
-      fireEvent.change(fidelity, { target: { value: "" } });
+      const fidelity = within(
+        screen.getByRole("group", { name: "参考图保真度" }),
+      );
+      expect(fidelity.getByRole("button", { name: "高" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      fireEvent.click(fidelity.getByRole("button", { name: "默认" }));
       expect(update.mock.lastCall?.[0].inputFidelity).toBeUndefined();
     }
   },

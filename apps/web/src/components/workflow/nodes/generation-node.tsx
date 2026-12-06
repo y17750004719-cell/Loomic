@@ -1,9 +1,11 @@
+import { GenerationOverlay } from "@/components/ui/motif/generation-overlay";
+import { VideoPreview } from "@/components/ui/motif/video-preview";
 import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
-import { Download, LoaderCircle, Play } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import type { ReactNode } from "react";
 import { workflowVideoSrc } from "../hooks/use-workflow-media";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
@@ -55,7 +57,7 @@ export function GenerationFrame({
   isVideo?: boolean;
   ports: ReactNode;
 }) {
-  const { selectOutput } = useWorkflowCanvas();
+  const { selectOutput, runNode } = useWorkflowCanvas();
   const { id, data, selected } = node;
   const activeOutput = data.outputs?.find(
     (output) => output.id === data.currentOutputId,
@@ -63,6 +65,25 @@ export function GenerationFrame({
   const hasPreview = Boolean(activeOutput);
   const isVideoOutput = activeOutput?.mimeType.startsWith("video/");
   const loading = data.status === "queued" || data.status === "running";
+  const failed = data.status === "failed";
+  const retry = failed ? (
+    <div className="nodrag nopan absolute inset-x-3 top-3 flex items-center justify-between gap-2 rounded-md bg-card/95 p-2 text-xs">
+      <p role="alert" className="min-w-0 text-destructive">
+        {data.error ?? "生成失败"}
+      </p>
+      <button
+        className="shrink-0 rounded px-2 py-1 hover:bg-muted"
+        type="button"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          runNode(id);
+        }}
+      >
+        重试
+      </button>
+    </div>
+  ) : null;
   return (
     <WorkflowNodeFrame
       data-generator-kind={isVideo ? "video" : "image"}
@@ -71,39 +92,38 @@ export function GenerationFrame({
       <WorkflowNodeResizer selected={selected} />
       {ports}
       <div className="workflow-generator-preview" data-empty={!hasPreview}>
-        {activeOutput && isVideoOutput ? (
-          <VideoPreview
-            key={activeOutput.id}
-            src={workflowVideoSrc(activeOutput.assetId, activeOutput.videoUrl)}
-            selected={selected}
-            loading={loading}
-          />
-        ) : activeOutput?.mimeType.startsWith("image/") ? (
-          <WorkflowPreviewImage
-            key={activeOutput.assetId}
-            assetId={activeOutput.assetId}
-            adaptive
-            imageWidth={activeOutput.width}
-            imageHeight={activeOutput.height}
-            alt="生成结果"
-            className="h-full w-full object-contain"
-          />
-        ) : null}
-        {loading && (
-          <output
-            aria-label="生成状态"
-            className="absolute inset-0 flex items-center justify-center rounded-[8px] bg-muted"
-          >
-            <LoaderCircle
-              aria-hidden="true"
-              size={24}
-              className="animate-spin text-muted-foreground"
+        <GenerationOverlay
+          pending={loading}
+          failed={failed}
+          seed={id}
+          mediaSrc={activeOutput?.assetId}
+          loadingLabel={loading ? "生成状态" : undefined}
+          loadingText={data.status === "queued" ? "排队中" : "生成中"}
+          failureLabel={hasPreview && !failed ? "媒体加载失败" : undefined}
+          overlay={retry}
+          className="size-full rounded-[inherit]"
+        >
+          {activeOutput && isVideoOutput ? (
+            <VideoPreview
+              key={activeOutput.id}
+              src={workflowVideoSrc(
+                activeOutput.assetId,
+                activeOutput.videoUrl,
+              )}
+              selected={selected}
             />
-            <span className="sr-only">
-              {data.status === "queued" ? "排队中" : "生成中"}
-            </span>
-          </output>
-        )}
+          ) : activeOutput?.mimeType.startsWith("image/") ? (
+            <WorkflowPreviewImage
+              key={activeOutput.assetId}
+              assetId={activeOutput.assetId}
+              adaptive
+              imageWidth={activeOutput.width}
+              imageHeight={activeOutput.height}
+              alt="生成结果"
+              className="h-full w-full object-contain"
+            />
+          ) : null}
+        </GenerationOverlay>
       </div>
       {selected && (!isVideoOutput || !isVideo) && (
         <div
@@ -155,49 +175,5 @@ export function GenerationFrame({
         </div>
       )}
     </WorkflowNodeFrame>
-  );
-}
-
-function VideoPreview({
-  src,
-  selected,
-  loading,
-}: {
-  src: string;
-  selected: boolean;
-  loading: boolean;
-}) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
-  return (
-    <>
-      {/* biome-ignore lint/a11y/useMediaCaption: Generated media has no caption track. */}
-      <video
-        ref={video}
-        src={src}
-        preload={selected ? "metadata" : "none"}
-        controls
-        playsInline
-        className="nowheel h-full w-full object-contain"
-        aria-label="生成视频预览"
-        onPlaying={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onEmptied={() => setPlaying(false)}
-        onError={() => setPlaying(false)}
-      />
-      {!playing && !loading && (
-        <button
-          type="button"
-          aria-label="播放视频"
-          className="nodrag nopan absolute top-1/2 left-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-          onClick={() => {
-            void video.current?.play().catch(() => {});
-          }}
-        >
-          <Play size={22} fill="currentColor" aria-hidden="true" />
-        </button>
-      )}
-    </>
   );
 }

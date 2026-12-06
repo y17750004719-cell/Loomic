@@ -1,4 +1,5 @@
 import { ChatOpenAICompletions } from "@langchain/openai";
+import type { ThinkingEffort } from "@loomic/shared";
 
 import { DEEPSEEK_CONFIG } from "./deepseek-config.js";
 
@@ -49,15 +50,29 @@ export function createDeepSeekChatModel(options: {
   maxTokens: number;
   maxRetries?: number;
   fetchImpl?: typeof fetch;
+  thinkingEffort?: ThinkingEffort;
 }): ChatOpenAICompletions {
   const retryOptions =
     options.maxRetries === undefined ? {} : { maxRetries: options.maxRetries };
+  const effort = options.thinkingEffort;
   return new ChatOpenAICompletions({
     ...retryOptions,
     apiKey: options.apiKey,
     model: options.modelName,
     maxTokens: options.maxTokens,
     streaming: true,
+    ...(effort && effort !== "default"
+      ? {
+          modelKwargs: {
+            thinking: {
+              type: effort === "off" ? "disabled" : "enabled",
+            },
+            ...(effort !== "off" && effort !== "on"
+              ? { reasoning_effort: effort }
+              : {}),
+          },
+        }
+      : {}),
     configuration: {
       baseURL: DEEPSEEK_CONFIG.baseUrl,
       ...retryOptions,

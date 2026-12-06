@@ -1,71 +1,48 @@
 "use client";
 
-import {
-  Download,
-  Image as ImageIcon,
-  LoaderCircle,
-  Video,
-} from "lucide-react";
+import { Download, Image as ImageIcon, Video } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import type { ImageArtifact } from "@loomic/shared";
 import { imageDownloadFilename } from "../../lib/image-download-filename";
 import { localMediaUrl } from "../../lib/local-media-url";
 import { getAssetUrl } from "../../lib/server-api";
+import { GenerationOverlay } from "../ui/motif/generation-overlay";
 import { formatModelDisplayName } from "./utils";
 
 export const MediaShimmer = memo(function MediaShimmer({
   isVideoTool,
+  toolCallId,
   aspectRatio,
   modelName,
   statusText,
 }: {
   isVideoTool: boolean;
+  toolCallId: string;
   aspectRatio: string;
   modelName?: string;
   statusText?: string;
 }) {
-  if (!isVideoTool) {
-    return (
-      <output
-        aria-label="图片生成中"
-        aria-busy="true"
-        className="flex max-h-[280px] w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-muted p-4 text-sm text-muted-foreground"
-        style={{
-          aspectRatio: aspectRatio.replace(":", " / "),
-          maxWidth: `calc(280px * ${aspectRatio.replace(":", " / ")})`,
-        }}
-      >
-        <span className="flex items-center justify-center gap-2">
-          <LoaderCircle
-            aria-hidden="true"
-            className="h-4 w-4 shrink-0 motion-safe:animate-spin"
-          />
-          <span>{statusText ?? "图片生成中..."}</span>
-        </span>
-      </output>
-    );
-  }
-
+  const ratio = aspectRatio.replace(":", " / ");
+  const label = isVideoTool ? "视频生成中" : "图片生成中";
   return (
-    <div className="overflow-hidden rounded-xl border border-border">
-      <div
-        className="relative flex max-h-[280px] w-full items-center justify-center overflow-hidden bg-muted text-muted-foreground/50"
-        style={{ aspectRatio: aspectRatio.replace(":", " / ") }}
-      >
-        <Video className="h-10 w-10" />
-        <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-transparent via-white/30 to-transparent" />
-      </div>
-      <div className="px-3 py-2">
-        <div className="text-[12px] font-medium text-muted-foreground/70">
-          {statusText ?? "视频生成中..."}
+    <div
+      className="w-full overflow-hidden rounded-xl border border-border"
+      style={isVideoTool ? undefined : { maxWidth: `calc(280px * ${ratio})` }}
+    >
+      <GenerationOverlay
+        pending
+        seed={toolCallId}
+        className="max-h-[280px] w-full"
+        style={{ aspectRatio: ratio }}
+        loadingLabel={label}
+        loadingText={statusText ?? `${label}...`}
+      />
+      {isVideoTool && modelName && (
+        <div className="truncate px-3 py-2 text-[11px] text-muted-foreground">
+          {formatModelDisplayName(modelName)}
         </div>
-        {modelName && (
-          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-            {formatModelDisplayName(modelName)}
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 });
@@ -103,6 +80,8 @@ export const ImageArtifactCard = memo(function ImageArtifactCard({
   modelName,
   aspectRatio,
   hasDetails,
+  expanded,
+  detailsId,
   onOpenPanel,
   accessToken,
 }: {
@@ -111,6 +90,8 @@ export const ImageArtifactCard = memo(function ImageArtifactCard({
   modelName?: string;
   aspectRatio: string;
   hasDetails: boolean;
+  expanded: boolean;
+  detailsId: string;
   onOpenPanel: () => void;
   accessToken?: string;
 }) {
@@ -162,6 +143,8 @@ export const ImageArtifactCard = memo(function ImageArtifactCard({
         <button
           type="button"
           aria-label={`View ${artifact.title ?? "generated image"}`}
+          aria-expanded={hasDetails ? expanded : undefined}
+          aria-controls={hasDetails ? detailsId : undefined}
           onClick={onOpenPanel}
           className="block max-h-[280px] w-full overflow-hidden bg-muted p-0 text-left"
           style={{ aspectRatio: actualRatio.replace(":", " / ") }}
@@ -223,9 +206,11 @@ export const ImageArtifactCard = memo(function ImageArtifactCard({
                 <button
                   type="button"
                   onClick={onOpenPanel}
+                  aria-expanded={expanded}
+                  aria-controls={detailsId}
                   className="hover:text-foreground"
                 >
-                  查看详情
+                  {expanded ? "收起详情" : "查看详情"}
                 </button>
               </>
             )}

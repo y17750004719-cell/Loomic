@@ -160,11 +160,12 @@ function escapeXmlAttribute(value: string): string {
 export function buildAttachmentDataMap(
   downloaded: Array<{ assetId: string; mimeType: string; base64: string }>,
 ): Record<string, string> {
-  const map: Record<string, string> = {};
-  for (const d of downloaded) {
-    map[d.assetId] = `data:${d.mimeType};base64,${d.base64}`;
-  }
-  return map;
+  return Object.fromEntries(
+    downloaded.map((item) => [
+      item.assetId,
+      `data:${item.mimeType};base64,${item.base64}`,
+    ]),
+  );
 }
 
 type RuntimeRunStatus =
@@ -475,6 +476,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               ? { createUserClient: options.createUserClient }
               : {}),
             ...(resolvedModel ? { model: resolvedModel } : {}),
+            ...(run.thinkingEffort
+              ? { thinkingEffort: run.thinkingEffort }
+              : {}),
             mediaPreferences: {
               mentionedImageModels,
               imageGenerationPreference: run.imageGenerationPreference,
@@ -505,17 +509,15 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           const attachments = run.attachments ?? [];
           const hasAttachments = attachments.length > 0;
           let userMessage: HumanMessage;
-          let attachmentDataMap: Record<string, string> = {};
+          let orderedUserAttachments: Array<{
+            assetId: string;
+            dataUri: string;
+            name?: string;
+          }> = [];
 
           if (hasAttachments) {
             // Pixels stay in runtime config for vision/tool resolution, outside graph state.
-            const downloaded: Array<{
-              assetId: string;
-              mimeType: string;
-              base64: string;
-            }> = [];
-            const resolvedMimeTypes = new Map<string, string>();
-            await Promise.all(
+            const downloaded = await Promise.all(
               attachments.map(async (a) => {
                 try {
                   let b64: string;
@@ -563,13 +565,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     });
                   }
 
-                  downloaded.push({
+                  return {
                     assetId: a.assetId,
                     mimeType: mime,
                     base64: b64,
-                  });
-                  resolvedMimeTypes.set(a.assetId, mime);
-                  return null;
+                  };
                 } catch (error) {
                   signal.throwIfAborted();
                   structuredLogger.warn("agent_attachment_load_failed", {
@@ -577,7 +577,6 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                     error,
                   });
                   // Some remote URLs are reachable by the provider but not this server.
-                  attachmentDataMap[a.assetId] = a.url;
                   return null;
                 }
               }),
@@ -588,20 +587,25 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             // only, so they never enter the graph checkpoint.
             const { text: enrichedPrompt } = buildUserMessage(
               run.prompt,
-              attachments.map((attachment) => ({
+              attachments.map((attachment, index) => ({
                 ...attachment,
-                mimeType:
-                  resolvedMimeTypes.get(attachment.assetId) ??
-                  attachment.mimeType,
+                mimeType: downloaded[index]?.mimeType ?? attachment.mimeType,
               })),
               run.mentions,
             );
 
-            // Build assetId → data URI map for tool-level resolution
-            attachmentDataMap = {
-              ...attachmentDataMap,
-              ...buildAttachmentDataMap(downloaded),
-            };
+            orderedUserAttachments = attachments.map(
+              ({ assetId, url, name }, index) => {
+                const image = downloaded[index];
+                return {
+                  assetId,
+                  dataUri: image
+                    ? `data:${image.mimeType};base64,${image.base64}`
+                    : url,
+                  ...(name ? { name } : {}),
+                };
+              },
+            );
 
             userMessage = new HumanMessage({
               content: enrichedPrompt,
@@ -629,7 +633,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
               run.userId ||
               run.imageGenerationPreference ||
               run.videoGenerationPreference ||
-              Object.keys(attachmentDataMap).length > 0
+              orderedUserAttachments.length > 0
                 ? {
                     configurable: {
                       ...(run.imageGenerationPreference
@@ -651,8 +655,15 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                         ? { access_token: run.accessToken }
                         : {}),
                       ...(run.userId ? { user_id: run.userId } : {}),
-                      ...(Object.keys(attachmentDataMap).length > 0
-                        ? { user_attachment_map: attachmentDataMap }
+                      ...(orderedUserAttachments.length > 0
+                        ? {
+                            user_attachments: orderedUserAttachments,
+                            user_attachment_map: Object.fromEntries(
+                              orderedUserAttachments.map(
+                                ({ assetId, dataUri }) => [assetId, dataUri],
+                              ),
+                            ),
+                          }
                         : {}),
                       ...(options.createUserClient
                         ? { createUserClient: options.createUserClient }

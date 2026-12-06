@@ -12,8 +12,10 @@ import type {
   ImageArtifact,
   ImageGenerationPreference,
   MessageMention,
+  ModelInfo,
   QueuedMessage,
   StreamEvent,
+  ThinkingEffort,
   VideoArtifact,
   VideoGenerationPreference,
 } from "@loomic/shared";
@@ -25,6 +27,7 @@ import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 import type { ReadyAttachment } from "./use-image-attachments";
 import type { MessageQueueAPI } from "./use-message-queue";
+import { effectiveThinkingEffort } from "./use-thinking-effort";
 import type { WebSocketHandle } from "./use-websocket";
 
 type MessageUpdater = (
@@ -53,6 +56,7 @@ export function useChatSidebarSend({
   activeSessionIdRef,
   activeVideoGenerationPreferenceRef,
   agentModelRef,
+  thinkingEffortRef,
   applyStreamEvent,
   autoTitleSession,
   canvasId,
@@ -82,6 +86,11 @@ export function useChatSidebarSend({
     VideoGenerationPreference | undefined
   >;
   agentModelRef: RefObject<string | null>;
+  thinkingEffortRef?: RefObject<{
+    selected: ThinkingEffort;
+    models: readonly ModelInfo[];
+    defaultModel: string | null;
+  }>;
   applyStreamEvent: StreamApplier;
   autoTitleSession: (text: string) => void;
   canvasId: string;
@@ -136,6 +145,16 @@ export function useChatSidebarSend({
       const currentSessionId = retry?.sessionId ?? activeSessionIdRef.current;
       if (streaming || inFlight.current || !currentSessionId || !ws.connected)
         return;
+      const requestedModel = agentModelRef.current;
+      const thinking = thinkingEffortRef?.current;
+      const effort = thinking
+        ? effectiveThinkingEffort(
+            thinking.selected,
+            thinking.models?.find(
+              ({ id }) => id === (requestedModel ?? thinking.defaultModel),
+            ),
+          )
+        : "default";
       const attempt = new AbortController();
       const active: ActiveSend = {
         dispose: attempt,
@@ -165,7 +184,9 @@ export function useChatSidebarSend({
       const draft = buildChatDraft(
         text,
         inlineBlocks,
-        queuedMessage?.attachments ?? attachmentsOverride,
+        queuedMessage?.attachments ??
+          attachmentsOverride ??
+          chatInputRef.current?.getReadyAttachments?.(),
       );
       let message: QueuedMessage = queuedMessage ?? {
         ...draft,
@@ -329,7 +350,8 @@ export function useChatSidebarSend({
                   videoGenerationPreference: currentVideoGenerationPreference,
                 }
               : {}),
-            ...(agentModelRef.current ? { model: agentModelRef.current } : {}),
+            ...(requestedModel ? { model: requestedModel } : {}),
+            ...(effort !== "default" ? { thinkingEffort: effort } : {}),
           },
           (event) => {
             if (!perf.gotFirstToken && event.type === "message.delta") {
@@ -359,7 +381,7 @@ export function useChatSidebarSend({
             if (event.type === "canvas.sync") onCanvasSync?.();
             if (
               event.type === "run.failed" &&
-              (agentModelRef.current ?? "").includes("preview")
+              (requestedModel ?? "").includes("preview")
             ) {
               showToast(
                 "当前 Preview 模型请求不稳定，建议切换模型后重试",
@@ -453,6 +475,7 @@ export function useChatSidebarSend({
       activeSessionIdRef,
       activeVideoGenerationPreferenceRef,
       agentModelRef,
+      thinkingEffortRef,
       applyStreamEvent,
       autoTitleSession,
       canvasId,

@@ -90,7 +90,7 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           break;
         }
         case "run.started": {
-          // Record the start time for status bar timing
+          // Use the server start time for the activity clock.
           update((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m;
@@ -116,6 +116,15 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
                   text: last.text + delta,
                 };
               } else {
+                if (last?.type === "thinking" && last.startedAt !== undefined) {
+                  blocks[blocks.length - 1] = {
+                    ...last,
+                    durationMs: Math.max(
+                      0,
+                      Date.parse(event.timestamp) - last.startedAt,
+                    ),
+                  };
+                }
                 blocks.push({ type: "text", text: delta });
               }
               return { ...m, contentBlocks: blocks };
@@ -139,7 +148,11 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
                   thinking: last.thinking + delta,
                 };
               } else {
-                blocks.push({ type: "thinking", thinking: delta });
+                blocks.push({
+                  type: "thinking",
+                  thinking: delta,
+                  startedAt: Date.parse(event.timestamp),
+                });
               }
               return { ...m, contentBlocks: blocks };
             }),
@@ -167,12 +180,21 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
                 toolCallId: event.toolCallId,
                 toolName: event.toolName,
                 status: "running",
+                startedAt: Date.parse(event.timestamp),
                 ...(event.input ? { input: event.input } : {}),
               };
-              return {
-                ...m,
-                contentBlocks: [...m.contentBlocks, newBlock],
-              };
+              const blocks = [...m.contentBlocks];
+              const last = blocks.at(-1);
+              if (last?.type === "thinking" && last.startedAt !== undefined) {
+                blocks[blocks.length - 1] = {
+                  ...last,
+                  durationMs: Math.max(
+                    0,
+                    Date.parse(event.timestamp) - last.startedAt,
+                  ),
+                };
+              }
+              return { ...m, contentBlocks: [...blocks, newBlock] };
             }),
           );
           break;
@@ -191,6 +213,15 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
                     return {
                       ...block,
                       status: "completed" as const,
+                      completedAt: Date.parse(event.timestamp),
+                      ...(block.startedAt !== undefined
+                        ? {
+                            durationMs: Math.max(
+                              0,
+                              Date.parse(event.timestamp) - block.startedAt,
+                            ),
+                          }
+                        : {}),
                       output: event.output,
                       outputSummary: event.outputSummary,
                       ...(event.artifacts
@@ -206,103 +237,99 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           break;
 
         case "run.failed":
-          {
-            const error = normalizeLoomicError(event.error);
+        case "run.canceled":
+        case "run.completed": {
+          const completedAt = Date.parse(event.timestamp);
+          const status =
+            event.type === "run.failed"
+              ? "failed"
+              : event.type === "run.canceled"
+                ? "canceled"
+                : "completed";
+          const error =
+            event.type === "run.failed"
+              ? normalizeLoomicError(event.error)
+              : null;
+          const reason = error
+            ? sanitizeErrorMessage(
+                error.message,
+                "处理过程中遇到问题，请重试。",
+              )
+            : null;
+          if (error)
             console.error("[chat-stream] run.failed:", {
               code: error.code,
               message: error.message,
             });
-            update((prev) =>
-              prev.map((m) => {
-                if (m.id !== assistantId) return m;
-                const reason = sanitizeErrorMessage(
-                  error.message,
-                  "处理过程中遇到问题，请重试。",
-                );
-                // Mark all running tool blocks as completed so spinners stop
-                const blocks = m.contentBlocks.map((block) =>
-                  block.type === "tool" && block.status === "running"
-                    ? {
-                        ...block,
-                        status: "completed" as const,
-                        outputSummary: `处理失败：${reason}`,
-                      }
-                    : block,
-                );
-                const last = blocks[blocks.length - 1];
-                const failureText = `抱歉，处理失败：${reason}`;
-                const alreadyReported = blocks.some(
+          const notice =
+            status === "canceled"
+              ? "已停止生成。"
+              : reason
+                ? `抱歉，处理失败：${reason}`
+                : null;
+          const interruptedTool =
+            status === "canceled"
+              ? "已停止生成。"
+              : reason
+                ? `处理失败：${reason}`
+                : "处理失败：Agent 已结束，但未收到工具结果。";
+          update((prev) =>
+            prev.map((message) => {
+              if (message.id !== assistantId || message.activityMeta?.status)
+                return message;
+              const activityMeta = {
+                status,
+                completedAt,
+                ...(message.startTime !== undefined
+                  ? {
+                      startedAt: message.startTime,
+                      durationMs: Math.max(0, completedAt - message.startTime),
+                    }
+                  : {}),
+              } as const;
+              const blocks = message.contentBlocks.map((block) => {
+                const durationMs =
+                  "startedAt" in block && block.startedAt !== undefined
+                    ? Math.max(0, completedAt - block.startedAt)
+                    : undefined;
+                if (block.type === "tool" && block.status === "running")
+                  return {
+                    ...block,
+                    status: "completed" as const,
+                    outputSummary: interruptedTool,
+                    completedAt,
+                    ...(durationMs !== undefined ? { durationMs } : {}),
+                  };
+                if (
+                  block.type === "thinking" &&
+                  block.durationMs === undefined &&
+                  durationMs !== undefined
+                )
+                  return { ...block, durationMs };
+                return block;
+              });
+              if (
+                notice &&
+                !blocks.some(
                   (block) =>
-                    block.type === "text" && block.text.includes(failureText),
-                );
-                if (alreadyReported) {
-                  return { ...m, contentBlocks: blocks };
-                }
-                if (last?.type === "text") {
+                    block.type === "text" && block.text.includes(notice),
+                )
+              ) {
+                const last = blocks.at(-1);
+                if (status === "failed" && last?.type === "text") {
                   blocks[blocks.length - 1] = {
                     ...last,
-                    text: `${last.text}\n\n${failureText}`,
+                    text: `${last.text}\n\n${notice}`,
                   };
                 } else {
-                  blocks.push({ type: "text" as const, text: failureText });
+                  blocks.push({ type: "text", text: notice });
                 }
-                return {
-                  ...m,
-                  contentBlocks: blocks,
-                };
-              }),
-            );
-          }
-          break;
-
-        case "run.canceled":
-          update((prev) =>
-            prev.map((m) => {
-              const last = m.contentBlocks.at(-1);
-              if (
-                m.id !== assistantId ||
-                (last?.type === "text" && last.text === "已停止生成。")
-              )
-                return m;
-              return {
-                ...m,
-                contentBlocks: [
-                  ...m.contentBlocks.map((block) =>
-                    block.type === "tool" && block.status === "running"
-                      ? {
-                          ...block,
-                          status: "completed" as const,
-                          outputSummary: "已停止生成。",
-                        }
-                      : block,
-                  ),
-                  { type: "text" as const, text: "已停止生成。" },
-                ],
-              };
+              }
+              return { ...message, contentBlocks: blocks, activityMeta };
             }),
           );
           break;
-
-        case "run.completed":
-          update((prev) =>
-            prev.map((m) => {
-              if (m.id !== assistantId) return m;
-              return {
-                ...m,
-                contentBlocks: m.contentBlocks.map((block) =>
-                  block.type === "tool" && block.status === "running"
-                    ? {
-                        ...block,
-                        status: "completed" as const,
-                        outputSummary:
-                          "处理失败：Agent 已结束，但未收到工具结果。",
-                      }
-                    : block,
-                ),
-              };
-            }),
-          );
-          break;
+        }
 
         default:
           // Unknown event types are silently ignored -- new event types may be

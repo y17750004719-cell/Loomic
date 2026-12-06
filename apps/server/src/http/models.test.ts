@@ -27,7 +27,9 @@ async function getCatalog(env: ReturnType<typeof loadServerEnv>) {
     return {
       statusCode: response.statusCode,
       body: response.json() as {
-        models: Array<{ id: string }>;
+        models: Array<
+          Pick<import("@loomic/shared").ModelInfo, "id" | "thinking">
+        >;
         defaultModel?: string;
       },
     };
@@ -38,6 +40,80 @@ async function getCatalog(env: ReturnType<typeof loadServerEnv>) {
 
 describe("GET /api/models", () => {
   afterEach(clearProviders);
+
+  it("returns thinking capabilities for native models and configured aliases", async () => {
+    const { body, statusCode } = await getCatalog(
+      loadServerEnv(
+        {
+          googleApiKey: "test-key",
+          providerConnections: [
+            {
+              providerId: "relay",
+              connectionId: "responses",
+              protocol: "responses",
+              baseUrl: "https://relay.example/v1",
+              apiKey: "test-key",
+              enabled: true,
+              capabilities: ["chat"],
+              models: [
+                "openai/gpt-5.2",
+                "gpt-5.2-chat-latest",
+                "gpt-6.2-sol",
+                "alias",
+              ],
+              modelRules: {
+                alias: { baseModel: "openai/o3", supportsThinking: false },
+              },
+            },
+            {
+              providerId: "deepseek",
+              connectionId: "deepseek-official",
+              protocol: "responses",
+              baseUrl: "https://api.deepseek.com",
+              apiKey: "test-key",
+              enabled: true,
+              capabilities: ["chat"],
+              models: ["deepseek-flash"],
+            },
+          ],
+        },
+        {},
+      ),
+    );
+    expect(statusCode).toBe(200);
+    const capability = (id: string) =>
+      body.models.find((model) => model.id === id)?.thinking;
+    expect(capability("google:gemini-2.5-flash")).toEqual({
+      supported: true,
+      mode: "levels",
+      efforts: ["default", "off", "low", "medium", "high"],
+      defaultEffort: "default",
+    });
+    expect(capability("deepseek/deepseek-official:deepseek-flash")).toEqual({
+      supported: true,
+      mode: "levels",
+      efforts: ["default", "off", "low", "medium", "high", "xhigh"],
+      defaultEffort: "default",
+    });
+    for (const model of ["openai/gpt-5.2", "gpt-6.2-sol"]) {
+      expect(capability(`relay/responses:${model}`)?.efforts).toEqual([
+        "default",
+        "off",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+      ]);
+    }
+    for (const model of ["gpt-5.2-chat-latest", "alias"]) {
+      expect(capability(`relay/responses:${model}`)).toEqual({
+        supported: false,
+        mode: "none",
+        efforts: [],
+        defaultEffort: "default",
+      });
+    }
+  });
 
   it("exposes standard image formats separately from 2.6-only options", async () => {
     registerAllProviders(
