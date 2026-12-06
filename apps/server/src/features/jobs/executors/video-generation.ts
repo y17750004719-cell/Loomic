@@ -1,3 +1,4 @@
+import type { MediaPlacementContext } from "@loomic/shared";
 import { generateVideo } from "../../../generation/video-generation.js";
 import {
   fromVideoJobPayload,
@@ -45,6 +46,7 @@ registerExecutor(
 
     const payload = (jobRow.payload ?? {}) as {
       node_id?: string;
+      placement?: MediaPlacementContext;
       prompt: string;
       title?: string;
       model?: string;

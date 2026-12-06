@@ -28,11 +28,15 @@ import {
   videoGenerationDetails,
 } from "../media-generation-details.js";
 import { manualMediaTaskSchema } from "./manual-media-task-schema.js";
+import { extractReferenceAssetIds } from "./reference-assets.js";
 
 // ── Submit function type ───────────────────────────────────────────────────
 
 export type SubmitVideoJobFn = (
-  input: CanonicalVideoRequest & { title?: string | undefined },
+  input: CanonicalVideoRequest & {
+    title?: string | undefined;
+    referenceAssetIds?: string[] | undefined;
+  },
   modelSource?: MediaModelSource,
 ) => Promise<{
   generationDetails?: MediaGenerationDetails;
@@ -171,6 +175,7 @@ export async function runVideoGenerate(
   submitVideoJob?: SubmitVideoJobFn,
   availableModels = getAvailableVideoModels(),
   preference?: VideoGenerationPreference,
+  config?: unknown,
 ): Promise<VideoGenerateResult> {
   let input = rawInput;
   const t0 = Date.now();
@@ -243,7 +248,27 @@ export async function runVideoGenerate(
   if (submitVideoJob) {
     try {
       lap("job_submit", { model: request.model });
-      const jobResult = await submitVideoJob(request, selection.modelSource);
+      const configurable = getAgentConfigurable(config);
+      const referenceAssetIds = extractReferenceAssetIds(
+        [
+          ...(rawInput.inputImages ?? []),
+          ...[...(rawInput.keyframes ?? [])]
+            .sort((a, b) => a.frame - b.frame)
+            .map(({ image }) => image),
+          ...(rawInput.inputVideo ? [rawInput.inputVideo] : []),
+        ],
+        {
+          attachmentMap: configurable.user_attachment_map,
+          attachments: configurable.user_attachments,
+        },
+      );
+      const jobResult = await submitVideoJob(
+        {
+          ...request,
+          ...(referenceAssetIds.length ? { referenceAssetIds } : {}),
+        },
+        selection.modelSource,
+      );
       generationDetails = jobResult.generationDetails ?? generationDetails;
 
       if (jobResult.pending || jobResult.error) {
@@ -369,6 +394,7 @@ export function createVideoGenerateTool(deps?: {
         deps?.availableModels,
         deps?.preference ??
           getAgentConfigurable(config).videoGenerationPreference,
+        config,
       );
     },
     {

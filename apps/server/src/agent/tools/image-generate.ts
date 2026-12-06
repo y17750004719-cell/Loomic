@@ -39,6 +39,7 @@ import {
 import { resolveImageRequestWithMetadata } from "../media-preference-merge.js";
 import { createAsset } from "./asset-service.js";
 import { manualMediaTaskSchema } from "./manual-media-task-schema.js";
+import { extractReferenceAssetIds } from "./reference-assets.js";
 import { resolveAssetImages } from "./resolve-asset-images.js";
 
 function buildImageGenerateSchema(
@@ -167,6 +168,7 @@ export type SubmitImageJobFn = (
       model: string;
       aspectRatioMode?: "provider" | undefined;
       inputImages?: string[] | undefined;
+      referenceAssetIds?: string[] | undefined;
     },
   modelSource?: MediaModelSource,
 ) => Promise<{
@@ -193,6 +195,7 @@ export async function runImageGenerate(
   localStorageRoot?: string,
   explicitPreference?: ImageGenerationPreference,
   mentionedModelIds?: readonly string[],
+  originalReferenceAssetIds: readonly string[] = [],
 ): Promise<ImageGenerateResult> {
   const t0 = Date.now();
   const configurable = getAgentConfigurable(config);
@@ -227,6 +230,15 @@ export async function runImageGenerate(
     };
   }
   let input = selection.request;
+  const referenceAssetIds = [
+    ...new Set([
+      ...originalReferenceAssetIds,
+      ...extractReferenceAssetIds(input.inputImages, {
+        attachmentMap,
+        attachments: configurable.user_attachments,
+      }),
+    ]),
+  ];
   const baseDetails = mediaDetails(
     "image",
     selection.modelSource,
@@ -290,6 +302,7 @@ export async function runImageGenerate(
           // validates this same request before persisting the job payload.
           ...input,
           ...(input.inputImages ? { inputImages: input.inputImages } : {}),
+          ...(referenceAssetIds.length ? { referenceAssetIds } : {}),
         },
         selection.modelSource,
       );
@@ -458,7 +471,12 @@ export function createImageGenerateTool(deps?: {
     async (initialInput: ImageGenerateInput, config) => {
       let input = initialInput;
       const imageVision = deps?.imageVision;
-      const attachmentMap = getAgentConfigurable(config).user_attachment_map;
+      const configurable = getAgentConfigurable(config);
+      const attachmentMap = configurable.user_attachment_map;
+      const referenceAssetIds = extractReferenceAssetIds(input.inputImages, {
+        attachmentMap,
+        attachments: configurable.user_attachments,
+      });
       if (imageVision && input.inputImages?.length) {
         try {
           input = {
@@ -473,8 +491,7 @@ export function createImageGenerateTool(deps?: {
           };
         } catch {
           const preference =
-            deps?.preference ??
-            getAgentConfigurable(config).imageGenerationPreference;
+            deps?.preference ?? configurable.imageGenerationPreference;
           return {
             summary:
               "Reference image could not be read. Use list_images to find an accessible image.",
@@ -504,6 +521,7 @@ export function createImageGenerateTool(deps?: {
         deps?.localStorageRoot,
         deps?.preference,
         deps?.mentionedModelIds,
+        referenceAssetIds,
       );
       return !result.error &&
         (result.assetId || result.imageUrl) &&

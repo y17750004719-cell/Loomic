@@ -60,6 +60,7 @@ import {
 } from "./utils/canvas-images";
 import { SelectedGenerationComposer, nodeTypes } from "./utils/node-registry";
 import { createPreviewQualityController } from "./utils/preview-quality";
+import { computeCanvasVisibleBounds } from "./utils/visible-bounds";
 import { WorkflowCanvasContext } from "./workflow-context";
 import { WorkflowEdgeDeleteButton, WorkflowFlowEdge } from "./workflow-edge";
 import { WorkflowViewportControls } from "./workflow-viewport-controls";
@@ -98,6 +99,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     position: { x: number; y: number };
   } | null>(null);
   const rightInset = breakpoint === "desktop" && chatOpen ? sidebarWidth : 0;
+  const rightInsetRef = useRef(rightInset);
+  rightInsetRef.current = rightInset;
   const graph = useWorkflowGraph(canvas, rightInset);
   const {
     nodes,
@@ -122,7 +125,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const nodesInitialized = useNodesInitialized();
   const [previewQuality] = useState(createPreviewQualityController);
   const [nodeDragging, setNodeDragging] = useState(false);
-  const viewportMotion = useWorkflowViewportMotion(
+  const { focusNode, ...viewportMotionHandlers } = useWorkflowViewportMotion(
     canvasPasteTargetRef,
     reducedMotion,
     (viewport) => {
@@ -130,6 +133,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       previewQuality.settle();
     },
     () => previewQuality.start(),
+    rightInset,
+  );
+  const onAgentNodesAdded = useCallback(
+    (added: WorkflowNode[]) => {
+      const latest = added.at(-1);
+      if (latest) focusNode(latest);
+    },
+    [focusNode],
   );
   useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
@@ -152,6 +163,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       graph,
       history.acceptExternal,
       history.layerHistoryAssetIds,
+      onAgentNodesAdded,
     );
 
   const { selectOutput } = useWorkflowMedia(graph);
@@ -224,7 +236,29 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   runNodeRef.current = runNode;
   useWorkflowRecovery(props, graph);
   useJobPolling(accessToken, graph, addonHost);
-  const { fitView, screenToFlowPosition } = useReactFlow<WorkflowNode, Edge>();
+  const { fitView, getViewport, screenToFlowPosition } = useReactFlow<
+    WorkflowNode,
+    Edge
+  >();
+  const getCanvasVisibleBounds = useCallback(() => {
+    const viewport = getViewport();
+    const rect = canvasPasteTargetRef.current?.getBoundingClientRect();
+    const measured = rect && rect.width > 0 && rect.height > 0;
+    return computeCanvasVisibleBounds(
+      viewport,
+      measured
+        ? rect.width
+        : typeof window !== "undefined"
+          ? window.innerWidth
+          : 0,
+      measured
+        ? rect.height
+        : typeof window !== "undefined"
+          ? window.innerHeight
+          : 0,
+      rightInsetRef.current,
+    );
+  }, [getViewport]);
   const images = useMemo(() => getWorkflowImageItems(nodes), [nodes]);
   const selectedImageIds = useMemo(
     () => selectedWorkflowImageIds(nodes, edges),
@@ -556,7 +590,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             }}
             onSelectionStart={() => setEdgeCut(null)}
             onPaneClick={focusCanvasPasteTarget}
-            {...viewportMotion}
+            {...viewportMotionHandlers}
             isValidConnection={isValidConnection}
             deleteKeyCode={["Backspace", "Delete"]}
             onBeforeDelete={async ({ nodes, edges }) => {
@@ -647,6 +681,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           chatOpen={chatOpen}
           setChatOpen={setChatOpen}
           onWidthChange={setSidebarWidth}
+          getCanvasVisibleBounds={getCanvasVisibleBounds}
           images={images}
           selectedImageIds={selectedImageIds}
           flush={flush}

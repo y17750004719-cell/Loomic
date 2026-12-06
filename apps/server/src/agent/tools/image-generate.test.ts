@@ -6,6 +6,7 @@ import {
   clearProviders,
   registerImageProvider,
 } from "../../generation/providers/registry.js";
+import type { ImageVision } from "../image-vision.js";
 import { createImageGenerateTool, runImageGenerate } from "./image-generate.js";
 
 vi.mock("../../generation/image-generation.js", () => ({
@@ -100,6 +101,50 @@ describe("generate_image schema", () => {
         quality: "max",
         aspectRatio: "5:4",
         inputImages: references,
+      }),
+      expect.any(String),
+    );
+    expect(submit.mock.calls[0]).not.toContainEqual(
+      expect.objectContaining({ referenceAssetIds: expect.anything() }),
+    );
+  });
+
+  it("keeps asset IDs before vision and attachment resolution", async () => {
+    const model = { id: "image:model", displayName: "Image", description: "" };
+    registerImageProvider({
+      name: "image",
+      models: [model],
+      generate: vi.fn(),
+    });
+    const dataUri = "data:image/png;base64,YQ==";
+    const uuid = "550e8400-e29b-41d4-a716-446655440000";
+    const upload = "https://local.test/api/uploads/upload-id/file";
+    const resolveReference = vi.fn(async () => dataUri);
+    const submit = vi.fn(async () => ({ jobId: "job", pending: true }));
+    const generate = createImageGenerateTool({
+      imageVision: { resolveReference } as unknown as ImageVision,
+      submitImageJob: submit,
+    });
+    await generate.invoke(
+      {
+        title: "Image",
+        prompt: "Use these",
+        inputImages: ["asset:media-1", uuid, "attachment", upload],
+      },
+      {
+        configurable: {
+          user_attachment_map: { [uuid]: dataUri, attachment: dataUri },
+        },
+      },
+    );
+    expect(resolveReference).toHaveBeenCalledExactlyOnceWith(
+      "asset:media-1",
+      expect.anything(),
+    );
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        inputImages: [dataUri, dataUri, dataUri, upload],
+        referenceAssetIds: ["media-1", uuid, "attachment", "upload-id"],
       }),
       expect.any(String),
     );

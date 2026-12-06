@@ -1,6 +1,14 @@
 import type { Viewport } from "@xyflow/react";
 
 const DAMPING_MS = 55;
+const MAX_DURATION_MS = 300;
+const EPSILON = 0.15;
+
+export type ViewportMotionOptions = {
+  dampingMs?: number;
+  maxDurationMs?: number;
+  epsilon?: number;
+};
 
 export function createViewportMotion({
   read,
@@ -16,6 +24,7 @@ export function createViewportMotion({
     previousTime: number;
     inputTime: number;
     frame: number;
+    options: Required<ViewportMotionOptions>;
   } | null = null;
   let applying = false;
 
@@ -24,11 +33,12 @@ export function createViewportMotion({
     const current = read();
     // Damping follows elapsed time so 60 Hz and 120 Hz displays feel the same.
     const elapsed = Math.max(0, now - motion.previousTime);
-    const alpha = 1 - Math.exp(-elapsed / DAMPING_MS);
+    const { dampingMs, maxDurationMs, epsilon } = motion.options;
+    const alpha = 1 - Math.exp(-elapsed / dampingMs);
     const target = motion.target;
     const done =
-      now - motion.inputTime >= 300 ||
-      (Math.hypot(target.x - current.x, target.y - current.y) < 0.15 &&
+      now - motion.inputTime >= maxDurationMs ||
+      (Math.hypot(target.x - current.x, target.y - current.y) < epsilon &&
         Math.abs(target.zoom - current.zoom) < 0.0002);
     const next = done
       ? target
@@ -62,17 +72,27 @@ export function createViewportMotion({
     get target() {
       return motion?.target;
     },
-    moveTo(target: Viewport) {
+    moveTo(
+      target: Viewport,
+      {
+        dampingMs = DAMPING_MS,
+        maxDurationMs = MAX_DURATION_MS,
+        epsilon = EPSILON,
+      }: ViewportMotionOptions = {},
+    ) {
       const now = performance.now();
+      const options = { dampingMs, maxDurationMs, epsilon };
       if (motion) {
         motion.target = target;
         motion.inputTime = now;
+        motion.options = options;
       } else {
         motion = {
           target,
           previousTime: now,
           inputTime: now,
           frame: requestAnimationFrame(tick),
+          options,
         };
       }
     },

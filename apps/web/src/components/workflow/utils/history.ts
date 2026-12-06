@@ -145,6 +145,7 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
       error: undefined,
       uploading: undefined,
       origin: undefined,
+      originRunId: undefined,
     };
     if (node.data.referenceImageOrder) {
       data.referenceImageOrder = node.data.referenceImageOrder.flatMap(

@@ -7,6 +7,7 @@ import {
   parseStoredVideoPreference,
 } from "@loomic/shared";
 import type {
+  CanvasVisibleBounds,
   ImageArtifact,
   ImageGenerationPreference,
   StreamEvent,
@@ -57,6 +58,7 @@ type ChatSidebarProps = {
   onToggle: () => void;
   onImageGenerated?: (artifact: ImageArtifact) => void | Promise<void>;
   onVideoGenerated?: (artifact: VideoArtifact) => void | Promise<void>;
+  getCanvasVisibleBounds?: (() => CanvasVisibleBounds | undefined) | undefined;
   beforeSend?: () =>
     | Promise<void>
     | Promise<ReadonlyMap<string, string | null>>;
@@ -81,6 +83,7 @@ export function ChatSidebar({
   onToggle,
   onImageGenerated,
   onVideoGenerated,
+  getCanvasVisibleBounds,
   beforeSend,
   selectedCanvasImageIds,
   onCanvasSync,
@@ -432,6 +435,7 @@ export function ChatSidebar({
   } = useChatSidebarSend({
     messageQueue,
     beforeSend,
+    getCanvasVisibleBounds,
     accessTokenRef,
     activeImageGenerationPreferenceRef,
     activeSessionIdRef,

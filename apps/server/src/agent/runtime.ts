@@ -375,6 +375,9 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         ...(run.accessToken ? { accessToken: run.accessToken } : {}),
         ...(run.userId ? { userId: run.userId } : {}),
         ...(run.canvasId ? { canvasId: run.canvasId } : {}),
+        ...(run.canvasVisibleBounds
+          ? { canvasVisibleBounds: run.canvasVisibleBounds }
+          : {}),
         ...(run.sessionId ? { sessionId: run.sessionId } : {}),
       }) ?? {};
 

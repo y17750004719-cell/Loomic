@@ -1,7 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
+import {
+  LOCAL_USER_ID,
+  LOCAL_WORKSPACE_ID,
+  type MediaPlacementContext,
+  type WorkflowCanvasContent,
+  workflowCanvasContentSchema,
+} from "@loomic/shared";
 import { expect, it } from "vitest";
 import {
   collectImages,
@@ -13,9 +19,123 @@ import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
 import { createJobService } from "../jobs/job-service.js";
 import { insertGeneratedMedia } from "./generated-media-writer.js";
+import { createGeneratedWorkflowNode } from "./generated-workflow-node.js";
 import { emptyWorkflowContent } from "./workflow-canvas-service.js";
 
-async function fixture() {
+const oldImage = (id: string, x: number, y: number) => ({
+  id,
+  type: "image-input",
+  position: { x, y },
+  data: { label: id, assetId: id },
+});
+
+function place(
+  nodes: WorkflowCanvasContent["nodes"],
+  placement?: MediaPlacementContext,
+  viewport = emptyWorkflowContent.viewport,
+) {
+  return createGeneratedWorkflowNode(
+    { ...emptyWorkflowContent, nodes, viewport },
+    "job",
+    {
+      asset_id: "generated",
+      signed_url: "https://fixture.invalid/generated.png",
+      object_path: "generated.png",
+      mime_type: "image/png",
+      width: 400,
+      height: 400,
+    },
+    { placement },
+  ).position;
+}
+
+it("prefers the first matching reference, with active outputs ahead of historical ones", () => {
+  const output = {
+    id: "current",
+    assetId: "generator-output",
+    width: 400,
+    height: 400,
+    mimeType: "image/png",
+    createdAt: new Date(0).toISOString(),
+    jobId: "previous",
+  };
+  const nodes = [
+    oldImage("image-ref", 0, 0),
+    { ...oldImage("image-ref", 0, 1000), id: "copy" },
+    {
+      ...oldImage("video", 2000, 0),
+      type: "video-generator",
+      data: { label: "video", currentOutputId: output.id, outputs: [output] },
+    },
+    {
+      ...oldImage("image-generator", 4000, 0),
+      type: "image-generator",
+      data: { label: "generator", outputs: [output] },
+    },
+  ];
+  expect(
+    place(nodes, { reference_asset_ids: ["image-ref", "generator-output"] }),
+  ).toEqual({ x: 464, y: 1000 });
+  expect(
+    place(nodes, { reference_asset_ids: ["missing", "generator-output"] }),
+  ).toEqual({ x: 2464, y: 0 });
+  expect(
+    place(
+      nodes.filter(({ id }) => id !== "video"),
+      { reference_asset_ids: ["generator-output"] },
+    ),
+  ).toEqual({ x: 4464, y: 0 });
+});
+
+it("searches near the reference when its right side is occupied", () => {
+  const nodes = [
+    oldImage("ref", 0, 0),
+    oldImage("blocker", 464, 0),
+    oldImage("distant", 8000, 8000),
+  ];
+  expect(
+    place(nodes, {
+      reference_asset_ids: ["ref"],
+      visible_bounds: { x: 7500, y: 7500, width: 1400, height: 1000 },
+    }),
+  ).toEqual({ x: 928, y: 0 });
+});
+
+it("falls back from a chat-only reference to the live bounds even on an empty canvas", () => {
+  const placement = {
+    reference_asset_ids: ["chat-only"],
+    visible_bounds: { x: 4000, y: 2000, width: 1200, height: 800 },
+  };
+  expect(place([], placement)).toEqual({ x: 4400, y: 2200 });
+  expect(place([oldImage("old", 0, 0)], placement)).toEqual({
+    x: 4400,
+    y: 2200,
+  });
+  expect(
+    place([oldImage("old", 0, 0)], undefined, { x: -4000, y: -2000, zoom: 1 }),
+  ).toEqual({ x: 4280, y: 2120 });
+});
+
+it("prefers a fully visible free spot and then looks outside when the viewport is full", () => {
+  const frame = {
+    ...oldImage("frame", 400, 300),
+    type: "layer-frame",
+    width: 600,
+    height: 400,
+  };
+  expect(
+    place([frame], {
+      visible_bounds: { x: 0, y: 0, width: 1400, height: 1200 },
+    }),
+  ).toEqual({ x: 500, y: 764 });
+  expect(
+    place([oldImage("full", 0, 0)], {
+      visible_bounds: { x: 0, y: 0, width: 400, height: 400 },
+    }),
+  ).toEqual({ x: 464, y: 0 });
+});
+
+async function fixture(content: WorkflowCanvasContent = emptyWorkflowContent) {
   const root = await mkdtemp(join(tmpdir(), "loomic-agent-workflow-"));
   const env = loadServerEnv(
     { dataRoot: root, localStorageRoot: join(root, "storage") },
@@ -29,7 +149,7 @@ async function fixture() {
     p_name: "Agent workflow",
     p_slug: "agent-workflow",
     p_canvas_type: "workflow",
-    p_canvas_content: emptyWorkflowContent,
+    p_canvas_content: content as never,
   });
   if (created.error) throw created.error;
   const { canvas } = created.data as { canvas: { id: string } };
@@ -94,6 +214,228 @@ async function fixture() {
     },
   };
 }
+
+it.each([512, 256])(
+  "wraps six %s px-wide results after four columns without overlap",
+  async (width) => {
+    const f = await fixture();
+    try {
+      const image = { ...(await f.media()), width };
+      for (let i = 0; i < 6; i++) {
+        const job = await f.job();
+        expect(
+          await insertGeneratedMedia(f.client, f.canvasId, job.id, image, {
+            placement: { run_id: "run-batch" },
+          }),
+        ).toEqual({ canvas_node_id: `agent-${job.id}` });
+      }
+      const { nodes } = workflowCanvasContentSchema.parse(
+        (await f.load()).content,
+      );
+      const nodeWidth = width === 512 ? 400 : 200;
+      expect(nodes.map(({ position }) => position)).toEqual(
+        Array.from({ length: 6 }, (_, index) => ({
+          x: 160 + (index % 4) * (nodeWidth + 64),
+          y: 160 + Math.floor(index / 4) * 464,
+        })),
+      );
+      for (const [index, a] of nodes.entries()) {
+        for (const b of nodes.slice(index + 1)) {
+          expect(
+            a.position.x + nodeWidth <= b.position.x ||
+              b.position.x + nodeWidth <= a.position.x ||
+              a.position.y + 400 <= b.position.y ||
+              b.position.y + 400 <= a.position.y,
+          ).toBe(true);
+        }
+      }
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it("keeps a run's generated images clustered at the visible center", async () => {
+  const oldNode: WorkflowCanvasContent["nodes"][number] = {
+    id: "old",
+    type: "image-input",
+    position: { x: 0, y: 0 },
+    data: { label: "Old" },
+  };
+  const f = await fixture({ ...emptyWorkflowContent, nodes: [oldNode] });
+  try {
+    for (let i = 0; i < 5; i++) {
+      const job = await f.job();
+      await insertGeneratedMedia(
+        f.client,
+        f.canvasId,
+        job.id,
+        await f.media(),
+        {
+          placement: {
+            run_id: "run",
+            visible_bounds: { x: 4000, y: 2000, width: 1200, height: 800 },
+          },
+        },
+      );
+    }
+    const nodes = workflowCanvasContentSchema.parse(
+      (await f.load()).content,
+    ).nodes;
+    expect(nodes.slice(1).map((node) => node.position)).toEqual([
+      { x: 4400, y: 2200 },
+      { x: 4864, y: 2200 },
+      { x: 5328, y: 2200 },
+      { x: 5792, y: 2200 },
+      { x: 4400, y: 2664 },
+    ]);
+    expect(
+      nodes.slice(1).every((node) => node.data.originRunId === "run"),
+    ).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+it("places a generated image beside its canvas reference", async () => {
+  const f = await fixture({
+    ...emptyWorkflowContent,
+    nodes: [
+      {
+        id: "ref",
+        type: "image-input",
+        position: { x: 100, y: 200 },
+        width: 240,
+        height: 160,
+        data: { label: "Reference", assetId: "asset-ref" },
+      },
+    ],
+  });
+  try {
+    const job = await f.job();
+    await insertGeneratedMedia(f.client, f.canvasId, job.id, await f.media(), {
+      placement: { run_id: "run", reference_asset_ids: ["asset-ref"] },
+    });
+    expect(
+      workflowCanvasContentSchema.parse((await f.load()).content).nodes.at(-1)
+        ?.position,
+    ).toEqual({ x: 404, y: 200 });
+  } finally {
+    await f.close();
+  }
+});
+
+it.each([
+  { viewport: { x: 0, y: 0, zoom: 1 }, position: { x: 160, y: 160 } },
+  { viewport: { x: -900, y: -360, zoom: 1 }, position: { x: 1180, y: 480 } },
+  { viewport: { x: 0, y: 0, zoom: 0.5 }, position: { x: 760, y: 440 } },
+])(
+  "places the first image at $position for viewport $viewport",
+  async ({ viewport, position }) => {
+    const f = await fixture({ ...emptyWorkflowContent, viewport });
+    try {
+      const job = await f.job();
+      await insertGeneratedMedia(
+        f.client,
+        f.canvasId,
+        job.id,
+        await f.media(),
+        {},
+      );
+      expect((await f.load()).content).toMatchObject({
+        viewport,
+        nodes: [{ position }],
+      });
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it.each([
+  { frameWidth: 500, expected: { x: 984, y: 0 } },
+  { frameWidth: 1500, expected: { x: 0, y: 634 } },
+])(
+  "avoids a $frameWidth px layer frame while continuing a batch with a video",
+  async ({ frameWidth, expected }) => {
+    const nodes: WorkflowCanvasContent["nodes"] = [
+      {
+        id: "frame",
+        type: "layer-frame",
+        position: { x: 420, y: -80 },
+        width: frameWidth,
+        height: 650,
+        data: { label: "Frame" },
+      },
+      {
+        id: "other-row",
+        type: "image-input",
+        position: { x: 980, y: 1100 },
+        data: { label: "Other row" },
+      },
+      {
+        id: "anchor",
+        type: "image-input",
+        position: { x: 0, y: 0 },
+        data: { label: "Anchor", originRunId: "run" },
+      },
+    ];
+    const f = await fixture({ ...emptyWorkflowContent, nodes });
+    try {
+      const job = await f.job(true);
+      await insertGeneratedMedia(
+        f.client,
+        f.canvasId,
+        job.id,
+        await f.media(true),
+        { placement: { run_id: "run" } },
+      );
+      const saved = workflowCanvasContentSchema.parse((await f.load()).content);
+      expect(saved.nodes.at(-1)).toMatchObject({
+        type: "video-generator",
+        position: expected,
+      });
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+it("places erase results 32 px right of the source and below every blocker", async () => {
+  const nodes: WorkflowCanvasContent["nodes"] = [
+    {
+      id: "source",
+      type: "image-input",
+      position: { x: 80, y: 20 },
+      data: { label: "Source" },
+    },
+    {
+      id: "lower",
+      type: "image-input",
+      position: { x: 520, y: 360 },
+      height: 100,
+      data: { label: "Lower" },
+    },
+    {
+      id: "upper",
+      type: "image-input",
+      position: { x: 500, y: 40 },
+      height: 260,
+      data: { label: "Upper" },
+    },
+  ];
+  const f = await fixture({ ...emptyWorkflowContent, nodes });
+  try {
+    const job = await f.job();
+    await insertGeneratedMedia(f.client, f.canvasId, job.id, await f.media(), {
+      eraseSourceNodeId: "source",
+    });
+    const saved = workflowCanvasContentSchema.parse((await f.load()).content);
+    expect(saved.nodes.at(-1)?.position).toEqual({ x: 512, y: 492 });
+  } finally {
+    await f.close();
+  }
+});
 
 it("keeps a canceled job's late result off the canvas", async () => {
   const f = await fixture();

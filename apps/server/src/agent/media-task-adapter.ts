@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
+  CanvasVisibleBounds,
   ImageGenerationPreference,
+  MediaPlacementContext,
   VideoGenerationPreference,
 } from "@loomic/shared";
 import type { AuthenticatedUser, LocalClient } from "../database/user.js";
@@ -46,8 +48,27 @@ export type MediaRun = {
   accessToken?: string;
   userId?: string;
   canvasId?: string;
+  canvasVisibleBounds?: CanvasVisibleBounds | undefined;
   sessionId?: string;
 };
+
+function buildPlacementContext(
+  run: MediaRun,
+  referenceAssetIds: string[] = [],
+): MediaPlacementContext | undefined {
+  if (!run.canvasId) return undefined;
+  const refs = [
+    ...new Set(referenceAssetIds.filter((id) => id.trim() && id.length <= 200)),
+  ].slice(0, 32);
+  return {
+    run_id: run.runId,
+    ...(refs.length ? { reference_asset_ids: refs } : {}),
+    ...(run.canvasVisibleBounds
+      ? { visible_bounds: run.canvasVisibleBounds }
+      : {}),
+  };
+}
+
 export type MediaTaskAdapter = {
   submitImageJob?: SubmitImageJobFn;
   submitVideoJob?: SubmitVideoJobFn;
@@ -140,6 +161,7 @@ export function createMediaTaskAdapterFactory(options: {
       };
 
       submitImageJob = async (input, modelSource) => {
+        const { referenceAssetIds, ...canonicalInput } = input;
         run.signal.throwIfAborted();
         const jobT0 = Date.now();
         const jobLap = (label: string, extra?: Record<string, unknown>) => {
@@ -167,7 +189,7 @@ export function createMediaTaskAdapterFactory(options: {
 
         const preference = run.imageGenerationPreference;
         const selection = resolveImageRequestWithMetadata(
-          input,
+          canonicalInput,
           preference,
           run.mentionedImageModels,
         );
@@ -178,7 +200,7 @@ export function createMediaTaskAdapterFactory(options: {
               "image",
               modelSource ?? selection.modelSource,
               prepared.model,
-              input,
+              canonicalInput,
             ),
             preference,
             prepared,
@@ -187,6 +209,7 @@ export function createMediaTaskAdapterFactory(options: {
         };
         const generationInput = toImageJobPayload(prepared);
         const idempotencyKey = `${runId}:${createHash("sha256").update(JSON.stringify(generationInput)).digest("hex")}`;
+        const placement = buildPlacementContext(run, referenceAssetIds);
 
         const job = await createJob({
           idempotencyKey,
@@ -196,6 +219,7 @@ export function createMediaTaskAdapterFactory(options: {
           jobType: "image_generation",
           payload: toImageJobPayload(prepared, {
             ...(input.title ? { title: input.title } : {}),
+            ...(placement ? { placement } : {}),
           }),
         });
         jobLap("job_created", {
@@ -305,6 +329,7 @@ export function createMediaTaskAdapterFactory(options: {
       };
 
       submitVideoJob = async (input, modelSource) => {
+        const { referenceAssetIds, ...canonicalInput } = input;
         run.signal.throwIfAborted();
         const jobT0 = Date.now();
         const jobLap = (label: string, extra?: Record<string, unknown>) => {
@@ -331,7 +356,7 @@ export function createMediaTaskAdapterFactory(options: {
         const preference = run.videoGenerationPreference;
         const models = getAvailableVideoModels();
         const selection = resolveVideoRequestWithMetadata(
-          input,
+          canonicalInput,
           preference,
           models,
         );
@@ -354,15 +379,16 @@ export function createMediaTaskAdapterFactory(options: {
           ),
           submission: "queued" as const,
         };
+        const placement = buildPlacementContext(run, referenceAssetIds);
         const job = await createJob({
           workspaceId,
           ...(canvasId ? { canvasId } : {}),
           ...(sessionId ? { sessionId } : {}),
           jobType: "video_generation",
-          payload: toVideoJobPayload(
-            prepared,
-            input.title ? { title: input.title } : {},
-          ),
+          payload: toVideoJobPayload(prepared, {
+            ...(input.title ? { title: input.title } : {}),
+            ...(placement ? { placement } : {}),
+          }),
         });
         jobLap("job_created", {
           jobId: job.id,

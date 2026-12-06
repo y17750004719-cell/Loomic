@@ -1,4 +1,4 @@
-import type { StreamEvent } from "@loomic/shared";
+import type { CanvasVisibleBounds, StreamEvent } from "@loomic/shared";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { StrictMode, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,10 @@ import type { WebSocketHandle } from "../src/hooks/use-websocket";
 const { saveMessage } = vi.hoisted(() => ({ saveMessage: vi.fn() }));
 vi.mock("../src/lib/server-api", () => ({ saveMessage }));
 
-function setup(beforeSend?: () => Promise<void>) {
+function setup(
+  beforeSend?: () => Promise<void>,
+  getCanvasVisibleBounds?: () => CanvasVisibleBounds | undefined,
+) {
   const listeners = new Set<(event: StreamEvent) => void>();
   let run = 0;
   const ws: WebSocketHandle = {
@@ -51,6 +54,7 @@ function setup(beforeSend?: () => Promise<void>) {
       } = useChatSidebarSend({
         messageQueue: queue,
         beforeSend,
+        getCanvasVisibleBounds,
         streaming,
         setStreaming,
         ws: { ...ws, connected },
@@ -118,6 +122,50 @@ afterEach(() => {
 });
 
 describe("queued sending", () => {
+  it("samples canvas bounds when the queued message is sent", async () => {
+    const first = { x: 10, y: 20, width: 800, height: 600 };
+    const second = { ...first, x: 500 };
+    const getCanvasVisibleBounds = vi.fn(() => first);
+    const { result, ws, finish } = setup(undefined, getCanvasVisibleBounds);
+    act(() => {
+      result.current.queue.enqueue(draft("one"));
+      result.current.queue.enqueue(draft("two"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledOnce());
+    expect(ws.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        canvasVisibleBounds: first,
+      }),
+      expect.any(Function),
+    );
+    expect(getCanvasVisibleBounds).toHaveBeenCalledOnce();
+    getCanvasVisibleBounds.mockReturnValue(second);
+    await finish();
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    expect(ws.startRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: "two", canvasVisibleBounds: second }),
+      expect.any(Function),
+    );
+    expect(getCanvasVisibleBounds).toHaveBeenCalledTimes(2);
+    await finish();
+  });
+
+  it.each([undefined, () => undefined])(
+    "omits bounds for an unavailable canvas getter %s",
+    async (getter) => {
+      const { result, ws, finish } = setup(undefined, getter);
+      act(() => {
+        result.current.queue.enqueue(draft("one"));
+        result.current.setStreaming(false);
+      });
+      await waitFor(() => expect(ws.startRun).toHaveBeenCalledOnce());
+      expect(vi.mocked(ws.startRun).mock.lastCall?.[0]).not.toHaveProperty(
+        "canvasVisibleBounds",
+      );
+      await finish();
+    },
+  );
   it("stops only the active message and waits for cancellation before sending the next", async () => {
     const { result, ws, finish } = setup();
     act(() => {

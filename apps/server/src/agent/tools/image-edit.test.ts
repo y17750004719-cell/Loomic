@@ -49,6 +49,9 @@ it("returns workflow insertion details from completed edits", async () => {
   expect(submit).toHaveBeenCalledWith(
     expect.not.objectContaining({ placementWidth: expect.anything() }),
   );
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({ referenceAssetIds: ["asset-1"] }),
+  );
 });
 
 it("leaves GIF defaults to the canonical queue adapter", async () => {

@@ -8,7 +8,11 @@ import { ChatSidebar } from "@/components/chat-sidebar";
 import { EditableProjectName } from "@/components/editable-project-name";
 import { useToast } from "@/components/toast";
 import type { CanvasImageItem } from "@/lib/canvas-transform";
-import type { ImageArtifact, VideoArtifact } from "@loomic/shared";
+import type {
+  CanvasVisibleBounds,
+  ImageArtifact,
+  VideoArtifact,
+} from "@loomic/shared";
 import { useCallback, useEffect } from "react";
 import type { WorkflowCanvasProps } from "./types";
 
@@ -18,6 +22,7 @@ export function WorkflowWorkspaceChrome({
   chatOpen,
   setChatOpen,
   onWidthChange,
+  getCanvasVisibleBounds,
   images,
   selectedImageIds,
   flush,
@@ -29,6 +34,7 @@ export function WorkflowWorkspaceChrome({
   chatOpen: boolean;
   setChatOpen: (open: boolean) => void;
   onWidthChange: (width: number) => void;
+  getCanvasVisibleBounds?: (() => CanvasVisibleBounds | undefined) | undefined;
   images: CanvasImageItem[];
   selectedImageIds: string[];
   flush: () => Promise<void>;
@@ -93,6 +99,7 @@ export function WorkflowWorkspaceChrome({
           onToggle={() => setChatOpen(!chatOpen)}
           ws={ws}
           onWidthChange={onWidthChange}
+          getCanvasVisibleBounds={getCanvasVisibleBounds}
           beforeSend={beforeSend ?? flush}
           initialPrompt={props.initialPrompt}
           initialSessionId={props.initialSessionId}

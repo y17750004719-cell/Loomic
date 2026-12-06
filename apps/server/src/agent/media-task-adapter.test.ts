@@ -144,6 +144,7 @@ function fixture(
     | "imageGenerationPreference"
     | "videoGenerationPreference"
     | "mentionedImageModels"
+    | "canvasVisibleBounds"
   > = {},
   registerFixtureVideo = true,
 ) {
@@ -249,6 +250,67 @@ it("cancels a media job created while the Agent is being stopped", async () => {
     "job",
   );
   expect(f.getJobAdmin).not.toHaveBeenCalled();
+});
+
+it("keeps placement metadata out of image idempotency and vendor params", async () => {
+  const f = fixture({
+    canvasVisibleBounds: { x: 0, y: 0, width: 800, height: 600 },
+  });
+  await f.tasks.submitImageJob?.({
+    ...f.input,
+    referenceAssetIds: ["asset-a"],
+  });
+  const first = f.createJob.mock.lastCall?.[1];
+  f.createJob.mockClear();
+  const moved = fixture({
+    canvasVisibleBounds: { x: 1000, y: 500, width: 800, height: 600 },
+  });
+  await moved.tasks.submitImageJob?.({
+    ...moved.input,
+    referenceAssetIds: ["asset-b"],
+  });
+  const second = moved.createJob.mock.lastCall?.[1];
+  expect(first?.idempotencyKey).toBe(second?.idempotencyKey);
+  expect(first?.payload).toMatchObject({
+    placement: {
+      run_id: "run",
+      reference_asset_ids: ["asset-a"],
+      visible_bounds: { x: 0, y: 0, width: 800, height: 600 },
+    },
+  });
+  expect(second?.payload).toMatchObject({
+    placement: {
+      reference_asset_ids: ["asset-b"],
+      visible_bounds: { x: 1000, y: 500, width: 800, height: 600 },
+    },
+  });
+  await moved.tasks.submitVideoJob?.({
+    prompt: "Move",
+    model: "video-model",
+    referenceAssetIds: ["asset-b", "asset-b", ""],
+  });
+  const video = moved.createJob.mock.lastCall?.[1].payload;
+  expect(video).toMatchObject({
+    placement: {
+      run_id: "run",
+      reference_asset_ids: ["asset-b"],
+      visible_bounds: { x: 1000, y: 500, width: 800, height: 600 },
+    },
+  });
+  for (const params of [
+    fromImageJobPayload(first?.payload).params,
+    fromVideoJobPayload(video),
+  ]) {
+    for (const key of [
+      "placement",
+      "visible_bounds",
+      "reference_asset_ids",
+      "referenceAssetIds",
+      "run_id",
+    ]) {
+      expect(params).not.toHaveProperty(key);
+    }
+  }
 });
 
 it("does not cancel a completed media job when the run stops", async () => {
@@ -434,11 +496,13 @@ it("queues two capability-driven Auto choices per medium with canvas-equivalent 
     ...[still, { ...gif, aspectRatioMode: "provider" }].map((input) =>
       toImageJobPayload(prepareCanonicalImageRequest(input), {
         title: input.title,
+        placement: { run_id: "run" },
       }),
     ),
     ...[clip, reference].map((input) =>
       toVideoJobPayload(prepareCanonicalVideoRequest(input), {
         title: input.title,
+        placement: { run_id: "run" },
       }),
     ),
   ]);
@@ -1192,7 +1256,11 @@ it.each([
         effective: { aspectRatio: "auto", resolution },
       });
       const payload = createJob.mock.lastCall?.[1].payload;
-      expect(payload).toEqual({ ...canvas, title: task.title });
+      expect(payload).toEqual({
+        ...canvas,
+        title: task.title,
+        placement: { run_id: "run" },
+      });
       expect(payload).not.toHaveProperty("aspect_ratio");
       expect(payload).not.toHaveProperty("size");
       await submit(payload);

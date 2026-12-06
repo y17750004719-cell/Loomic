@@ -269,7 +269,10 @@ export async function runImageEdit(
   if (submitImageJob) {
     try {
       lap("job_submit", { model: initialInput.model });
-      const jobResult = await submitImageJob(requestInput);
+      const jobResult = await submitImageJob({
+        ...requestInput,
+        referenceAssetIds: [initialInput.sourceAssetId],
+      });
 
       if (jobResult.pending) {
         return {

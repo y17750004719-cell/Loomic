@@ -85,11 +85,22 @@ export const messageMentionSchema = z.discriminatedUnion("mentionType", [
   skillMentionSchema,
 ]);
 
+export const canvasVisibleBoundsSchema = z
+  .object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite().positive(),
+    height: z.number().finite().positive(),
+  })
+  .strict();
+export type CanvasVisibleBounds = z.infer<typeof canvasVisibleBoundsSchema>;
+
 export const runCreateRequestSchema = z.object({
   sessionId: sessionIdSchema,
   conversationId: conversationIdSchema,
   prompt: z.string(),
   canvasId: canvasIdSchema.optional(),
+  canvasVisibleBounds: canvasVisibleBoundsSchema.optional(),
   attachments: z.array(imageAttachmentSchema).optional(),
   imageGenerationPreference: imageGenerationPreferenceSchema.optional(),
   videoGenerationPreference: videoGenerationPreferenceSchema.optional(),
@@ -215,6 +226,7 @@ export const workflowCanvasNodeSchema = z.object({
         .optional(),
       jobId: identifierSchema.optional(),
       originJobId: identifierSchema.optional(),
+      originRunId: identifierSchema.optional(),
       imageAction: z
         .object({
           kind: z.enum([

@@ -5,13 +5,21 @@ import {
   useStoreApi,
 } from "@xyflow/react";
 import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
+import type { WorkflowNode } from "../types";
 import { createViewportMotion } from "../utils/viewport-motion";
+
+const CAMERA_FOLLOW_OPTIONS = {
+  dampingMs: 165,
+  maxDurationMs: 1150,
+  epsilon: 0.25,
+};
 
 export function useWorkflowViewportMotion(
   containerRef: RefObject<HTMLElement | null>,
   reducedMotion: boolean | null,
   onSettled: (viewport: Viewport) => void,
   onStarted?: () => void,
+  rightInset = 0,
 ) {
   const flow = useReactFlow();
   const store = useStoreApi();
@@ -24,7 +32,9 @@ export function useWorkflowViewportMotion(
     latest.current.onStarted();
   }, []);
   const committed = useRef<Viewport | null>(null);
+  const following = useRef(false);
   const commit = useCallback((viewport: Viewport) => {
+    following.current = false;
     const previous = committed.current;
     if (
       !started.current &&
@@ -47,6 +57,44 @@ export function useWorkflowViewportMotion(
     [commit],
   );
   const pan = useRef<{ viewport: Viewport; time: number }[] | null>(null);
+  const focusNode = useCallback(
+    (
+      node: Pick<WorkflowNode, "position" | "width" | "height" | "measured">,
+    ) => {
+      const bounds = containerRef.current?.getBoundingClientRect();
+      const { width, height } =
+        bounds && bounds.width > 0 && bounds.height > 0
+          ? bounds
+          : { width: window.innerWidth, height: window.innerHeight };
+      const usableWidth = Math.max(0, width - rightInset);
+      if (usableWidth <= 0 || height <= 0) return;
+
+      const current = latest.current.flow.getViewport();
+      const nodeWidth = node.width ?? node.measured?.width ?? 400;
+      const nodeHeight = node.height ?? node.measured?.height ?? 400;
+      const target = {
+        x: usableWidth / 2 - (node.position.x + nodeWidth / 2) * current.zoom,
+        y: height / 2 - (node.position.y + nodeHeight / 2) * current.zoom,
+        zoom: current.zoom,
+      };
+      if (Math.hypot(target.x - current.x, target.y - current.y) < 1) {
+        if (following.current) motion.stop();
+        return;
+      }
+
+      pan.current = null;
+      if (reducedMotion) {
+        motion.stop(false);
+        void latest.current.flow.setViewport(target);
+        commit(target);
+        return;
+      }
+      following.current = true;
+      start();
+      motion.moveTo(target, CAMERA_FOLLOW_OPTIONS);
+    },
+    [commit, containerRef, motion, reducedMotion, rightInset, start],
+  );
 
   useEffect(() => {
     // Match the 40 px handle hit area even when the canvas is zoomed out.
@@ -63,6 +111,9 @@ export function useWorkflowViewportMotion(
     const stop = () => {
       motion.stop();
       pan.current = null;
+    };
+    const interruptFollow = () => {
+      if (following.current) stop();
     };
     const wheel = (event: WheelEvent) => {
       if (
@@ -109,12 +160,18 @@ export function useWorkflowViewportMotion(
     window.addEventListener("pointerdown", stop, true);
     window.addEventListener("keydown", stop, true);
     window.addEventListener("blur", stop);
+    window.addEventListener("wheel", interruptFollow, {
+      capture: true,
+      passive: true,
+    });
     return () => {
       container.removeEventListener("wheel", wheel, true);
       window.removeEventListener("pointerdown", stop, true);
       window.removeEventListener("keydown", stop, true);
       window.removeEventListener("blur", stop);
+      window.removeEventListener("wheel", interruptFollow, true);
       motion.stop(false);
+      following.current = false;
     };
   }, [containerRef, motion, reducedMotion, start, store]);
 
@@ -122,6 +179,7 @@ export function useWorkflowViewportMotion(
     (event, viewport) => {
       if (motion.applying) return;
       motion.stop(false);
+      following.current = false;
       start();
       pan.current =
         !reducedMotion &&
@@ -138,6 +196,7 @@ export function useWorkflowViewportMotion(
     (event, viewport) => {
       if (motion.applying) return;
       motion.stop(false);
+      following.current = false;
       const samples = pan.current;
       if (!samples) return;
       const previous = samples[samples.length - 1];
@@ -189,5 +248,5 @@ export function useWorkflowViewportMotion(
     [commit, motion, reducedMotion],
   );
 
-  return { onMoveStart, onMove, onMoveEnd };
+  return { onMoveStart, onMove, onMoveEnd, focusNode };
 }

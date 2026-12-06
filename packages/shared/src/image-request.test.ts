@@ -13,6 +13,7 @@ import {
 import {
   createImageJobRequestSchema,
   imageGenerationPayloadSchema,
+  videoGenerationPayloadSchema,
 } from "./job-contracts.js";
 
 describe("canonical image request", () => {
@@ -69,6 +70,31 @@ describe("canonical image request", () => {
         schema.parse({ prompt: "test", api_version: "v2" }),
       ).toThrow();
     }
+  });
+
+  it("accepts internal placement on generation payloads but not HTTP requests", () => {
+    const placement = {
+      run_id: "run",
+      reference_asset_ids: ["asset"],
+      visible_bounds: { x: 0, y: 0, width: 800, height: 600 },
+    };
+    expect(
+      imageGenerationPayloadSchema.parse({ prompt: "test", placement })
+        .placement,
+    ).toEqual(placement);
+    expect(
+      videoGenerationPayloadSchema.parse({ prompt: "test", placement })
+        .placement,
+    ).toEqual(placement);
+    expect(() =>
+      imageGenerationPayloadSchema.parse({
+        prompt: "test",
+        placement: { ...placement, extra: true },
+      }),
+    ).toThrow();
+    expect(() =>
+      createImageJobRequestSchema.parse({ prompt: "test", placement }),
+    ).toThrow();
   });
 });
 

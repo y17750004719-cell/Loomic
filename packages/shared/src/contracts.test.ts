@@ -8,6 +8,7 @@ import type { ZodType } from "zod";
 import {
   DEFAULT_RUN_FAILED_MESSAGE,
   type Database,
+  canvasVisibleBoundsSchema,
   contextStatusSchema,
   createWorkflowCanvasContentSchema,
   errorCodeValues,
@@ -43,6 +44,27 @@ const databaseTypeSource = readFileSync(
 );
 
 describe("@loomic/shared contracts", () => {
+  it("validates finite visible bounds and passes them through run requests", () => {
+    const bounds = { x: -400, y: 20, width: 800, height: 600 };
+    expect(canvasVisibleBoundsSchema.parse(bounds)).toEqual(bounds);
+    for (const invalid of [
+      { ...bounds, width: 0 },
+      { ...bounds, height: -1 },
+      { ...bounds, height: Number.POSITIVE_INFINITY },
+      { ...bounds, x: Number.NaN },
+      { ...bounds, y: Number.NEGATIVE_INFINITY },
+      { ...bounds, extra: true },
+    ])
+      expect(canvasVisibleBoundsSchema.safeParse(invalid).success).toBe(false);
+    expect(
+      runCreateRequestSchema.parse({
+        sessionId: "s",
+        conversationId: "c",
+        prompt: "p",
+        canvasVisibleBounds: bounds,
+      }).canvasVisibleBounds,
+    ).toEqual(bounds);
+  });
   it("resolves region editing only from objective input capabilities", () => {
     expect(
       resolveRegionEditStrategy({
@@ -669,6 +691,7 @@ describe("@loomic/shared contracts", () => {
       prompt: "Hello",
     });
     expect(result.canvasId).toBeUndefined();
+    expect(result.canvasVisibleBounds).toBeUndefined();
   });
 
   it("accepts optional attachments in run creation", () => {

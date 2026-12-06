@@ -16,7 +16,7 @@ import {
 
 afterEach(clearProviders);
 
-const metasoModel: AvailableVideoModel = {
+const metasoModel = {
   id: "metaso/minimax-h3",
   displayName: "MiniMax H3 (Metaso)",
   description: "Metaso H3",
@@ -33,7 +33,7 @@ const metasoModel: AvailableVideoModel = {
     maxResolution: "1080p",
     maxInputImages: 2,
   },
-};
+} satisfies AvailableVideoModel;
 
 function input(
   overrides: Partial<Parameters<typeof runVideoGenerate>[0]> = {},
@@ -50,6 +50,47 @@ function input(
 }
 
 describe("runVideoGenerate capability enforcement", () => {
+  it("keeps the image, sorted keyframe and video reference IDs in request order", async () => {
+    const submit = vi
+      .fn<SubmitVideoJobFn>()
+      .mockResolvedValue({ jobId: "job", pending: true });
+    const model = {
+      ...metasoModel,
+      capabilities: { ...metasoModel.capabilities, videoToVideo: true },
+      limits: { ...metasoModel.limits, maxInputImages: 5 },
+    };
+    registerVideoProvider({
+      name: model.provider,
+      models: [model],
+      generate: vi.fn(),
+    });
+    const attachment = "data:image/png;base64,YQ==";
+    await runVideoGenerate(
+      input({
+        inputImages: ["https://local.test/api/uploads/first/file", attachment],
+        keyframes: [
+          { frame: 20, image: "https://local.test/api/assets/last" },
+          { frame: 10, image: "https://local.test/api/assets/middle" },
+        ],
+        inputVideo: "https://local.test/api/assets/source-video",
+      }),
+      submit,
+      [model],
+      undefined,
+      {
+        configurable: {
+          user_attachments: [{ assetId: "attachment", dataUri: attachment }],
+        },
+      },
+    );
+    expect(submit.mock.calls[0]?.[0].referenceAssetIds).toEqual([
+      "first",
+      "attachment",
+      "middle",
+      "last",
+      "source-video",
+    ]);
+  });
   it("does not send the schema's audio default to a model without audio capability", async () => {
     const submit = vi.fn<SubmitVideoJobFn>().mockResolvedValue({
       jobId: "job-1",
@@ -76,6 +117,7 @@ describe("runVideoGenerate capability enforcement", () => {
 
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("enableAudio");
+    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("referenceAssetIds");
   });
 
   it("rejects unsupported reference video and excess images before calling the provider", async () => {
