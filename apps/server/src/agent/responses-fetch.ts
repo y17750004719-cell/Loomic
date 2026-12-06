@@ -5,6 +5,7 @@ type ResponsesFetchOptions = {
   connectionId: string;
   fetchImpl?: typeof fetch;
   model: string;
+  retry?: boolean;
   retryDelayMs?: number;
 };
 
@@ -18,7 +19,8 @@ export function createResponsesFetch(
     const signal =
       init?.signal ??
       (template instanceof Request ? template.signal : undefined);
-    const canReplay = !(init?.body instanceof ReadableStream);
+    const canReplay =
+      options.retry !== false && !(init?.body instanceof ReadableStream);
     const context = {
       model: options.model,
       protocol: "responses",

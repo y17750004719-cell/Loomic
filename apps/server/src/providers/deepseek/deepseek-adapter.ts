@@ -47,27 +47,38 @@ export function createDeepSeekChatModel(options: {
   apiKey: string;
   modelName: string;
   maxTokens: number;
+  maxRetries?: number;
   fetchImpl?: typeof fetch;
 }): ChatOpenAICompletions {
+  const retryOptions =
+    options.maxRetries === undefined ? {} : { maxRetries: options.maxRetries };
   return new ChatOpenAICompletions({
+    ...retryOptions,
     apiKey: options.apiKey,
     model: options.modelName,
     maxTokens: options.maxTokens,
     streaming: true,
     configuration: {
       baseURL: DEEPSEEK_CONFIG.baseUrl,
-      fetch: createDeepSeekFetch(options.fetchImpl),
+      ...retryOptions,
+      fetch: createDeepSeekFetch(
+        options.fetchImpl,
+        options.maxRetries === undefined,
+      ),
     },
   });
 }
 
-function createDeepSeekFetch(fetchImpl: typeof fetch = fetch): typeof fetch {
+function createDeepSeekFetch(
+  fetchImpl: typeof fetch = fetch,
+  retry = true,
+): typeof fetch {
   return async (input, init) => {
     const template = input instanceof Request ? input.clone() : input;
     const signal =
       init?.signal ??
       (template instanceof Request ? template.signal : undefined);
-    const canReplay = !(init?.body instanceof ReadableStream);
+    const canReplay = retry && !(init?.body instanceof ReadableStream);
 
     for (let attempt = 0; ; attempt++) {
       try {

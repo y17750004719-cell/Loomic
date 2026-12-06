@@ -21,12 +21,17 @@ type Preview = {
   height: number;
 };
 
-function contextKey(runtime: unknown) {
+export function contextKey(runtime: unknown) {
   const config = getAgentConfigurable(runtime);
-  return JSON.stringify([config.user_id, config.session_id, config.canvas_id]);
+  return JSON.stringify([
+    config.user_id,
+    config.session_id,
+    config.canvas_id,
+    config.thread_id,
+  ]);
 }
 
-function executionKey(runtime: unknown) {
+export function executionKey(runtime: unknown) {
   const ns =
     (runtime as { configurable?: { checkpoint_ns?: string } })?.configurable
       ?.checkpoint_ns ?? "";
@@ -64,6 +69,40 @@ export function createImageVision(deps: {
         return true;
       }),
     };
+  }
+
+  async function referenceBuffer(
+    imageRef: string,
+    runtime: unknown,
+    allowProviderUrl: boolean,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    const attachments = getAgentConfigurable(runtime).user_attachment_map;
+    const attachmentId = imageRef.replace(/^asset:/, "");
+    const attachment =
+      attachments && Object.hasOwn(attachments, attachmentId)
+        ? attachments[attachmentId]
+        : undefined;
+    const generatedUrl = generated.get(contextKey(runtime))?.get(imageRef)?.url;
+    const inline = attachment ?? generatedUrl;
+    if (inline?.startsWith("data:image/") && inline.includes(",")) {
+      return Buffer.from(inline.slice(inline.indexOf(",") + 1), "base64");
+    }
+    const { client, scope, images } = await catalog(runtime);
+    signal?.throwIfAborted();
+    const image = images.find((candidate) => candidate.imageRef === imageRef);
+    if (!image)
+      throw new Error(
+        "Reference image is unavailable in the current conversation and canvas.",
+      );
+    return readCatalogImage(
+      client,
+      image,
+      scope.workspaceId,
+      deps.localStorageRoot,
+      allowProviderUrl,
+    );
   }
 
   const list = tool(
@@ -316,29 +355,40 @@ export function createImageVision(deps: {
       }
       return imageRef;
     },
+    clearPreviews(runtime: unknown) {
+      previews.delete(executionKey(runtime));
+    },
+    async readImageBuffer(
+      imageRef: string,
+      runtime: unknown,
+      signal?: AbortSignal,
+    ) {
+      const buffer = await referenceBuffer(imageRef, runtime, false, signal);
+      const { width, height, orientation, format } = await imageInfo(buffer);
+      signal?.throwIfAborted();
+      const rotated =
+        orientation !== undefined && orientation >= 5 && orientation <= 8;
+      return {
+        buffer,
+        width: rotated ? height : width,
+        height: rotated ? width : height,
+        mimeType: imageMime(format),
+      };
+    },
     async resolveReference(imageRef: string, runtime: unknown) {
-      const { client, scope, images } = await catalog(runtime);
-      const image = images.find((candidate) => candidate.imageRef === imageRef);
-      if (!image)
-        throw new Error(
-          "Reference image is unavailable in the current conversation and canvas.",
-        );
-      const buffer = await readCatalogImage(
-        client,
-        image,
-        scope.workspaceId,
-        deps.localStorageRoot,
-      );
-      const metadata = await sharp(buffer).metadata();
-      const mime =
-        metadata.format === "jpeg"
-          ? "image/jpeg"
-          : metadata.format === "svg"
-            ? "image/svg+xml"
-            : `image/${metadata.format ?? "png"}`;
-      return `data:${mime};base64,${buffer.toString("base64")}`;
+      const buffer = await referenceBuffer(imageRef, runtime, true);
+      const metadata = await imageInfo(buffer);
+      return `data:${imageMime(metadata.format)};base64,${buffer.toString("base64")}`;
     },
   };
+}
+
+function imageInfo(buffer: Buffer) {
+  return sharp(buffer, { limitInputPixels: 64 * 1024 * 1024 }).metadata();
+}
+
+function imageMime(format: string | undefined) {
+  return format === "svg" ? "image/svg+xml" : `image/${format ?? "png"}`;
 }
 
 export type ImageVision = ReturnType<typeof createImageVision>;

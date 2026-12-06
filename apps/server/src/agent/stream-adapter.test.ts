@@ -141,6 +141,47 @@ describe("adaptDeepAgentStream", () => {
       expect.objectContaining({ type: "run.completed" }),
     ]);
   });
+  it("suppresses raw critic output and counts only its explicit usage record", async () => {
+    const usage = { inputTokens: 80, outputTokens: 20, totalTokens: 100 };
+    const events = await collect(
+      adaptDeepAgentStream({
+        ...options,
+        stream: (async function* () {
+          const chunk = new AIMessageChunk({
+            content: '[{"verdict":"private"}]',
+            additional_kwargs: { reasoning_content: "internal" },
+            response_metadata: {
+              usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+            },
+          });
+          for (const event of ["on_chat_model_stream", "on_chat_model_end"])
+            yield {
+              event,
+              tags: ["loomic:visual-critic"],
+              run_id: "critic",
+              data: { chunk, output: chunk },
+            };
+          yield {
+            event: "on_custom_event",
+            name: "loomic.usage.recorded",
+            data: { id: "critic-usage", kind: "critic", durationMs: 20, usage },
+          };
+        })(),
+      }),
+    );
+    expect(events).toEqual([
+      expect.objectContaining({ type: "run.started" }),
+      expect.objectContaining({
+        type: "run.completed",
+        usage,
+        performance: expect.objectContaining({
+          requestCount: 1,
+          usageByKind: { critic: usage },
+          requests: [{ kind: "critic", latencyMs: 20 }],
+        }),
+      }),
+    ]);
+  });
   it("emits message deltas and a terminal completion for an SSE-style stream", async () => {
     const events = await collect(
       adaptDeepAgentStream({

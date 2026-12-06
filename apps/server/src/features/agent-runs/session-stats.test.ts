@@ -127,3 +127,20 @@ it("weights tool timings across runs and keeps the tool window bounded", () => {
   });
   expect(result.usage.usageByKind?.main).toEqual(result.usage.usage);
 });
+
+it("aggregates critic usage alongside older runs without a critic", () => {
+  const critic = { inputTokens: 20, outputTokens: 5, totalTokens: 25 };
+  const result = aggregateSessionStats("session", [
+    { status: "completed", usage, performance },
+    {
+      status: "completed",
+      usage: critic,
+      performance: {
+        ...performance,
+        usageByKind: { critic },
+        requests: [{ kind: "critic", latencyMs: 40 }],
+      },
+    },
+  ]);
+  expect(result.usage.usageByKind?.critic).toEqual(critic);
+});

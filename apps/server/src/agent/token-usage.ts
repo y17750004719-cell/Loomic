@@ -12,6 +12,11 @@ function count(...values: unknown[]): number | undefined {
   );
 }
 
+export const INTERNAL_MODEL_TAGS = new Set([
+  "loomic:compaction",
+  "loomic:visual-critic",
+]);
+
 /** Normalize complete request samples, never text deltas or cumulative run totals. */
 export function extractUsage(response: unknown): TokenUsage | undefined {
   const message = record(response);

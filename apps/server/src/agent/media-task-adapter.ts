@@ -228,6 +228,7 @@ export function createMediaTaskAdapterFactory(options: {
               pollCount,
               status: "status_unavailable",
             });
+            jobIds.delete(job.id);
             return { jobId: job.id, generationDetails, pending: true };
           }
 
@@ -295,6 +296,7 @@ export function createMediaTaskAdapterFactory(options: {
         }
 
         jobLap("job_poll_done", { pollCount, status: "background" });
+        jobIds.delete(job.id);
         return {
           generationDetails,
           jobId: job.id,

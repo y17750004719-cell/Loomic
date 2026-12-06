@@ -5,15 +5,15 @@ import {
 } from "@langchain/core/messages";
 
 /** Copy the message without losing LangChain's type, IDs or tool-call fields. */
-export function withContent(
-  message: BaseMessage,
+export function withContent<Message extends BaseMessage>(
+  message: Message,
   content: BaseMessage["content"],
-): BaseMessage {
+): Message {
   const stored = message.toDict();
   return mapStoredMessageToChatMessage({
     ...stored,
     data: { ...stored.data, content },
-  } as StoredMessage);
+  } as StoredMessage) as Message;
 }
 
 /** Older attachments remain discoverable through the scoped image catalog. */

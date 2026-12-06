@@ -6,6 +6,7 @@ export const modelRuleSchema = z
     category: z.enum(["chat", "image", "video"]).optional(),
     baseModel: z.string().trim().min(1).max(200).optional(),
     supportsThinking: z.boolean().optional(),
+    supportsVision: z.boolean().optional(),
   })
   .strict();
 export const modelRulesSchema = z.record(modelRuleSchema);

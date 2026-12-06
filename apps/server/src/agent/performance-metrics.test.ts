@@ -88,6 +88,34 @@ it("tracks subagents, summaries with missing usage, and non-streaming calls with
   ]);
 });
 
+it("keeps critic latency and usage separate from main and summary samples", () => {
+  const collector = new PerformanceMetricsCollector(() => 0);
+  const usage = { inputTokens: 40, outputTokens: 10, totalTokens: 50 };
+  collector.observe({
+    event: "on_chat_model_start",
+    run_id: "critic-model",
+    tags: ["loomic:visual-critic"],
+  });
+  collector.observe({
+    event: "on_chat_model_end",
+    run_id: "critic-model",
+    tags: ["loomic:visual-critic"],
+  });
+  const record = {
+    event: "on_custom_event",
+    name: "loomic.usage.recorded",
+    data: { kind: "critic", id: "sample", durationMs: 40, usage },
+  };
+  collector.observe(record);
+  collector.observe(record);
+  expect(collector.snapshot()).toMatchObject({
+    requestCount: 1,
+    usageSampleCount: 1,
+    usageByKind: { critic: usage },
+    requests: [{ kind: "critic", latencyMs: 40 }],
+  });
+});
+
 it("unions parallel tool intervals without mistaking a parent and its child for parallel tools", () => {
   let time = 0;
   const collector = new PerformanceMetricsCollector(() => time);

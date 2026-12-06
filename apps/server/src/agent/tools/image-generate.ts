@@ -299,7 +299,7 @@ export async function runImageGenerate(
         return {
           generationDetails,
           summary:
-            "Image generation continues in the background. It will appear on the canvas when ready. Do not resubmit this request; the user can keep chatting.",
+            "Image generation continues in the background. No new image is ready yet. It will appear on the canvas when ready. Do not view or evaluate older images, or resubmit this request.",
           jobId: jobResult.jobId,
           ...(jobResult.canvasNodeId
             ? { canvasNodeId: jobResult.canvasNodeId }
