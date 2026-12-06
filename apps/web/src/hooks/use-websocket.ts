@@ -12,7 +12,12 @@ import { normalizeStreamEvent } from "@loomic/shared";
 import { clientLogger } from "../lib/client-logger";
 import { getServerBaseUrl } from "../lib/env";
 
-type EventCallback = (event: StreamEvent) => void;
+type AckCallback = (ack: WsCommandAck) => void;
+type EventCallback = (
+  event: StreamEvent,
+  seq?: number,
+  replay?: boolean,
+) => void;
 type RPCHandler = (
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
@@ -23,10 +28,14 @@ export type WebSocketHandle = {
     payload: RunCreateRequest,
     onAck?: (ack: WsCommandAck) => void,
   ) => void;
-  cancelRun: (runId: string) => void;
+  cancelRun: (runId: string, onAck?: AckCallback) => void;
   onEvent: (cb: EventCallback) => () => void;
   registerRPC: (method: string, handler: RPCHandler) => () => void;
-  resumeCanvas: (canvasId: string, onAck?: (ack: WsCommandAck) => void) => void;
+  resumeCanvas: (
+    canvasId: string,
+    onAck?: AckCallback,
+    sessionId?: string,
+  ) => void;
 };
 
 export function useWebSocket(getToken: () => string | null): WebSocketHandle {
@@ -45,6 +54,7 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
   const ackListeners = useRef<Map<string, (ack: WsCommandAck) => void>>(
     new Map(),
   );
+  const resumeAcks = useRef<Array<AckCallback | undefined>>([]);
   const rpcHandlers = useRef<Map<string, RPCHandler>>(new Map());
 
   const connect = useCallback(() => {
@@ -82,6 +92,7 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
     };
 
     ws.onmessage = (event) => {
+      if (wsRef.current !== ws) return;
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(event.data as string) as Record<string, unknown>;
@@ -105,18 +116,28 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
         }
         for (const cb of eventListeners.current) {
           try {
-            cb(streamEvent);
+            if (typeof msg.seq === "number")
+              cb(streamEvent, msg.seq, msg.replay === true);
+            else cb(streamEvent);
           } catch (listenerErr) {
             // Prevent one listener's error from breaking others
             console.error("[ws] event listener threw:", listenerErr);
           }
         }
       } else if (msg.type === "command.ack") {
-        const cb = ackListeners.current.get(msg.action as string);
+        const ack = msg as unknown as WsCommandAck;
+        const key =
+          ack.action === "agent.cancel"
+            ? `agent.cancel:${ack.payload?.runId}`
+            : ack.action;
+        const cb =
+          key === "canvas.resume"
+            ? resumeAcks.current.shift()
+            : ackListeners.current.get(key);
         if (cb) {
-          ackListeners.current.delete(msg.action as string);
+          ackListeners.current.delete(key);
           try {
-            cb(msg as unknown as WsCommandAck);
+            cb(ack);
           } catch (ackErr) {
             console.error("[ws] ack listener threw:", ackErr);
           }
@@ -134,6 +155,11 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
       // Without this guard, we'd enter a reconnect loop.
       if (wsRef.current !== ws) return;
 
+      // The server may retry the initial run ACK on the replacement socket.
+      const startAck = ackListeners.current.get("agent.run");
+      ackListeners.current.clear();
+      if (startAck) ackListeners.current.set("agent.run", startAck);
+      resumeAcks.current = [];
       setConnected(false);
       wsRef.current = null;
 
@@ -195,12 +221,16 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
 
   useEffect(() => {
     disposed.current = false;
+    setConnected(false);
     connect();
     return () => {
       disposed.current = true;
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-      wsRef.current?.close();
+      const ws = wsRef.current;
       wsRef.current = null;
+      ws?.close();
+      ackListeners.current.clear();
+      resumeAcks.current = [];
     };
   }, [connect]);
 
@@ -244,21 +274,17 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
   );
 
   const cancelRun = useCallback(
-    (runId: string) => {
-      sendCommand("agent.cancel", { runId });
+    (runId: string, onAck?: AckCallback) => {
+      if (sendCommand("agent.cancel", { runId }) && onAck)
+        ackListeners.current.set(`agent.cancel:${runId}`, onAck);
     },
     [sendCommand],
   );
 
   const resumeCanvas = useCallback(
-    (canvasId: string, onAck?: (ack: WsCommandAck) => void) => {
-      if (onAck) {
-        ackListeners.current.set("canvas.resume", onAck);
-      }
-      const sent = sendCommand("canvas.resume", { canvasId, lastSeq: 0 });
-      if (!sent) {
-        ackListeners.current.delete("canvas.resume");
-      }
+    (canvasId: string, onAck?: AckCallback, sessionId?: string) => {
+      if (sendCommand("canvas.resume", { canvasId, sessionId, lastSeq: 0 }))
+        resumeAcks.current.push(onAck);
     },
     [sendCommand],
   );

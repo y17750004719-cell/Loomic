@@ -95,6 +95,25 @@ async function fixture() {
   };
 }
 
+it("keeps a canceled job's late result off the canvas", async () => {
+  const f = await fixture();
+  try {
+    const job = await f.job();
+    const initial = await f.load();
+    const { error } = await f.client
+      .from("background_jobs")
+      .update({ status: "canceled" })
+      .eq("id", job.id);
+    expect(error).toBeNull();
+    await expect(
+      insertGeneratedMedia(f.client, f.canvasId, job.id, await f.media(), {}),
+    ).resolves.toEqual({});
+    expect(await f.load()).toEqual(initial);
+  } finally {
+    await f.close();
+  }
+});
+
 it("atomically appends concurrent image/video results once and exposes real image assets to Agent", async () => {
   const f = await fixture();
   try {

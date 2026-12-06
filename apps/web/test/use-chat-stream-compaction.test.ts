@@ -61,6 +61,30 @@ it("stops orphaned tool spinners when a run completes without tool results", () 
   hook.unmount();
 });
 
+it("applies repeated cancellation events only once", () => {
+  let messages: Message[] = [
+    { id: "assistant", role: "assistant", contentBlocks: [] },
+  ];
+  const hook = renderHook(() =>
+    useChatStream((_session, update) => {
+      messages = update(messages);
+    }),
+  );
+  const event = {
+    type: "run.canceled" as const,
+    runId: "run",
+    timestamp: "2026-11-07T12:00:00Z",
+  };
+  act(() => {
+    hook.result.current.applyStreamEvent(event, "assistant", "session");
+    hook.result.current.applyStreamEvent(event, "assistant", "session");
+  });
+  expect(messages[0]?.contentBlocks).toEqual([
+    { type: "text", text: "已停止生成。" },
+  ]);
+  hook.unmount();
+});
+
 it("adds and deduplicates compaction notices without changing historical messages", () => {
   const historical: ContentBlock[] = [{ type: "text", text: "Past message" }];
   let messages: Message[] = [

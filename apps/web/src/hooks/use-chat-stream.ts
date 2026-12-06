@@ -256,21 +256,28 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           break;
 
         case "run.canceled":
-          // Clean up running tool blocks when run is aborted (e.g. billing error)
           update((prev) =>
             prev.map((m) => {
-              if (m.id !== assistantId) return m;
-              const hasRunning = m.contentBlocks.some(
-                (b) => b.type === "tool" && b.status === "running",
-              );
-              if (!hasRunning) return m;
+              const last = m.contentBlocks.at(-1);
+              if (
+                m.id !== assistantId ||
+                (last?.type === "text" && last.text === "已停止生成。")
+              )
+                return m;
               return {
                 ...m,
-                contentBlocks: m.contentBlocks.map((block) =>
-                  block.type === "tool" && block.status === "running"
-                    ? { ...block, status: "completed" as const }
-                    : block,
-                ),
+                contentBlocks: [
+                  ...m.contentBlocks.map((block) =>
+                    block.type === "tool" && block.status === "running"
+                      ? {
+                          ...block,
+                          status: "completed" as const,
+                          outputSummary: "已停止生成。",
+                        }
+                      : block,
+                  ),
+                  { type: "text" as const, text: "已停止生成。" },
+                ],
               };
             }),
           );
@@ -301,6 +308,25 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
           // Unknown event types are silently ignored -- new event types may be
           // added server-side before the frontend is updated
           break;
+      }
+
+      if (
+        (event.type === "run.completed" || event.type === "run.canceled") &&
+        event.assistantMessageId
+      ) {
+        const savedId = event.assistantMessageId;
+        update((messages) => {
+          // Reconnect may have fetched the saved reply before replaying its terminal event.
+          if (messages.some((message) => message.id === savedId))
+            return messages.filter(
+              (message) => message.id !== assistantId || message.id === savedId,
+            );
+          return messages.map((message) =>
+            message.id === assistantId
+              ? { ...message, id: savedId, pending: false }
+              : message,
+          );
+        });
       }
     },
     [updateSessionMessages],

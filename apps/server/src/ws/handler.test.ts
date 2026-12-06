@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import websocket from "@fastify/websocket";
 import { AIMessageChunk } from "@langchain/core/messages";
 import { LOCAL_USER_ID } from "@loomic/shared";
@@ -35,6 +36,181 @@ afterEach(async () => {
 });
 
 describe("Agent WebSocket stream", () => {
+  it.each([true, false])(
+    "saves the reply before confirming cancellation (has token: %s)",
+    async (hasToken) => {
+      const createMessage = vi
+        .fn<ChatService["createMessage"]>()
+        .mockResolvedValue({
+          id: "saved-reply",
+          role: "assistant",
+          content: "",
+          createdAt: "2026-12-05T00:00:00.000Z",
+        });
+      const terminal = vi.fn();
+      const streamEvents = vi.fn(
+        (_input: unknown, { signal }: { signal: AbortSignal }) =>
+          (async function* () {
+            if (hasToken)
+              yield {
+                event: "on_chat_model_stream",
+                data: {
+                  chunk: new AIMessageChunk({
+                    content: "Partial reply",
+                    id: "message-1",
+                  }),
+                },
+              };
+            await delay(60_000, undefined, { signal });
+          })(),
+      );
+      const agentRuns = createAgentRunService({
+        agentFactory: () => ({ streamEvents }) as unknown as LoomicAgent,
+        env: loadServerEnv({}, {}),
+        runIdFactory: () => "run-1",
+      });
+      const server = Fastify();
+      servers.push(server);
+      await server.register(websocket);
+      await registerWsRoute(server, {
+        agentRuns,
+        auth: createLocalRequestAuthenticator(),
+        chatService: { createMessage } as unknown as ChatService,
+        connectionManager: new ConnectionManager(),
+      });
+      await server.listen({ host: "127.0.0.1", port: 0 });
+      const address = server.server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Test server did not bind a TCP port");
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/ws`);
+      sockets.push(socket);
+      const events: string[] = [];
+      socket.on("message", (raw) => {
+        const { event } = JSON.parse(raw.toString());
+        if (!event) return;
+        events.push(event.type);
+        if (event.type === "run.canceled") terminal(event);
+        if (event.type === (hasToken ? "message.delta" : "run.started")) {
+          socket.send(
+            JSON.stringify({
+              type: "command",
+              action: "agent.cancel",
+              payload: { runId: event.runId },
+            }),
+          );
+        }
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
+      socket.send(
+        JSON.stringify({
+          type: "command",
+          action: "agent.run",
+          payload: {
+            conversationId: "canvas-1",
+            sessionId: "session-1",
+            prompt: "test",
+          },
+        }),
+      );
+      await vi.waitFor(() => expect(events.at(-1)).toBe("run.canceled"));
+      expect(streamEvents.mock.calls[0]?.[1].signal.aborted).toBe(true);
+      expect(events).not.toContain("run.completed");
+      expect(terminal).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ assistantMessageId: "saved-reply" }),
+      );
+      expect(createMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: LOCAL_USER_ID }),
+        "session-1",
+        expect.objectContaining({
+          content: hasToken ? "Partial reply\n\n已停止生成。" : "已停止生成。",
+          contentBlocks: [
+            ...(hasToken ? [{ type: "text", text: "Partial reply" }] : []),
+            { type: "text", text: "已停止生成。" },
+          ],
+        }),
+      );
+    },
+  );
+
+  it("resumes concurrent runs by session and acknowledges a missing cancellation", async () => {
+    const connectionManager = new ConnectionManager();
+    const ends = new Map<string, () => void>();
+    const agentRuns = {
+      createRun: vi.fn(({ sessionId }) => ({
+        runId: `run-${sessionId}`,
+        status: "accepted",
+      })),
+      cancelRun: vi.fn(() => null),
+      async *streamRun(runId: string) {
+        await new Promise<void>((resolve) => ends.set(runId, resolve));
+      },
+    };
+    const server = Fastify();
+    servers.push(server);
+    await server.register(websocket);
+    await registerWsRoute(server, {
+      agentRuns: agentRuns as never,
+      auth: createLocalRequestAuthenticator(),
+      connectionManager,
+    });
+    await server.listen({ host: "127.0.0.1", port: 0 });
+    const address = server.server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Test server did not bind a TCP port");
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/ws`);
+    sockets.push(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const send = (action: string, payload: Record<string, unknown>) =>
+      socket.send(JSON.stringify({ type: "command", action, payload }));
+    const acks: Array<{ action: string; payload: Record<string, unknown> }> =
+      [];
+    socket.on("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === "command.ack") acks.push(message);
+    });
+    try {
+      for (const sessionId of ["a", "b"])
+        send("agent.run", {
+          conversationId: "canvas",
+          sessionId,
+          prompt: "test",
+        });
+      await vi.waitFor(() => expect(ends.size).toBe(2));
+
+      send("canvas.resume", { canvasId: "canvas", sessionId: "a" });
+      send("canvas.resume", { canvasId: "canvas" });
+      await vi.waitFor(() =>
+        expect(acks.slice(2).map(({ payload }) => payload.activeRunId)).toEqual(
+          ["run-a", "run-b"],
+        ),
+      );
+
+      ends.get("run-b")?.();
+      await vi.waitFor(() =>
+        expect(connectionManager.getActiveRun("canvas", "b")).toBeNull(),
+      );
+      send("agent.cancel", { runId: "run-b" });
+      send("canvas.resume", { canvasId: "canvas", sessionId: "a" });
+      await vi.waitFor(() => expect(acks).toHaveLength(6));
+      expect(acks[4]).toMatchObject({
+        action: "agent.cancel",
+        payload: { runId: "run-b", found: false, error: "Run not found" },
+      });
+      expect(acks[5]?.payload).toMatchObject({
+        activeRunId: "run-a",
+        activeSessionId: "a",
+      });
+    } finally {
+      for (const end of ends.values()) end();
+    }
+  });
+
   it("keeps replacement sockets registered and routes acknowledgements per tab", async () => {
     const connectionManager = new ConnectionManager();
     const agentRuns = {

@@ -20,7 +20,7 @@ import type {
 import type { ChatInputHandle } from "../components/chat-input";
 import { buildChatDraft } from "../lib/chat-message-draft";
 import { clientLogger } from "../lib/client-logger";
-import { runChatStream } from "../lib/run-chat-stream";
+import { type ChatStreamResume, runChatStream } from "../lib/run-chat-stream";
 import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 import type { ReadyAttachment } from "./use-image-attachments";
@@ -62,6 +62,7 @@ export function useChatSidebarSend({
   onImageGenerated,
   onStreamEvent,
   onVideoGenerated,
+  reloadMessages,
   setStreaming,
   showToast,
   streaming,
@@ -90,13 +91,18 @@ export function useChatSidebarSend({
   onImageGenerated?: ((artifact: ImageArtifact) => void) | undefined;
   onStreamEvent?: ((event: StreamEvent, sessionId: string) => void) | undefined;
   onVideoGenerated?: ((artifact: VideoArtifact) => void) | undefined;
+  reloadMessages?: (sessionId: string) => Promise<void>;
   setStreaming: (streaming: boolean) => void;
   showToast: (message: string, variant: "error") => void;
   streaming: boolean;
   updateSessionMessages: MessageUpdater;
   ws: WebSocketHandle;
 }) {
-  const inFlight = useRef<AbortController | null>(null);
+  type ActiveSend = ChatStreamResume & {
+    dispose: AbortController;
+    stop: AbortController;
+  };
+  const inFlight = useRef<ActiveSend | null>(null);
   const activeSessionId = activeSessionIdRef.current;
   const [failure, setFailure] = useState<SendFailure | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: canvas/session changes dispose the previous send, including pending saves.
@@ -105,9 +111,15 @@ export function useChatSidebarSend({
     return () => {
       const attempt = inFlight.current;
       inFlight.current = null;
-      attempt?.abort();
+      attempt?.dispose.abort();
     };
   }, [canvasId, activeSessionId]);
+
+  const stopActiveSend = useCallback(() => {
+    const active = inFlight.current;
+    active?.stop.abort();
+    return Boolean(active);
+  }, []);
 
   const handleSend = useCallback(
     async (
@@ -125,7 +137,11 @@ export function useChatSidebarSend({
       if (streaming || inFlight.current || !currentSessionId || !ws.connected)
         return;
       const attempt = new AbortController();
-      inFlight.current = attempt;
+      const active: ActiveSend = {
+        dispose: attempt,
+        stop: new AbortController(),
+      };
+      inFlight.current = active;
       if (queuedMessage)
         messageQueue?.updateStatus(queuedMessage.id, "sending");
 
@@ -196,10 +212,10 @@ export function useChatSidebarSend({
           }
           return;
         } finally {
-          if (inFlight.current === attempt) inFlight.current = null;
+          if (inFlight.current === active) inFlight.current = null;
         }
         if (attempt.signal.aborted) return;
-        inFlight.current = attempt;
+        inFlight.current = active;
       }
       const {
         text: promptText,
@@ -210,15 +226,22 @@ export function useChatSidebarSend({
       const userMsg = {
         id: `user-${message.id}`,
         role: "user" as const,
+        pending: true,
         contentBlocks,
       };
       if (!queuedMessage) {
         clearComposerAttachments();
         chatInputRef.current?.clearInput();
       }
-      updateSessionMessages(currentSessionId, (prev) =>
-        prev.some((item) => item.id === userMsg.id) ? prev : [...prev, userMsg],
-      );
+      if (!persisted) {
+        updateSessionMessages(currentSessionId, (prev) =>
+          prev.some((item) => item.id === userMsg.id)
+            ? prev.map((item) =>
+                item.id === userMsg.id ? { ...item, pending: true } : item,
+              )
+            : [...prev, userMsg],
+        );
+      }
 
       autoTitleSession(promptText);
 
@@ -230,6 +253,7 @@ export function useChatSidebarSend({
           role: "assistant" as const,
           contentBlocks: [],
           startTime: Date.now(),
+          pending: true,
         },
       ]);
       setStreaming(true);
@@ -244,7 +268,7 @@ export function useChatSidebarSend({
             attempt.signal.addEventListener("abort", onAbort, { once: true });
           });
 
-          await Promise.race([
+          const saved = await Promise.race([
             saveMessage(accessTokenRef.current, currentSessionId, {
               role: "user",
               content: promptText,
@@ -253,12 +277,35 @@ export function useChatSidebarSend({
             aborted,
           ]);
           persisted = true;
+          if (saved?.message) {
+            const savedId = saved.message.id;
+            updateSessionMessages(currentSessionId, (prev) =>
+              prev.flatMap((item) => {
+                if (item.id !== userMsg.id) return [item];
+                if (prev.some((message) => message.id === savedId)) return [];
+                return [{ ...item, id: savedId, pending: false }];
+              }),
+            );
+          }
+        }
+        if (active.stop.signal.aborted) {
+          applyStreamEvent(
+            {
+              type: "run.canceled",
+              runId: assistantId,
+              timestamp: new Date().toISOString(),
+            },
+            assistantId,
+            currentSessionId,
+          );
+          if (queuedMessage) messageQueue?.remove(queuedMessage.id);
+          return;
         }
         const perf = {
           t0Send: performance.now(),
           gotFirstToken: false,
         };
-        await runChatStream(
+        const result = await runChatStream(
           ws,
           {
             sessionId: currentSessionId,
@@ -321,10 +368,40 @@ export function useChatSidebarSend({
             }
           },
           attempt.signal,
+          active.stop.signal,
+          active,
         );
+        if (result === "missing") {
+          applyStreamEvent(
+            {
+              type: "run.completed",
+              runId: assistantId,
+              timestamp: new Date().toISOString(),
+            },
+            assistantId,
+            currentSessionId,
+          );
+          updateSessionMessages(currentSessionId, (prev) =>
+            prev.map((item) =>
+              item.id === assistantId ? { ...item, pending: false } : item,
+            ),
+          );
+          void reloadMessages?.(currentSessionId);
+        }
         if (queuedMessage) messageQueue?.remove(queuedMessage.id);
       } catch (error) {
         if (attempt.signal.aborted) return;
+        if (!persisted && active.stop.signal.aborted) {
+          updateSessionMessages(currentSessionId, (prev) =>
+            prev.filter(
+              (item) =>
+                item.id !== assistantId &&
+                (persisted || item.id !== userMsg.id),
+            ),
+          );
+          if (queuedMessage) messageQueue?.remove(queuedMessage.id);
+          return;
+        }
         console.error("[chat] Send failed:", error);
         if (activeSessionIdRef.current === currentSessionId) {
           setFailure({
@@ -355,7 +432,14 @@ export function useChatSidebarSend({
         );
       } finally {
         attempt.signal.removeEventListener("abort", onAbort);
-        if (inFlight.current === attempt) {
+        updateSessionMessages(currentSessionId, (prev) =>
+          prev.map((item) =>
+            item.pending && (item.id === assistantId || item.id === userMsg.id)
+              ? { ...item, pending: false }
+              : item,
+          ),
+        );
+        if (inFlight.current === active) {
           inFlight.current = null;
           setStreaming(false);
         }
@@ -378,6 +462,7 @@ export function useChatSidebarSend({
       onImageGenerated,
       onStreamEvent,
       onVideoGenerated,
+      reloadMessages,
       setStreaming,
       showToast,
       streaming,
@@ -435,7 +520,7 @@ export function useChatSidebarSend({
     },
     [activeSessionIdRef, showToast],
   );
-  const hasActiveSend = useCallback(() => Boolean(inFlight.current), []);
+  const getActiveSend = useCallback(() => inFlight.current, []);
 
   useEffect(() => {
     if (
@@ -464,8 +549,9 @@ export function useChatSidebarSend({
 
   return {
     handleSend,
+    stopActiveSend,
     pauseResumedQueue,
-    hasActiveSend,
+    getActiveSend,
     queueRecovery: {
       paused: Boolean(failure),
       retry: retryQueue,
