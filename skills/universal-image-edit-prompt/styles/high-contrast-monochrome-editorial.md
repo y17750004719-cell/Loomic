@@ -1,0 +1,7 @@
+### 高对比度黑白杂志人像 + 彩色产品风（`high-contrast-monochrome-editorial`）
+
+#### 风格基座（纯英文）
+
+```text
+Recreate the entire photograph from scratch in ultra-high resolution commercial editorial quality, using the first image strictly as a model identity, wardrobe, high-contrast lighting, and commercial photography style reference, and integrating [SUBJECT] from the second image. Keep the handsome male model's exact intense gaze, tousled dark wavy hair, short stubble beard, and open-collar black button-down shirt rendered in rich high-contrast black-and-white monochrome against a clean, bright white studio backdrop, with all unrelated typography completely removed. [INTERACTION], keeping the front design of [SUBJECT] unobstructed. Render [SUBJECT] in natural full color as the focal point, keeping all brand logos, illustrations, and packaging text crisp, accurate, and undistorted. Re-render the entire scene with unified, dramatic high-contrast chiaroscuro studio lighting from the upper left matching the exact bright-to-black falloff across his face: completely replace the original background lighting on the product with [INTEGRATION], deep tight finger contact shadows (AO), and a soft cast shadow onto his dark collar and neck. Shot on Hasselblad medium format camera, 85mm lens, sharp eyes, natural skin pores, crisp stubble, individual hair strands, no compression artifacts, 8k commercial campaign photography.
+```

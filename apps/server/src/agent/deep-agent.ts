@@ -128,7 +128,7 @@ export function createLoomicDeepAgent(options: {
         return line;
       })
       .join("\n");
-    systemPrompt += `\n\n## Skills\n\nThe following skills are enabled in this workspace:\n${skillsList}`;
+    systemPrompt += `\n\n## Skills\n\nIf the user wants to generate or edit media and a skill produces an image or video prompt, pass the final prompt directly to generate_image or generate_video as appropriate. Skip generation only if the user explicitly asks for prompt text only or asks to defer generation.\n\nThe following skills are enabled in this workspace:\n${skillsList}`;
   }
 
   const imageVision = createImageVision({

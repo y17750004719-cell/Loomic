@@ -1,12 +1,16 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
-import { describe, expect, it } from "vitest";
+import { createAgent } from "langchain";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ProviderConnection, ServerEnv } from "../config/env.js";
 import {
   createDefaultModelSpecifier,
+  createLoomicDeepAgent,
   createStreamingChatModel,
 } from "./deep-agent.js";
+
+vi.mock("langchain", { spy: true });
 
 function deepSeekConnection(
   apiKey?: string,
@@ -37,6 +41,51 @@ function testEnv(providerConnections: ProviderConnection[]): ServerEnv {
     webOrigin: "http://localhost:3000",
   };
 }
+
+it("adds media execution guidance to the workspace Skills section", () => {
+  const agent = createLoomicDeepAgent({
+    env: testEnv([deepSeekConnection("test-key")]),
+    canvasId: "test-canvas",
+    workspaceSkills: [
+      {
+        name: "image-prompt",
+        description: "Build an image prompt.",
+        path: "/workspace/skills/image-prompt/SKILL.md",
+        content: "Build an image prompt.",
+        files: [],
+      },
+    ],
+  });
+  try {
+    const prompt = vi.mocked(createAgent).mock.lastCall?.[0].systemPrompt;
+    expect(typeof prompt).toBe("string");
+    const skillsSection = String(prompt).split("## Skills\n")[1];
+    expect(skillsSection).toContain("**image-prompt**");
+    expect(skillsSection).toContain(
+      "pass the final prompt directly to generate_image or generate_video",
+    );
+    expect(skillsSection).toContain(
+      "Skip generation only if the user explicitly asks for prompt text only or asks to defer generation",
+    );
+  } finally {
+    agent.dispose?.();
+  }
+});
+
+it("omits the Skills section when the workspace provides no skills", () => {
+  const agent = createLoomicDeepAgent({
+    env: testEnv([deepSeekConnection("test-key")]),
+    canvasId: "test-canvas",
+    workspaceSkills: [],
+  });
+  try {
+    const prompt = vi.mocked(createAgent).mock.lastCall?.[0].systemPrompt;
+    expect(typeof prompt).toBe("string");
+    expect(prompt).not.toContain("## Skills");
+  } finally {
+    agent.dispose?.();
+  }
+});
 
 it("requires the exact route for a system-assigned connection ID", () => {
   const connection: ProviderConnection = {
