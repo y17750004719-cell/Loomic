@@ -98,7 +98,7 @@ function buildVideoGenerateSchema(
         .max(50)
         .optional()
         .describe(
-          "Reference image URLs for image-to-video. First image used as first frame. Only for models with I2V capability.",
+          "图生视频的参考图地址。将首帧图放在第一张，其他图片的用途写入提示词。仅选用支持相应参考图输入的模型。",
         ),
       inputVideo: z
         .string()

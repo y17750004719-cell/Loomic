@@ -337,11 +337,11 @@ export function createImageHarness(deps: {
         toolChoice = tools.length ? "none" : undefined;
         messages.push(
           requestOnly(`<pending_generation_guard>
-  Background image jobs still running with no image ready: ${turn.pending
-    .map(({ jobId, rev }) => jobId ?? `rev ${rev}`)
+  以下生图任务仍在后台处理，尚未出图。${turn.pending
+    .map(({ jobId, rev }) => jobId ?? `版本 ${rev}`)
     .map(escapeTaskXml)
-    .join(", ")}.
-  Give one or two concise factual sentences in the user's language. Say these jobs continue in the background and their results will appear on the canvas when ready. Never describe or diagnose pending images or any old image, suggest resubmitting, or call a tool.${turn.outputs.length ? " Only report visual observations from the supplied critic reports for the separately completed images." : ""}
+    .join("、")}
+  用一两句告知用户任务仍在后台处理，完成后自动出现在画布。不要描述待生成的画面、复盘旧图、建议重复提交或调用工具。
 </pending_generation_guard>`),
         );
       } else {
@@ -467,7 +467,7 @@ export function createImageHarness(deps: {
         !explicitGeneratedEdit &&
         (generatedEdit ||
           missing.length < originals.length ||
-          (!args.inputImages?.length && (resetsToText || continuing)))
+          (!args.inputImages?.length && continuing && !resetsToText))
       ) {
         turn.missingWarned = true;
         return refusal(

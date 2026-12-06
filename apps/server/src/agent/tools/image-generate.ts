@@ -82,7 +82,7 @@ function buildImageGenerateSchema(
       outputFormat: imageRequestFields.outputFormat
         .optional()
         .describe(
-          "Output image format. Use GIF only with a model explicitly marked as supporting GIF animation.",
+          "输出格式。GIF 仅用于明确支持 GIF 动画的模型。默认使用自动尺寸，用户明确要求固定尺寸时才指定。invalid_gif_size 表示尺寸与帧数的组合未通过本地校验，尚未发起生成。先说明冲突，可改用自动尺寸或减少帧数。涉及用户硬性要求时，先确认允许调整的参数。",
         ),
       inputImages: z
         .array(z.string())
