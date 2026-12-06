@@ -42,7 +42,7 @@ function testEnv(providerConnections: ProviderConnection[]): ServerEnv {
   };
 }
 
-it("adds media execution guidance to the workspace Skills section", () => {
+it("lists workspace skills after the main media execution guidance", () => {
   const agent = createLoomicDeepAgent({
     env: testEnv([deepSeekConnection("test-key")]),
     canvasId: "test-canvas",
@@ -59,14 +59,12 @@ it("adds media execution guidance to the workspace Skills section", () => {
   try {
     const prompt = vi.mocked(createAgent).mock.lastCall?.[0].systemPrompt;
     expect(typeof prompt).toBe("string");
-    const skillsSection = String(prompt).split("## Skills\n")[1];
-    expect(skillsSection).toContain("**image-prompt**");
-    expect(skillsSection).toContain(
-      "pass the final prompt directly to generate_image or generate_video",
+    const [instructions, skills] = String(prompt).split("## 当前工作区技能\n");
+    expect(instructions).toContain(
+      "把技能产出的最终提示词直接传给对应生成工具",
     );
-    expect(skillsSection).toContain(
-      "Skip generation only if the user explicitly asks for prompt text only or asks to defer generation",
-    );
+    expect(skills).toContain("**image-prompt**");
+    expect(skills).toContain("/workspace/skills/image-prompt/SKILL.md");
   } finally {
     agent.dispose?.();
   }
@@ -81,7 +79,7 @@ it("omits the Skills section when the workspace provides no skills", () => {
   try {
     const prompt = vi.mocked(createAgent).mock.lastCall?.[0].systemPrompt;
     expect(typeof prompt).toBe("string");
-    expect(prompt).not.toContain("## Skills");
+    expect(prompt).not.toContain("## 当前工作区技能");
   } finally {
     agent.dispose?.();
   }

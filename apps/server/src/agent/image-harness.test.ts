@@ -467,6 +467,41 @@ it("replays four-reference revisions, first-call guards, explicit generated edit
   ).toEqual(["asset:new-reference"]);
 });
 
+it.each(["新任务，画一只橘猫", "新任务，画一只橘猫，保留自然光"])(
+  "starts a text-only task on the first call after a referenced task for %s",
+  async (request) => {
+    const f = await fixture();
+    await f.turn(
+      "合成这四张图",
+      [toolReply(generate("first", f.refs))],
+      f.urls(),
+    );
+    const previous = activeCreativeTask(await f.snapshots());
+    expect(previous?.originalRefs).toHaveLength(4);
+    f.submit.mockClear();
+
+    await f.turn(request, [
+      toolReply(generate("cat", [], { prompt: "A ginger cat." })),
+      (messages) => {
+        const result = messages.filter(ToolMessage.isInstance).at(-1);
+        expect(result?.content).not.toContain("guard_missing_original_refs");
+        expect(f.submit).toHaveBeenCalledTimes(1);
+        return new AIMessage("橘猫已生成");
+      },
+    ]);
+
+    const ledger = await f.snapshots();
+    expect(ledger.tasks).toHaveLength(2);
+    expect(ledger.tasks[0]).toEqual(previous);
+    const task = activeCreativeTask(ledger);
+    expect(task?.taskId).not.toBe(previous?.taskId);
+    expect(task?.originalRefs).toEqual([]);
+    expect(task?.revisions).toMatchObject([
+      { rev: 1, parentRev: null, mode: "text_to_image", inputImages: [] },
+    ]);
+  },
+);
+
 it("clears an explicit tool choice when the pending guard removes the last tool", async () => {
   const createUserClient = () => {
     throw new Error("No database in the test");
@@ -774,6 +809,14 @@ it("streams completed images, isolates and meters the critic, and rejects model-
   expect(activeCreativeTask(await f.snapshots())?.revisions[0]).toMatchObject({
     criticReport: { status: "completed", ...criticAnswer },
   });
+  await f.turn("先不生成", [
+    (messages) => {
+      expect(requestText(messages)).toContain(
+        '<avoid source_rev="1">手部比例偏大</avoid>',
+      );
+      return new AIMessage("已记下手部比例问题。");
+    },
+  ]);
 });
 
 it("keeps same-batch completed results and pending jobs distinct", async () => {

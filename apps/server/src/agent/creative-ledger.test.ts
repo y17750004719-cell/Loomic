@@ -307,6 +307,7 @@ it("renders full baseline and rollback prompts, limits timeline and supports edi
   for (const instruction of ["回到上一版", "恢复到上一版", "撤回到上一版"])
     expect(requestedRollback(instruction, task)).toBe(9);
   const xml = formatActiveCreativeTaskXml(task, 2, 20_000);
+  expect(xml).not.toContain("<avoid_regressions>");
   expect(xml).toContain('earlier_count="2"');
   expect(xml.match(/^- rev /gm)).toHaveLength(8);
   expect(xml).toContain(
@@ -321,6 +322,57 @@ it("renders full baseline and rollback prompts, limits timeline and supports edi
   expect(sameBaseline).toContain(task.revisions[9]?.fullPrompt);
   expect(sameBaseline).not.toContain("<rollback_target_full_prompt");
   expect(sameBaseline).not.toContain("prompt shortened for context");
+});
+
+it("recalls up to five distinct issues from the last three revisions with critic issues", async () => {
+  const visibleStart = '边缘 <断裂> & 有"白边"';
+  const longIssue = visibleStart + "😀".repeat(120 - visibleStart.length);
+  const ledger = await createCreativeLedgerStore().update(scope, (value) => {
+    const task = startCreativeTask(value, date);
+    for (const [index, objectiveIssues] of [
+      ["已超过最近三轮的旧问题"],
+      ["主体比例变形", "背景纹理溢出", "阴影过重"],
+      ["边缘有重影", "顶盖光斑"],
+      [],
+      ["顶盖光斑", `${longIssue}尾部应截断`],
+      [],
+    ].entries()) {
+      task.revisions.push(
+        revision(index + 1, "completed", {
+          criticReport: {
+            status: "completed",
+            objectiveIssues,
+            passedChecks: ["主体清晰"],
+            suggestedTweaks: ["柔化阴影"],
+            createdAt: date,
+          },
+        }),
+      );
+    }
+    return true;
+  });
+  const task = activeCreativeTask(ledger);
+  if (!task) throw new Error("Missing task");
+  const xml = formatActiveCreativeTaskXml(task, undefined, 8000);
+  const escapedIssue = `边缘 &lt;断裂&gt; &amp; 有&quot;白边&quot;${"😀".repeat(120 - visibleStart.length)}`;
+  expect(xml).toContain(
+    [
+      "</revision_timeline>",
+      "<avoid_regressions>",
+      '<avoid source_rev="5">顶盖光斑</avoid>',
+      `<avoid source_rev="5">${escapedIssue}</avoid>`,
+      '<avoid source_rev="3">边缘有重影</avoid>',
+      '<avoid source_rev="2">主体比例变形</avoid>',
+      '<avoid source_rev="2">背景纹理溢出</avoid>',
+      "</avoid_regressions>",
+    ].join("\n"),
+  );
+  const cleared = task.revisions[1]?.criticReport;
+  if (!cleared) throw new Error("Missing critic report");
+  cleared.objectiveIssues = ["主体比例变形"];
+  const underLimit = formatActiveCreativeTaskXml(task, undefined, 8000);
+  expect(underLimit.match(/<avoid source_rev=/g)).toHaveLength(4);
+  expect(underLimit).not.toContain("已超过最近三轮的旧问题");
 });
 
 it("keeps explicit user locks ahead of later prompt qualifiers", async () => {

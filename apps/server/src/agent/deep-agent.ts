@@ -118,7 +118,7 @@ export function createLoomicDeepAgent(options: {
   if (wsSkills.length > 0) {
     const skillsList = wsSkills
       .map((s) => {
-        let line = `- **${s.name}**: ${s.description}\n  → Read \`${s.path}\` for full instructions`;
+        let line = `- **${s.name}** ${s.description}\n  完整说明见 \`${s.path}\``;
         if (s.files.length > 0) {
           const counts: Record<string, number> = {};
           for (const f of s.files) {
@@ -128,12 +128,12 @@ export function createLoomicDeepAgent(options: {
           const summary = Object.entries(counts)
             .map(([dir, n]) => `${dir}/ (${n})`)
             .join(", ");
-          line += `\n  → Has: ${summary}`;
+          line += `\n  附带文件 ${summary}`;
         }
         return line;
       })
       .join("\n");
-    systemPrompt += `\n\n## Skills\n\nIf the user wants to generate or edit media and a skill produces an image or video prompt, pass the final prompt directly to generate_image or generate_video as appropriate. Skip generation only if the user explicitly asks for prompt text only or asks to defer generation.\n\nThe following skills are enabled in this workspace:\n${skillsList}`;
+    systemPrompt += `\n\n## 当前工作区技能\n\n${skillsList}`;
   }
 
   const imageVision = createImageVision({
