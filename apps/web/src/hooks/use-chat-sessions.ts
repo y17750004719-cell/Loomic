@@ -18,6 +18,7 @@ export type Message = {
   id: string;
   role: "user" | "assistant";
   contentBlocks: ContentBlock[];
+  pending?: boolean;
   startTime?: number; // Unix timestamp when run.started
 };
 
@@ -120,6 +121,7 @@ export function useChatSessions({
   accessTokenRef.current = accessToken;
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
+  const messageRequest = useRef(0);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const messagesRef = useRef(messages);
@@ -143,6 +145,58 @@ export function useChatSessions({
       }
     },
     [],
+  );
+
+  const selectSession = useCallback((sessionId: string) => {
+    messageRequest.current++;
+    activeSessionIdRef.current = sessionId;
+    setActiveSessionId(sessionId);
+    setMessages(msgCacheRef.current.get(sessionId) ?? []);
+    setMessagesLoading(false);
+  }, []);
+
+  const loadMessages = useCallback(
+    async (sessionId: string, { reload = false } = {}) => {
+      if (activeSessionIdRef.current !== sessionId) return;
+      const request = ++messageRequest.current;
+      const existing = new Map(
+        msgCacheRef.current
+          .get(sessionId)
+          ?.map((message) => [message.id, message]),
+      );
+      const isCurrent = () =>
+        request === messageRequest.current &&
+        activeSessionIdRef.current === sessionId;
+      if (!reload) setMessagesLoading(true);
+      try {
+        const { messages } = await fetchMessages(
+          accessTokenRef.current,
+          sessionId,
+        );
+        if (!isCurrent() || (reload && !messages.length)) return;
+        const mapped = mapServerMessages(messages);
+        const serverIds = new Set(mapped.map(({ id }) => id));
+        updateSessionMessages(sessionId, (previous) => [
+          ...mapped,
+          ...previous.filter(
+            (message) =>
+              !serverIds.has(message.id) &&
+              (message.pending || message !== existing.get(message.id)),
+          ),
+        ]);
+      } catch (err) {
+        if (isCurrent())
+          console.warn("[chat] Failed to load session messages:", err);
+      } finally {
+        if (isCurrent()) setMessagesLoading(false);
+      }
+    },
+    [updateSessionMessages],
+  );
+
+  const reloadMessages = useCallback(
+    (sessionId: string) => loadMessages(sessionId, { reload: true }),
+    [loadMessages],
   );
 
   // ── Load sessions on mount ──
@@ -170,20 +224,16 @@ export function useChatSessions({
               )
             : res.sessions[0];
           if (!target) return;
-          setActiveSessionId(target.id);
-          const msgRes = await fetchMessages(token, target.id);
-          if (cancelled) return;
-          const mapped = mapServerMessages(msgRes.messages);
-          msgCacheRef.current.set(target.id, mapped);
-          setMessages(mapped);
+          selectSession(target.id);
+          await loadMessages(target.id);
+          if (cancelled || activeSessionIdRef.current !== target.id) return;
           initializedCanvasIdRef.current = canvasId;
           onSessionChangeRef.current?.(target.id);
         } else {
           const created = await createSession(token, canvasId);
           if (cancelled) return;
           setSessions([created.session]);
-          setActiveSessionId(created.session.id);
-          setMessages([]);
+          selectSession(created.session.id);
           initializedCanvasIdRef.current = canvasId;
           onSessionChangeRef.current?.(created.session.id);
         }
@@ -197,37 +247,22 @@ export function useChatSessions({
     void init();
     return () => {
       cancelled = true;
+      if (initializedCanvasIdRef.current !== canvasId) messageRequest.current++;
     };
     // Token refreshes do not reload sessions; the initial session URL does.
-  }, [canvasId, initialSessionId]);
+  }, [canvasId, initialSessionId, loadMessages, selectSession]);
 
   // ── Session switch ──
   const handleSelectSession = useCallback(
     async (sessionId: string) => {
       if (sessionId === activeSessionIdRef.current) return;
       if (streaming) setStreaming(false);
-      setActiveSessionId(sessionId);
-      onSessionChangeRef.current?.(sessionId);
-
       const cached = msgCacheRef.current.get(sessionId);
-      if (cached && cached.length > 0) {
-        setMessages(cached);
-      } else {
-        setMessages([]);
-        setMessagesLoading(true);
-        try {
-          const msgRes = await fetchMessages(accessTokenRef.current, sessionId);
-          const mapped = mapServerMessages(msgRes.messages);
-          msgCacheRef.current.set(sessionId, mapped);
-          setMessages(mapped);
-        } catch (err) {
-          console.error("[chat] Failed to load session messages:", err);
-        } finally {
-          setMessagesLoading(false);
-        }
-      }
+      selectSession(sessionId);
+      onSessionChangeRef.current?.(sessionId);
+      if (!cached?.length) await loadMessages(sessionId);
     },
-    [streaming],
+    [loadMessages, selectSession, streaming],
   );
 
   // ── New chat ──
@@ -236,13 +271,12 @@ export function useChatSessions({
     try {
       const res = await createSession(accessTokenRef.current, canvasId);
       setSessions((prev) => [res.session, ...prev]);
-      setActiveSessionId(res.session.id);
+      selectSession(res.session.id);
       onSessionChangeRef.current?.(res.session.id);
-      setMessages([]);
     } catch {
       // Silently fail
     }
-  }, [canvasId, streaming]);
+  }, [canvasId, selectSession, streaming]);
 
   // ── Delete session ──
   const handleDeleteSession = useCallback(
@@ -255,9 +289,8 @@ export function useChatSessions({
         try {
           const res = await createSession(token, canvasId);
           setSessions([res.session]);
-          setActiveSessionId(res.session.id);
+          selectSession(res.session.id);
           onSessionChangeRef.current?.(res.session.id);
-          setMessages([]);
         } catch {
           return;
         }
@@ -266,17 +299,9 @@ export function useChatSessions({
         if (sessionId === activeSessionIdRef.current) {
           const next = remaining[0];
           if (!next) return;
-          setActiveSessionId(next.id);
+          selectSession(next.id);
           onSessionChangeRef.current?.(next.id);
-          setMessagesLoading(true);
-          fetchMessages(token, next.id)
-            .then((msgRes) => {
-              const mapped = mapServerMessages(msgRes.messages);
-              msgCacheRef.current.set(next.id, mapped);
-              setMessages(mapped);
-            })
-            .catch(() => setMessages([]))
-            .finally(() => setMessagesLoading(false));
+          void loadMessages(next.id);
         }
       }
 
@@ -290,7 +315,7 @@ export function useChatSessions({
       // Clean up cached messages for deleted session
       msgCacheRef.current.delete(sessionId);
     },
-    [canvasId, streaming],
+    [canvasId, loadMessages, selectSession, streaming],
   );
 
   // ── Auto-title first message ──
@@ -305,30 +330,6 @@ export function useChatSessions({
     setSessions((prev) =>
       prev.map((s) => (s.id === currentSessionId ? { ...s, title } : s)),
     );
-  }, []);
-
-  // ── Reload messages (for reconnection) ──
-  const reloadMessages = useCallback(async (sessionId: string) => {
-    if (!sessionId) {
-      console.warn(
-        "[chat] reloadMessages called with empty sessionId, skipping",
-      );
-      return;
-    }
-    try {
-      const msgRes = await fetchMessages(accessTokenRef.current, sessionId);
-      if (msgRes.messages && msgRes.messages.length > 0) {
-        const mapped = mapServerMessages(msgRes.messages);
-        msgCacheRef.current.set(sessionId, mapped);
-        // Only update React state if the session is still active
-        // (user may have switched sessions during the async fetch)
-        if (activeSessionIdRef.current === sessionId) {
-          setMessages(mapped);
-        }
-      }
-    } catch (err) {
-      console.warn("[chat] Failed to reload messages on reconnect:", err);
-    }
   }, []);
 
   return {

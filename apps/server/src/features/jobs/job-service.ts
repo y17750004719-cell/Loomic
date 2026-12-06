@@ -281,7 +281,12 @@ export function createJobService(options: {
         .from("background_jobs")
         .update({ status: "canceled", canceled_at: new Date().toISOString() })
         .eq("id", jobId)
-        .in("status", ["queued", "running"])
+        .in(
+          "status",
+          policy?.failureMode === "retry"
+            ? ["queued", "running", "failed"]
+            : ["queued", "running"],
+        )
         .select(SELECT_COLS)
         .maybeSingle();
 

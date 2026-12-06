@@ -125,6 +125,54 @@ describe("useWebSocket", () => {
     expect(socket.onclose).not.toBeNull();
   });
 
+  it("routes cancellation ACKs by run and resume ACKs in request order", () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const api = renderHook(() => useWebSocket(() => "token"));
+    const socket = FakeWebSocket.instances.at(-1);
+    if (!socket) throw new Error("WebSocket was not created");
+
+    const cancelA = vi.fn();
+    const cancelB = vi.fn();
+    const resumeA = vi.fn();
+    const resumeB = vi.fn();
+    act(() => {
+      api.result.current.cancelRun("a", cancelA);
+      api.result.current.cancelRun("b", cancelB);
+      api.result.current.resumeCanvas("canvas", resumeA, "a");
+      api.result.current.resumeCanvas("canvas", resumeB, "b");
+      socket.receive({
+        type: "command.ack",
+        action: "agent.cancel",
+        payload: { runId: "b", found: false },
+      });
+      socket.receive({
+        type: "command.ack",
+        action: "canvas.resume",
+        payload: { activeRunId: "a" },
+      });
+      socket.receive({
+        type: "command.ack",
+        action: "canvas.resume",
+        payload: { activeRunId: "b" },
+      });
+    });
+    expect(cancelA).not.toHaveBeenCalled();
+    expect(cancelB).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ payload: { runId: "b", found: false } }),
+    );
+    expect(resumeA).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ payload: { activeRunId: "a" } }),
+    );
+    expect(resumeB).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ payload: { activeRunId: "b" } }),
+    );
+    expect(
+      socket.sent
+        .slice(2)
+        .map((message) => JSON.parse(message).payload.sessionId),
+    ).toEqual(["a", "b"]);
+  });
+
   it("handles malformed messages, missing RPC handlers and reconnect cleanup", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWebSocket);

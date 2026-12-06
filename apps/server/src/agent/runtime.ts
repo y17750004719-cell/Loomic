@@ -219,7 +219,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
   return {
     cancelRun(runId: string): RunCancelResponse | null {
       const run = runs.get(runId);
-      if (!run) {
+      if (!run || run.status === "completed" || run.status === "failed") {
         return null;
       }
 
@@ -286,6 +286,20 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       run.status = "running";
 
       const rlog = createPipelineLogger("runtime", { runId });
+      const signal = run.controller.signal;
+      const cancelEvent = () => {
+        run.status = "canceled";
+        return syncPersistedRunFromEvent(
+          options.agentRunMetadataService,
+          run,
+          { runId, timestamp: now(), type: "run.canceled" },
+          now,
+        );
+      };
+      if (signal.aborted) {
+        yield await cancelEvent();
+        return;
+      }
 
       try {
         await updatePersistedRunStatus(
@@ -346,18 +360,22 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       const mentionedImageModels = run.mentions
         ?.filter((mention) => mention.mentionType === "image-model")
         .map(({ id }) => id);
-      const { submitImageJob, submitVideoJob, persistImage } =
-        options.createMediaTasks?.({
-          runId: run.runId,
-          signal: run.controller.signal,
-          mentionedImageModels,
-          imageGenerationPreference: run.imageGenerationPreference,
-          videoGenerationPreference: run.videoGenerationPreference,
-          ...(run.accessToken ? { accessToken: run.accessToken } : {}),
-          ...(run.userId ? { userId: run.userId } : {}),
-          ...(run.canvasId ? { canvasId: run.canvasId } : {}),
-          ...(run.sessionId ? { sessionId: run.sessionId } : {}),
-        }) ?? {};
+      const {
+        submitImageJob,
+        submitVideoJob,
+        persistImage,
+        dispose: disposeMediaTasks,
+      } = options.createMediaTasks?.({
+        runId: run.runId,
+        signal: run.controller.signal,
+        mentionedImageModels,
+        imageGenerationPreference: run.imageGenerationPreference,
+        videoGenerationPreference: run.videoGenerationPreference,
+        ...(run.accessToken ? { accessToken: run.accessToken } : {}),
+        ...(run.userId ? { userId: run.userId } : {}),
+        ...(run.canvasId ? { canvasId: run.canvasId } : {}),
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+      }) ?? {};
 
       // Load workspace skills (user-installed skills from DB).
       // Done before backend creation so we know whether to add the
@@ -387,6 +405,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
 
       let agent: LoomicAgent | undefined;
       try {
+        if (signal.aborted) {
+          yield await cancelEvent();
+          return;
+        }
         try {
           const resolvedModel = run.modelOverride
             ? createDefaultModelSpecifier({
@@ -516,7 +538,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                       normalizeImageMimeType(matchedMime) ?? declaredMime;
                     b64 = matchedData;
                   } else {
-                    const res = await fetch(a.url);
+                    const res = await fetch(a.url, { signal });
                     if (!res.ok)
                       throw new Error("Image attachment could not be loaded");
                     const buf = Buffer.from(await res.arrayBuffer());
@@ -549,6 +571,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   resolvedMimeTypes.set(a.assetId, mime);
                   return null;
                 } catch (error) {
+                  signal.throwIfAborted();
                   structuredLogger.warn("agent_attachment_load_failed", {
                     assetId: a.assetId,
                     error,
@@ -593,6 +616,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           }
 
           rlog.lap("stream_call_start");
+          signal.throwIfAborted();
           stream = agent.streamEvents(
             {
               messages: [userMessage],
@@ -642,6 +666,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           );
           rlog.lap("stream_call_returned");
         } catch (error) {
+          if (signal.aborted) {
+            yield await cancelEvent();
+            return;
+          }
           const failedEvent = toFailedEvent(runId, now, error);
           run.status = "failed";
           await updatePersistedRunFailure(
@@ -686,12 +714,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                   signal: run.controller.signal,
                 });
               } catch {
-                run.status = "canceled";
-                yield {
-                  runId,
-                  timestamp: now(),
-                  type: "run.canceled",
-                };
+                yield await cancelEvent();
                 return;
               }
             }
@@ -719,6 +742,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           return;
         }
       } finally {
+        disposeMediaTasks?.();
         agent?.dispose?.();
         if (backendResult.sandboxDir) {
           rm(backendResult.sandboxDir, { recursive: true, force: true }).catch(

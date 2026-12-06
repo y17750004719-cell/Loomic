@@ -32,6 +32,7 @@ function setup(beforeSend?: () => Promise<void>) {
     registerRPC: vi.fn(() => () => {}),
     resumeCanvas: vi.fn(),
   };
+  const showToast = vi.fn();
   const clearInput = vi.fn();
   const clearAttachments = vi.fn();
   const result = renderHook(
@@ -44,6 +45,7 @@ function setup(beforeSend?: () => Promise<void>) {
       const [streaming, setStreaming] = useState(true);
       const {
         handleSend: send,
+        stopActiveSend,
         queueRecovery,
         pauseResumedQueue,
       } = useChatSidebarSend({
@@ -67,7 +69,7 @@ function setup(beforeSend?: () => Promise<void>) {
         clearComposerAttachments: clearAttachments,
         applyStreamEvent: vi.fn(),
         autoTitleSession: vi.fn(),
-        showToast: vi.fn(),
+        showToast,
         updateSessionMessages: vi.fn(),
       });
       return {
@@ -75,6 +77,7 @@ function setup(beforeSend?: () => Promise<void>) {
         streaming,
         setStreaming,
         send,
+        stopActiveSend,
         queueRecovery,
         pauseResumedQueue,
         setSession,
@@ -99,7 +102,7 @@ function setup(beforeSend?: () => Promise<void>) {
       for (const listener of listeners) listener(event);
     });
   };
-  return { ...result, ws, finish, clearInput, clearAttachments };
+  return { ...result, ws, finish, showToast, clearInput, clearAttachments };
 }
 
 const draft = (text: string) => ({
@@ -115,6 +118,62 @@ afterEach(() => {
 });
 
 describe("queued sending", () => {
+  it("stops only the active message and waits for cancellation before sending the next", async () => {
+    const { result, ws, finish } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("one"));
+      result.current.queue.enqueue(draft("two"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.stopActiveSend();
+    });
+    expect(ws.cancelRun).toHaveBeenCalledExactlyOnceWith(
+      "run-1",
+      expect.any(Function),
+    );
+    expect(ws.startRun).toHaveBeenCalledTimes(1);
+    await finish("run.canceled");
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    expect(ws.startRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: "two" }),
+      expect.any(Function),
+    );
+    expect(result.current.queueRecovery.paused).toBe(false);
+    await finish();
+  });
+
+  it("continues the queue when the canceled prompt save fails", async () => {
+    let rejectSave: (error: Error) => void = () => {};
+    saveMessage.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const { result, ws, finish, showToast } = setup();
+    act(() => {
+      result.current.queue.enqueue(draft("stopped"));
+      result.current.queue.enqueue(draft("next"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() => expect(saveMessage).toHaveBeenCalledOnce());
+    await act(async () => {
+      result.current.stopActiveSend();
+      rejectSave(new Error("offline"));
+    });
+    await waitFor(() =>
+      expect(ws.startRun).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ prompt: "next" }),
+        expect.any(Function),
+      ),
+    );
+    expect(result.current.queueRecovery.paused).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
+    await finish();
+  });
+
   it("runs FIFO once per completion and preserves a newly typed draft", async () => {
     const { result, ws, finish, clearInput, clearAttachments } = setup();
     act(() => {

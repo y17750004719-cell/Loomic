@@ -64,6 +64,7 @@ type ChatSidebarPanelProps = {
   onNewChat: () => void;
   onDeleteSession: (sessionId: string) => void;
   onSend: (text: string) => Promise<void>;
+  onStop: () => void;
   onAddFiles: (files: File[]) => ImageAttachmentState[] | undefined;
   onRemoveAttachment: (id: string) => void;
   onRetryAttachment: (id: string) => void;
@@ -102,6 +103,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     onNewChat,
     onDeleteSession,
     onSend,
+    onStop,
     onAddFiles,
     onRemoveAttachment,
     onRetryAttachment,
@@ -322,6 +324,7 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
           sessionStats={sessionStats}
           ref={inputRef}
           onSend={(text) => void onSend(text)}
+          onStop={streaming && connected ? onStop : undefined}
           disabled={
             sessionsLoading || messagesLoading || !activeSessionId || !connected
           }

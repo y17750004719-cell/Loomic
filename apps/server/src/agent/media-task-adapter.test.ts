@@ -184,6 +184,7 @@ function fixture(
   });
   const controller = new AbortController();
   const createJob = vi.fn().mockResolvedValue({ id: "job" });
+  const cancelJob = vi.fn().mockResolvedValue(undefined);
   const getJobAdmin = vi.fn().mockResolvedValue({
     status: "succeeded",
     result: {
@@ -211,7 +212,7 @@ function fixture(
   };
   const tasks = createMediaTaskAdapterFactory({
     createUserClient: () => ({ from: () => query }) as never,
-    jobService: { createJob, getJobAdmin } as never,
+    jobService: { createJob, cancelJob, getJobAdmin } as never,
     uploadService: { uploadFile } as never,
     onCanvasSync,
   })({
@@ -228,12 +229,37 @@ function fixture(
     controller,
     tasks,
     createJob,
+    cancelJob,
     getJobAdmin,
     uploadFile,
     onCanvasSync,
     input,
   };
 }
+
+it("cancels a media job created while the Agent is being stopped", async () => {
+  const f = fixture();
+  f.createJob.mockImplementationOnce(async () => {
+    f.controller.abort();
+    return { id: "job" };
+  });
+  await expect(f.tasks.submitImageJob?.(f.input)).rejects.toThrow();
+  expect(f.cancelJob).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: "user" }),
+    "job",
+  );
+  expect(f.getJobAdmin).not.toHaveBeenCalled();
+});
+
+it("does not cancel a completed media job when the run stops", async () => {
+  const f = fixture();
+  await expect(f.tasks.submitImageJob?.(f.input)).resolves.toMatchObject({
+    jobId: "job",
+    assetId: "asset",
+  });
+  f.controller.abort();
+  expect(f.cancelJob).not.toHaveBeenCalled();
+});
 
 it("blocks stale Agent submissions after the plugin is disabled", async () => {
   const f = fixture();

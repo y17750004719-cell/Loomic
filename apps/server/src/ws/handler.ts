@@ -9,7 +9,7 @@ import {
   wsCommandSchema,
   wsRpcResponseSchema,
 } from "@loomic/shared";
-import type { ContentBlock, ToolBlock } from "@loomic/shared";
+import type { ContentBlock, StreamEvent, ToolBlock } from "@loomic/shared";
 import type { AgentRunService } from "../agent/runtime.js";
 import type {
   AuthenticatedUser,
@@ -225,15 +225,22 @@ async function authenticateAndBind(
           userId: authenticatedUser.id,
           runId: msg.payload.runId,
         });
-        const cancelResult = agentRuns.cancelRun(msg.payload.runId);
-        if (!cancelResult) {
-          socket.send(
-            JSON.stringify({
-              type: "error",
-              message: `Run not found: ${msg.payload.runId}`,
-            }),
-          );
-        }
+        const { runId } = msg.payload;
+        const cancelResult = agentRuns.cancelRun(runId);
+        const canvasId = connectionManager.getEntry(connectionId)?.canvasId;
+        // A terminal event may still be waiting for the reply to be persisted.
+        const found =
+          Boolean(cancelResult) ||
+          Boolean(canvasId && connectionManager.hasActiveRun(canvasId, runId));
+        connectionManager.sendTo(connectionId, {
+          type: "command.ack",
+          action: "agent.cancel",
+          payload: {
+            runId,
+            found,
+            ...(found ? {} : { error: "Run not found" }),
+          },
+        });
       } else if (msg.action === "canvas.resume") {
         const p = msg.payload;
         log.info("canvas_resume", {
@@ -247,7 +254,10 @@ async function authenticateAndBind(
 
         const missed =
           options.eventBuffer?.getAfter(p.canvasId, p.lastSeq) ?? [];
-        const activeRun = connectionManager.getActiveRun(p.canvasId);
+        const activeRun = connectionManager.getActiveRun(
+          p.canvasId,
+          p.sessionId,
+        );
 
         // IMPORTANT: Send ACK FIRST so client registers event listener
         // BEFORE replay events arrive. Otherwise replayed events have no handler.
@@ -258,7 +268,19 @@ async function authenticateAndBind(
             canvasId: p.canvasId,
             latestSeq: options.eventBuffer?.getLatestSeq(p.canvasId) ?? 0,
             activeRunId: activeRun?.runId ?? null,
+            activeSessionId: activeRun?.sessionId ?? null,
             replayed: missed.length,
+            replayedTerminalRunIds: [
+              ...new Set(
+                missed.flatMap(({ event }) =>
+                  event.type === "run.completed" ||
+                  event.type === "run.failed" ||
+                  event.type === "run.canceled"
+                    ? [event.runId]
+                    : [],
+                ),
+              ),
+            ],
           },
         });
 
@@ -267,6 +289,8 @@ async function authenticateAndBind(
           connectionManager.sendTo(connectionId, {
             type: "event",
             event: entry.event,
+            seq: entry.seq,
+            replay: true,
           });
         }
       }
@@ -381,6 +405,7 @@ async function handleRunCommand(
     action: "agent.run",
     payload: response,
   };
+  connectionManager.setActiveRun(canvasId, runId, payload.sessionId);
   let ackSent = connectionManager.sendTo(connectionId, ackMessage);
   if (!ackSent) {
     for (let i = 0; i < 5; i++) {
@@ -391,9 +416,6 @@ async function handleRunCommand(
   }
   log.lap("ack_sent", { runId, connectionId, delivered: ackSent });
 
-  // Track active run so reconnecting clients can detect it
-  connectionManager.setActiveRun(canvasId, runId);
-
   const keepAlive = setInterval(() => {
     connectionManager.sendTo(connectionId, { type: "keep-alive" });
   }, 15_000);
@@ -401,6 +423,12 @@ async function handleRunCommand(
   // Accumulate assistant content blocks for server-side persistence
   const assistantText: string[] = [];
   const assistantBlocks: ContentBlock[] = [];
+  let terminalEvent:
+    | Extract<
+        StreamEvent,
+        { type: "run.completed" | "run.failed" | "run.canceled" }
+      >
+    | undefined;
 
   try {
     let firstEvent = true;
@@ -422,11 +450,19 @@ async function handleRunCommand(
         firstEvent = false;
       }
 
-      // Buffer for replay on reconnect
-      services.eventBuffer?.push(canvasId, normalizedEvent);
+      // Release the chat after the reply has been saved, including partial replies.
+      if (
+        normalizedEvent.type === "run.completed" ||
+        normalizedEvent.type === "run.failed" ||
+        normalizedEvent.type === "run.canceled"
+      ) {
+        terminalEvent = normalizedEvent;
+        continue;
+      }
 
-      // Broadcast to all viewers
-      connectionManager.pushToCanvas(canvasId, normalizedEvent);
+      // Buffer for replay on reconnect
+      const seq = services.eventBuffer?.push(canvasId, normalizedEvent);
+      connectionManager.pushToCanvas(canvasId, normalizedEvent, seq);
 
       // Accumulate content for server-side persistence
       if (normalizedEvent.type === "context.updated") {
@@ -487,8 +523,17 @@ async function handleRunCommand(
     for (const block of assistantBlocks) {
       if (block.type === "tool" && block.status === "running") {
         block.status = "completed";
-        block.outputSummary = "处理失败：Agent 已结束，但未收到工具结果。";
+        block.outputSummary =
+          terminalEvent?.type === "run.canceled"
+            ? "已停止生成。"
+            : "处理失败：Agent 已结束，但未收到工具结果。";
       }
+    }
+    if (terminalEvent?.type === "run.canceled") {
+      assistantBlocks.push({ type: "text", text: "已停止生成。" });
+      assistantText.push(
+        assistantText.some(Boolean) ? "\n\n已停止生成。" : "已停止生成。",
+      );
     }
 
     // ── Server-side assistant message persistence ──
@@ -497,7 +542,7 @@ async function handleRunCommand(
       (assistantText.length > 0 || assistantBlocks.length > 0)
     ) {
       try {
-        await services.chatService.createMessage(
+        const saved = await services.chatService.createMessage(
           authenticatedUser,
           payload.sessionId,
           {
@@ -506,6 +551,13 @@ async function handleRunCommand(
             contentBlocks: assistantBlocks,
           },
         );
+        if (
+          saved?.id &&
+          (terminalEvent?.type === "run.completed" ||
+            terminalEvent?.type === "run.canceled")
+        ) {
+          terminalEvent = { ...terminalEvent, assistantMessageId: saved.id };
+        }
         log.lap("assistant_message_persisted", { runId });
       } catch (err) {
         log.warn("assistant_message_persist_failed", {
@@ -530,14 +582,17 @@ async function handleRunCommand(
       },
       timestamp: new Date().toISOString(),
     });
-    if (!failedEvent) {
+    if (failedEvent?.type !== "run.failed") {
       log.error("failed_event_contract_error", { runId });
       return;
     }
-    services.eventBuffer?.push(canvasId, failedEvent);
-    connectionManager.pushToCanvas(canvasId, failedEvent);
+    terminalEvent = failedEvent;
   } finally {
     clearInterval(keepAlive);
-    connectionManager.clearActiveRun(canvasId);
+    connectionManager.clearActiveRun(canvasId, runId, payload.sessionId);
+    if (terminalEvent) {
+      const seq = services.eventBuffer?.push(canvasId, terminalEvent);
+      connectionManager.pushToCanvas(canvasId, terminalEvent, seq);
+    }
   }
 }

@@ -1479,6 +1479,7 @@ describe("ChatSidebar", () => {
       expect(mockWs.resumeCanvas).toHaveBeenCalledWith(
         "canvas-1",
         expect.any(Function),
+        "session-real",
       ),
     );
     await act(async () => {
@@ -1493,6 +1494,57 @@ describe("ChatSidebar", () => {
     expect(onStreamEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "run.completed", runId: "run-resumed" }),
     );
+  });
+
+  it("stops a resumed task and shows that it was canceled", async () => {
+    const listeners = new Set<(event: StreamEvent) => void>();
+    vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    vi.mocked(mockWs.resumeCanvas).mockImplementation((_canvasId, onAck) => {
+      onAck?.({
+        type: "command.ack",
+        action: "canvas.resume",
+        payload: {
+          activeRunId: "run-resumed",
+          activeSessionId: "session-real",
+        },
+      });
+    });
+    render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      </ToastProvider>,
+    );
+    const stop = await screen.findByRole("button", {
+      name: "Stop current task",
+    });
+    await userEvent.click(stop);
+    expect(mockWs.cancelRun).toHaveBeenCalledExactlyOnceWith(
+      "run-resumed",
+      expect.any(Function),
+    );
+
+    act(() => {
+      for (const listener of listeners) {
+        listener({
+          type: "run.canceled",
+          runId: "run-resumed",
+          timestamp: new Date().toISOString(),
+        });
+      }
+    });
+    expect(screen.getByText("已停止生成。")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Stop current task" }),
+    ).not.toBeInTheDocument();
   });
 
   it("opens an empty asset picker for @", async () => {

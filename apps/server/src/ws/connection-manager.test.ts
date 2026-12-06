@@ -89,8 +89,24 @@ describe("ConnectionManager", () => {
     expect(manager.get("c1")).toBeUndefined();
     manager.setActiveRun("canvas-1", "run-1");
     expect(manager.getActiveRun("canvas-1")?.runId).toBe("run-1");
-    manager.clearActiveRun("canvas-1");
+    manager.clearActiveRun("canvas-1", "run-1");
     expect(manager.getActiveRun("canvas-1")).toBeNull();
     manager.dispose();
+  });
+
+  it("keeps runs independent across sessions and ignores stale clears", () => {
+    const manager = new ConnectionManager();
+    manager.setActiveRun("canvas", "first", "a");
+    manager.setActiveRun("canvas", "second", "b");
+    expect(manager.getActiveRun("canvas", "a")?.runId).toBe("first");
+    expect(manager.getActiveRun("canvas")?.runId).toBe("second");
+
+    manager.clearActiveRun("canvas", "first", "b");
+    expect(manager.getActiveRun("canvas", "b")?.runId).toBe("second");
+    manager.setActiveRun("canvas", "replacement", "a");
+    manager.clearActiveRun("canvas", "first", "a");
+    manager.clearActiveRun("canvas", "second", "b");
+    expect(manager.getActiveRun("canvas", "a")?.runId).toBe("replacement");
+    expect(manager.getActiveRun("canvas", "b")).toBeNull();
   });
 });

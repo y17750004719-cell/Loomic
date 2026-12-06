@@ -24,7 +24,7 @@ export class CanvasEventBuffer {
     this.ttlMs = options?.ttlMs ?? 10 * 60 * 1000;
   }
 
-  push(canvasId: string, event: StreamEvent): void {
+  push(canvasId: string, event: StreamEvent): number | undefined {
     const normalizedEvent = normalizeStreamEvent(event);
     if (!normalizedEvent) {
       structuredLogger.error("ws_buffer_malformed_event", {
@@ -49,6 +49,7 @@ export class CanvasEventBuffer {
     }
 
     this.lastWrite.set(canvasId, Date.now());
+    return seq;
   }
 
   getAfter(canvasId: string, afterSeq?: number): BufferedEvent[] {

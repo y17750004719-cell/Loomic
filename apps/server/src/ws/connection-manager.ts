@@ -17,6 +17,8 @@ export type ConnectionEntry = {
   canvasId: string | null;
 };
 
+type ActiveRun = { runId: string; startedAt: number; sessionId?: string };
+
 export class ConnectionManager {
   /** Primary store: connectionId -> entry */
   private connections = new Map<string, ConnectionEntry>();
@@ -24,8 +26,7 @@ export class ConnectionManager {
   private userIndex = new Map<string, Set<string>>();
   /** Canvas-level index: canvasId -> set of connectionIds */
   private canvasIndex = new Map<string, Set<string>>();
-  /** Tracks active runIds per canvas so reconnecting clients know if a run is in progress */
-  private activeRuns = new Map<string, { runId: string; startedAt: number }>();
+  private activeRuns = new Map<string, Map<string, ActiveRun>>();
   /** Pending RPC calls, keyed by unique request UUID (unchanged) */
   private pendingRPCs = new Map<string, PendingRPC>();
 
@@ -92,24 +93,41 @@ export class ConnectionManager {
     canvasSet.add(connectionId);
   }
 
-  /** Mark a run as active for a canvas. */
-  setActiveRun(canvasId: string, runId: string): void {
-    this.activeRuns.set(canvasId, { runId, startedAt: Date.now() });
+  setActiveRun(canvasId: string, runId: string, sessionId?: string): void {
+    const runs = this.activeRuns.get(canvasId) ?? new Map<string, ActiveRun>();
+    // Keep insertion order so legacy resume requests pick the latest run.
+    runs.delete(sessionId ?? "");
+    runs.set(sessionId ?? "", {
+      runId,
+      startedAt: Date.now(),
+      ...(sessionId ? { sessionId } : {}),
+    });
+    this.activeRuns.set(canvasId, runs);
   }
 
-  /** Clear active run for a canvas. */
-  clearActiveRun(canvasId: string): void {
-    this.activeRuns.delete(canvasId);
+  clearActiveRun(canvasId: string, runId: string, sessionId?: string): void {
+    const runs = this.activeRuns.get(canvasId);
+    if (runs?.get(sessionId ?? "")?.runId !== runId) return;
+    runs.delete(sessionId ?? "");
+    if (!runs.size) this.activeRuns.delete(canvasId);
   }
 
-  /** Get active run info for a canvas, if any. */
-  getActiveRun(canvasId: string): { runId: string; startedAt: number } | null {
-    return this.activeRuns.get(canvasId) ?? null;
+  getActiveRun(canvasId: string, sessionId?: string) {
+    const runs = this.activeRuns.get(canvasId);
+    if (!runs) return null;
+    if (sessionId !== undefined) return runs.get(sessionId) ?? null;
+    return [...runs.values()].at(-1) ?? null;
   }
 
   // ---------------------------------------------------------------------------
   // Lookups
   // ---------------------------------------------------------------------------
+
+  hasActiveRun(canvasId: string, runId: string): boolean {
+    return [...(this.activeRuns.get(canvasId)?.values() ?? [])].some(
+      (run) => run.runId === runId,
+    );
+  }
 
   /** Get the WebSocket for a specific connection. */
   get(connectionId: string): WebSocket | undefined {
@@ -126,7 +144,7 @@ export class ConnectionManager {
   // ---------------------------------------------------------------------------
 
   /** Send a StreamEvent to ALL connections viewing a specific canvas. */
-  pushToCanvas(canvasId: string, event: StreamEvent): void {
+  pushToCanvas(canvasId: string, event: StreamEvent, seq?: number): void {
     const ids = this.canvasIndex.get(canvasId);
     if (!ids) return;
     const normalizedEvent = normalizeStreamEvent(event);
@@ -136,7 +154,11 @@ export class ConnectionManager {
       });
       return;
     }
-    const payload = JSON.stringify({ type: "event", event: normalizedEvent });
+    const payload = JSON.stringify({
+      type: "event",
+      event: normalizedEvent,
+      seq,
+    });
     for (const cid of ids) {
       const entry = this.connections.get(cid);
       if (entry && entry.ws.readyState === 1) {

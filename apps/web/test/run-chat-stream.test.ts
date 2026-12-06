@@ -61,5 +61,47 @@ it("cleans up on local disposal and ignores a late acknowledgement", async () =>
   });
   expect(listeners.size).toBe(0);
   expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(ws.cancelRun).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each([true, false])(
+  "stops the acknowledged server run (stop before ack: %s)",
+  async (stopEarly) => {
+    const { ws, listeners } = setup();
+    const stop = new AbortController();
+    const onEvent = vi.fn();
+    const promise = runChatStream(
+      ws,
+      request,
+      onEvent,
+      new AbortController().signal,
+      stop.signal,
+    );
+    if (stopEarly) {
+      stop.abort();
+      expect(ws.cancelRun).not.toHaveBeenCalled();
+    }
+    vi.mocked(ws.startRun).mock.calls[0]?.[1]?.({
+      type: "command.ack",
+      action: "agent.run",
+      payload: { runId: "active" },
+    });
+    if (!stopEarly) stop.abort();
+    expect(ws.cancelRun).toHaveBeenCalledExactlyOnceWith(
+      "active",
+      expect.any(Function),
+    );
+    expect(listeners.size).toBe(1);
+
+    const event = {
+      type: "run.canceled" as const,
+      runId: "active",
+      timestamp: "2026-12-05T00:00:00.000Z",
+    };
+    for (const listener of listeners) listener(event);
+    await promise;
+    expect(onEvent).toHaveBeenCalledWith(event);
+    expect(listeners.size).toBe(0);
+  },
+);

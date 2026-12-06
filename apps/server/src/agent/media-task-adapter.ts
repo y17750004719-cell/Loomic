@@ -20,7 +20,10 @@ import {
   resolveVideoRequestWithMetadata,
 } from "./media-preference-merge.js";
 
-import type { JobService } from "../features/jobs/job-service.js";
+import {
+  type JobService,
+  JobServiceError,
+} from "../features/jobs/job-service.js";
 import type { UploadService } from "../features/uploads/upload-service.js";
 import {
   prepareCanonicalImageRequest,
@@ -49,6 +52,7 @@ export type MediaTaskAdapter = {
   submitImageJob?: SubmitImageJobFn;
   submitVideoJob?: SubmitVideoJobFn;
   persistImage?: PersistImageFn;
+  dispose?: () => void;
 };
 export type MediaTaskAdapterFactory = (run: MediaRun) => MediaTaskAdapter;
 
@@ -80,6 +84,7 @@ export function createMediaTaskAdapterFactory(options: {
     // Build submitImageJob / submitVideoJob closures for async jobs via the local queue
     let submitImageJob: SubmitImageJobFn | undefined;
     let submitVideoJob: SubmitVideoJobFn | undefined;
+    let dispose: (() => void) | undefined;
     if (
       options.jobService &&
       options.createUserClient &&
@@ -93,6 +98,46 @@ export function createMediaTaskAdapterFactory(options: {
       const canvasId = run.canvasId;
       const sessionId = run.sessionId;
       const runId = run.runId;
+      const user: AuthenticatedUser = {
+        id: userId,
+        accessToken,
+        email: "",
+        userMetadata: {},
+      };
+      const jobIds = new Set<string>();
+      const cancelJob = (jobId: string) =>
+        jobSvc.cancelJob(user, jobId).catch((error: unknown) => {
+          if (
+            error instanceof JobServiceError &&
+            [404, 409].includes(error.statusCode)
+          )
+            return;
+          structuredLogger.warn("agent_media_job_cancel_failed", {
+            runId,
+            jobId,
+            error,
+          });
+        });
+      const cancelJobs = () => {
+        for (const jobId of jobIds) void cancelJob(jobId);
+        jobIds.clear();
+      };
+      dispose = () => run.signal.removeEventListener("abort", cancelJobs);
+
+      const createJob = async (
+        input: Parameters<JobService["createJob"]>[1],
+      ) => {
+        run.signal.throwIfAborted();
+        const job = await jobSvc.createJob(user, input);
+        if (run.signal.aborted) {
+          await cancelJob(job.id);
+          run.signal.throwIfAborted();
+        }
+        if (!jobIds.size)
+          run.signal.addEventListener("abort", cancelJobs, { once: true });
+        jobIds.add(job.id);
+        return job;
+      };
 
       submitImageJob = async (input, modelSource) => {
         run.signal.throwIfAborted();
@@ -117,13 +162,6 @@ export function createMediaTaskAdapterFactory(options: {
           .limit(1)
           .single();
         if (!ws?.id) throw new Error("No personal workspace found");
-
-        const user: AuthenticatedUser = {
-          id: userId,
-          accessToken,
-          email: "",
-          userMetadata: {},
-        };
 
         const workspaceId = ws.id;
 
@@ -150,8 +188,7 @@ export function createMediaTaskAdapterFactory(options: {
         const generationInput = toImageJobPayload(prepared);
         const idempotencyKey = `${runId}:${createHash("sha256").update(JSON.stringify(generationInput)).digest("hex")}`;
 
-        run.signal.throwIfAborted();
-        const job = await jobSvc.createJob(user, {
+        const job = await createJob({
           idempotencyKey,
           workspaceId,
           ...(canvasId ? { canvasId } : {}),
@@ -194,6 +231,7 @@ export function createMediaTaskAdapterFactory(options: {
             return { jobId: job.id, generationDetails, pending: true };
           }
 
+          if (current.status === "succeeded") jobIds.delete(job.id);
           if (current.status === "succeeded" && current.result) {
             const result = current.result as {
               signed_url?: string;
@@ -228,6 +266,7 @@ export function createMediaTaskAdapterFactory(options: {
             current.status === "dead_letter" ||
             current.status === "canceled"
           ) {
+            jobIds.delete(job.id);
             jobLap("job_poll_done", { pollCount, status: current.status });
             return {
               generationDetails,
@@ -246,6 +285,7 @@ export function createMediaTaskAdapterFactory(options: {
               pollCount,
               status: "failed_max_retries",
             });
+            jobIds.delete(job.id);
             return {
               generationDetails,
               jobId: job.id,
@@ -283,13 +323,6 @@ export function createMediaTaskAdapterFactory(options: {
           .single();
         if (!ws?.id) throw new Error("No personal workspace found");
 
-        const user: AuthenticatedUser = {
-          id: userId,
-          accessToken,
-          email: "",
-          userMetadata: {},
-        };
-
         const workspaceId = ws.id;
 
         run.signal.throwIfAborted();
@@ -319,7 +352,7 @@ export function createMediaTaskAdapterFactory(options: {
           ),
           submission: "queued" as const,
         };
-        const job = await jobSvc.createJob(user, {
+        const job = await createJob({
           workspaceId,
           ...(canvasId ? { canvasId } : {}),
           ...(sessionId ? { sessionId } : {}),
@@ -364,6 +397,7 @@ export function createMediaTaskAdapterFactory(options: {
             return { jobId: job.id, generationDetails, pending: true };
           }
 
+          if (current.status === "succeeded") jobIds.delete(job.id);
           if (current.status === "succeeded" && current.result) {
             const result = current.result as {
               signed_url?: string;
@@ -408,6 +442,7 @@ export function createMediaTaskAdapterFactory(options: {
             current.status === "dead_letter" ||
             current.status === "canceled"
           ) {
+            jobIds.delete(job.id);
             jobLap("job_poll_done", { pollCount, status: current.status });
             return {
               generationDetails,
@@ -424,6 +459,7 @@ export function createMediaTaskAdapterFactory(options: {
               pollCount,
               status: "failed_max_retries",
             });
+            jobIds.delete(job.id);
             return {
               generationDetails,
               jobId: job.id,
@@ -528,6 +564,7 @@ export function createMediaTaskAdapterFactory(options: {
       ...(submitImageJob ? { submitImageJob } : {}),
       ...(submitVideoJob ? { submitVideoJob } : {}),
       ...(persistImage ? { persistImage } : {}),
+      ...(dispose ? { dispose } : {}),
     };
   };
 }

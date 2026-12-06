@@ -397,6 +397,11 @@ export async function* adaptDeepAgentStream(
     return;
   }
 
+  if (options.signal?.aborted) {
+    yield canceledEvent(options.runId, now, totalUsage());
+    return;
+  }
+
   yield {
     ...(requestUsage.size
       ? {

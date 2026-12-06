@@ -66,6 +66,7 @@ export const runCompletedEventSchema = z.object({
   performance: runPerformanceSchema.optional(),
   sessionStats: sessionStatsSchema.optional(),
   type: z.literal("run.completed"),
+  assistantMessageId: messageIdSchema.optional(),
   runId: runIdSchema,
   timestamp: timestampSchema,
 });
@@ -73,6 +74,7 @@ export const runCompletedEventSchema = z.object({
 export const runCanceledEventSchema = z.object({
   usage: tokenUsageSchema.optional(),
   type: z.literal("run.canceled"),
+  assistantMessageId: messageIdSchema.optional(),
   runId: runIdSchema,
   timestamp: timestampSchema,
 });

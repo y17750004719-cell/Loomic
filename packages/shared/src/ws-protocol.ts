@@ -7,6 +7,8 @@ import { streamEventSchema } from "./events.js";
 export const wsServerEventSchema = z.object({
   type: z.literal("event"),
   event: streamEventSchema,
+  seq: z.number().int().positive().optional(),
+  replay: z.boolean().optional(),
 });
 
 // --- Server → Client: RPC Request ---
@@ -45,6 +47,7 @@ export const wsResumeCommandSchema = z.object({
   action: z.literal("canvas.resume"),
   payload: z.object({
     canvasId: z.string().min(1),
+    sessionId: z.string().min(1).optional(),
     lastSeq: z.number().int().min(0).default(0),
   }),
 });

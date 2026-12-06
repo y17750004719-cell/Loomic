@@ -400,30 +400,36 @@ export function ChatSidebar({
     handleResizeKeyDown,
   } = useSidebarResize(onWidthChange);
 
-  const { handleSend, queueRecovery, pauseResumedQueue, hasActiveSend } =
-    useChatSidebarSend({
-      messageQueue,
-      beforeSend,
-      accessTokenRef,
-      activeImageGenerationPreferenceRef,
-      activeSessionIdRef,
-      activeVideoGenerationPreferenceRef,
-      agentModelRef,
-      applyStreamEvent,
-      autoTitleSession,
-      canvasId,
-      chatInputRef,
-      clearComposerAttachments,
-      onCanvasSync,
-      onImageGenerated: handleImageGenerated,
-      onStreamEvent: handleStreamEvent,
-      onVideoGenerated,
-      setStreaming,
-      showToast,
-      streaming,
-      updateSessionMessages,
-      ws,
-    });
+  const {
+    handleSend,
+    queueRecovery,
+    pauseResumedQueue,
+    getActiveSend,
+    stopActiveSend,
+  } = useChatSidebarSend({
+    messageQueue,
+    beforeSend,
+    accessTokenRef,
+    activeImageGenerationPreferenceRef,
+    activeSessionIdRef,
+    activeVideoGenerationPreferenceRef,
+    agentModelRef,
+    applyStreamEvent,
+    autoTitleSession,
+    canvasId,
+    chatInputRef,
+    clearComposerAttachments,
+    onCanvasSync,
+    onImageGenerated: handleImageGenerated,
+    onStreamEvent: handleStreamEvent,
+    onVideoGenerated,
+    reloadMessages,
+    setStreaming,
+    showToast,
+    streaming,
+    updateSessionMessages,
+    ws,
+  });
   const handleResumedRunFailure = useCallback(() => {
     const message = [...messagesRef.current]
       .reverse()
@@ -544,8 +550,8 @@ export function ChatSidebar({
     void handleSend(initialPrompt, payload?.attachments ?? [], {});
   }, [activeSessionIdRef, handleSend, initialPrompt, streaming, ws.connected]);
 
-  useChatSidebarReconnect({
-    hasActiveSend,
+  const stopResumedRun = useChatSidebarReconnect({
+    getActiveSend,
     onRunFailed: handleResumedRunFailure,
     activeSessionIdRef,
     applyStreamEvent,
@@ -557,6 +563,7 @@ export function ChatSidebar({
     onStreamEvent: handleStreamEvent,
     onVideoGenerated,
     reloadMessages,
+    messagesLoading,
     sessionsLoading,
     setStreaming,
     updateSessionMessages,
@@ -589,6 +596,9 @@ export function ChatSidebar({
       onNewChat={handleNewChat}
       onDeleteSession={handleDeleteSession}
       onSend={handleSend}
+      onStop={() => {
+        if (!stopActiveSend()) stopResumedRun();
+      }}
       onAddFiles={addFiles}
       onRemoveAttachment={handleRemoveAttachment}
       onRetryAttachment={retryUpload}

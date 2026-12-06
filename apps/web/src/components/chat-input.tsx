@@ -32,6 +32,7 @@ type ChatInputProps = {
   contextStatus?: ContextStatus | undefined;
   sessionStats?: SessionStats | undefined;
   onSend: (message: string) => void;
+  onStop?: (() => void) | undefined;
   disabled?: boolean;
   streaming?: boolean;
   messageQueue?: MessageQueueAPI;
@@ -67,6 +68,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   function ChatInput(
     {
       onSend,
+      onStop,
       contextStatus,
       sessionStats,
       disabled,
@@ -384,26 +386,42 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </div>
             <div className="flex items-center gap-1">
               <ContextRing status={contextStatus} stats={sessionStats} />
-              <button
-                type="button"
-                onClick={handleSubmit}
-                aria-label={streaming ? "Queue message" : "Send message"}
-                disabled={disabled || !hasContent || isUploading}
-                className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed"
-              >
-                <svg
-                  aria-hidden="true"
-                  className="h-[14px] w-[14px]"
-                  viewBox="0 0 14 14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.6}
-                  strokeLinecap="round"
+              {onStop && (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  aria-label="Stop current task"
+                  title="Stop current task"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90"
                 >
-                  <path d="M7 11.5V2.5" />
-                  <path d="M3 6.5L7 2.5L11 6.5" />
-                </svg>
-              </button>
+                  <span
+                    aria-hidden="true"
+                    className="size-2.5 rounded-sm bg-current"
+                  />
+                </button>
+              )}
+              {(!onStop || hasContent) && (
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  aria-label={streaming ? "Queue message" : "Send message"}
+                  disabled={disabled || !hasContent || isUploading}
+                  className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/80 active:bg-primary/90 disabled:opacity-20 disabled:cursor-not-allowed"
+                >
+                  <svg
+                    aria-hidden="true"
+                    className="h-[14px] w-[14px]"
+                    viewBox="0 0 14 14"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.6}
+                    strokeLinecap="round"
+                  >
+                    <path d="M7 11.5V2.5" />
+                    <path d="M3 6.5L7 2.5L11 6.5" />
+                  </svg>
+                </button>
+              )}
             </div>
           </div>
         </div>
