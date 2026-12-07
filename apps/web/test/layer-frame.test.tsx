@@ -385,9 +385,14 @@ it("opens the refreshed original and keeps layer controls independent of canvas 
   const showModal = vi.fn(function (this: HTMLDialogElement) {
     this.open = true;
   });
-  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
-    configurable: true,
-    value: showModal,
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value: showModal },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
   });
   try {
     fireEvent.click(original);
@@ -396,10 +401,11 @@ it("opens the refreshed original and keeps layer controls independent of canvas 
     expect(ensureFresh).toHaveBeenCalledWith(frame.id);
     expect(persistNow).toHaveBeenCalledOnce();
   } finally {
+    view.rerender(content(frame.id));
+    view.rerender(content(null));
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   }
-  view.rerender(content(frame.id));
-  view.rerender(content(null));
   layer.visible = false;
   fireEvent.click(view.getByRole("button", { name: "查看原图" }));
   expect(await view.findByText("当前图层画板没有可见图层。")).toBeTruthy();

@@ -53,7 +53,7 @@ export function LayerFramePanel({
   return (
     <aside
       aria-label="图层列表"
-      className="nodrag nopan nowheel pointer-events-auto absolute z-20 max-h-[360px] w-64 overflow-auto rounded-xl border border-border bg-card/95 p-2 text-xs shadow-float"
+      className="nodrag nopan nowheel nokey pointer-events-auto absolute z-20 max-h-[360px] w-64 overflow-auto rounded-xl border border-border bg-card/95 p-2 text-xs shadow-float"
       style={{ left, top }}
     >
       <div className="px-2 py-1 font-medium">图层</div>
@@ -115,6 +115,7 @@ export function LayerFramePanel({
                 else event.currentTarget.value = layer.name;
               }}
               onKeyDown={(event) => {
+                event.stopPropagation();
                 if (event.key === "Escape")
                   event.currentTarget.value = layer.name;
                 if (event.key === "Enter" || event.key === "Escape")

@@ -13,6 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactFlowState, Viewport } from "@xyflow/react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -85,12 +86,24 @@ vi.mock("@/components/workflow/workflow-workspace-chrome", () => ({
   ),
 }));
 const flow = vi.hoisted(() => ({
+  userSelectionActive: false,
   zoomTo: vi.fn(),
   fitView: vi.fn(),
   getViewport: vi.fn<() => Viewport>(),
   setViewport: vi.fn<(viewport: Viewport) => Promise<boolean>>(),
   resizer: vi.fn(),
   updateNodeInternals: vi.fn(),
+  handleRender: vi.fn(),
+  zoom: 1,
+  staleMeasured: undefined as { width: number; height: number } | undefined,
+  connectionState: {} as Partial<
+    Pick<ReactFlowState, "connection" | "connectionClickStartHandle">
+  >,
+  connectionListeners: new Set<() => void>(),
+  setConnectionState(state: typeof flow.connectionState) {
+    flow.connectionState = state;
+    for (const listener of flow.connectionListeners) listener();
+  },
   getIntersectingNodes: vi.fn(),
   screenToFlowPosition: vi.fn((point: { x: number; y: number }) => point),
   deleteElements: vi.fn(),
@@ -100,6 +113,12 @@ const flow = vi.hoisted(() => ({
 }));
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@xyflow/react")>();
+  const NodeId = createContext<string | null>(null);
+  let connectionLookup: ReactFlowState["connectionLookup"] = new Map();
+  const subscribe = (listener: () => void) => {
+    flow.connectionListeners.add(listener);
+    return () => flow.connectionListeners.delete(listener);
+  };
   const store = {
     getState: () => ({ transform: [0, 0, 1], userSelectionActive: false }),
     setState: () => {},
@@ -123,18 +142,24 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     EdgeLabelRenderer: ({ children }: { children: React.ReactNode }) =>
       children,
     useNodesInitialized: () => true,
+    useNodeId: () => useContext(NodeId),
     useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
     useStore: (
       selector: (
         state: Pick<
           ReactFlowState,
-          "transform" | "nodes" | "nodeLookup" | "userSelectionActive"
-        >,
+          | "transform"
+          | "nodes"
+          | "nodeLookup"
+          | "userSelectionActive"
+          | "connectionLookup"
+        > &
+          typeof flow.connectionState,
       ) => unknown,
     ) => {
       const nodes = flow.props.nodes ?? [];
       const selected =
-        nodes.find((node) => node.selected) ??
+        !nodes.some((node) => node.selected) &&
         nodes.find((node) =>
           [
             "image-generator",
@@ -142,18 +167,21 @@ vi.mock("@xyflow/react", async (importOriginal) => {
             "runninghub-workflow",
           ].includes(node.type),
         );
-      return selector({
-        transform: [0, 0, 1],
+      const state = {
+        connectionLookup,
+        transform: [0, 0, flow.zoom] as ReactFlowState["transform"],
         nodes: nodes.map((node) => ({
           ...node,
-          selected: node.id === selected?.id,
+          selected:
+            node.selected === true ||
+            Boolean(selected && node.id === selected.id),
         })),
         nodeLookup: new Map(
           nodes.map((node) => [
             node.id,
             {
               ...node,
-              measured: {},
+              measured: flow.staleMeasured ?? {},
               internals: {
                 positionAbsolute: node.position,
                 z: 0,
@@ -162,8 +190,11 @@ vi.mock("@xyflow/react", async (importOriginal) => {
             },
           ]),
         ),
-        userSelectionActive: false,
-      });
+        userSelectionActive: flow.userSelectionActive,
+      };
+      return useSyncExternalStore(subscribe, () =>
+        selector({ ...state, ...flow.connectionState }),
+      );
     },
     useNodeConnections: () => [],
     useUpdateNodeInternals: () => flow.updateNodeInternals,
@@ -177,6 +208,21 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       >,
     ) => {
       flow.props = props;
+      connectionLookup = new Map();
+      for (const edge of props.edges ?? []) {
+        for (const type of ["source", "target"] as const) {
+          const key = `${edge[type]}-${type}`;
+          const connections = connectionLookup.get(key) ?? new Map();
+          connections.set(edge.id, {
+            edgeId: edge.id,
+            source: edge.source,
+            target: edge.target,
+            sourceHandle: edge.sourceHandle ?? null,
+            targetHandle: edge.targetHandle ?? null,
+          });
+          connectionLookup.set(key, connections);
+        }
+      }
       const { nodes = [], nodeTypes = {}, children } = props;
       return (
         <div className={props.className} style={props.style}>
@@ -192,19 +238,22 @@ vi.mock("@xyflow/react", async (importOriginal) => {
                 >
                   选择画布节点 {node.id}
                 </button>
-                <Component
-                  {...node}
-                  selected={true}
-                  type={node.type ?? "image-input"}
-                  isConnectable={true}
-                  draggable={true}
-                  zIndex={0}
-                  dragging={false}
-                  selectable={true}
-                  deletable={true}
-                  positionAbsoluteX={0}
-                  positionAbsoluteY={0}
-                />
+                <NodeId.Provider value={node.id}>
+                  <Component
+                    {...node}
+                    {...flow.staleMeasured}
+                    selected={true}
+                    type={node.type ?? "image-input"}
+                    isConnectable={true}
+                    draggable={true}
+                    zIndex={0}
+                    dragging={false}
+                    selectable={true}
+                    deletable={true}
+                    positionAbsoluteX={0}
+                    positionAbsoluteY={0}
+                  />
+                </NodeId.Provider>
               </section>
             );
           })}
@@ -217,19 +266,33 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       id,
       position,
       title,
+      style,
+      children,
       isConnectableStart,
+      "data-connected": connected,
+      "data-connection-candidate": candidate,
     }: import("@xyflow/react").HandleProps & {
       className?: string;
       title?: string;
-    }) => (
-      <span
-        className={className}
-        data-handleid={id}
-        data-handlepos={position}
-        data-connectable-start={isConnectableStart}
-        title={title}
-      />
-    ),
+      "data-connected"?: string;
+      "data-connection-candidate"?: string;
+    }) => {
+      flow.handleRender();
+      return (
+        <span
+          className={className}
+          data-handleid={id}
+          data-handlepos={position}
+          data-connectable-start={isConnectableStart}
+          data-connected={connected}
+          data-connection-candidate={candidate}
+          title={title}
+          style={style}
+        >
+          {children}
+        </span>
+      );
+    },
     Background: () => null,
     Controls: () => null,
     MiniMap: () => null,
@@ -323,6 +386,10 @@ export function show(
 
 beforeEach(() => {
   vi.resetAllMocks();
+  flow.userSelectionActive = false;
+  flow.zoom = 1;
+  flow.staleMeasured = undefined;
+  flow.connectionState = {};
   flow.getViewport.mockReturnValue({ x: 0, y: 0, zoom: 1 });
   flow.setViewport.mockImplementation(async (viewport) => {
     flow.getViewport.mockReturnValue(viewport);

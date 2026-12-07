@@ -52,10 +52,7 @@
   border: 0;
   background: transparent;
   color: var(--muted-foreground);
-  opacity: 0;
-  visibility: hidden;
   transform: translateY(-50%);
-  transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1), visibility 280ms;
 }
 
 .workflow-flow .workflow-handle.react-flow__handle-left {
@@ -88,6 +85,7 @@
   width: calc(40px / var(--workflow-zoom, 1));
   height: calc(24px / var(--workflow-zoom, 1));
   transform: translateY(-50%);
+  visibility: var(--workflow-handle-plus-visibility, hidden);
 }
 
 .workflow-flow .workflow-handle.react-flow__handle-left::before {
@@ -119,28 +117,69 @@
   background-size: calc(12px / var(--workflow-zoom, 1)) calc(1.5px / var(--workflow-zoom, 1)), calc(1.5px / var(--workflow-zoom, 1)) calc(12px / var(--workflow-zoom, 1));
   background-repeat: no-repeat;
   pointer-events: none;
+  opacity: var(--workflow-handle-plus-opacity, 0);
+  visibility: var(--workflow-handle-plus-visibility, hidden);
   transform: translateY(-50%) translateX(var(--workflow-handle-x, var(--workflow-handle-enter-x)));
-  transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), opacity 280ms cubic-bezier(0.16, 1, 0.3, 1), visibility 280ms;
 }
 
-.workflow-flow .react-flow__node:is(:hover, :focus-visible) .workflow-handle.connectable,
-.workflow-flow:has(.react-flow__connection, .react-flow__handle.clickconnecting) .workflow-handle.connectable {
+.workflow-flow:not(:has(.react-flow__connection, .react-flow__handle:is(.connectingfrom, .clickconnecting)))
+  .react-flow__node:is(:hover, :focus-visible) .workflow-handle.connectable {
   --workflow-handle-x: 0px;
+  --workflow-handle-plus-opacity: 1;
+  --workflow-handle-plus-visibility: visible;
+}
+
+.workflow-flow:has(.react-flow__connection, .react-flow__handle:is(.connectingfrom, .clickconnecting))
+  .workflow-handle::after {
+  transition: none;
+}
+
+.workflow-flow .workflow-handle-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--workflow-handle-dot-size, 8px) / var(--workflow-zoom, 1));
+  height: calc(var(--workflow-handle-dot-size, 8px) / var(--workflow-zoom, 1));
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border: calc(1.5px / var(--workflow-zoom, 1)) solid var(--card);
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms ease, visibility 120ms;
+}
+
+.workflow-flow .workflow-handle:is([data-connected="true"], .connectingfrom, .clickconnecting, .connectingto.valid)
+  > .workflow-handle-dot {
   opacity: 1;
   visibility: visible;
 }
 
+.workflow-flow .workflow-handle:is(.connectingfrom, .clickconnecting) > .workflow-handle-dot {
+  --workflow-handle-dot-size: 9px;
+  background: var(--foreground);
+  transition: none;
+}
+
+.workflow-flow .workflow-handle.connectingto.valid > .workflow-handle-dot {
+  --workflow-handle-dot-size: 10px;
+  background: var(--foreground);
+  box-shadow: 0 0 0 calc(4px / var(--workflow-zoom, 1)) color-mix(in oklch, var(--foreground) 22%, transparent);
+}
+
 @media (hover: none) {
-  .workflow-flow .workflow-handle.connectable {
+  .workflow-flow:not(:has(.react-flow__connection, .react-flow__handle:is(.connectingfrom, .clickconnecting))) .workflow-handle.connectable {
     --workflow-handle-x: 0px;
-    opacity: 1;
-    visibility: visible;
+    --workflow-handle-plus-opacity: 1;
+    --workflow-handle-plus-visibility: visible;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workflow-flow .workflow-handle,
   .workflow-flow .workflow-handle::after,
+  .workflow-flow .workflow-handle-dot,
   .workflow-flow .workflow-node-frame::after {
     transition: none;
   }

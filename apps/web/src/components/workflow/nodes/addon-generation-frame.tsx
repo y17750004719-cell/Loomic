@@ -19,9 +19,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover } from "@base-ui/react/popover";
 import type { CanvasGenerationProps, NodeDescriptor } from "@loomic/addon-sdk";
-import { type NodeProps, useUpdateNodeInternals } from "@xyflow/react";
+import type { NodeProps } from "@xyflow/react";
 import { Check } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { groupedImageHandle } from "../hooks/use-workflow-graph";
 import type { WorkflowNode } from "../types";
 import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
@@ -39,25 +39,13 @@ export function AddonGenerationFrame({
   descriptor?: NodeDescriptor | undefined;
   content: CanvasGenerationProps<ReactNode>;
 }) {
-  const { id, data, type, isConnectable } = node;
+  const { data, type, isConnectable } = node;
   const ports = descriptor?.getPorts?.({ type, data }) ?? descriptor?.ports;
   const imagePorts = ports?.filter((port) => port.kind === "image") ?? [];
-  const portKey = JSON.stringify([
-    id,
-    content.imageOutput !== undefined,
-    ...imagePorts.map((port) => port.input),
-  ]);
-  const updateNodeInternals = useUpdateNodeInternals();
-  const measuredPorts = useRef<string>(undefined);
-  useLayoutEffect(() => {
-    if (measuredPorts.current === portKey) return;
-    measuredPorts.current = portKey;
-    updateNodeInternals(id);
-  }, [id, portKey, updateNodeInternals]);
-
   return (
     <GenerationFrame
       node={node}
+      observeHandleMutations
       ports={
         <>
           {imagePorts.length > 0 && (

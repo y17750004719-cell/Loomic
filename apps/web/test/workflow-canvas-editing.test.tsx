@@ -1,20 +1,323 @@
 import "@testing-library/jest-dom/vitest";
 import assert from "node:assert/strict";
+import { GeneratorComposer } from "@/components/canvas/generator-composer";
+import { EditableProjectName } from "@/components/editable-project-name";
+import { ModelSelect } from "@/components/ui/motif/model-select";
 import { nodeRect } from "@/components/workflow/layer-frame/layer-frame-geometry";
+import { LayerFramePanel } from "@/components/workflow/layer-frame/layer-frame-panel";
 import type { WorkflowNode } from "@/components/workflow/types";
 import { duplicateSelection } from "@/components/workflow/utils/history";
 import { computeLayerCompositionSignature } from "@loomic/shared";
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { canvas, getApi, getFlow, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 const flow = getFlow();
+
+it("isolates composer pointer and modifier events and commits only a non-IME Enter", () => {
+  const node = canvas().content.nodes[0];
+  assert(node);
+  const detail = emptyCanvas();
+  detail.content.nodes = [node];
+  show(detail);
+  const prompt = screen.getByRole("textbox", { name: "提示词" });
+  const composer = prompt.closest("[data-generator-composer]");
+  expect(composer).toHaveClass("nokey");
+  const pointer = vi.fn();
+  const key = vi.fn();
+  window.addEventListener("pointerdown", pointer);
+  window.addEventListener("keydown", key);
+  try {
+    fireEvent.pointerDown(prompt);
+    expect(pointer).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(prompt, { key: "Enter", isComposing: true })).toBe(
+      true,
+    );
+    expect(fireEvent.keyDown(prompt, { key: "Enter", keyCode: 229 })).toBe(
+      true,
+    );
+    expect(fireEvent.keyDown(prompt, { key: "Enter", shiftKey: true })).toBe(
+      true,
+    );
+    expect(fireEvent.keyDown(prompt, { key: "Enter" })).toBe(false);
+    expect(key).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("pointerdown", pointer);
+    window.removeEventListener("keydown", key);
+  }
+});
+
+it("protects modifier defaults and handles Enter when React delegates at document", () => {
+  const rootDocument = document.implementation.createHTMLDocument();
+  const root = createRoot(rootDocument);
+  const generate = vi.fn();
+  act(() =>
+    root.render(
+      <html lang="zh-CN">
+        <head />
+        <body>
+          <GeneratorComposer
+            position={{ x: 0, y: 0 }}
+            onPromptChange={vi.fn()}
+            onGenerate={generate}
+            references={null}
+            loading={false}
+          >
+            {null}
+          </GeneratorComposer>
+        </body>
+      </html>,
+    ),
+  );
+  const canvasKeydown = vi.fn((event: KeyboardEvent) => {
+    if (event.shiftKey || event.metaKey || event.ctrlKey)
+      event.preventDefault();
+  });
+  rootDocument.addEventListener("keydown", canvasKeydown);
+  try {
+    const prompt = rootDocument.querySelector('textarea[aria-label="提示词"]');
+    assert(prompt);
+    const press = (target: Element, init: KeyboardEventInit) =>
+      fireEvent(
+        target,
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        }),
+      );
+    for (const event of [
+      { key: "Shift", shiftKey: true },
+      { key: "Meta", metaKey: true },
+      { key: "Control", ctrlKey: true },
+    ]) {
+      expect(press(rootDocument.body, event)).toBe(false);
+      expect(press(prompt, event)).toBe(true);
+    }
+    expect(canvasKeydown).toHaveBeenCalledTimes(3);
+    expect(press(prompt, { key: "Enter" })).toBe(false);
+    expect(generate).toHaveBeenCalledTimes(1);
+  } finally {
+    rootDocument.removeEventListener("keydown", canvasKeydown);
+    act(() => root.unmount());
+  }
+});
+
+it("keeps IME drafts through StoreUpdater lag and synchronizes external prompt changes", () => {
+  const change = vi.fn();
+  const generate = vi.fn();
+  const composer = (prompt: string) => (
+    <GeneratorComposer
+      position={{ x: 0, y: 0 }}
+      prompt={prompt}
+      onPromptChange={change}
+      onGenerate={generate}
+      references={null}
+      loading={false}
+    >
+      {null}
+    </GeneratorComposer>
+  );
+  const { rerender } = render(composer(""));
+  const prompt = screen.getByRole("textbox", { name: "提示词" });
+  fireEvent.change(prompt, { target: { value: "old" } });
+  rerender(composer(""));
+  expect(prompt).toHaveValue("old");
+  expect(change).toHaveBeenCalledExactlyOnceWith("old");
+  change.mockClear();
+
+  fireEvent.compositionStart(prompt);
+  for (const pinyin of ["h", "huan", "huanchengjumao"]) {
+    fireEvent.change(prompt, { target: { value: pinyin } });
+    rerender(composer(pinyin === "h" ? "" : "old"));
+    expect(prompt).toHaveValue(pinyin);
+  }
+  rerender(composer("组合期间的外部模板"));
+  expect(prompt).toHaveValue("huanchengjumao");
+  expect(fireEvent.keyDown(prompt, { key: "Enter" })).toBe(true);
+  expect(generate).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+
+  fireEvent.compositionEnd(prompt, {
+    data: "换成橘猫",
+    target: { value: "换成橘猫" },
+  });
+  expect(prompt).toHaveValue("换成橘猫");
+  expect(change).toHaveBeenCalledExactlyOnceWith("换成橘猫");
+  rerender(composer("组合期间的外部模板"));
+  expect(prompt).toHaveValue("换成橘猫");
+  expect(fireEvent.keyDown(prompt, { key: "Enter" })).toBe(false);
+  expect(generate).toHaveBeenCalledTimes(1);
+
+  rerender(composer("换成橘猫"));
+  expect(prompt).toHaveValue("换成橘猫");
+  for (const external of ["撤销后的提示词", "", "另一个节点的提示词"]) {
+    rerender(composer(external));
+    expect(prompt).toHaveValue(external);
+  }
+  expect(change).toHaveBeenCalledTimes(1);
+});
+
+it("preserves Shift+Enter and the model dialog's keyboard input", async () => {
+  const user = userEvent.setup();
+  const generate = vi.fn();
+  const select = vi.fn();
+  render(
+    <GeneratorComposer
+      position={{ x: 0, y: 0 }}
+      onPromptChange={vi.fn()}
+      onGenerate={generate}
+      references={null}
+      loading={false}
+    >
+      <ModelSelect
+        ariaLabel="选择模型"
+        groups={[
+          {
+            id: "images",
+            label: "图像",
+            models: [
+              { id: "cat", name: "Cat" },
+              { id: "dog", name: "Dog" },
+            ],
+          },
+        ]}
+        onValueChange={select}
+      />
+    </GeneratorComposer>,
+  );
+  const prompt = screen.getByRole("textbox", { name: "提示词" });
+  await user.type(prompt, "first{Shift>}{Enter}{/Shift}second");
+  expect(prompt).toHaveValue("first\nsecond");
+  expect(generate).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "选择模型" }));
+  const dialog = await screen.findByRole("dialog", { name: "选择模型" });
+  const search = within(dialog).getByRole("searchbox", { name: "搜索模型" });
+  await user.type(search, "Dog");
+  expect(search).toHaveValue("Dog");
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(select).toHaveBeenCalledExactlyOnceWith("dog");
+  expect(generate).not.toHaveBeenCalled();
+});
+
+it("clamps the composer on both axes and recomputes its bounds on resize", () => {
+  let width = 650;
+  let height = 600;
+  const measurements = [
+    vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(() => width),
+    vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockImplementation(() => height),
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(450),
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(220),
+  ];
+  const resize = vi.fn<() => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize.mockImplementation(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const detail = emptyCanvas();
+    const node = canvas().content.nodes[0];
+    assert(node);
+    detail.content.nodes = [{ ...node, position: { x: 540, y: 490 } }];
+    const view = show(detail);
+    const composer = view.container.querySelector("[data-generator-composer]");
+    expect(composer?.parentElement?.parentElement).toHaveClass(
+      "z-[35]",
+      "overflow-hidden",
+    );
+    expect(composer).toHaveStyle({ left: "413px", top: "368px" });
+    width = 600;
+    height = 500;
+    act(() => resize());
+    expect(composer).toHaveStyle({ left: "363px", top: "268px" });
+    act(() =>
+      flow.props.onNodesChange?.([
+        { type: "position", id: node.id, position: { x: -600, y: -600 } },
+      ]),
+    );
+    expect(composer).toHaveStyle({ left: "237px", top: "12px" });
+  } finally {
+    for (const measurement of measurements) measurement.mockRestore();
+  }
+});
+
+it("keeps canvas multi-selection shortcuts out of project and layer rename fields", () => {
+  render(
+    <>
+      <EditableProjectName
+        accessToken="token"
+        projectId="project"
+        initialName="项目一"
+      />
+      <LayerFramePanel
+        layers={[
+          {
+            id: "layer",
+            name: "图层一",
+            assetId: "asset",
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            naturalWidth: 10,
+            naturalHeight: 10,
+            zIndex: 0,
+            visible: true,
+            locked: false,
+          },
+        ]}
+        selected={undefined}
+        onSelect={vi.fn()}
+        onChange={vi.fn()}
+        left={0}
+        top={0}
+      />
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "项目一" }));
+  const names = [
+    screen.getByDisplayValue("项目一"),
+    screen.getByRole("textbox", { name: "重命名 图层一" }),
+  ];
+  const canvasShortcut = vi.fn((event: KeyboardEvent) =>
+    event.preventDefault(),
+  );
+  window.addEventListener("keydown", canvasShortcut);
+  try {
+    for (const name of names) {
+      expect(name.closest(".nokey")).toBeInTheDocument();
+      for (const [key, flag] of [
+        ["Shift", "shiftKey"],
+        ["Meta", "metaKey"],
+        ["Control", "ctrlKey"],
+      ] as const) {
+        expect(fireEvent.keyDown(name, { key, [flag]: true })).toBe(true);
+      }
+    }
+    expect(canvasShortcut).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("keydown", canvasShortcut);
+  }
+});
 
 it("falls back to positive node bounds for layer drops", () => {
   expect(

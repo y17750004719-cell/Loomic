@@ -108,7 +108,7 @@ it("uses the known local denominator while keeping the unknown model capacity ex
   expect(screen.getByText(/本地窗口不代表供应商实际容量/)).toBeVisible();
 });
 
-it("uses the actual configured trigger for the ring's warning state", async () => {
+it("keeps the ring neutral while warning at the configured compression threshold", async () => {
   const user = userEvent.setup();
   render(
     <ContextRing
@@ -121,8 +121,11 @@ it("uses the actual configured trigger for the ring's warning state", async () =
     />,
   );
   const ring = screen.getByRole("button", { name: /63%/ });
-  expect(ring).toHaveClass("text-destructive");
+  expect(ring).toHaveClass("text-foreground");
+  expect(ring.className).not.toMatch(/emerald|amber|destructive/);
   await user.click(ring);
+  const progress = screen.getByRole("progressbar", { name: "上下文已用比例" });
+  expect(progress.firstElementChild).toHaveClass("bg-destructive");
   expect(screen.getByText("153,600（60%）")).toBeVisible();
 });
 
@@ -131,6 +134,11 @@ it("keeps an empty ring visible before the first measurement", async () => {
   render(<ContextRing />);
   const trigger = screen.getByRole("button", { name: "上下文用量：暂无统计" });
   expect(trigger).toBeVisible();
+  expect(trigger).toHaveClass("text-muted-foreground");
+  expect(trigger.querySelector('circle[r="1"]')).toHaveAttribute(
+    "fill",
+    "currentColor",
+  );
   expect(trigger).not.toHaveAccessibleName(/0%/);
   await user.click(trigger);
   expect(screen.getByRole("dialog", { name: "上下文用量" })).toBeVisible();
@@ -155,11 +163,22 @@ it("shows context pressure separately from last-request usage and dismisses acce
     </>,
   );
   const trigger = screen.getByRole("button", { name: /90,000 tokens，45%/ });
+  expect(trigger).toHaveClass("text-foreground");
+  expect(trigger.className).not.toMatch(/emerald|amber|destructive/);
+  const track = trigger.querySelector("circle");
+  expect(track).toHaveClass("text-muted-foreground");
+  expect(track).toHaveAttribute("stroke", "currentColor");
+  expect(track).toHaveAttribute("opacity", "0.35");
+  expect(trigger.querySelector("[stroke-dasharray]")).toHaveAttribute(
+    "stroke",
+    "currentColor",
+  );
   trigger.focus();
   await user.keyboard("{Enter}");
   expect(screen.getByText("45% 已用")).toBeVisible();
   const progress = screen.getByRole("progressbar", { name: "上下文已用比例" });
   expect(progress).toHaveAttribute("aria-valuenow", "45");
+  expect(progress.firstElementChild).toHaveClass("bg-foreground/85");
   expect(progress.firstElementChild).toHaveStyle({ width: "45%" });
   expect(screen.getByText("约 90,000 tokens")).toBeVisible();
   expect(screen.getByText("200,000")).toBeVisible();

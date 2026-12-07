@@ -79,7 +79,10 @@ describe("ChatInput queue shortcuts", () => {
       container.querySelector('[class~="@container/chat-input"]'),
     ).toContainElement(effort);
     expect(effort).toHaveAttribute("title", "思考强度：高");
-    expect(effort).toHaveClass("border-border");
+    expect(effort).not.toHaveClass("border");
+    expect(effort).not.toHaveClass("border-border");
+    expect(effort).not.toHaveClass("bg-muted/60");
+    expect(effort).toHaveClass("hover:bg-muted", "hover:text-foreground");
     expect(effort.querySelector("span")).toHaveClass(
       "@max-xs/chat-input:hidden",
     );

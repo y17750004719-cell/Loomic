@@ -29,6 +29,50 @@ describe("ChatMessage inline content", () => {
     output: { results: [] },
   };
 
+  it("keeps one Loomic activity header and gives mixed thinking its own disclosure", () => {
+    const thought = {
+      type: "thinking",
+      thinking: "正在构思",
+      startedAt: Date.now() - 500,
+    } as const;
+    const { container, rerender } = render(
+      <ChatMessage
+        role={assistantRole}
+        isStreaming
+        contentBlocks={[thought]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "思考中" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "思考过程" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "思考内容" })).toHaveTextContent(
+      "正在构思",
+    );
+    expect(container.querySelectorAll(".animate-logo-float")).toHaveLength(1);
+    rerender(
+      <ChatMessage
+        role={assistantRole}
+        isStreaming
+        contentBlocks={[thought, search]}
+      />,
+    );
+    const details = screen.getByRole("button", { name: "思考过程" });
+    expect(details).toHaveClass("text-xs");
+    expect(
+      details.querySelector(
+        "[data-slot=agent-activity-mark], [data-slot=loading-state-mark]",
+      ),
+    ).toBeNull();
+    fireEvent.click(details);
+    expect(screen.getByRole("region", { name: "思考内容" })).toHaveTextContent(
+      "正在构思",
+    );
+    expect(
+      screen.getByRole("button", { name: /网页搜索：DeepSeek/ }),
+    ).toBeInTheDocument();
+  });
+
   it.each(["canceled", "failed"] as const)(
     "applies %s only to the terminal segment and includes overlapping tool time",
     (status) => {

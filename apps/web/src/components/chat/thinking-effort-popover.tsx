@@ -42,7 +42,7 @@ export function ThinkingEffortPopover({
     "aria-label": `思考强度：${levels[effort].label}`,
     title: `思考强度：${levels[effort].label}`,
     className:
-      "flex h-8 shrink-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 text-[11px] text-foreground transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-ring @max-xs/chat-input:px-1",
+      "flex h-8 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-ring @max-xs/chat-input:px-1",
   };
   const icon = (
     <>

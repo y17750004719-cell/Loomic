@@ -5,7 +5,17 @@ import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { LayerFrameItem } from "@loomic/shared";
 import { type NodeProps, useStore } from "@xyflow/react";
 import { Layers } from "lucide-react";
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  useNodeAuthoritativeSize,
+  useSyncNodeHandleInternals,
+} from "../hooks/use-sync-node-handle-internals";
 import {
   WorkflowNodeResizer,
   WorkflowPort,
@@ -47,8 +57,13 @@ export function LayerFrameNode({
   const canvasWidth = data.canvasWidth ?? 1;
   const canvasHeight = data.canvasHeight ?? 1;
   const size = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
-  const stageWidth = width ?? size.width;
-  const stageHeight = height ?? size.height;
+  const { width: stageWidth, height: stageHeight } = useNodeAuthoritativeSize(
+    id,
+    width ?? size.width,
+    height ?? size.height,
+  );
+  const frameRef = useRef<HTMLDivElement>(null);
+  useSyncNodeHandleInternals(frameRef, { nodeId: id });
   const ready = data.status === "succeeded";
   const isEditing = ready && layerFrames?.editingFrameId === id;
   useEffect(() => {
@@ -120,8 +135,15 @@ export function LayerFrameNode({
   const drops = layerFrames?.dropTargetFrameId === id;
   return (
     <div
+      ref={frameRef}
       className="layer-frame relative"
-      style={{ width: stageWidth, height: stageHeight }}
+      style={
+        {
+          width: stageWidth,
+          height: stageHeight,
+          "--workflow-zoom": zoom,
+        } as CSSProperties
+      }
       onDoubleClick={(event) => {
         if (!ready || isEditing) return;
         event.stopPropagation();

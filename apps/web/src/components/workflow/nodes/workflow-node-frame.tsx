@@ -1,15 +1,39 @@
-import { Handle, NodeResizer, Position, useStore } from "@xyflow/react";
-import type { CSSProperties, ComponentProps } from "react";
+import {
+  type Connection,
+  Handle,
+  NodeResizer,
+  Position,
+  type ReactFlowState,
+  useNodeId,
+  useStore,
+} from "@xyflow/react";
+import {
+  type CSSProperties,
+  type ComponentProps,
+  useContext,
+  useImperativeHandle,
+  useRef,
+} from "react";
+import { useSyncNodeHandleInternals } from "../hooks/use-sync-node-handle-internals";
+import { WorkflowCanvasContext } from "../workflow-context";
 
 export function WorkflowNodeFrame({
   className,
   style,
+  ref,
+  observeHandleMutations,
   ...props
-}: ComponentProps<"div">) {
+}: ComponentProps<"div"> & { observeHandleMutations?: boolean | undefined }) {
   const zoom = useStore((state) => state.transform[2]);
+  const frameRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => frameRef.current as HTMLDivElement, []);
+  useSyncNodeHandleInternals(frameRef, {
+    observeMutations: observeHandleMutations,
+  });
   return (
     <div
       {...props}
+      ref={frameRef}
       className={
         className ? `workflow-node-frame ${className}` : "workflow-node-frame"
       }
@@ -36,6 +60,12 @@ export function WorkflowNodeResizer({ selected }: { selected: boolean }) {
   );
 }
 
+function selectActiveConnectionStartKey(state: ReactFlowState): string | null {
+  const start =
+    state.connection?.fromHandle ?? state.connectionClickStartHandle;
+  return start ? `${start.type}\0${start.nodeId}\0${start.id ?? ""}` : null;
+}
+
 export function WorkflowPort({
   type,
   id,
@@ -49,6 +79,42 @@ export function WorkflowPort({
   connectable?: boolean;
   hidden?: boolean;
 }) {
+  const nodeId = useNodeId();
+  const connected = useStore((state) => {
+    const connections = state.connectionLookup.get(`${nodeId}-${type}`);
+    if (!connections) return false;
+    for (const connection of connections.values()) {
+      const handle =
+        type === "source" ? connection.sourceHandle : connection.targetHandle;
+      if (connection[type] === nodeId && (handle || "image") === id)
+        return true;
+    }
+    return false;
+  });
+  const start = useStore(selectActiveConnectionStartKey);
+  const isValidConnection = useContext(
+    WorkflowCanvasContext,
+  )?.isValidConnection;
+  let candidate: Connection | undefined;
+  if (start && nodeId && connectable && !hidden) {
+    const [startType, startNode, startHandle] = start.split("\0");
+    if (startNode && startNode !== nodeId && startType !== type) {
+      candidate =
+        type === "target"
+          ? {
+              source: startNode,
+              sourceHandle: startHandle || null,
+              target: nodeId,
+              targetHandle: id,
+            }
+          : {
+              source: nodeId,
+              sourceHandle: id,
+              target: startNode,
+              targetHandle: startHandle || null,
+            };
+    }
+  }
   return (
     <Handle
       type={type}
@@ -56,12 +122,22 @@ export function WorkflowPort({
       id={id}
       title={title}
       className="workflow-handle"
+      data-connected={connected ? "true" : undefined}
+      data-connection-candidate={
+        candidate && (isValidConnection?.(candidate) ?? true)
+          ? "valid"
+          : undefined
+      }
       style={
-        hidden ? { visibility: "hidden", pointerEvents: "none" } : undefined
+        hidden
+          ? { opacity: 0, visibility: "hidden", pointerEvents: "none" }
+          : undefined
       }
       isConnectable={connectable}
       isConnectableStart={connectable}
       isConnectableEnd={connectable}
-    />
+    >
+      <span aria-hidden="true" className="workflow-handle-dot" />
+    </Handle>
   );
 }

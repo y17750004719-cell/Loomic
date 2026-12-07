@@ -6,6 +6,7 @@ import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
 import { Download } from "lucide-react";
 import type { ReactNode } from "react";
+import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import { workflowVideoSrc } from "../hooks/use-workflow-media";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
@@ -25,9 +26,19 @@ export function GenerationNode(props: NodeProps<WorkflowNode>) {
       isVideo={isVideo}
       ports={
         <>
-          <WorkflowPort type="target" id="image" title="输入图片" />
+          <WorkflowPort
+            type="target"
+            id="image"
+            title="输入图片"
+            connectable={props.isConnectable}
+          />
           {!isVideo && (
-            <WorkflowPort type="source" id="image" title="输出图片" />
+            <WorkflowPort
+              type="source"
+              id="image"
+              title="输出图片"
+              connectable={props.isConnectable}
+            />
           )}
         </>
       }
@@ -52,13 +63,17 @@ export function GenerationFrame({
   node,
   isVideo = false,
   ports,
+  observeHandleMutations,
 }: {
   node: NodeProps<WorkflowNode>;
   isVideo?: boolean;
   ports: ReactNode;
+  observeHandleMutations?: boolean;
 }) {
   const { selectOutput, runNode } = useWorkflowCanvas();
   const { id, data, selected } = node;
+  const fallback = generationFrameSize(node, isVideo);
+  const size = useNodeAuthoritativeSize(id, fallback.width, fallback.height);
   const activeOutput = data.outputs?.find(
     (output) => output.id === data.currentOutputId,
   );
@@ -87,7 +102,8 @@ export function GenerationFrame({
   return (
     <WorkflowNodeFrame
       data-generator-kind={isVideo ? "video" : "image"}
-      style={generationFrameSize(node, isVideo)}
+      style={size}
+      observeHandleMutations={observeHandleMutations}
     >
       <WorkflowNodeResizer selected={selected} />
       {ports}

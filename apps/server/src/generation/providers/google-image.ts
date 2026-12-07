@@ -7,6 +7,7 @@ import {
 } from "@loomic/shared";
 import { z } from "zod";
 
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { assertCapabilities } from "../image-capabilities.js";
 
 import type {
@@ -220,52 +221,47 @@ export class GoogleImageProvider implements ImageProvider {
           ? "512"
           : options.resolution.toUpperCase();
 
-    // Build content parts: text prompt + optional input images.
-    const parts: Array<
-      { text: string } | { inlineData: { mimeType: string; data: string } }
-    > = [{ text: params.prompt }];
-    const interactionInput: Array<
-      | { type: "text"; text: string }
-      | {
-          type: "image";
-          data: string;
-          mime_type: (typeof INTERACTIONS_IMAGE_MIME_TYPES)[number];
-        }
-    > = [{ type: "text", text: params.prompt }];
-
-    if (params.inputImages?.length) {
-      const fetched = await Promise.all(
-        params.inputImages.map((url) => fetchAsBase64(this.name, url)),
-      );
-      for (const img of fetched) {
-        parts.push({
-          inlineData: { mimeType: img.mimeType, data: img.data },
-        });
-        const imageMimeType = INTERACTIONS_IMAGE_MIME_TYPES.find(
-          (mimeType) =>
-            mimeType === img.mimeType.split(";")[0]?.trim().toLowerCase(),
-        );
-        if (!imageMimeType)
-          throw new GenerationError(
-            this.name,
-            "unsupported_input",
-            `Gemini Interactions does not support input image MIME type ${img.mimeType}.`,
-          );
-        interactionInput.push({
-          type: "image",
-          mime_type: imageMimeType,
-          data: img.data,
-        });
-      }
-    }
-
     const isPro = apiModel === NANO_BANANA_PRO;
+    const useInteractions =
+      this.name === PROVIDER_NAME && (isGeminiNanoBanana21(ruleModel) || isPro);
+    const images = await Promise.all(
+      (params.inputImages ?? []).map((url) => fetchAsBase64(this.name, url)),
+    );
+    const interactionInput = useInteractions
+      ? [
+          { type: "text" as const, text: params.prompt },
+          ...images.map((img) => {
+            const imageMimeType = INTERACTIONS_IMAGE_MIME_TYPES.find(
+              (mimeType) =>
+                mimeType === img.mimeType.split(";")[0]?.trim().toLowerCase(),
+            );
+            if (!imageMimeType)
+              throw new GenerationError(
+                this.name,
+                "unsupported_input",
+                `Gemini Interactions does not support input image MIME type ${img.mimeType}.`,
+              );
+            return {
+              type: "image" as const,
+              mime_type: imageMimeType,
+              data: img.data,
+            };
+          }),
+        ]
+      : undefined;
+
+    structuredLogger.debug("gemini_image_request", {
+      provider: this.name,
+      apiModel,
+      apiMode: useInteractions ? "interactions" : "generateContent",
+      aspectRatioMode: params.aspectRatioMode ?? null,
+      hasAspectRatio: !params.aspectRatioMode,
+      imageSize: imageSize ?? null,
+      inputImageCount: images.length,
+    });
     let inlineData: { data?: string; mimeType?: string } | undefined;
     try {
-      if (
-        this.name === PROVIDER_NAME &&
-        (isGeminiNanoBanana21(ruleModel) || isPro)
-      ) {
+      if (interactionInput) {
         const interaction = await this.client.interactions.create(
           {
             model: apiModel,
@@ -300,13 +296,27 @@ export class GoogleImageProvider implements ImageProvider {
       } else {
         const response = await this.client.models.generateContent({
           model: apiModel,
-          contents: [{ role: "user", parts }],
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: params.prompt },
+                ...images.map(({ mimeType, data }) => ({
+                  inlineData: { mimeType, data },
+                })),
+              ],
+            },
+          ],
           config: {
             responseModalities: ["IMAGE"],
-            imageConfig: {
-              ...(!params.aspectRatioMode ? { aspectRatio } : {}),
-              ...(imageSize ? { imageSize } : {}),
-            },
+            ...(!params.aspectRatioMode || imageSize
+              ? {
+                  imageConfig: {
+                    ...(!params.aspectRatioMode ? { aspectRatio } : {}),
+                    ...(imageSize ? { imageSize } : {}),
+                  },
+                }
+              : {}),
             ...(options.thinkingLevel
               ? {
                   thinkingConfig: {

@@ -7,6 +7,7 @@ import {
 } from "@loomic/shared";
 import type { NodeProps } from "@xyflow/react";
 import { useState } from "react";
+import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import { ensurePersistedLayerFrame } from "../layer-frame/use-layer-frame-composite";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
@@ -48,14 +49,16 @@ export function ImagePreviewNode({
         : undefined);
   const image = resolveIncomingImages(id)[0];
   const defaultSize = getImageDisplayDimensions("1:1");
+  const size = useNodeAuthoritativeSize(
+    id,
+    width && width > 0 ? width : defaultSize.width,
+    height && height > 0 ? height : defaultSize.height,
+  );
   return (
     <WorkflowNodeFrame
       aria-label={data.label}
       data-node-kind="image-preview"
-      style={{
-        width: width && width > 0 ? width : defaultSize.width,
-        height: height && height > 0 ? height : defaultSize.height,
-      }}
+      style={size}
     >
       <WorkflowNodeResizer selected={selected} />
       <WorkflowPort type="target" id="image" title="接收图片" />

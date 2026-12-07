@@ -16,20 +16,11 @@ export function ContextRing({
     ? (status.tokens / status.capacity) * 100
     : undefined;
   const percent = ratio === undefined ? undefined : Math.round(ratio);
-  const triggerRatio = status?.capacity
-    ? (status.inputBudget / status.capacity) * 100
-    : 80;
   const label = status
     ? `上下文用量：约 ${status.tokens.toLocaleString("en-US")} tokens${percent === undefined ? "；模型容量未知" : `，${percent}% 已用${status.userLimit === undefined ? "" : "（本地窗口）"}`}`
     : "上下文用量：暂无统计";
   const color =
-    ratio === undefined
-      ? "text-muted-foreground"
-      : ratio < triggerRatio * 0.75
-        ? "text-emerald-600 dark:text-emerald-400"
-        : ratio < triggerRatio
-          ? "text-amber-600 dark:text-amber-400"
-          : "text-destructive";
+    ratio === undefined ? "text-muted-foreground" : "text-foreground";
   const triggerProps = {
     type: "button" as const,
     className: `flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${color}`,
@@ -48,9 +39,10 @@ export function ContextRing({
         cx="10"
         cy="10"
         r="7"
+        className="text-muted-foreground"
         stroke="currentColor"
         strokeWidth="2"
-        opacity="0.3"
+        opacity="0.35"
       />
       {ratio !== undefined ? (
         <circle

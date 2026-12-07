@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { CanvasNodeUi } from "@loomic/addon-sdk";
 import {
   act,
@@ -7,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Position, type ReactFlowState } from "@xyflow/react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { expect, it, vi } from "vitest";
 import {
@@ -16,6 +18,354 @@ import {
   hasRunningHub,
   show,
 } from "./workflow-canvas.fixtures";
+
+const flow = getFlow();
+
+function dragFrom(nodeId: string, type: "source" | "target") {
+  return {
+    inProgress: true,
+    fromHandle: {
+      nodeId,
+      type,
+      id: "image",
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      position: Position.Right,
+    },
+    pointer: { x: 0, y: 0 },
+  } as Extract<ReactFlowState["connection"], { inProgress: true }>;
+}
+
+function port(nodeId: string, side: "left" | "right") {
+  const region = screen.getByRole("region", { name: nodeId });
+  const handle = region.querySelector(`[data-handlepos="${side}"]`);
+  assert(handle);
+  return handle;
+}
+
+it("marks connected ports, including legacy image edges, until the last edge is removed", () => {
+  const detail = canvas();
+  detail.content.nodes.push({
+    id: "legacy-preview",
+    type: "image-preview",
+    position: { x: 500, y: 300 },
+    data: { label: "旧预览" },
+  });
+  detail.content.edges.push({
+    id: "legacy-edge",
+    source: "generator",
+    target: "legacy-preview",
+  });
+  show(detail);
+  const output = port("generator", "right");
+  const explicitInput = port("preview", "left");
+  const legacyInput = port("legacy-preview", "left");
+  for (const handle of [output, explicitInput, legacyInput]) {
+    expect(handle).toHaveAttribute("data-connected", "true");
+    expect(handle.querySelector(".workflow-handle-dot")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  }
+  expect(port("generator", "left")).not.toHaveAttribute("data-connected");
+
+  act(() => flow.props.onEdgesChange?.([{ id: "edge", type: "remove" }]));
+  expect(explicitInput).not.toHaveAttribute("data-connected");
+  expect(output).toHaveAttribute("data-connected", "true");
+  act(() =>
+    flow.props.onEdgesChange?.([{ id: "legacy-edge", type: "remove" }]),
+  );
+  expect(output).not.toHaveAttribute("data-connected");
+  expect(legacyInput).not.toHaveAttribute("data-connected");
+});
+
+it("shows plus icons only when idle and keeps connection dots at the handle center", () => {
+  const css = readFileSync("src/app/workflow/workflow.css", "utf8");
+  const idleOnly =
+    ".workflow-flow:not(:has(.react-flow__connection, .react-flow__handle:is(.connectingfrom, .clickconnecting)))";
+  const plusRules = css.match(
+    /[^{}]+\{[^{}]*--workflow-handle-plus-opacity: 1;[^{}]*\}/g,
+  );
+  expect(plusRules).toHaveLength(2);
+  expect(plusRules?.[0]).toContain(
+    ".react-flow__node:is(:hover, :focus-visible)",
+  );
+  for (const rule of plusRules ?? []) expect(rule).toContain(idleOnly);
+  expect(css).not.toContain('[data-connection-candidate="valid"]');
+
+  const plus = css.match(
+    /\.workflow-flow \.workflow-handle::after \{([^}]*)\}/,
+  )?.[1];
+  expect(plus).toContain("transform 360ms cubic-bezier(0.16, 1, 0.3, 1)");
+  expect(plus).toContain("opacity 280ms cubic-bezier(0.16, 1, 0.3, 1)");
+  expect(plus).not.toMatch(/transform:[^;]*scale\(/);
+  expect(css).toMatch(
+    /\.workflow-handle:is\(\[data-connected="true"\], \.connectingfrom, \.clickconnecting, \.connectingto\.valid\)\s*> \.workflow-handle-dot\s*\{\s*opacity: 1;\s*visibility: visible;/,
+  );
+  expect(css).toMatch(
+    /\.workflow-handle-dot\s*\{[^}]*top: 50%;\s*left: 50%;[^}]*transform: translate\(-50%, -50%\)/,
+  );
+  expect(css).toMatch(
+    /\.workflow-handle\.connectingto\.valid > \.workflow-handle-dot\s*\{[^}]*box-shadow:/,
+  );
+  expect(css).toMatch(
+    /@media \(prefers-reduced-motion: reduce\)\s*\{[^{}]*\.workflow-handle::after,[^{}]*\.workflow-handle-dot,[^{}]*\{\s*transition: none;/,
+  );
+});
+
+it("marks only opposite eligible ports for dragging and click connection without pointer-driven renders", () => {
+  const detail = canvas();
+  detail.content.edges = [];
+  detail.content.nodes.push({
+    id: "source",
+    type: "image-input",
+    position: { x: -400, y: 0 },
+    data: { label: "素材" },
+  });
+  show(detail);
+  const connection = dragFrom("source", "source");
+  act(() => flow.setConnectionState({ connection }));
+  expect(port("generator", "left")).toHaveAttribute(
+    "data-connection-candidate",
+    "valid",
+  );
+  expect(port("preview", "left")).toHaveAttribute(
+    "data-connection-candidate",
+    "valid",
+  );
+  expect(port("generator", "right")).not.toHaveAttribute(
+    "data-connection-candidate",
+  );
+  expect(port("source", "right")).not.toHaveAttribute(
+    "data-connection-candidate",
+  );
+
+  flow.handleRender.mockClear();
+  act(() => {
+    for (let x = 1; x <= 10; x++) {
+      flow.setConnectionState({
+        connection: { ...connection, pointer: { x, y: 10 } },
+      });
+    }
+  });
+  expect(flow.handleRender).not.toHaveBeenCalled();
+
+  act(() =>
+    flow.setConnectionState({ connection: dragFrom("generator", "target") }),
+  );
+  expect(port("source", "right")).toHaveAttribute(
+    "data-connection-candidate",
+    "valid",
+  );
+  expect(port("generator", "right")).not.toHaveAttribute(
+    "data-connection-candidate",
+  );
+  expect(port("preview", "left")).not.toHaveAttribute(
+    "data-connection-candidate",
+  );
+
+  act(() =>
+    flow.setConnectionState({
+      connectionClickStartHandle: {
+        nodeId: "source",
+        type: "source",
+        id: "image",
+      },
+    }),
+  );
+  expect(port("generator", "left")).toHaveAttribute(
+    "data-connection-candidate",
+    "valid",
+  );
+  act(() => flow.setConnectionState({}));
+  expect(port("generator", "left")).not.toHaveAttribute(
+    "data-connection-candidate",
+  );
+});
+
+it("hides full preview and video inputs, duplicate connections, and cycles", () => {
+  const detail = canvas();
+  for (const [id, type] of [
+    ["source", "image-input"],
+    ["upstream", "image-generator"],
+    ["downstream", "image-generator"],
+    ["video", "video-generator"],
+  ] as const) {
+    detail.content.nodes.push({
+      id,
+      type,
+      position: { x: 0, y: 0 },
+      data: { label: id },
+    });
+  }
+  for (const [source, target] of [
+    ["upstream", "generator"],
+    ["generator", "downstream"],
+    ["source", "video"],
+    ["upstream", "video"],
+  ] as const) {
+    detail.content.edges.push({
+      id: `${source}-${target}`,
+      source,
+      target,
+      sourceHandle: "image",
+      targetHandle: "image",
+    });
+  }
+  show(detail);
+  act(() =>
+    flow.setConnectionState({ connection: dragFrom("generator", "source") }),
+  );
+  for (const id of ["preview", "video", "upstream", "downstream"]) {
+    expect(port(id, "left")).not.toHaveAttribute("data-connection-candidate");
+  }
+  act(() =>
+    flow.setConnectionState({ connection: dragFrom("source", "source") }),
+  );
+  expect(port("generator", "left")).toHaveAttribute(
+    "data-connection-candidate",
+    "valid",
+  );
+});
+
+it.skipIf(!hasRunningHub)(
+  "excludes a full grouped image port and its hidden field handles",
+  () => {
+    const detail = canvas();
+    const addon = detail.content.nodes[0];
+    assert(addon);
+    addon.type = "runninghub-workflow";
+    addon.data.workflowFields = ["a", "b"].map((slotId) => ({
+      slotId,
+      nodeId: slotId,
+      fieldName: "image",
+      kind: "image",
+      classType: "LoadImage",
+      label: slotId,
+      required: true,
+    }));
+    for (const id of ["a", "b", "source"]) {
+      detail.content.nodes.push({
+        id,
+        type: "image-input",
+        position: { x: 0, y: 0 },
+        data: { label: id },
+      });
+    }
+    detail.content.edges = ["a", "b"].map((id) => ({
+      id,
+      source: id,
+      target: addon.id,
+      sourceHandle: "image",
+      targetHandle: id,
+    }));
+    show(detail);
+    act(() =>
+      flow.setConnectionState({ connection: dragFrom("source", "source") }),
+    );
+    const region = screen.getByRole("region", { name: addon.id });
+    const input = within(region).getByTitle("输入图片");
+    expect(input).not.toHaveAttribute("data-connection-candidate");
+    act(() => flow.props.onEdgesChange?.([{ id: "b", type: "remove" }]));
+    expect(input).toHaveAttribute("data-connection-candidate", "valid");
+    expect(region.querySelector('[data-handleid="a"]')).toHaveAttribute(
+      "data-connected",
+      "true",
+    );
+    expect(region.querySelector('[data-handleid="a"]')).toHaveStyle({
+      visibility: "hidden",
+      opacity: "0",
+    });
+    expect(region.querySelector('[data-handleid="b"]')).not.toHaveAttribute(
+      "data-connection-candidate",
+    );
+  },
+);
+
+it.each([
+  "image-input",
+  "image-preview",
+  "image-generator",
+  "video-generator",
+  "layer-frame",
+  "framed-fixture",
+  ...(hasRunningHub ? ["runninghub-workflow"] : []),
+])(
+  "syncs %s once per changed layout and uses the authoritative dimensions on the first render",
+  (type) => {
+    vi.useFakeTimers({
+      toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    const callbacks = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly measure: () => void) {}
+        observe(element: Element) {
+          callbacks.set(element, this.measure);
+        }
+        disconnect() {
+          for (const [element, callback] of callbacks)
+            if (callback === this.measure) callbacks.delete(element);
+        }
+      },
+    );
+    let height = 225;
+    const offsetHeight = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(() => height);
+    try {
+      flow.staleMeasured = { width: 400, height: 400 };
+      flow.zoom = 0.5;
+      const detail = canvas();
+      detail.content.edges = [];
+      detail.content.nodes = [
+        {
+          id: "node",
+          type,
+          position: { x: 0, y: 0 },
+          width: 400,
+          height: 225,
+          data: { label: "节点", aspectRatio: "16:9" },
+        },
+      ];
+      const view = show(detail);
+      const frame = view.container.querySelector<HTMLElement>(
+        ".workflow-node-frame, .layer-frame",
+      );
+      assert(frame);
+      if (type !== "framed-fixture")
+        expect(frame).toHaveStyle({ width: "400px", height: "225px" });
+      expect(frame.style.getPropertyValue("--workflow-zoom")).toBe("0.5");
+
+      const resize = callbacks.get(frame);
+      assert(resize);
+      const advance = () => act(() => vi.advanceTimersByTime(16));
+      expect(flow.updateNodeInternals).not.toHaveBeenCalled();
+      resize();
+      advance();
+      expect(flow.updateNodeInternals).not.toHaveBeenCalled();
+      height = 275;
+      resize();
+      resize();
+      advance();
+      expect(flow.updateNodeInternals).toHaveBeenCalledExactlyOnceWith("node");
+      resize();
+      advance();
+      expect(flow.updateNodeInternals).toHaveBeenCalledTimes(1);
+      height = 300;
+      resize();
+      view.unmount();
+      advance();
+      expect(callbacks.has(frame)).toBe(false);
+      expect(flow.updateNodeInternals).toHaveBeenCalledTimes(1);
+    } finally {
+      offsetHeight.mockRestore();
+    }
+  },
+);
 
 vi.mock("@/providers/addon-nodes", async (importOriginal) => {
   const actual =

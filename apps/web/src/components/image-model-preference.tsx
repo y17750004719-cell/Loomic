@@ -81,7 +81,13 @@ export function ImageModelPreferencePopover({
   useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (
+        e.key === "Escape" &&
+        !(
+          e.target instanceof Element &&
+          e.target.closest('[data-slot="model-select-popup"]')
+        )
+      ) {
         onClose();
         anchorRef.current?.focus();
       }
@@ -152,9 +158,17 @@ export function ImageModelPreferencePopover({
           </p>
         )}
         {activeTab === "image" ? (
-          <ImagePreferenceTab state={image} disabled={automatic} />
+          <ImagePreferenceTab
+            state={image}
+            disabled={automatic}
+            portalContainer={popoverRef}
+          />
         ) : (
-          <VideoPreferenceTab state={video} disabled={automatic} />
+          <VideoPreferenceTab
+            state={video}
+            disabled={automatic}
+            portalContainer={popoverRef}
+          />
         )}
       </div>
     </dialog>,

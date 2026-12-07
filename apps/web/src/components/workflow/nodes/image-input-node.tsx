@@ -3,6 +3,7 @@ import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
 import { ArrowUpFromLine } from "lucide-react";
 import { useRef, useState } from "react";
+import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
 import {
@@ -26,6 +27,11 @@ export function ImageInputNode({
   const inputRef = useRef<HTMLInputElement>(null);
   const { uploadImage, updateNodeData, runImageAction } = useWorkflowCanvas();
   const defaultSize = getImageDisplayDimensions(data.aspectRatio ?? "1:1");
+  const size = useNodeAuthoritativeSize(
+    id,
+    width ?? defaultSize.width,
+    height ?? defaultSize.height,
+  );
   const action = data.imageAction;
   const pending =
     data.uploading === true ||
@@ -72,13 +78,7 @@ export function ImageInputNode({
     </>
   );
   return (
-    <WorkflowNodeFrame
-      data-node-kind="image-input"
-      style={{
-        width: width ?? defaultSize.width,
-        height: height ?? defaultSize.height,
-      }}
-    >
+    <WorkflowNodeFrame data-node-kind="image-input" style={size}>
       <WorkflowNodeResizer selected={selected} />
       <div
         className="workflow-generator-preview"

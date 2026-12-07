@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { ProviderLogo } from "./ui/motif/provider-logo";
 
 const categories = ["chat", "image", "video"] as const;
 const labels = {
@@ -105,7 +106,8 @@ export function ModelPicker({
             {saveToForm && " Save the connection to apply your selection."}
           </DialogDescription>
           {connectionId && (
-            <p className="text-xs text-muted-foreground">
+            <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+              <ProviderLogo provider={connectionId} className="size-3.5" />
               Showing models from:{" "}
               <strong className="break-all">{connectionId}</strong>
             </p>
@@ -177,6 +179,12 @@ export function ModelPicker({
                         });
                       }}
                       className="mt-0.5 h-4 w-4 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                    <ProviderLogo
+                      model={model}
+                      inferFromModel
+                      fallback={null}
+                      className="mt-0.5 size-4"
                     />
                     <span className="min-w-0 flex-1 break-all">{model}</span>
                     {existingModels.includes(model) && (

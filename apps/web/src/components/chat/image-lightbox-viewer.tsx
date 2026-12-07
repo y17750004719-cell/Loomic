@@ -2,7 +2,13 @@
 
 import { motion } from "framer-motion";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { imageDownloadFilename } from "../../lib/image-download-filename";
 
@@ -68,6 +74,7 @@ export function ImageLightbox({
     origY: 0,
   });
   const overlayRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const pixelScale = useCallback(() => {
     const image = imageRef.current;
@@ -88,9 +95,13 @@ export function ImageLightbox({
     setScale(pixelScale());
     setTranslate({ x: 0, y: 0 });
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const overlay = overlayRef.current;
-    if (pixelInspection && overlay && !overlay.open) overlay.showModal();
+    if (pixelInspection && overlay && !overlay.open) {
+      overlay.showModal();
+      closeRef.current?.focus();
+      return () => overlay.close();
+    }
   }, [pixelInspection]);
   const zoomIn = useCallback(
     () => setScale((value) => Math.min(value * 1.25, zoomLimit())),
@@ -109,16 +120,38 @@ export function ImageLightbox({
     setTranslate({ x: 0, y: 0 });
   }, []);
 
+  const onKey = useCallback(
+    (event: KeyboardEvent) => {
+      const overlay = overlayRef.current;
+      if (pixelInspection && !overlay?.open) return;
+      const key = event.key.toLowerCase();
+      const action =
+        key === "escape"
+          ? onClose
+          : key === "+" || key === "="
+            ? zoomIn
+            : key === "-"
+              ? zoomOut
+              : key === "r"
+                ? rotateCW
+                : undefined;
+      if (pixelInspection && action) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      } else if (
+        pixelInspection &&
+        !(event.target instanceof Node && overlay?.contains(event.target))
+      ) {
+        event.stopPropagation();
+      }
+      action?.();
+    },
+    [onClose, pixelInspection, rotateCW, zoomIn, zoomOut],
+  );
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      if (event.key === "+" || event.key === "=") zoomIn();
-      if (event.key === "-") zoomOut();
-      if (event.key.toLowerCase() === "r") rotateCW();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, rotateCW, zoomIn, zoomOut]);
+    window.addEventListener("keydown", onKey, pixelInspection);
+    return () => window.removeEventListener("keydown", onKey, pixelInspection);
+  }, [onKey, pixelInspection]);
 
   useEffect(() => {
     const overlay = overlayRef.current;
@@ -174,10 +207,14 @@ export function ImageLightbox({
   return createPortal(
     <motion.dialog
       open={!pixelInspection}
+      tabIndex={-1}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
+      onKeyDown={
+        pixelInspection ? (event) => event.stopPropagation() : undefined
+      }
       ref={overlayRef}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -188,6 +225,7 @@ export function ImageLightbox({
     >
       <button
         type="button"
+        tabIndex={-1}
         aria-label="Close image viewer"
         className="absolute inset-0 z-0 cursor-default bg-transparent"
         onClick={onClose}
@@ -212,8 +250,9 @@ export function ImageLightbox({
         />
       </div>
       <button
+        ref={closeRef}
         type="button"
-        title="\u5173\u95ed (Esc)"
+        title="关闭 (Esc)"
         onClick={onClose}
         className="absolute top-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white/80 backdrop-blur-md transition-colors hover:bg-black/60 hover:text-white"
       >

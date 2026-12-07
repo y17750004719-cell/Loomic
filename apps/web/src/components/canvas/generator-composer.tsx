@@ -1,6 +1,13 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { useComposerBoundary } from "./composer-boundary";
 
 export const imageReferenceSize = "h-16 w-16 rounded-xl";
 
@@ -9,6 +16,7 @@ type ComposerTextInput = {
   label: string;
   value: string;
   disabled?: boolean;
+  placeholder?: string;
   change?: ((value: string) => void) | undefined;
 };
 
@@ -17,6 +25,7 @@ function ComposerTextarea({
   value,
   change,
   disabled,
+  placeholder,
   isVideo,
   onEnter,
   showLabel,
@@ -28,14 +37,35 @@ function ComposerTextarea({
   additional?: boolean;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState(value);
+  const composingRef = useRef(false);
+  const [isComposing, setIsComposing] = useState(false);
+  const prevPropRef = useRef(value);
+  const lastCommittedRef = useRef(value);
+
+  useEffect(() => {
+    if (value === prevPropRef.current) return;
+    prevPropRef.current = value;
+    // StoreUpdater can still be catching up with a local edit.
+    if (composingRef.current || value === lastCommittedRef.current) return;
+    lastCommittedRef.current = value;
+    setDraft(value);
+  }, [value]);
+
   useEffect(() => {
     const textarea = textareaRef.current;
-    if (!textarea) return;
+    if (!textarea || isComposing) return;
     textarea.style.height = "auto";
-    textarea.style.height = value
+    textarea.style.height = draft
       ? `${Math.min(textarea.scrollHeight, 140)}px`
       : "44px";
-  }, [value]);
+  }, [draft, isComposing]);
+
+  const commit = (next: string) => {
+    lastCommittedRef.current = next;
+    change?.(next);
+  };
+
   return (
     <label
       className={additional ? "block border-t border-border pt-2" : "block"}
@@ -46,18 +76,45 @@ function ComposerTextarea({
       <textarea
         ref={textareaRef}
         aria-label={label}
-        value={value}
-        onChange={(event) => change?.(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (onEnter && event.key === "Enter" && !event.shiftKey) {
+        value={draft}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+          setDraft(next);
+          if (!composingRef.current && next !== lastCommittedRef.current)
+            commit(next);
+        }}
+        onCompositionStart={() => {
+          composingRef.current = true;
+          setIsComposing(true);
+        }}
+        onCompositionEnd={(event) => {
+          const next = event.currentTarget.value;
+          composingRef.current = false;
+          setIsComposing(false);
+          setDraft(next);
+          commit(next);
+        }}
+        // Run before the composer's native bubble listener shields the canvas.
+        onKeyDownCapture={(event) => {
+          if (
+            onEnter &&
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !composingRef.current &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
             event.preventDefault();
+            if (draft !== lastCommittedRef.current) commit(draft);
             onEnter();
           }
         }}
-        placeholder={showLabel ? undefined : "今天我们要创作什么"}
+        placeholder={
+          placeholder ?? (showLabel ? undefined : "今天我们要创作什么")
+        }
         disabled={disabled}
         style={{ scrollbarWidth: "none" }}
-        className={`max-h-[140px] w-full resize-none border-none bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-none [&::-webkit-scrollbar]:hidden ${isVideo ? "min-h-[44px] leading-[22px]" : "min-h-[74px] p-1 leading-[18px]"}`}
+        className={`max-h-[140px] w-full resize-none border-none bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-scrollbar]:hidden ${isVideo ? "min-h-[44px] leading-[22px]" : "min-h-[74px] p-1 leading-[18px]"}`}
       />
     </label>
   );
@@ -91,6 +148,53 @@ export function GeneratorComposer({
   children: ReactNode;
 }) {
   const isVideo = kind === "video";
+  const ref = useRef<HTMLDivElement>(null);
+  const boundary = useComposerBoundary();
+  const [bounds, setBounds] = useState<{
+    minX: number;
+    maxX: number;
+    maxY: number;
+  }>();
+  useEffect(() => {
+    const composer = ref.current;
+    if (!composer) return;
+    const stopEditorKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("input, textarea, select, [contenteditable]")
+      ) {
+        event.stopPropagation();
+      }
+    };
+    composer.addEventListener("keydown", stopEditorKeyDown);
+    return () => composer.removeEventListener("keydown", stopEditorKeyDown);
+  }, []);
+  useLayoutEffect(() => {
+    const composer = ref.current;
+    if (!boundary || !composer) return;
+    const measure = () => {
+      if (!boundary.clientWidth || !boundary.clientHeight) return;
+      const minX = 12 + composer.offsetWidth / 2;
+      const maxX = Math.max(minX, boundary.clientWidth - minX);
+      const maxY = Math.max(
+        12,
+        boundary.clientHeight - composer.offsetHeight - 12,
+      );
+      setBounds((previous) =>
+        previous?.minX === minX &&
+        previous.maxX === maxX &&
+        previous.maxY === maxY
+          ? previous
+          : { minX, maxX, maxY },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(boundary);
+    observer.observe(composer);
+    return () => observer.disconnect();
+  }, [boundary]);
   const fields: readonly ComposerTextInput[] = textInputs?.length
     ? textInputs
     : [
@@ -103,15 +207,21 @@ export function GeneratorComposer({
       ];
   return (
     <div
+      ref={ref}
       data-generator-composer={kind}
       style={{
         position: "absolute",
-        left: position.x,
-        top: position.y,
+        left: bounds
+          ? Math.min(bounds.maxX, Math.max(bounds.minX, position.x))
+          : position.x,
+        top: bounds
+          ? Math.min(bounds.maxY, Math.max(12, position.y))
+          : position.y,
         transform: "translateX(-50%)",
       }}
-      className={`nodrag nopan nowheel pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
+      className={`nodrag nopan nowheel nokey pointer-events-auto z-[100] max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] overflow-y-auto border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] rounded-[24px]" : "w-[450px] rounded-xl p-2"}`}
       onKeyDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >
       {references &&

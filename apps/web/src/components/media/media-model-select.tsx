@@ -1,10 +1,9 @@
 "use client";
 
-import {
-  getProviderModelGroupLabel,
-  groupProviderModels,
-} from "../../lib/model-grouping";
+import type { RefObject } from "react";
 import type { ImageModelInfo, VideoModelInfo } from "../../lib/server-api";
+import { ModelSelect } from "../ui/motif/model-select";
+import { mediaModelGroups } from "./media-model-groups";
 
 export function MediaModelSelect({
   models,
@@ -16,6 +15,7 @@ export function MediaModelSelect({
   onReset,
   children,
   disabled = false,
+  portalContainer,
 }: {
   models: (ImageModelInfo | VideoModelInfo)[];
   model: string | undefined;
@@ -26,6 +26,7 @@ export function MediaModelSelect({
   onReset: () => void;
   children: React.ReactNode;
   disabled?: boolean;
+  portalContainer?: RefObject<HTMLDialogElement | null> | undefined;
 }) {
   return (
     <>
@@ -56,38 +57,27 @@ export function MediaModelSelect({
             : undefined
         }
       >
-        <label className="block text-xs font-medium">
-          模型
-          <select
-            aria-label="模型"
-            disabled={disabled}
-            value={models.some(({ id }) => id === model) ? model : ""}
-            onChange={(event) => onChange(event.target.value)}
-            className="mt-2 h-9 w-full rounded-md border border-border bg-card px-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <option value="" disabled>
-              {status === "loading"
-                ? "正在加载模型…"
-                : disabled
-                  ? "自动按任务选择模型"
-                  : models.length
-                    ? "选择模型"
-                    : "暂无可用模型"}
-            </option>
-            {[...groupProviderModels(models)].map(([key, group]) => (
-              <optgroup
-                key={key}
-                label={group[0] ? getProviderModelGroupLabel(group[0]) : key}
-              >
-                {group.map(({ id, displayName }) => (
-                  <option value={id} key={id}>
-                    {displayName}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
+        <span className="block text-xs font-medium">模型</span>
+        <ModelSelect
+          ariaLabel="模型"
+          disabled={disabled}
+          groups={mediaModelGroups(models)}
+          value={model ?? null}
+          onValueChange={onChange}
+          triggerClassName="mt-2 h-9 w-full border border-border bg-card px-2 hover:bg-muted disabled:hover:bg-card"
+          portalContainer={portalContainer}
+          positionMethod="fixed"
+          placeholder={
+            status === "loading"
+              ? "正在加载模型…"
+              : disabled
+                ? "自动按任务选择模型"
+                : models.length
+                  ? "选择模型"
+                  : "暂无可用模型"
+          }
+          emptyLabel={models.length ? "没有匹配的模型" : "暂无可用模型"}
+        />
         {children && <div className="mt-4">{children}</div>}
         {children && (
           <button

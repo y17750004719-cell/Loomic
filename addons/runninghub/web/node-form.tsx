@@ -142,7 +142,10 @@ export function WorkflowNode({
               {
                 id: "prompt",
                 label: "提示词",
-                value: data.prompt ?? "",
+                value: "",
+                placeholder: data.definitionId
+                  ? "当前工作流无需输入提示词"
+                  : "请先在下方选择工作流或 AI 应用",
                 disabled: true,
                 change: changePrompt,
               },

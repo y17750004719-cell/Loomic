@@ -1,8 +1,7 @@
 "use client";
-import {
-  ResolutionPicker,
-  SegmentedPlatePicker,
-} from "../ui/motif/resolution-picker";
+import { DurationSlider } from "../ui/motif/duration-slider";
+import { RatioPicker } from "../ui/motif/ratio-picker";
+import { ResolutionPicker } from "../ui/motif/resolution-picker";
 import type { VideoGeneratorControlsProps } from "./video-generator-controls";
 
 export const VIDEO_ASPECT_RATIOS = ["16:9", "9:16"] as const;
@@ -45,7 +44,7 @@ export function VideoGenerationSettingsForm({
             <legend className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               {surface === "preference" ? "宽高比" : "Aspect Ratio"}
             </legend>
-            <SegmentedPlatePicker
+            <RatioPicker
               value={aspectRatio}
               options={
                 currentModel?.limits?.allowedAspectRatios ?? VIDEO_ASPECT_RATIOS
@@ -61,15 +60,12 @@ export function VideoGenerationSettingsForm({
                 <legend className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                   {surface === "preference" ? "时长" : "Duration"}
                 </legend>
-                <SegmentedPlatePicker
-                  value={String(duration)}
-                  options={durationOptions.map((seconds) => ({
-                    value: String(seconds),
-                    label: `${seconds}s`,
-                  }))}
-                  onChange={(seconds) => handleDurationChange(Number(seconds))}
+                <DurationSlider
+                  aria-label={surface === "preference" ? "时长" : "Duration"}
+                  value={duration}
+                  options={durationOptions}
+                  onCommit={handleDurationChange}
                   disabled={disabled}
-                  size="sm"
                 />
               </fieldset>
             )}

@@ -53,7 +53,15 @@ export function WorkflowFlowEdge({
           ...style,
         }}
       />
-      <FlowEdge path={path} active={active} strokeWidth={strokeWidth} />
+      <FlowEdge
+        path={path}
+        active={active}
+        sourceX={geometry.sourceX}
+        sourceY={geometry.sourceY}
+        targetX={geometry.targetX}
+        targetY={geometry.targetY}
+        strokeWidth={strokeWidth}
+      />
     </>
   );
 }

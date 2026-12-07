@@ -46,7 +46,9 @@ describe("workflow generation parameters", () => {
     await user.click(
       within(composer).getByRole("button", { name: "图像设置" }),
     );
-    const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    const popup = screen.getByRole("dialog", { name: "图像设置" });
+    expect(popup).toHaveClass("nodrag", "nopan", "nowheel", "nokey");
+    const settings = within(popup);
     expect(settings.queryByText("质量")).not.toBeInTheDocument();
     expect(settings.queryByLabelText("输出压缩")).not.toBeInTheDocument();
     await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
@@ -236,7 +238,7 @@ describe("workflow generation parameters", () => {
 
     await user.click(screen.getByRole("button", { name: "选择图像模型" }));
     await user.click(
-      await screen.findByRole("menuitem", { name: "Gemini Nano" }),
+      await screen.findByRole("button", { name: "Gemini Nano" }),
     );
 
     expect(
@@ -272,7 +274,7 @@ describe("workflow generation parameters", () => {
       ],
     });
     await user.click(screen.getByRole("button", { name: "选择图像模型" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Image B" }));
+    await user.click(await screen.findByRole("button", { name: "Image B" }));
     fireEvent.change(screen.getByRole("textbox", { name: "提示词" }), {
       target: { value: "a blue penguin" },
     });
@@ -414,6 +416,26 @@ describe("workflow generation parameters", () => {
       });
       await user.click(trigger);
       const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+      const custom = settings.getByRole("textbox", {
+        name: "自定义宽高比",
+        hidden: true,
+      });
+      expect(custom.closest(".nokey")).toBeInTheDocument();
+      const shortcut = vi.fn((event: KeyboardEvent) => event.preventDefault());
+      window.addEventListener("keydown", shortcut);
+      try {
+        for (const [key, modifier] of [
+          ["Shift", "shiftKey"],
+          ["Meta", "metaKey"],
+          ["Control", "ctrlKey"],
+        ] as const)
+          expect(fireEvent.keyDown(custom, { key, [modifier]: true })).toBe(
+            true,
+          );
+        expect(shortcut).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener("keydown", shortcut);
+      }
       const buttons = within(settings.getByRole("group", { name: "宽高比" }));
       expect(
         buttons.getAllByRole("button").map((button) => button.textContent),
@@ -424,6 +446,13 @@ describe("workflow generation parameters", () => {
       await user.click(choice);
       expect(choice).toHaveAttribute("aria-pressed", "true");
       if (ratio === "auto") {
+        expect(
+          settings.getByText(
+            references.length
+              ? "自动时由供应商/模型选择比例，不保证保持参考图比例。"
+              : "自动时由供应商选择比例。",
+          ),
+        ).toBeInTheDocument();
         expect(settings.getByLabelText("宽度")).toHaveValue("auto");
         expect(settings.getByLabelText("高度")).toHaveValue("auto");
       }
@@ -500,7 +529,7 @@ describe("workflow generation parameters", () => {
     };
     const switchTo = async (label: string) => {
       await user.click(screen.getByRole("button", { name: "选择图像模型" }));
-      await user.click(await screen.findByRole("menuitem", { name: label }));
+      await user.click(await screen.findByRole("button", { name: label }));
     };
     const settings = await open();
     await user.click(
@@ -624,7 +653,7 @@ describe("workflow generation parameters", () => {
     const view = show(detail, [], { imageModels });
     const select = async (name: string) => {
       await user.click(screen.getByRole("button", { name: "选择图像模型" }));
-      await user.click(await screen.findByRole("menuitem", { name }));
+      await user.click(await screen.findByRole("button", { name }));
     };
     const save = async () => {
       fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
@@ -727,8 +756,18 @@ describe("workflow generation parameters", () => {
     fireEvent.click(screen.getByRole("button", { name: "选择视频模型" }));
     fireEvent.click(screen.getByRole("button", { name: "Video B" }));
     fireEvent.click(screen.getByRole("button", { name: "视频参数" }));
-    fireEvent.click(screen.getByRole("button", { name: "9:16" }));
-    fireEvent.click(screen.getByRole("button", { name: "8s" }));
+    const aspect = screen.getByRole("button", { name: "9:16" });
+    expect(aspect.closest('[role="dialog"]')).toHaveClass(
+      "nodrag",
+      "nopan",
+      "nowheel",
+      "nokey",
+    );
+    fireEvent.click(aspect);
+    const duration = screen.getByRole("slider", { name: "Duration" });
+    expect(duration).toHaveAttribute("aria-valuenow", "4");
+    fireEvent.keyDown(duration, { key: "ArrowRight" });
+    expect(duration).toHaveAttribute("aria-valuenow", "8");
     fireEvent.click(screen.getByRole("button", { name: "1080p" }));
     fireEvent.click(screen.getByRole("button", { name: "视频参数" }));
     expect(document.querySelector('[data-generator-kind="video"]')).toHaveStyle(
