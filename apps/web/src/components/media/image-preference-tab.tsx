@@ -1,6 +1,7 @@
 "use client";
 
 import { imagePreferenceParamsSchema } from "@loomic/shared";
+import type { RefObject } from "react";
 import type { useImageModelPreference } from "../../hooks/use-image-model-preference";
 import { sanitizeImagePreferenceForModel } from "../../lib/media-preference-sanitize";
 import {
@@ -14,7 +15,12 @@ import { MediaModelSelect } from "./media-model-select";
 export function ImagePreferenceTab({
   state,
   disabled = false,
-}: { state: ReturnType<typeof useImageModelPreference>; disabled?: boolean }) {
+  portalContainer,
+}: {
+  state: ReturnType<typeof useImageModelPreference>;
+  disabled?: boolean;
+  portalContainer?: RefObject<HTMLDialogElement | null>;
+}) {
   const { preference, selectedModel: model, updateParams } = state;
   const params =
     model && preference.params
@@ -38,6 +44,7 @@ export function ImagePreferenceTab({
   return (
     <MediaModelSelect
       disabled={disabled}
+      portalContainer={portalContainer}
       models={state.models}
       model={preference.models[0]}
       onChange={state.selectModel}

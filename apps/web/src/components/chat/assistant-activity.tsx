@@ -87,6 +87,15 @@ export function AssistantActivity({
                   // biome-ignore lint/suspicious/noArrayIndexKey: thinking steps keep their stream order.
                   key={`thinking-${index}`}
                   thinking={step.thinking}
+                  streaming={running && index === steps.length - 1}
+                  collapsible={steps.length > 1}
+                  defaultOpen={!running || index === steps.length - 1}
+                  startedAt={step.startedAt}
+                  duration={
+                    step.durationMs === undefined
+                      ? undefined
+                      : step.durationMs / 1000
+                  }
                 />
               ) : (
                 <ToolBlockView

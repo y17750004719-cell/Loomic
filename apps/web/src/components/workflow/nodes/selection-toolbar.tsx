@@ -6,7 +6,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { assetDownloadUrl } from "@/lib/local-media-url";
-import { Download, MoreHorizontal, Settings2 } from "lucide-react";
+import {
+  Download,
+  MoreHorizontal,
+  Settings2,
+  SplitSquareHorizontal,
+} from "lucide-react";
 import { useRef } from "react";
 import type { WorkflowOutput } from "../types";
 import type { ImageAction } from "../utils/image-action";
@@ -33,6 +38,7 @@ export function SelectionToolbar({
   onCrop,
   onEditLayers,
   onDownload,
+  onCompareOriginal,
   onAction,
   onSettings,
   blocked = false,
@@ -50,6 +56,7 @@ export function SelectionToolbar({
   onCrop?: () => void;
   onEditLayers?: (() => void) | undefined;
   onDownload?: (() => void) | undefined;
+  onCompareOriginal?: (() => void) | undefined;
   onAction: (action: ImageAction, trigger: HTMLElement) => void;
   onSettings: (trigger: HTMLElement) => void;
   blocked?: boolean;
@@ -129,6 +136,19 @@ export function SelectionToolbar({
         </>
       ) : (
         <>
+          {onCompareOriginal && (
+            <button
+              type="button"
+              className={`${control} ${preference.showNames ? "w-auto gap-1.5 px-2 text-xs whitespace-nowrap" : ""}`}
+              aria-label="对比原图"
+              title="对比原图"
+              disabled={blocked || busy}
+              onClick={onCompareOriginal}
+            >
+              <SplitSquareHorizontal size={16} aria-hidden="true" />
+              {preference.showNames && "对比原图"}
+            </button>
+          )}
           <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
             {pinned.map((id) => {
               const { label, icon: Icon } = selectionTools[id];

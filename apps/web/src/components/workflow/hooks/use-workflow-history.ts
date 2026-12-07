@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowNode } from "../types";
+import { hasOpenDialog } from "../utils/dialog-shortcuts";
 import {
   type GraphSnapshot,
   type HistoryEntry,
@@ -98,9 +99,8 @@ export function useWorkflowHistory(graph: WorkflowGraph) {
     const handleKey = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (
-        target?.closest(
-          "input, textarea, select, [contenteditable=true], [role=dialog]",
-        ) ||
+        hasOpenDialog(target) ||
+        target?.closest("input, textarea, select, [contenteditable=true]") ||
         !(event.metaKey || event.ctrlKey) ||
         event.altKey
       )

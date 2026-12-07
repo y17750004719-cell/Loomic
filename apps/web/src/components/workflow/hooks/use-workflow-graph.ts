@@ -234,8 +234,20 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     },
     [imageConnectionTargets],
   );
+  const selectConnectionTarget = useCallback(
+    (targetId: string) => {
+      setNodes((current) =>
+        current.map((node) => {
+          const selected = node.id === targetId;
+          return node.selected === selected ? node : { ...node, selected };
+        }),
+      );
+    },
+    [setNodes],
+  );
   const addConnection = useCallback(
     (connection: Connection) => {
+      if (!isValidConnection(connection)) return;
       setEdges((current) =>
         isValidWorkflowConnection(
           nodesRef.current,
@@ -246,8 +258,19 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
           ? addEdge(connection, current)
           : current,
       );
+      const target = nodesRef.current.find(
+        ({ id }) => id === connection.target,
+      );
+      if (
+        target &&
+        (target.type === "image-generator" ||
+          target.type === "video-generator" ||
+          getAddonNode(target.type)?.canvasFrame === "generation")
+      ) {
+        selectConnectionTarget(target.id);
+      }
     },
-    [setEdges],
+    [isValidConnection, selectConnectionTarget, setEdges],
   );
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -258,18 +281,13 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       }
       const [first, second] = imageConnectionTargets(connection);
       if (second) {
-        setNodes((current) =>
-          current.map((node) => ({
-            ...node,
-            selected: node.id === connection.target,
-          })),
-        );
+        selectConnectionTarget(connection.target);
         setPendingImageConnection(connection);
       } else if (first) {
         addConnection({ ...connection, targetHandle: first });
       }
     },
-    [addConnection, imageConnectionTargets, setNodes],
+    [addConnection, imageConnectionTargets, selectConnectionTarget],
   );
   const finishImageConnection = useCallback(
     (portId?: string) => {

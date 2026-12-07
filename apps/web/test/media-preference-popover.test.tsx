@@ -107,7 +107,43 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+async function selectModel(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(screen.getByRole("button", { name: "模型" }));
+  await user.click(await screen.findByRole("button", { name }));
+}
+
 describe("media preference popover", () => {
+  it("opens the model search within settings and Escape returns to its trigger", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({ mode: "manual", models: [imageA.id] }),
+    );
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    const settings = screen.getByRole("dialog", { name: "设置偏好" });
+    const trigger = within(settings).getByRole("button", { name: "模型" });
+    await user.click(trigger);
+    const search = await within(settings).findByRole("searchbox", {
+      name: "搜索模型",
+    });
+    await user.type(search, "Image B");
+    expect(
+      within(settings).getByRole("button", { name: "Image B" }),
+    ).toBeInTheDocument();
+    expect(
+      within(settings).queryByRole("button", { name: "Image A" }),
+    ).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(settings).toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(settings).not.toBeInTheDocument();
+  });
+
   it("clears transparent background when a saved image preference switches to JPEG", async () => {
     const user = userEvent.setup();
     const seedream = {
@@ -152,7 +188,9 @@ describe("media preference popover", () => {
     const view = render(<Fixture />);
     await user.click(screen.getByRole("button", { name: "设置偏好" }));
     await waitFor(() =>
-      expect(screen.getByLabelText("模型")).toHaveValue(imageA.id),
+      expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent(
+        imageA.displayName,
+      ),
     );
     expect(screen.queryByLabelText("宽度")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "清晰度 2K" }));
@@ -162,7 +200,7 @@ describe("media preference popover", () => {
         { name: "16:9" },
       ),
     );
-    await user.selectOptions(screen.getByLabelText("模型"), imageB.id);
+    await selectModel(user, imageB.displayName);
     expect(
       screen.queryByRole("button", { name: "清晰度 2K" }),
     ).not.toBeInTheDocument();
@@ -173,22 +211,29 @@ describe("media preference popover", () => {
     });
     await user.click(screen.getByRole("button", { name: "视频偏好" }));
     await waitFor(() =>
-      expect(screen.getByLabelText("模型")).toHaveValue(videoA.id),
+      expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent(
+        videoA.displayName,
+      ),
     );
+    await user.click(screen.getByRole("button", { name: "模型" }));
+    expect(await screen.findByRole("searchbox")).toBeInTheDocument();
     expect(
-      screen.queryByRole("option", { name: "Upscaler" }),
+      screen.queryByRole("button", { name: "Upscaler" }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "8s" }));
+    await user.keyboard("{Escape}");
+    const duration = screen.getByRole("slider", { name: "时长" });
+    expect(duration).toHaveAttribute("aria-valuenow", "4");
+    fireEvent.keyDown(duration, { key: "ArrowRight" });
+    expect(duration).toHaveAttribute("aria-valuenow", "8");
     await user.click(screen.getByRole("checkbox", { name: "生成音频" }));
     await user.click(screen.getByRole("switch", { name: "自动" }));
     expect(screen.getByText(/按本轮任务和素材选择模型/)).toBeInTheDocument();
-    expect(screen.getByLabelText("模型")).toBeDisabled();
-    expect(screen.getByLabelText("模型")).toHaveValue(videoA.id);
-    expect(screen.getByRole("button", { name: "8s" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("button", { name: "模型" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent(
+      videoA.displayName,
     );
-    expect(screen.getByRole("button", { name: "8s" })).toBeDisabled();
+    expect(duration).toHaveAttribute("aria-valuenow", "8");
+    expect(duration).toHaveAttribute("aria-disabled", "true");
     expect(
       screen.getByRole("checkbox", { name: "生成音频" }),
     ).not.toBeChecked();
@@ -198,23 +243,25 @@ describe("media preference popover", () => {
     ).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "生图偏好" }));
     expect(screen.getByRole("switch")).not.toBeChecked();
-    expect(screen.getByLabelText("模型")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "模型" })).toBeEnabled();
     view.unmount();
     render(<Fixture />);
     await user.click(screen.getByRole("button", { name: "设置偏好" }));
     await user.click(screen.getByRole("button", { name: "视频偏好" }));
     await user.click(screen.getByRole("switch", { name: "自动" }));
     await waitFor(() =>
-      expect(screen.getByLabelText("模型")).toHaveValue(videoA.id),
+      expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent(
+        videoA.displayName,
+      ),
     );
-    expect(screen.getByRole("button", { name: "8s" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("slider", { name: "时长" })).toHaveAttribute(
+      "aria-valuenow",
+      "8",
     );
     expect(
       screen.getByRole("checkbox", { name: "生成音频" }),
     ).not.toBeChecked();
-    await user.selectOptions(screen.getByLabelText("模型"), addon.id);
+    await selectModel(user, addon.displayName);
     expect(screen.queryByText(/参考视频 URL/)).not.toBeInTheDocument();
     expect(screen.queryByText(/参考音频 URL/)).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -268,7 +315,7 @@ describe("media preference popover", () => {
       ),
     ).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("switch"));
-    await user.selectOptions(screen.getByLabelText("模型"), noRatio.id);
+    await selectModel(user, noRatio.displayName);
     expect(
       screen.queryByRole("group", { name: "宽高比" }),
     ).not.toBeInTheDocument();
@@ -319,12 +366,17 @@ describe("media preference popover", () => {
     const saved = localStorage.getItem(imageKey);
     expect(slider).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "恢复该模型默认" }));
-    await user.selectOptions(screen.getByLabelText("模型"), imageB.id);
+    const modelTrigger = screen.getByRole("button", { name: "模型" });
+    expect(modelTrigger).toBeDisabled();
+    await user.click(modelTrigger);
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     await user.tab();
     expect(slider).not.toHaveFocus();
     expect(slider).toHaveValue("43");
     expect(localStorage.getItem(imageKey)).toBe(saved);
-    expect(screen.getByLabelText("模型")).toHaveValue(openai.id);
+    expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent(
+      openai.displayName,
+    );
 
     await user.click(screen.getByRole("button", { name: "视频偏好" }));
     const summary = await screen.findByText("更多模型选项");
@@ -380,10 +432,12 @@ describe("media preference popover", () => {
     const retry = await screen.findByRole("button", { name: "重试" });
     expect(retry).toBeEnabled();
     await user.click(retry);
-    expect(
-      await screen.findByRole("option", { name: "自动按任务选择模型" }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("模型")).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent(
+        "自动按任务选择模型",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "模型" })).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "恢复该模型默认" }),
     ).not.toBeInTheDocument();
@@ -439,7 +493,7 @@ describe("media preference popover", () => {
       "unavailable 已不可用",
     );
     expect(localStorage.getItem(imageKey)).toBe(saved);
-    await user.selectOptions(screen.getByLabelText("模型"), imageB.id);
+    await selectModel(user, imageB.displayName);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(imageKey) ?? "{}")).toEqual({
       mode: "manual",

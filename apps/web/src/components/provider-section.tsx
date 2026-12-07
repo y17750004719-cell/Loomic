@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ProviderLogo } from "@/components/ui/motif/provider-logo";
 import { useAuth } from "@/lib/auth-context";
 import {
   type ProviderSettingsConnection,
@@ -578,9 +579,10 @@ function ProviderSidebarButton({
       type="button"
       aria-pressed={selected}
       onClick={onClick}
-      className={`flex min-h-14 w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition-colors ${selected ? "border-primary/40 bg-accent text-foreground" : "border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"}`}
+      className={`flex min-h-14 w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${selected ? "border-primary/40 bg-accent text-foreground" : "border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"}`}
     >
-      <span className="min-w-0">
+      <ProviderLogo provider={summary.providerId} />
+      <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium">
           {summary.displayName}
         </span>

@@ -170,6 +170,7 @@ export interface CanvasGenerationProps<Content> {
     id: string;
     label: string;
     value: string;
+    placeholder?: string;
     disabled?: boolean;
     change(value: string): void;
   }[];

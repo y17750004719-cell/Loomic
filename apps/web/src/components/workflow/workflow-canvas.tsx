@@ -49,6 +49,7 @@ import { useWorkflowViewportMotion } from "./hooks/use-workflow-viewport-motion"
 import { useLayerDecomposition } from "./layer-frame/use-layer-decomposition";
 import { useLayerFrameComposite } from "./layer-frame/use-layer-frame-composite";
 import { useLayerFrameDnd } from "./layer-frame/use-layer-frame-dnd";
+import { MultiSelectionCompareBar } from "./nodes/multi-selection-compare-bar";
 import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
@@ -58,6 +59,7 @@ import {
   getWorkflowImageItems,
   selectedWorkflowImageIds,
 } from "./utils/canvas-images";
+import { hasOpenDialog } from "./utils/dialog-shortcuts";
 import { SelectedGenerationComposer, nodeTypes } from "./utils/node-registry";
 import { createPreviewQualityController } from "./utils/preview-quality";
 import { computeCanvasVisibleBounds } from "./utils/visible-bounds";
@@ -67,6 +69,7 @@ import { WorkflowViewportControls } from "./workflow-viewport-controls";
 import { WorkflowWorkspaceChrome } from "./workflow-workspace-chrome";
 
 const EDGE_TYPES = { default: WorkflowFlowEdge };
+const MULTI_SELECTION_KEYS = ["Shift", "Meta", "Control"];
 
 function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const {
@@ -350,8 +353,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const target = event.target instanceof Element ? event.target : null;
-      const dialog = 'dialog[open], [role="dialog"], [role="alertdialog"]';
-      if (target?.closest(dialog) || document.querySelector(dialog)) return;
+      if (hasOpenDialog(target)) return;
       if (referenceSelection || edgeCut) {
         setReferenceSelection(null);
         setEdgeCut(null);
@@ -375,9 +377,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
+        hasOpenDialog(event.target) ||
         (event.target instanceof Element &&
           event.target.closest(
-            "input, textarea, select, [contenteditable=true], [role=dialog]",
+            "input, textarea, select, [contenteditable=true]",
           ))
       )
         return;
@@ -491,6 +494,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       addonHost,
       addonCanvasContexts,
       imageConnection: graph.imageConnection,
+      isValidConnection,
       composerBoundaryRef,
       overlayBlocked: chatOpen && breakpoint !== "desktop",
       layerFrames: {
@@ -510,6 +514,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       addonHost,
       addonCanvasContexts,
       graph.imageConnection,
+      isValidConnection,
       imageModels,
       videoModels,
       availableImages,
@@ -552,7 +557,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           {/* Keep node controls in the canvas layer below the Agent sidebar. */}
           <div
             ref={composerBoundaryRef}
-            className="pointer-events-none absolute inset-y-0 left-0 z-[25] overflow-hidden"
+            className="pointer-events-none absolute inset-y-0 left-0 z-[35] overflow-hidden"
             style={{ right: rightInset }}
           />
           <ReactFlow<WorkflowNode, Edge>
@@ -577,6 +582,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             }}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            connectOnClick={false}
+            connectionRadius={48}
             onNodeClick={handleCanvasNodeClick}
             onEdgeClick={(event, edge) => {
               if (referenceSelection) return;
@@ -609,6 +616,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
               };
             }}
             selectionMode={SelectionMode.Partial}
+            multiSelectionKeyCode={MULTI_SELECTION_KEYS}
             defaultViewport={canvas.content.viewport}
             panOnDrag={activeTool === "hand" ? true : [1, 2]}
             selectionOnDrag={activeTool === "selection" && !referenceSelection}
@@ -624,6 +632,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             }}
           >
             <SelectedGenerationComposer
+              hideToolbar={Boolean(referenceSelection)}
+              nodeDragging={nodeDragging}
+            />
+            <MultiSelectionCompareBar
+              edges={edges}
               hideToolbar={Boolean(referenceSelection)}
               nodeDragging={nodeDragging}
             />

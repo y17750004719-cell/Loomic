@@ -92,7 +92,7 @@ function Occupancy({ status }: { status?: ContextStatus | undefined }) {
           <div
             className={`h-full rounded-full ${
               status.tokens < status.inputBudget * 0.75
-                ? "bg-emerald-600 dark:bg-emerald-400"
+                ? "bg-foreground/85"
                 : status.tokens < status.inputBudget
                   ? "bg-amber-600 dark:bg-amber-400"
                   : "bg-destructive"

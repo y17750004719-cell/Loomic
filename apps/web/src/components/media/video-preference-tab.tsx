@@ -1,6 +1,7 @@
 "use client";
 
 import { videoPreferenceParamsSchema } from "@loomic/shared";
+import type { RefObject } from "react";
 import type { useVideoModelPreference } from "../../hooks/use-video-model-preference";
 import { supportedResolutions } from "../../lib/media-display-dimensions";
 import { sanitizeVideoPreferenceForModel } from "../../lib/media-preference-sanitize";
@@ -14,7 +15,12 @@ import { MediaModelSelect } from "./media-model-select";
 export function VideoPreferenceTab({
   state,
   disabled = false,
-}: { state: ReturnType<typeof useVideoModelPreference>; disabled?: boolean }) {
+  portalContainer,
+}: {
+  state: ReturnType<typeof useVideoModelPreference>;
+  disabled?: boolean;
+  portalContainer?: RefObject<HTMLDialogElement | null>;
+}) {
   const { preference, selectedModel: model, updateParams } = state;
   const params =
     model && preference.params
@@ -26,6 +32,7 @@ export function VideoPreferenceTab({
   return (
     <MediaModelSelect
       disabled={disabled}
+      portalContainer={portalContainer}
       models={state.models}
       model={preference.models[0]}
       onChange={state.selectModel}

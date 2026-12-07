@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { LayerFrameNode } from "@/components/workflow/layer-frame/layer-frame-node";
 import { GenerationNode } from "@/components/workflow/nodes/generation-node";
 import { ImageInputNode } from "@/components/workflow/nodes/image-input-node";
 import type {
@@ -127,7 +128,11 @@ beforeEach(() => {
     })),
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 it("shows the themed default swatch without overwriting a saved canvas color", () => {
   const onChange = vi.fn();
@@ -234,6 +239,67 @@ it("tracks the selected node even when its preview is outside the viewport", () 
   expect(probes.composer).toHaveBeenLastCalledWith(
     expect.objectContaining({ id: "generator", position: { x: 180, y: -2 } }),
   );
+  expect(probes.internals).not.toHaveBeenCalled();
+});
+
+it("keeps measured layer-frame handles stable during pan and zoom", () => {
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  const resize = vi.fn<() => void>();
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize.mockImplementation(callback);
+      }
+      observe = observe;
+      disconnect() {}
+    },
+  );
+  const node: WorkflowNode = {
+    id: "frame",
+    type: "layer-frame",
+    data: { label: "Frame" },
+    position: { x: 0, y: 0 },
+    width: 300,
+    height: 200,
+  };
+  const view = render(
+    <ReactFlowProvider initialNodes={[node]}>
+      <WorkflowCanvasContext.Provider value={createCanvasContext()}>
+        <WorkflowViewportControls
+          backgroundColor="#fff"
+          onBackgroundColorChange={vi.fn()}
+          rightInset={0}
+        />
+        <LayerFrameNode
+          {...node}
+          selected={false}
+          dragging={false}
+          draggable
+          selectable
+          deletable
+          isConnectable
+          zIndex={0}
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+        />
+      </WorkflowCanvasContext.Provider>
+    </ReactFlowProvider>,
+  );
+  const frame = view.container.querySelector(".layer-frame");
+  expect(frame).toBeInTheDocument();
+  expect(observe).toHaveBeenCalledWith(frame);
+  for (const zoom of [1, 0.5, 1.5]) {
+    act(() => {
+      probes.store?.setState({ transform: [50 * zoom, -30 * zoom, zoom] });
+      resize();
+      vi.advanceTimersByTime(16);
+    });
+    expect(frame).toHaveStyle({ "--workflow-zoom": `${zoom}` });
+  }
   expect(probes.internals).not.toHaveBeenCalled();
 });
 
@@ -367,6 +433,7 @@ it.each([
     act(() => probes.store?.setState({ transform: [36, 140, 1] }));
     expect(toolbar()).toBe(selectedToolbar);
     expect(toolbar()).toHaveStyle({ top: "90px" });
+    expect(probes.internals).not.toHaveBeenCalled();
 
     const composer = screen.getByTestId("composer-first");
     expect(composer).toBeVisible();

@@ -11,7 +11,7 @@ import {
   getGeminiImageCapabilities,
   getOpenAIImageCapabilities,
 } from "@loomic/shared";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -157,22 +157,23 @@ it.each([nano21, pro])(
       );
     }
     render(<ChatPreference />);
-    await screen.findByRole("option", { name: openai.displayName });
+    const trigger = screen.getByRole("button", { name: "模型" });
+    await waitFor(() => expect(trigger).toHaveTextContent(openai.displayName));
+    async function selectModel(model: ImageModelInfo) {
+      await user.click(trigger);
+      await user.click(
+        await screen.findByRole("button", { name: model.displayName }),
+      );
+    }
     expect(tier("自动")).toHaveAttribute("aria-pressed", "true");
     for (const model of [openai, gemini]) {
-      await user.selectOptions(
-        screen.getByRole("combobox", { name: "模型" }),
-        model.id,
-      );
+      await selectModel(model);
       for (const value of ["1K", "2K", "4K", "自动"])
         expect(tier(value)).toBeEnabled();
       await user.click(tier("2K"));
       expect(tier("2K")).toHaveAttribute("aria-pressed", "true");
     }
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "模型" }),
-      older.id,
-    );
+    await selectModel(older);
     expect(
       screen.queryByRole("button", { name: "清晰度 2K" }),
     ).not.toBeInTheDocument();

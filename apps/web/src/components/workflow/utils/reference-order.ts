@@ -3,7 +3,9 @@ import { computeLayerCompositionSignature } from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import type { ImageReference, WorkflowNode } from "../types";
 
-type ImageSource = Pick<ImageReference, "assetId" | "imageUrl" | "label">;
+type ImageSource = Pick<ImageReference, "assetId" | "imageUrl" | "label"> & {
+  mimeType?: string | undefined;
+};
 
 export function resolveNodeReferenceImage(
   node: WorkflowNode,
@@ -38,12 +40,13 @@ export function resolveIncomingNodeReferences(
   nodeId: string,
   nodes: readonly WorkflowNode[],
   edges: readonly Edge[],
-): ImageReference[] {
+  resolveImage = resolveNodeReferenceImage,
+): (ImageReference & ImageSource)[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   return edges.flatMap((edge) => {
     if (edge.target !== nodeId) return [];
     const source = byId.get(edge.source);
-    const image = source && resolveNodeReferenceImage(source);
+    const image = source && resolveImage(source);
     return image
       ? [
           {

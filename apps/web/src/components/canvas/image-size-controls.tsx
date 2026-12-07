@@ -4,6 +4,7 @@ import {
 } from "@loomic/shared";
 import { Link2 } from "lucide-react";
 import { Input } from "../ui/input";
+import { RatioPicker } from "../ui/motif/ratio-picker";
 import type { ImageGeneratorControlsProps } from "./image-generator-controls";
 
 const RATIO_PRESETS: readonly [string, string][] = [
@@ -19,6 +20,7 @@ const RATIO_PRESETS: readonly [string, string][] = [
 export function ImageSizeControls({
   surface = "canvas",
   disabled = false,
+  imageMode,
   ratio,
   resolution,
   customRatio,
@@ -31,6 +33,7 @@ export function ImageSizeControls({
   handleCustomRatioChange,
 }: Pick<
   ImageGeneratorControlsProps,
+  | "imageMode"
   | "ratio"
   | "resolution"
   | "customRatio"
@@ -55,6 +58,7 @@ export function ImageSizeControls({
       );
   const providerFraming = currentModel?.imageCapabilities?.providerAspectRatio;
   const autoDisabled = surface === "canvas" && !providerFraming;
+  const framing = providerFraming === "size-auto" ? "比例和尺寸" : "比例";
   const automaticSize =
     !outputOptions.size &&
     (resolution === "auto" || ratio === IMAGE_ASPECT_RATIO_AUTO);
@@ -109,44 +113,28 @@ export function ImageSizeControls({
       {ratioOptions.length > 0 && (
         <fieldset className="mt-5">
           <legend className="mb-2 text-xs font-medium">宽高比</legend>
-          <div className="grid grid-cols-4 gap-2">
-            {[...ratioOptions, IMAGE_ASPECT_RATIO_AUTO].map((option) => {
-              const auto = option === IMAGE_ASPECT_RATIO_AUTO;
-              const selected = ratio === option;
-              const [w = 1, h = 1] = auto
-                ? [1, 1]
-                : option.split(":").map(Number);
-              return (
-                <button
-                  disabled={disabled || (auto && autoDisabled)}
-                  key={option}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => handleAspectRatioChange(option)}
-                  className={`flex h-[70px] flex-col items-center justify-center gap-2 rounded-xl border text-[11px] transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 ${selected ? "border-foreground text-foreground" : "border-border text-muted-foreground"}`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`rounded-[3px] border-[1.5px] border-current ${auto ? "border-dashed" : ""}`}
-                    style={{
-                      width: 16 * Math.min(w / h, 1),
-                      height: 16 * Math.min(h / w, 1),
-                    }}
-                  />
-                  {auto ? "自动" : option}
-                </button>
-              );
-            })}
-          </div>
+          <RatioPicker
+            value={ratio}
+            options={[
+              ...ratioOptions,
+              {
+                value: IMAGE_ASPECT_RATIO_AUTO,
+                label: "自动",
+                disabled: autoDisabled,
+              },
+            ]}
+            disabled={disabled}
+            onChange={handleAspectRatioChange}
+          />
           {surface === "canvas" &&
             (autoDisabled || ratio === IMAGE_ASPECT_RATIO_AUTO) &&
             sizeError !== UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {autoDisabled
                   ? UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO
-                  : providerFraming === "size-auto"
-                    ? "自动时由供应商选择比例和尺寸。"
-                    : "自动时由供应商选择比例。"}
+                  : imageMode === "image-to-image"
+                    ? `自动时由供应商/模型选择${framing}，不保证保持参考图比例。`
+                    : `自动时由供应商选择${framing}。`}
               </p>
             )}
         </fieldset>

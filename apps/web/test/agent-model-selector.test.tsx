@@ -46,7 +46,9 @@ describe("AgentModelSelector", () => {
       const { unmount } = render(<AgentModelSelector />);
       await user.click(screen.getByRole("button", { name: "Agent" }));
       await user.click(await screen.findByRole("button", { name }));
-      expect(screen.getByRole("button", { name: "Agent" })).toBeInTheDocument();
+      const trigger = screen.getByRole("button", { name: "Agent" });
+      expect(trigger).toHaveClass("bg-accent/10");
+      expect(trigger).not.toHaveClass("bg-transparent");
       unmount();
 
       render(<AgentModelSelector />);
@@ -62,4 +64,36 @@ describe("AgentModelSelector", () => {
       }
     },
   );
+  it("searches custom routes, shows the thinking badge, and restores Auto", async () => {
+    const user = userEvent.setup();
+    fetchModels.mockResolvedValueOnce({
+      models: models.map((model) => ({
+        ...model,
+        thinking: { supported: model.name === "gpt-6-sol" },
+      })),
+    });
+    render(<AgentModelSelector compact />);
+    await user.click(screen.getByRole("button", { name: "Agent" }));
+    const search = await screen.findByRole("searchbox", { name: "搜索模型" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "工作区默认模型不可用",
+    );
+    await user.type(search, "change2pro");
+    expect(
+      screen.queryByRole("button", { name: "Gemini 2.5 Pro" }),
+    ).not.toBeInTheDocument();
+    const thinking = screen.getByRole("button", { name: "gpt-6-sol" });
+    expect(thinking).toHaveAccessibleDescription("思考");
+    await user.click(thinking);
+    expect(localStorage.getItem("loomic:agent-model")).toContain("gpt-6-sol");
+    await user.click(screen.getByRole("button", { name: "Agent" }));
+    await user.click(
+      screen.getByRole("button", { name: "Auto (workspace default)" }),
+    );
+    expect(localStorage.getItem("loomic:agent-model")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Agent" }));
+    expect(
+      screen.getByRole("button", { name: "Auto (workspace default)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
 });

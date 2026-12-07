@@ -153,6 +153,7 @@ export function ImageGenerationSettingsForm({
       <ImageSizeControls
         surface={surface}
         disabled={disabled}
+        imageMode={imageMode}
         ratio={ratio}
         resolution={resolution}
         customRatio={customRatio}

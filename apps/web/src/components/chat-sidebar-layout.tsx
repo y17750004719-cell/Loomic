@@ -92,7 +92,7 @@ export function ChatSidebarLayout({
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
-          className="absolute right-0 top-0 z-30 flex h-full shrink-0 overflow-hidden"
+          className="absolute right-0 top-0 z-40 flex h-full shrink-0 overflow-hidden"
           style={{ width: sidebarWidth }}
           initial="closed"
           animate="open"

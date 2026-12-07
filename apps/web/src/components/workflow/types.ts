@@ -9,7 +9,7 @@ import type {
   WorkflowCanvasNode,
 } from "@loomic/shared";
 import type { Node } from "@xyflow/react";
-import type { Edge } from "@xyflow/react";
+import type { Connection, Edge } from "@xyflow/react";
 import type { RefObject } from "react";
 import type { ImageAction } from "./utils/image-action";
 import type { createPreviewQualityController } from "./utils/preview-quality";
@@ -98,6 +98,7 @@ export type WorkflowCanvasContextValue = {
   canvas: WorkflowCanvasDetail;
   nodesRef: { current: WorkflowNode[] };
   edgesRef: { current: Edge[] };
+  isValidConnection?: (connection: Connection | Edge) => boolean;
   setEdges: (update: (edges: Edge[]) => Edge[]) => void;
   cancelJob: (jobId: string) => Promise<void>;
   imageModels: ImageModelInfo[];

@@ -1,5 +1,6 @@
 "use client";
 
+import { ProviderModelLogo } from "@/components/ui/motif/provider-model-logo";
 import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import { RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
@@ -250,19 +251,7 @@ function ModelList({
 }
 
 function ModelIcon({ model }: { model: ImageModelInfo | VideoModelInfo }) {
-  if (!model.iconUrl) return null;
-  return (
-    <img
-      src={model.iconUrl}
-      alt=""
-      width={32}
-      height={32}
-      onError={(event) => {
-        event.currentTarget.style.visibility = "hidden";
-      }}
-      className="size-8 shrink-0 rounded-sm object-cover"
-    />
-  );
+  return <ProviderModelLogo model={model} className="size-8" />;
 }
 
 function imageSummary(capabilities: ImageModelInfo["imageCapabilities"]) {

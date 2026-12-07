@@ -1,4 +1,8 @@
 import { ComposerBoundaryContext } from "@/components/canvas/composer-boundary";
+import {
+  ImageCompareLightbox,
+  type ImageComparePair,
+} from "@/components/chat/image-compare-lightbox";
 import { useToast } from "@/components/toast";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { assetDownloadUrl } from "@/lib/local-media-url";
@@ -13,7 +17,6 @@ import {
   type NodeTypes,
   useReactFlow,
   useStore,
-  useUpdateNodeInternals,
   useViewport,
 } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
@@ -48,6 +51,7 @@ import { SelectionToolbar } from "../nodes/selection-toolbar";
 import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
 import type { ImageAction } from "./image-action";
+import { resolveNodeCompareSource } from "./image-compare";
 import { getWorkflowNodeBlockingState } from "./node-blocking";
 import { useSelectionTools } from "./selection-tools";
 import { stableKey } from "./sync";
@@ -130,51 +134,12 @@ function AddonNodeFrame({
   descriptor: NodeDescriptor | undefined;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const updateNodeInternals = useUpdateNodeInternals();
-  const id = node.id;
-  useLayoutEffect(() => {
-    const frame = ref.current;
-    if (!frame) return;
-    let lastLayout: string | undefined;
-    const measure = () => {
-      const layout = JSON.stringify(
-        Array.from(
-          frame.querySelectorAll<HTMLElement>(".workflow-handle"),
-          (port) => [
-            port.dataset.handleid,
-            port.dataset.handlepos,
-            port.offsetLeft,
-            port.offsetTop,
-          ],
-        ),
-      );
-      if (layout === lastLayout) return;
-      lastLayout = layout;
-      updateNodeInternals(id);
-    };
-    // The canvas observes node dimensions. Port positions can change without a node resize.
-    const changes = new MutationObserver(measure);
-    changes.observe(frame, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      characterData: true,
-    });
-    frame.addEventListener("load", measure, true);
-    measure();
-    return () => {
-      changes.disconnect();
-      frame.removeEventListener("load", measure, true);
-    };
-  }, [id, updateNodeInternals]);
-
   const ports =
     descriptor?.getPorts?.({ type: descriptor.type, data: node.data }) ??
     descriptor?.ports;
   return (
     <WorkflowNodeFrame
-      ref={ref}
+      observeHandleMutations
       className="bg-card text-card-foreground shadow-card"
     >
       <PortContext.Provider
@@ -339,6 +304,7 @@ function GenerationComposerOverlay({
   };
   const [decompositionAssetId, setDecompositionAssetId] = useState<string>();
   const [editor, setEditor] = useState<{ assetId: string }>();
+  const [comparison, setComparison] = useState<ImageComparePair>();
   const [regionEdit, setRegionEdit] = useState<{
     operation: Exclude<ImageAction, "decompose" | "upscale">;
     assetId: string;
@@ -542,7 +508,7 @@ function GenerationComposerOverlay({
     await consume(freshAssetId);
   }
   const { x, y } = node.internals.positionAbsolute;
-  const size = generationFrameSize({ ...node, ...node.measured }, isVideo);
+  const size = generationFrameSize({ ...node.measured, ...node }, isVideo);
   const top = viewport.y + y * viewport.zoom;
   const toolbarTop =
     node.type === "layer-frame" ? top - 36 * viewport.zoom - 8 : top;
@@ -562,6 +528,10 @@ function GenerationComposerOverlay({
     !node.resizing &&
     !isEditingFrame &&
     (toolbarAssetId || compositeFrame);
+  const compareSource =
+    showSelectionToolbar && !video
+      ? resolveNodeCompareSource(node, nodesRef.current, edgesRef.current)
+      : null;
   const position = {
     x: viewport.x + (x + size.width / 2) * viewport.zoom,
     y: bottom + 8,
@@ -605,11 +575,35 @@ function GenerationComposerOverlay({
       {(regionEdit || (editor && uploadAsset && appendImage)) && (
         <span hidden data-workflow-local-editor />
       )}
+      {comparison && (
+        <ImageCompareLightbox
+          {...comparison}
+          onClose={() => setComparison(undefined)}
+        />
+      )}
       {portalTarget && showSelectionToolbar && (
         <SelectionToolbar
           x={position.x}
           top={toolbarTop}
           assetId={toolbarAssetId ?? ""}
+          onCompareOriginal={
+            compareSource
+              ? () =>
+                  void withFreshAsset(() => {
+                    const current = nodesRef.current.find(
+                      ({ id }) => id === node.id,
+                    );
+                    const pair =
+                      current &&
+                      resolveNodeCompareSource(
+                        current,
+                        nodesRef.current,
+                        edgesRef.current,
+                      );
+                    if (pair) setComparison(pair);
+                  })
+              : undefined
+          }
           onDownload={
             compositeFrame
               ? () =>

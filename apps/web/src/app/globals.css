@@ -10,7 +10,7 @@
     --motif-flow-b: oklch(0.68 0.11 285);
     --edge-track: var(--muted-foreground);
     --edge-core: oklch(0.55 0.16 125);
-    --edge-glow: oklch(0.78 0.18 118);
+    --edge-glow: oklch(0.68 0.18 122);
 }
 
 .dark {
@@ -493,3 +493,11 @@
 .dark .landing-hero-glow-1 { opacity: 0.15 !important; }
 .dark .landing-hero-glow-2 { opacity: 0.12 !important; }
 
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

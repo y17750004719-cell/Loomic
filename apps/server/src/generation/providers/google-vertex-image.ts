@@ -179,16 +179,29 @@ export class GoogleVertexImageProvider implements ImageProvider {
     let response: Awaited<
       ReturnType<typeof this.client.models.generateContent>
     >;
+    structuredLogger.debug("gemini_image_request", {
+      provider: PROVIDER_NAME,
+      apiModel,
+      apiMode: "generateContent",
+      aspectRatioMode: params.aspectRatioMode ?? null,
+      hasAspectRatio: !params.aspectRatioMode,
+      imageSize: imageSize ?? null,
+      inputImageCount: params.inputImages?.length ?? 0,
+    });
     try {
       response = await this.client.models.generateContent({
         model: apiModel,
         contents: [{ role: "user", parts }],
         config: {
           responseModalities: ["IMAGE"],
-          imageConfig: {
-            ...(!params.aspectRatioMode ? { aspectRatio } : {}),
-            ...(imageSize ? { imageSize } : {}),
-          },
+          ...(!params.aspectRatioMode || imageSize
+            ? {
+                imageConfig: {
+                  ...(!params.aspectRatioMode ? { aspectRatio } : {}),
+                  ...(imageSize ? { imageSize } : {}),
+                },
+              }
+            : {}),
           ...(options.thinkingLevel
             ? {
                 thinkingConfig: {

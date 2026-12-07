@@ -50,6 +50,7 @@ export function EditableProjectName({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      e.stopPropagation();
       if (e.key === "Enter") {
         e.preventDefault();
         save(name);
@@ -69,7 +70,7 @@ export function EditableProjectName({
         onChange={(e) => setName(e.target.value)}
         onBlur={() => save(name)}
         onKeyDown={handleKeyDown}
-        className="h-8 rounded-lg bg-card/80 backdrop-blur-sm border border-border px-2.5 text-sm font-medium text-foreground outline-none focus:ring-1 focus:ring-ring/20 max-w-[200px]"
+        className="nokey h-8 rounded-lg bg-card/80 backdrop-blur-sm border border-border px-2.5 text-sm font-medium text-foreground outline-none focus:ring-1 focus:ring-ring/20 max-w-[200px]"
         maxLength={100}
       />
     );

@@ -7,24 +7,14 @@ import type {
   ImageOutputOptions,
   ImageThinkingLevel,
 } from "@loomic/shared";
-import { Check, ChevronDown, X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import type { ReactNode } from "react";
-import {
-  getProviderModelGroupLabel,
-  groupProviderModels,
-} from "../../lib/model-grouping";
 import type { ImageModelInfo } from "../../lib/server-api";
 import type { getImageParameterChoices } from "../../providers/image-options";
 import { getImageOutputSummary } from "../../providers/image-options";
 import type { ImageSettingsValue } from "../../providers/image-options";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
+import { mediaModelGroups } from "../media/media-model-groups";
+import { ModelSelect } from "../ui/motif/model-select";
 import { GenerateButton } from "./generator-composer";
 import {
   ImageGenerationSettingsForm,
@@ -107,7 +97,6 @@ export function ImageGeneratorControls({
   portalContainer,
 }: ImageGeneratorControlsProps) {
   const collisionBoundary = useComposerBoundary();
-  const modelGroups = groupProviderModels(models);
   return (
     <>
       <Popover.Root>
@@ -131,7 +120,11 @@ export function ImageGeneratorControls({
             sideOffset={10}
             className="z-[110]"
           >
-            <Popover.Popup className="max-h-[min(600px,var(--available-height))] w-[304px] max-w-[min(calc(100vw-24px),var(--available-width))] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-card outline-none">
+            <Popover.Popup
+              className="nodrag nopan nowheel nokey max-h-[min(600px,var(--available-height))] w-[304px] max-w-[min(calc(100vw-24px),var(--available-width))] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-card outline-none"
+              onKeyDown={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
               <div className="mb-4 flex items-center justify-between">
                 <Popover.Title className="text-sm font-semibold">
                   图像设置
@@ -170,65 +163,20 @@ export function ImageGeneratorControls({
       </Popover.Root>
 
       <div className="flex min-w-0 items-center gap-1">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            aria-label="选择图像模型"
-            className={`${imageGeneratorDropdownClass} gap-1.5`}
-          >
-            {currentModel?.iconUrl && (
-              <img
-                src={currentModel.iconUrl}
-                alt=""
-                className="h-3.5 w-3.5 shrink-0 rounded-full"
-              />
-            )}
-            <ImageGeneratorDropdownLabel>
-              {currentModel?.displayName ??
-                model.split(":").pop()?.split("/").pop()}
-            </ImageGeneratorDropdownLabel>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            collisionBoundary={collisionBoundary}
-            side="top"
-            align="end"
-            sideOffset={8}
-            positionerClassName="z-[110]"
-            className="w-[260px] max-w-[min(calc(100vw-24px),var(--available-width))]"
-          >
-            {[...modelGroups].map(([key, group]) =>
-              (() => {
-                const firstModel = group[0];
-                if (!firstModel) return null;
-                return (
-                  <DropdownMenuGroup key={key}>
-                    <DropdownMenuLabel className="px-2 py-1 text-[10px] tracking-wider text-muted-foreground/60">
-                      {getProviderModelGroupLabel(firstModel)}
-                    </DropdownMenuLabel>
-                    {group.map((m) => (
-                      <DropdownMenuItem
-                        key={m.id}
-                        onClick={() => handleModelChange(m.id)}
-                        className="text-xs"
-                      >
-                        {m.iconUrl && (
-                          <img
-                            src={m.iconUrl}
-                            alt=""
-                            className="h-3.5 w-3.5 rounded-full"
-                          />
-                        )}
-                        <span className="flex-1">{m.displayName}</span>
-                        {m.id === model && (
-                          <Check aria-hidden="true" className="h-3 w-3" />
-                        )}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuGroup>
-                );
-              })(),
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ModelSelect
+          ariaLabel="选择图像模型"
+          groups={mediaModelGroups(models)}
+          value={model}
+          onValueChange={handleModelChange}
+          placeholder={
+            model.split(":").pop()?.split("/").pop() || "选择图像模型"
+          }
+          triggerClassName={`${imageGeneratorDropdownClass} gap-1.5`}
+          collisionBoundary={collisionBoundary}
+          portalContainer={portalContainer ?? collisionBoundary}
+          side="top"
+          align="end"
+        />
         <GenerateButton
           label="生成图片"
           run={handleGenerate}

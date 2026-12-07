@@ -18,6 +18,99 @@ import {
 } from "./workflow-canvas.fixtures";
 const api = getApi();
 
+it.each(["image-generator", "video-generator", "runninghub-workflow"])(
+  "selects the connected %s and keeps its composer available",
+  (type) => {
+    if (type === "runninghub-workflow" && !hasRunningHub) return;
+    const detail = canvas();
+    const target = detail.content.nodes[0];
+    assert(target);
+    target.type = type;
+    if (type === "runninghub-workflow")
+      target.data.workflowFields = [
+        {
+          slotId: "slot",
+          nodeId: "1",
+          fieldName: "image",
+          classType: "LoadImage",
+          label: "图片",
+          kind: "image",
+          required: true,
+        },
+      ];
+    detail.content.nodes.push({
+      id: "source",
+      type: "image-input",
+      position: { x: -400, y: 0 },
+      data: { label: "素材" },
+    });
+    detail.content.edges = [];
+    show(detail);
+    const { props } = getFlow();
+    expect(props.connectOnClick).toBe(false);
+    expect(props.connectionRadius).toBe(48);
+    act(() =>
+      props.onNodesChange?.([{ id: "source", type: "select", selected: true }]),
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "提示词" }),
+    ).not.toBeInTheDocument();
+    const input = within(
+      screen.getByRole("region", { name: target.id }),
+    ).getByTitle("输入图片");
+    const connection = {
+      source: "source",
+      sourceHandle: "image",
+      target: target.id,
+      targetHandle: input.getAttribute("data-handleid"),
+    };
+    act(() => props.onConnect?.(connection));
+    expect(getFlow().props.edges).toEqual([
+      expect.objectContaining({ source: "source", target: target.id }),
+    ]);
+    expect(
+      getFlow()
+        .props.nodes?.filter(({ selected }) => selected)
+        .map(({ id }) => id),
+    ).toEqual([target.id]);
+    expect(screen.getByRole("textbox", { name: "提示词" })).toBeInTheDocument();
+    act(() =>
+      props.onNodesChange?.([
+        { id: target.id, type: "select", selected: false },
+        { id: "source", type: "select", selected: true },
+      ]),
+    );
+    act(() => props.onConnect?.(connection));
+    expect(getFlow().props.edges).toHaveLength(1);
+    expect(
+      getFlow()
+        .props.nodes?.filter(({ selected }) => selected)
+        .map(({ id }) => id),
+    ).toEqual(["source"]);
+  },
+);
+
+it.skipIf(!hasRunningHub).each([
+  [undefined, "请先在下方选择工作流或 AI 应用"],
+  ["workflow-no-text", "当前工作流无需输入提示词"],
+])(
+  "explains the disabled prompt on RunningHub selection %s",
+  (definitionId, placeholder) => {
+    const detail = canvas();
+    const node = detail.content.nodes[0];
+    assert(node);
+    node.type = "runninghub-workflow";
+    node.data.definitionId = definitionId;
+    show(detail);
+    const prompt = screen.getByPlaceholderText(placeholder);
+    expect(prompt).toBeDisabled();
+    expect(prompt).toHaveClass(
+      "disabled:cursor-not-allowed",
+      "disabled:opacity-50",
+    );
+  },
+);
+
 it("samples visible flow bounds from the live viewport and chat inset", () => {
   vi.stubGlobal("innerWidth", 1400);
   vi.stubGlobal("innerHeight", 900);
@@ -479,7 +572,9 @@ describe("workflow image loop", () => {
       expect(Number.parseFloat(frame.style.width)).toBeCloseTo(
         (400 * 896) / 1152,
       );
-      const prompt = screen.getByPlaceholderText("今天我们要创作什么");
+      const prompt = screen.getByPlaceholderText(
+        "请先在下方选择工作流或 AI 应用",
+      );
       expect(prompt).toBeDisabled();
       fireEvent.click(
         screen.getByRole("button", { name: "选择第 2 个生成结果" }),
@@ -498,9 +593,7 @@ describe("workflow image loop", () => {
       expect(saved.nodes[0].data.inputs).toBeUndefined();
       view.unmount();
       show({ ...detail, content: saved, version: 2 });
-      expect(screen.getByRole("textbox", { name: "提示词" })).toHaveValue(
-        "草稿提示词",
-      );
+      expect(screen.getByRole("textbox", { name: "提示词" })).toHaveValue("");
       expect(region().querySelector(".workflow-node-frame")).toHaveStyle({
         width: "400px",
         height: "225px",

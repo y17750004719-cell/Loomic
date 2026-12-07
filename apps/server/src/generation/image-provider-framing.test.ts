@@ -1,15 +1,18 @@
+import { GenerateContentResponse } from "@google/genai";
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import { createImageJobRequestSchema } from "@loomic/shared";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadServerEnv } from "../config/env.js";
 import { registerImageModelRoutes } from "../http/image-models.js";
+import { structuredLogger } from "../utils/structured-logger.js";
 import {
   fromImageJobPayload,
   prepareCanonicalImageRequest,
   toImageJobPayload,
 } from "./image-request-service.js";
 import { GoogleImageProvider } from "./providers/google-image.js";
+import { GoogleVertexImageProvider } from "./providers/google-vertex-image.js";
 import { OpenAIImageProvider } from "./providers/openai-image.js";
 import { registerAllProviders } from "./providers/register-all.js";
 import {
@@ -177,6 +180,92 @@ it("uses provider framing for a registered Gemini connection", async () => {
   );
   expect(JSON.parse(String(init?.body)).generationConfig.imageConfig).toEqual({
     imageSize: "2K",
+  });
+});
+
+it("omits empty Gemini framing and keeps generateContent MIME handling separate from Interactions", async () => {
+  const data = canvasReference.split(",")[1];
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      candidates: [
+        {
+          content: { parts: [{ inlineData: { data, mimeType: "image/png" } }] },
+        },
+      ],
+    }),
+  );
+  const logs = vi.spyOn(structuredLogger, "debug");
+  const params = {
+    model: "google-official/gemini-2.5-flash-image",
+    prompt: "private prompt",
+    aspectRatioMode: "provider" as const,
+    resolution: "auto" as const,
+    inputImages: [`data:image/avif;base64,${data}`],
+  };
+  const provider = new GoogleImageProvider("private-credential");
+  await provider.generate(params);
+  expect(fetchMock).toHaveBeenCalledOnce();
+  const [url, init] = fetchMock.mock.calls[0] ?? [];
+  expect(String(url)).toContain(":generateContent");
+  const body = JSON.parse(String(init?.body));
+  expect(body.generationConfig).not.toHaveProperty("imageConfig");
+  expect(body.contents[0].parts[1]).toEqual({
+    inlineData: { data, mimeType: "image/avif" },
+  });
+  expect(logs).toHaveBeenCalledExactlyOnceWith("gemini_image_request", {
+    provider: "google",
+    apiModel: "gemini-2.5-flash-image",
+    apiMode: "generateContent",
+    aspectRatioMode: "provider",
+    hasAspectRatio: false,
+    imageSize: null,
+    inputImageCount: 1,
+  });
+  await expect(
+    provider.generate({
+      ...params,
+      model: "google-official/gemini-3-pro-image-preview",
+    }),
+  ).rejects.toThrow(
+    "Gemini Interactions does not support input image MIME type image/avif",
+  );
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it("omits empty provider framing from Vertex generateContent", async () => {
+  const data = canvasReference.split(",")[1];
+  if (!data) throw new Error("Expected inline image data");
+  const provider = new GoogleVertexImageProvider({
+    project: "test-project",
+    location: "global",
+  });
+  // biome-ignore lint/complexity/useLiteralKeys: Mock the SDK call without Vertex authentication.
+  const client = provider["client"];
+  const generateContent = vi
+    .spyOn(client.models, "generateContent")
+    .mockResolvedValue(
+      Object.assign(new GenerateContentResponse(), {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  inlineData: { data, mimeType: "image/png" },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+  await provider.generate({
+    model: "google-vertex/gemini-2.5-flash-image",
+    prompt: "A scene",
+    aspectRatioMode: "provider",
+    resolution: "auto",
+  });
+  expect(generateContent.mock.calls[0]?.[0].config).toEqual({
+    responseModalities: ["IMAGE"],
   });
 });
 
