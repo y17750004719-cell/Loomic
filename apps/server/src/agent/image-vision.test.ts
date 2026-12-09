@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -38,7 +38,7 @@ afterEach(async () => {
   );
 });
 
-async function fixture() {
+async function fixture(useLocalStorage = false) {
   const png = await sharp({
     create: { width: 64, height: 32, channels: 3, background: "#fc0000" },
   })
@@ -208,7 +208,10 @@ async function fixture() {
   };
   const config = { configurable };
   const createUserClient = () => client as never;
-  const vision = createImageVision({ createUserClient });
+  const vision = createImageVision({
+    createUserClient,
+    ...(useLocalStorage ? { localStorageRoot } : {}),
+  });
   const list = (input = {}) =>
     vision.tools[0].invoke(input, config) as Promise<{
       images: Array<{ imageRef: string; name: string; source: string }>;
@@ -582,6 +585,32 @@ describe("scoped historical image access", () => {
     expect(
       Buffer.from(original.slice(original.indexOf(",") + 1), "base64"),
     ).toEqual(big);
+  });
+
+  it("views a stored 8K PNG above 30 MiB and rejects files above 100 MiB", async () => {
+    const f = await fixture(true);
+    const imagePath = join(
+      f.env.localStorageRoot,
+      "project-assets/workspace-1/canvas.png",
+    );
+    const image = await sharp({
+      create: { width: 8192, height: 8192, channels: 3, background: "white" },
+    })
+      .toColourspace("b-w")
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    expect(image.length).toBeGreaterThan(30 * 1024 * 1024);
+    expect(image.length).toBeLessThanOrEqual(100 * 1024 * 1024);
+    await writeFile(imagePath, image);
+    expect((await f.view(["asset:canvas-image"])).images).toMatchObject([
+      { status: "viewed", previewWidth: 2048, previewHeight: 2048 },
+    ]);
+
+    await truncate(imagePath, 100 * 1024 * 1024 + 1);
+    expect((await f.view(["asset:canvas-image"])).images).toMatchObject([
+      { status: "error", error: "Image exceeds the 100 MB viewing limit." },
+    ]);
+    expect(f.download).not.toHaveBeenCalled();
   });
 
   it("injects request-only visual content, caps the cache at four, and isolates executions", async () => {

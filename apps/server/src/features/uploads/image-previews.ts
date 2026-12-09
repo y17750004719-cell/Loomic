@@ -43,7 +43,7 @@ export function createImagePreviews() {
         const input = await asset.read();
         let preview: ImagePreview | null = null;
         try {
-          const source = sharp(input, { limitInputPixels: 64_000_000 });
+          const source = sharp(input, { limitInputPixels: 80_000_000 });
           const { pages, width, height } = await source.metadata();
           if (!pages || pages === 1) {
             preview = {

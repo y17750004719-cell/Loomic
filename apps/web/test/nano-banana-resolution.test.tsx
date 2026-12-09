@@ -1,6 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { ImageGenerationSettingsForm } from "@/components/canvas/image-generation-settings-form";
 import { ImageModelPreferencePopover } from "@/components/image-model-preference";
+import { GenerationComposer } from "@/components/workflow/nodes/generation-composer";
+import { WorkflowCanvasContext } from "@/components/workflow/workflow-context";
 import { type ImageModelInfo, fetchImageModels } from "@/lib/server-api";
 import {
   calculateImageSizeForModel,
@@ -49,6 +51,7 @@ function catalogModels(native: string, displayName: string) {
   } satisfies Record<string, ImageModelInfo>;
 }
 
+const nano3 = catalogModels("gemini-nano-banana-3", "Nano 3");
 const nano21 = catalogModels("gemini-nano-banana-2.1", "Nano 2.1");
 const pro = catalogModels("nano-banana-pro", "Nano Pro");
 const older = {
@@ -104,6 +107,59 @@ function CanvasSettings({ model }: { model: ImageModelInfo }) {
 const tier = (name: string) =>
   screen.getByRole("button", { name: `清晰度 ${name}` });
 
+it("generates with the legacy model while the node still stores 8K", async () => {
+  const runNode = vi.fn();
+  const model = nano21.gemini;
+  const data = {
+    label: "Landscape generator",
+    model: model.id,
+    resolution: "8k",
+    aspectRatio: "16:9",
+    prompt: "Draw a landscape",
+  };
+  const user = userEvent.setup();
+  render(
+    <WorkflowCanvasContext.Provider
+      value={{
+        accessToken: "fixture",
+        canvas: {} as never,
+        nodesRef: { current: [] },
+        edgesRef: { current: [] },
+        setEdges: vi.fn(),
+        cancelJob: vi.fn(),
+        imageModels: [model],
+        videoModels: [],
+        availableImages: [],
+        startImageSelection: vi.fn(),
+        uploadImage: vi.fn(),
+        updateNodeData: vi.fn(),
+        resolveIncomingImages: () => [],
+        runNode,
+        selectOutput: vi.fn(),
+        addonHost: {},
+        addonCanvasContexts: {},
+      }}
+    >
+      <GenerationComposer
+        id="generator"
+        data={data}
+        isVideo={false}
+        position={{ x: 0, y: 0 }}
+      />
+    </WorkflowCanvasContext.Provider>,
+  );
+  const settings = screen.getByRole("button", { name: "图像设置" });
+  await user.click(settings);
+  expect(tier("1K")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "关闭图像设置" }));
+  const generate = screen.getByRole("button", { name: "生成图片" });
+  expect(generate).toBeEnabled();
+  await user.click(generate);
+  expect(runNode).toHaveBeenCalledExactlyOnceWith("generator");
+  expect(data.resolution).toBe("8k");
+});
+
 it.each([
   [nano21.openai, "自动", "2048", "1152"],
   [nano21.gemini, "1K", "2752", "1536"],
@@ -126,7 +182,37 @@ it.each([
   },
 );
 
-it.each([nano21, pro])(
+it.each([
+  [nano3.openai, nano21.openai, "自动"],
+  [nano3.gemini, nano21.gemini, "1K"],
+] as const)(
+  "offers 8K for $displayName and falls back on switch to Nano 2.1",
+  async (model, legacy, defaultTier) => {
+    const user = userEvent.setup();
+    render(<CanvasSettings model={model} />);
+    expect(tier(defaultTier)).toHaveAttribute("aria-pressed", "true");
+    const buttons = ["1K", "2K", "4K", "8K", "自动"].map(tier);
+    expect(
+      buttons.map((button) => button.querySelectorAll("circle").length),
+    ).toEqual([1, 4, 9, 16, 0]);
+    await user.click(tier("8K"));
+    expect(screen.getByLabelText("宽度")).toHaveValue("10880");
+    expect(screen.getByLabelText("高度")).toHaveValue("6120");
+    const value = normalizeWorkflowImageSettings(
+      model.id,
+      model,
+      { resolution: "8k" },
+      "text-to-image",
+    );
+    expect(value.resolution).toBe("8k");
+    expect(
+      normalizeWorkflowImageSettings(legacy.id, legacy, value, "text-to-image")
+        .resolution,
+    ).toBe(legacy.imageCapabilities.defaultResolution);
+  },
+);
+
+it.each([nano21, pro, nano3])(
   "uses $openai.displayName catalog tiers in chat and clears unsupported tiers on model switch",
   async ({ openai, gemini }) => {
     const user = userEvent.setup();
@@ -138,7 +224,7 @@ it.each([nano21, pro])(
       JSON.stringify({
         mode: "manual",
         models: [openai.id],
-        params: { resolution: "auto" },
+        params: { resolution: openai === nano3.openai ? "8k" : "auto" },
       }),
     );
     function ChatPreference() {
@@ -165,17 +251,23 @@ it.each([nano21, pro])(
         await screen.findByRole("button", { name: model.displayName }),
       );
     }
-    expect(tier("自动")).toHaveAttribute("aria-pressed", "true");
+    expect(tier(openai === nano3.openai ? "8K" : "自动")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     for (const model of [openai, gemini]) {
       await selectModel(model);
       for (const value of ["1K", "2K", "4K", "自动"])
         expect(tier(value)).toBeEnabled();
-      await user.click(tier("2K"));
-      expect(tier("2K")).toHaveAttribute("aria-pressed", "true");
+      const selected = openai === nano3.openai ? "8K" : "2K";
+      await user.click(tier(selected));
+      expect(tier(selected)).toHaveAttribute("aria-pressed", "true");
     }
     await selectModel(older);
     expect(
-      screen.queryByRole("button", { name: "清晰度 2K" }),
+      screen.queryByRole("button", {
+        name: `清晰度 ${openai === nano3.openai ? "8K" : "2K"}`,
+      }),
     ).not.toBeInTheDocument();
     expect(tier("自动")).toHaveAttribute("aria-pressed", "true");
     expect(

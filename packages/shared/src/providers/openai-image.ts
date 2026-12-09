@@ -8,6 +8,7 @@ import {
   parseImageRatio,
   resolveImageOptions,
 } from "../image-generation.js";
+import { calculateGeminiImageSize, isGeminiNanoBanana3 } from "./gemini.js";
 import { getNanoBananaCapabilities } from "./nano-image.js";
 import {
   calculateSeedreamImageSize,
@@ -161,12 +162,17 @@ export function getOpenAIImageCapabilities(model: string) {
     supportsOutputFormat:
       gptImage || isSeedream || Boolean(dedicatedCapabilities),
     supportsAspectRatio: nanoBanana,
-    supportsQuality: gptImage || nanoBanana,
+    supportsQuality:
+      gptImage || (nanoBanana && nanoCapabilities.qualities.length > 0),
     supportsGifAnimation,
     supportsSvgOutput,
     supportsComplexity,
     supportsCustomSize: customSize,
-    qualities: gptImage || nanoBanana ? qualities : [],
+    qualities: nanoCapabilities
+      ? [...nanoCapabilities.qualities]
+      : gptImage
+        ? qualities
+        : [],
     resolutions,
     ...(!nanoBanana
       ? { maxInputImages: isSeedream ? 10 : gptImage ? 16 : 1 }
@@ -184,6 +190,9 @@ export function resolveOpenAIImageOptions(input: OpenAIImageInput) {
   const caps = getOpenAIImageCapabilities(input.model ?? "");
   if (getSeedreamImageCapabilities(input.model ?? ""))
     return resolveSeedreamImageOptions(input);
+  const nanoWithoutQuality = caps.supportsAspectRatio && !caps.supportsQuality;
+  if (nanoWithoutQuality && input.quality !== undefined)
+    throw new Error("此模型不支持 quality 参数。");
   const quality = caps.supportsQuality ? (input.quality ?? "high") : undefined;
   const nativeSize = input.size;
   const inputAspect = input.aspectRatio;
@@ -239,7 +248,11 @@ export function resolveOpenAIImageOptions(input: OpenAIImageInput) {
     !caps.resolutions.includes(resolved.resolution)
   )
     throw new Error("此模型仅支持标准尺寸或 auto，请选择 1K 或自动尺寸。");
-  return { ...resolved, ...(quality !== undefined ? { quality } : {}) };
+  const { quality: defaultQuality, ...options } = resolved;
+  return {
+    ...options,
+    ...(!nanoWithoutQuality ? { quality: quality ?? defaultQuality } : {}),
+  };
 }
 
 /** The displayed dimensions and the wire size share the same model rules. */
@@ -249,6 +262,18 @@ export function calculateOpenAIImageSize(input: OpenAIImageInput) {
   const options = resolveOpenAIImageOptions(input);
   const nativeSize = input.size;
   const caps = getOpenAIImageCapabilities(input.model ?? "");
+  if (caps.supportsAspectRatio && isGeminiNanoBanana3(input.model ?? ""))
+    return {
+      ...calculateGeminiImageSize({
+        model: input.model,
+        aspectRatio: options.aspectRatio,
+        resolution: options.resolution,
+      }),
+      size:
+        options.resolution === "auto"
+          ? "auto"
+          : options.resolution.toUpperCase(),
+    };
   if (nativeSize === "auto" || (!nativeSize && options.resolution === "auto"))
     return { width: 1024, height: 1024, size: "auto" };
   if (caps.supportsAspectRatio)

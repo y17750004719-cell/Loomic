@@ -16,7 +16,11 @@ import {
   downloadLayerImage,
 } from "./layer-image-download.js";
 
-async function readLayer(layer: RawDecomposedLayer): Promise<Buffer> {
+async function readLayer(
+  layer: RawDecomposedLayer,
+  signal?: AbortSignal,
+): Promise<Buffer> {
+  signal?.throwIfAborted();
   if (layer.b64Json) {
     if (
       layer.b64Json.length > Math.ceil(MAX_LAYER_IMAGE_BYTES / 3) * 4 ||
@@ -29,7 +33,7 @@ async function readLayer(layer: RawDecomposedLayer): Promise<Buffer> {
       throw new Error("图层文件超过大小限制。");
     return buffer;
   }
-  return downloadLayerImage(layer.url ?? "");
+  return downloadLayerImage(layer.url ?? "", signal);
 }
 
 type Rectangle = { left: number; top: number; width: number; height: number };
@@ -156,12 +160,10 @@ export async function normalizeDecomposedLayer(
   };
 }
 
-export async function executeLayerDecompositionJob(
+async function readLayerDecompositionSource(
   assets: LayerFrameAssetIO,
   sourceId: string,
-  decompose: (image: string) => Promise<RawDecomposedLayer[]>,
 ) {
-  const start = Date.now();
   const source = sharp(await assets.read(sourceId), {
     limitInputPixels: LAYER_IMAGE_PIXEL_LIMIT,
   }).rotate();
@@ -175,6 +177,26 @@ export async function executeLayerDecompositionJob(
       "源图尺寸超过拆图层上限。",
       400,
     );
+  return { source, hasAlpha, canvasWidth, canvasHeight };
+}
+
+export async function readLayerDecompositionCanvasMetadata(
+  assets: LayerFrameAssetIO,
+  sourceId: string,
+) {
+  const { canvasWidth, canvasHeight } = await readLayerDecompositionSource(
+    assets,
+    sourceId,
+  );
+  return { canvasWidth, canvasHeight };
+}
+
+export async function prepareLayerDecompositionInput(
+  assets: LayerFrameAssetIO,
+  sourceId: string,
+) {
+  const { source, hasAlpha, canvasWidth, canvasHeight } =
+    await readLayerDecompositionSource(assets, sourceId);
   const hasTransparency =
     hasAlpha &&
     (await source.clone().extractChannel("alpha").raw().toBuffer()).some(
@@ -196,9 +218,33 @@ export async function executeLayerDecompositionJob(
     modelInputWidth: info.width,
     modelInputHeight: info.height,
   });
-  const raw = await decompose(
-    `data:${inputMime};base64,${data.toString("base64")}`,
-  );
+  return {
+    dataUrl: `data:${inputMime};base64,${data.toString("base64")}`,
+    canvasWidth,
+    canvasHeight,
+    modelInputWidth: info.width,
+    modelInputHeight: info.height,
+  };
+}
+
+export async function finalizeLayerDecompositionJob(
+  assets: LayerFrameAssetIO,
+  sourceId: string,
+  {
+    canvasWidth,
+    canvasHeight,
+    modelInputWidth = canvasWidth,
+    modelInputHeight = canvasHeight,
+  }: {
+    canvasWidth: number;
+    canvasHeight: number;
+    modelInputWidth?: number;
+    modelInputHeight?: number;
+  },
+  raw: RawDecomposedLayer[],
+  signal?: AbortSignal,
+) {
+  const start = Date.now();
   const layers: LayerFrameItem[] = [];
   for (let offset = 0; offset < raw.length; offset += 4) {
     const batch = await Promise.all(
@@ -210,16 +256,16 @@ export async function executeLayerDecompositionJob(
                 ...layer,
                 boundingBox: {
                   normalized: [
-                    absolute[0] / info.width,
-                    absolute[1] / info.height,
-                    absolute[2] / info.width,
-                    absolute[3] / info.height,
+                    absolute[0] / modelInputWidth,
+                    absolute[1] / modelInputHeight,
+                    absolute[2] / modelInputWidth,
+                    absolute[3] / modelInputHeight,
                   ],
                 },
               }
             : layer;
         const normalized = await normalizeDecomposedLayer(
-          await readLayer(layer),
+          await readLayer(layer, signal),
           mappedLayer,
           canvasWidth,
           canvasHeight,
@@ -228,6 +274,7 @@ export async function executeLayerDecompositionJob(
       }),
     );
     for (const item of batch) {
+      signal?.throwIfAborted();
       if (!item) {
         structuredLogger.info("layer_decomposition_empty_layer", { sourceId });
         continue;
@@ -268,4 +315,15 @@ export async function executeLayerDecompositionJob(
     composite_asset_id: composite.assetId,
     composite_signature: composite.signature,
   };
+}
+
+export async function executeLayerDecompositionJob(
+  assets: LayerFrameAssetIO,
+  sourceId: string,
+  decompose: (image: string) => Promise<RawDecomposedLayer[]>,
+  signal?: AbortSignal,
+) {
+  const input = await prepareLayerDecompositionInput(assets, sourceId);
+  const layers = await decompose(input.dataUrl);
+  return finalizeLayerDecompositionJob(assets, sourceId, input, layers, signal);
 }

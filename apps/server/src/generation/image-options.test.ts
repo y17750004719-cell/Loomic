@@ -37,6 +37,18 @@ describe("independent image size and quality", () => {
       imageOptionsSchema.safeParse({ aspectRatio: customRatio }).success,
     ).toBe(false);
   });
+  it("accepts 8K with the Nano Banana 3 thinking levels", () => {
+    expect(
+      imageOptionsSchema.parse({
+        aspectRatio: "1:8",
+        resolution: "8k",
+        thinkingLevel: "medium",
+      }),
+    ).toMatchObject({
+      resolution: "8k",
+      thinkingLevel: "medium",
+    });
+  });
   it("rejects excessively narrow custom ratios", () => {
     expect(() => calculateImageSize("custom", "1k", "100:1")).toThrow("64px");
   });

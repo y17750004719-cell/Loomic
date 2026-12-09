@@ -13,7 +13,7 @@ export const IMAGE_RATIOS = {
 } as const;
 
 export type ImageRatio = keyof typeof IMAGE_RATIOS | "custom";
-export type ImageResolution = "1k" | "2k" | "4k" | "auto";
+export type ImageResolution = "1k" | "2k" | "4k" | "8k" | "auto";
 export type ImageQuality = "auto" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif" | "svg";
 export type ImageBackground = "auto" | "opaque" | "transparent";
@@ -106,22 +106,28 @@ export interface ImageGenerationOptions {
 }
 
 export const SIZE_MAP = {
-  square: ["1024x1024", "2048x2048", "4096x4096"],
-  portrait: ["1024x1536", "1360x2048", "2352x3520"],
-  landscape: ["1536x1024", "2048x1360", "3520x2352"],
-  portrait43: ["1008x1344", "1536x2048", "2448x3264"],
-  landscape43: ["1344x1008", "2048x1536", "3264x2448"],
-  story: ["720x1280", "1152x2048", "2160x3840"],
-  wide: ["1280x720", "2048x1152", "3840x2160"],
-  ultrawide: ["1280x544", "2048x880", "3840x1648"],
-  ultratall: ["544x1280", "880x2048", "1648x3840"],
+  square: ["1024x1024", "2048x2048", "4096x4096", "8192x8192"],
+  portrait: ["1024x1536", "1360x2048", "2352x3520", "6656x9984"],
+  landscape: ["1536x1024", "2048x1360", "3520x2352", "9984x6656"],
+  portrait43: ["1008x1344", "1536x2048", "2448x3264", "7008x9344"],
+  landscape43: ["1344x1008", "2048x1536", "3264x2448", "9344x7008"],
+  story: ["720x1280", "1152x2048", "2160x3840", "6120x10880"],
+  wide: ["1280x720", "2048x1152", "3840x2160", "10880x6120"],
+  ultrawide: ["1280x544", "2048x880", "3840x1648", "12244x5248"],
+  ultratall: ["544x1280", "880x2048", "1648x3840", "5248x12244"],
 } as const;
 
-export const RES_LONG_SIDE = { "1k": 1536, "2k": 2048, "4k": 3840 };
+export const RES_LONG_SIDE = {
+  "1k": 1536,
+  "2k": 2048,
+  "4k": 3840,
+  "8k": 22528,
+};
 export const RES_PIXEL_LIMIT = {
   "1k": 1_572_864,
   "2k": 4_194_304,
   "4k": 8_294_400,
+  "8k": 67_108_864,
 };
 export function parseImageRatio(value: string): number {
   if (!/^\d+(?:\.\d+)?(?::\d+(?:\.\d+)?)?$/.test(value.trim()))
@@ -142,11 +148,7 @@ export function resolveImageOptions(
       ) as [keyof typeof IMAGE_RATIOS, readonly string[]] | undefined)
     : undefined;
   const sizeResolution = sizePreset
-    ? sizePreset[1].indexOf(options.size as string) === 0
-      ? "1k"
-      : sizePreset[1].indexOf(options.size as string) === 1
-        ? "2k"
-        : "4k"
+    ? ["1k", "2k", "4k", "8k"][sizePreset[1].indexOf(options.size as string)]
     : undefined;
   const aspectRatio =
     options.aspectRatio ?? IMAGE_RATIOS[sizePreset?.[0] ?? "square"];
@@ -160,7 +162,7 @@ export function resolveImageOptions(
     sizeResolution ??
     (options.outputFormat === "gif" ? "auto" : "2k");
   const quality = options.quality ?? "high";
-  if (!["1k", "2k", "4k", "auto"].includes(resolution))
+  if (!["1k", "2k", "4k", "8k", "auto"].includes(resolution))
     throw new Error("Unsupported image resolution.");
   if (!["auto", "low", "medium", "high"].includes(quality))
     throw new Error("Unsupported image quality.");
@@ -185,7 +187,13 @@ export function calculateImageSize(
   if (ratio !== "custom") {
     const [width, height] =
       SIZE_MAP[ratio][
-        resolution === "1k" ? 0 : resolution === "2k" ? 1 : 2
+        resolution === "1k"
+          ? 0
+          : resolution === "2k"
+            ? 1
+            : resolution === "4k"
+              ? 2
+              : 3
       ].split("x");
     return { width: Number(width), height: Number(height) };
   }

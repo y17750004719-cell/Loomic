@@ -30,7 +30,12 @@ export async function readZhenzhenResponse(
 
 export async function uploadZhenzhenReference(
   source: string,
-  options: { apiKey: string; provider: string; fetchImpl: typeof fetch },
+  options: {
+    apiKey: string;
+    provider: string;
+    fetchImpl: typeof fetch;
+    maxBytes?: number | undefined;
+  },
 ): Promise<string> {
   if (!source.startsWith("data:")) return source;
   const match = /^data:([^;,]+);base64,([a-z0-9+/]+={0,2})$/i.exec(source);
@@ -47,11 +52,13 @@ export async function uploadZhenzhenReference(
       "input_fetch_error",
       "Invalid reference media data.",
     );
-  if (encoded.length > Math.ceil((MAX_REFERENCE_BYTES * 4) / 3) + 4)
+  const limit = options.maxBytes ?? MAX_REFERENCE_BYTES;
+  const limitMessage = `ZHENZHEN reference media must not exceed ${limit / (1024 * 1024)}MB.`;
+  if (encoded.length > Math.ceil((limit * 4) / 3) + 4)
     throw new ZhenzhenVideoError(
       options.provider,
       "invalid_input",
-      "ZHENZHEN reference media must not exceed 50MB.",
+      limitMessage,
     );
   let bytes: Uint8Array<ArrayBuffer>;
   try {
@@ -64,11 +71,11 @@ export async function uploadZhenzhenReference(
       "Invalid reference media data.",
     );
   }
-  if (bytes.byteLength > MAX_REFERENCE_BYTES)
+  if (bytes.byteLength > limit)
     throw new ZhenzhenVideoError(
       options.provider,
       "invalid_input",
-      "ZHENZHEN reference media must not exceed 50MB.",
+      limitMessage,
     );
 
   const form = new FormData();

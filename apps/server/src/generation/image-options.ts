@@ -15,7 +15,7 @@ export const imageGenerationFields = {
     .optional(),
   inputFidelity: z.enum(["high", "low"]).optional(),
   resolution: z
-    .enum(["1k", "2k", "4k", "auto"])
+    .enum(["1k", "2k", "4k", "8k", "auto"])
     .optional()
     .describe(
       "Output resolution, independent of quality. Omit to let the selected image model choose its default. For GIF, auto is the usual default. Use a fixed GIF resolution only when the user explicitly requests it. If it conflicts with the frame count, explain the limitation and proposed adjustment before changing user-specified parameters; ask the user when the dimensions are a hard requirement.",
@@ -29,7 +29,9 @@ export const imageGenerationFields = {
   thinkingLevel: z
     .enum(["minimal", "medium", "high"])
     .optional()
-    .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
+    .describe(
+      "Thinking level for Gemini Nano Banana 2.1 and 3 (default: medium).",
+    ),
 };
 
 export const imageOutputFields = {

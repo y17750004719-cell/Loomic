@@ -79,6 +79,110 @@ describe("GoogleImageProvider", () => {
     },
   );
 
+  it.each([
+    [
+      undefined,
+      undefined,
+      undefined,
+      { aspectRatio: "1:8", imageSize: "1K" },
+      "MEDIUM",
+    ],
+    ["8k", undefined, "high", { aspectRatio: "1:8", imageSize: "8K" }, "HIGH"],
+    ["8k", "provider", undefined, { imageSize: "8K" }, "MEDIUM"],
+    ["auto", "provider", "minimal", undefined, "MINIMAL"],
+  ] as const)(
+    "sends Nano Banana 3 resolution %s and framing %s through generateContent",
+    async (resolution, aspectRatioMode, thinkingLevel, imageConfig, level) => {
+      const model = "change2pro/gemini:vendor-nano";
+      const provider = new GoogleImageProvider("fixture", {
+        name: "change2pro/gemini",
+        baseUrl: "https://relay.test",
+        modelMap: { [model]: "vendor-nano" },
+        models: [
+          {
+            id: model,
+            capabilityModel: "nano-banana-3",
+            protocol: "gemini",
+            displayName: model,
+            description: "",
+          },
+        ],
+      });
+      expect(provider.models[0]?.imageCapabilities).toMatchObject({
+        providerAspectRatio: "omit",
+        requestFields: [
+          "contents",
+          "aspectRatio",
+          "imageSize",
+          "thinkingLevel",
+        ],
+        outputFormats: ["png"],
+        maxInputImages: 14,
+      });
+      fetchMock.mockResolvedValue(
+        Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { inlineData: { data: "aW1hZ2U=", mimeType: "image/png" } },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+      const parts = Array.from({ length: 14 }, (_, index) => ({
+        inlineData: {
+          data: Buffer.from(`image-${index}`).toString("base64"),
+          mimeType: "image/png",
+        },
+      }));
+      const params = {
+        model,
+        resolution,
+        aspectRatioMode,
+        thinkingLevel,
+        prompt: "A landscape",
+        ...(aspectRatioMode ? {} : { aspectRatio: "1:8" }),
+        inputImages: parts.map(
+          ({ inlineData: { data } }) => `data:image/png;base64,${data}`,
+        ),
+      };
+      const output = await provider.generate(params);
+      if (resolution === "8k" && !aspectRatioMode)
+        expect(output).toMatchObject({ width: 2816, height: 22528 });
+      const [url, init] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe(
+        "https://relay.test/v1beta/models/vendor-nano:generateContent",
+      );
+      const body = JSON.parse(String(init?.body));
+      expect(body.contents).toEqual([
+        { role: "user", parts: [{ text: params.prompt }, ...parts] },
+      ]);
+      expect(body.generationConfig).toEqual({
+        responseModalities: ["IMAGE"],
+        thinkingConfig: { thinkingLevel: level },
+        ...(imageConfig ? { imageConfig } : {}),
+      });
+      await expect(
+        provider.generate({ ...params, quality: "high" }),
+      ).rejects.toMatchObject({
+        code: "unsupported_option",
+      });
+      await expect(
+        provider.generate({
+          ...params,
+          inputImages: [...params.inputImages, "data:image/png;base64,bmV3"],
+        }),
+      ).rejects.toMatchObject({
+        code: "unsupported_option",
+        message: expect.stringContaining("at most 14 reference image(s)"),
+      });
+      expect(fetchMock).toHaveBeenCalledOnce();
+    },
+  );
+
   it("publishes native Gemini image capabilities for configured models", () => {
     const provider = new GoogleImageProvider("key", {
       name: "relay",

@@ -3,6 +3,7 @@ import {
   ZHENZHEN_IMAGE_OUTPUT_FORMATS,
   calculateZhenzhenImageSize,
   getZhenzhenImageCapabilities,
+  getZhenzhenNb3Variant,
   resolveZhenzhenImageOptions,
 } from "../image-options.js";
 import type {
@@ -172,12 +173,20 @@ export const zhenzhenImageRequestSchema = z
       )
         throw new Error("This ZHENZHEN model does not support exact pixels.");
       if (
-        !nativeSize?.includes("x") &&
-        nativeSize !== "auto" &&
+        (options.resolution === "8k" || !nativeSize?.includes("x")) &&
         !capabilities.resolutions.includes(options.resolution)
       )
         throw new Error(
           `ZHENZHEN model supports resolutions: ${capabilities.resolutions.join(", ")}.`,
+        );
+      if (
+        getZhenzhenNb3Variant(input.model) &&
+        !capabilities.imageCapabilities.aspectRatios?.includes(
+          options.aspectRatio,
+        )
+      )
+        throw new Error(
+          `Unsupported ZHENZHEN aspect ratio: ${options.aspectRatio}.`,
         );
       const { width, height } = calculateZhenzhenImageSize(input);
       if (Math.min(width, height) < 16)

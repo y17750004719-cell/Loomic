@@ -12,6 +12,7 @@ import {
   criticObservationSchema,
   ledgerText,
 } from "./creative-ledger.js";
+import { AGENT_IMAGE_PIXEL_LIMIT } from "./image-limits.js";
 import { extractUsage } from "./token-usage.js";
 
 const VISION_CACHE_TTL_MS = 30 * 60_000;
@@ -65,11 +66,13 @@ async function prepareImage(
     const buffer = await read();
     signal.throwIfAborted();
     if (!buffer) return undefined;
-    const image = sharp(buffer, { limitInputPixels: 64 * 1024 * 1024 });
+    const image = sharp(buffer, { limitInputPixels: AGENT_IMAGE_PIXEL_LIMIT });
     const { hasAlpha, format } = await image.metadata();
     if (!format) return undefined;
     const render = (edge: number) => {
-      const preview = sharp(buffer, { limitInputPixels: 64 * 1024 * 1024 })
+      const preview = sharp(buffer, {
+        limitInputPixels: AGENT_IMAGE_PIXEL_LIMIT,
+      })
         .rotate()
         .resize({
           width: edge,

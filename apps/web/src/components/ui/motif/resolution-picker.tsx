@@ -128,7 +128,7 @@ function PlatePicker<T extends string>({
               ? dotIndex === 0
                 ? 2
                 : 4
-              : Math.min(4, 2 + dotIndex);
+              : Math.min(4, (dotItems.length >= 4 ? 1 : 2) + dotIndex);
           return (
             <button
               type="button"
