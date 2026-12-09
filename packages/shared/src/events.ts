@@ -80,6 +80,7 @@ export const runCanceledEventSchema = z.object({
 });
 
 export const runFailedEventSchema = z.object({
+  assistantMessageId: messageIdSchema.optional(),
   usage: tokenUsageSchema.optional(),
   type: z.literal("run.failed"),
   runId: runIdSchema,
@@ -151,6 +152,11 @@ export const streamEventSchema = z.discriminatedUnion("type", [
   runCanceledEventSchema,
   runCompletedEventSchema,
   runFailedEventSchema,
+  z.object({
+    type: z.literal("run.save_pending"),
+    runId: runIdSchema,
+    timestamp: timestampSchema,
+  }),
   canvasSyncEventSchema,
   contextCompactedEventSchema,
   billingErrorEventSchema,

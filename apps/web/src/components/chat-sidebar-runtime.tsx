@@ -108,6 +108,10 @@ export function ChatSidebar({
     messagesRef,
     sessionsLoading,
     messagesLoading,
+    hasOlder,
+    olderLoading,
+    olderError,
+    loadOlder,
     streaming,
     setStreaming,
     updateSessionMessages,
@@ -301,7 +305,7 @@ export function ChatSidebar({
     onJobFailed: (job, sessionId) => {
       const error =
         job.status === "canceled"
-          ? "生成任务已取消。"
+          ? (job.error_message ?? "生成任务已取消。")
           : formatJobError(job.error_code, job.error_message);
       updateJobTool(sessionId, job.id, (block) => ({
         ...block,
@@ -613,6 +617,10 @@ export function ChatSidebar({
       messages={messages}
       sessionsLoading={sessionsLoading}
       messagesLoading={messagesLoading}
+      hasOlder={hasOlder}
+      olderLoading={olderLoading}
+      olderError={olderError}
+      loadOlder={loadOlder}
       streaming={streaming}
       connected={ws.connected}
       inputRef={chatInputRef}

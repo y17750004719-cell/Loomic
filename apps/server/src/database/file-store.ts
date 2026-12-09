@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import assert from "node:assert/strict";
 import { cp, lstat, mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -24,6 +25,19 @@ export type TransactionPolicy = (
   context: TransactionContext,
 ) => Promise<unknown>;
 export type FileMove = { source: string; destination: string };
+const writeGuard = new AsyncLocalStorage<{
+  root: string;
+  assert: (database: Database.Database) => void;
+}>();
+
+export function guardDatabaseWrites<T>(
+  root: string,
+  assert: (database: Database.Database) => void,
+  work: () => T,
+): T {
+  return writeGuard.run({ root: resolve(root), assert }, work);
+}
+
 const writeQueues = new Map<string, Promise<unknown>>();
 export const PUBLIC_TABLES = Object.entries(GROUPS)
   .filter(([name]) => !name.startsWith("agent-"))
@@ -59,11 +73,11 @@ export class FileDatabase {
   get sqlite(): Database.Database {
     return getSqlite(this.root);
   }
-  rows(table: string, ids?: string[]): RecordData[] {
+  rows(table: string, ids?: (string | number)[]): RecordData[] {
     return (
       this.sqlite
         .prepare(
-          `SELECT data FROM ${sqlTable(table)}${ids ? ` WHERE id IN (${ids.map(() => "?").join(",")})` : ""} ORDER BY rowid`,
+          `SELECT data FROM ${sqlTable(table)}${ids ? ` WHERE ${table === "queue_messages" ? "msg_id" : "id"} IN (${ids.map(() => "?").join(",")})` : ""} ORDER BY rowid`,
         )
         .all(...(ids ?? [])) as { data: string }[]
     ).map((row) => JSON.parse(row.data));
@@ -82,6 +96,7 @@ export class FileDatabase {
         });
         try {
           await this.recover();
+          this.assertWriteGuard();
           return await operation();
         } finally {
           await release();
@@ -93,6 +108,10 @@ export class FileDatabase {
     } finally {
       if (writeQueues.get(location) === pending) writeQueues.delete(location);
     }
+  }
+  private assertWriteGuard() {
+    const guard = writeGuard.getStore();
+    if (guard?.root === resolve(this.root)) guard.assert(this.sqlite);
   }
   async ready() {
     if (this.sqlite.prepare("SELECT 1 FROM file_commits LIMIT 1").get())
@@ -129,8 +148,8 @@ export class FileDatabase {
     tables?: string[],
     selection?: {
       table: string;
-      ids: string[];
-      related?: Record<string, string[]>;
+      ids: (string | number)[];
+      related?: Record<string, (string | number)[]>;
     },
   ): Promise<T> {
     return this.withWriteLock(async () => {
@@ -207,6 +226,7 @@ export class FileDatabase {
         );
         if (remove.length || put.length) diff[name] = { remove, put };
       }
+      this.assertWriteGuard();
       if (moves.length) {
         this.sqlite
           .prepare("INSERT INTO file_commits VALUES (1,?)")

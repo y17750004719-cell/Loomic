@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fileTypeFromBuffer } from "file-type";
 
 import {
@@ -13,6 +13,7 @@ import type { RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import { createImagePreviews } from "../features/uploads/image-previews.js";
 import {
+  type OpenAssetFile,
   type UploadService,
   UploadServiceError,
   readLocalAsset,
@@ -161,68 +162,145 @@ export async function registerUploadRoutes(
 
   const getPreview = createImagePreviews();
   for (const kind of ["file", "preview"] as const) {
-    app.get<{
+    app.route<{
       Params: { assetId: string };
       Querystring: { size?: string; download?: string };
-    }>(`/api/uploads/:assetId/${kind}`, async (request, reply) => {
-      try {
-        const user = await options.auth.authenticate(request);
-        if (!user || !options.uploadService.getAssetFile)
-          return sendUnauthorized(reply);
-        const size = Number(request.query.size);
-        const previewSize =
-          size === 256 || size === 768 || size === 2048 ? size : undefined;
-        if (kind === "preview" && !previewSize)
-          return reply.code(400).send({
-            error: {
-              code: "invalid_preview_size",
-              message: "Use preview size 256, 768 or 2048.",
-            },
-          });
-        const asset = await options.uploadService.getAssetFile(
-          user,
-          request.params.assetId,
-        );
-        if (kind === "preview" && !asset.mimeType.startsWith("image/"))
-          return reply.code(415).send();
-        const media =
-          kind === "preview" && previewSize
-            ? await getPreview(asset, previewSize)
-            : {
-                ...asset,
-                etag: `"${createHash("sha256").update(asset.buffer).digest("hex")}"`,
-              };
-        reply
-          .header("ETag", media.etag)
-          .header("Cache-Control", "private, max-age=0, must-revalidate")
-          .header("X-Content-Type-Options", "nosniff");
-        if ("originalLongEdge" in media && media.originalLongEdge)
+    }>({
+      method: ["GET", "HEAD"],
+      url: `/api/uploads/:assetId/${kind}`,
+      async handler(request, reply) {
+        let file: OpenAssetFile | undefined;
+        try {
+          const user = await options.auth.authenticate(request);
+          const { openAssetFile, getAssetFile } = options.uploadService;
+          if (!user || (!openAssetFile && !getAssetFile))
+            return sendUnauthorized(reply);
+          const size = Number(request.query.size);
+          const previewSize =
+            size === 256 || size === 768 || size === 2048 ? size : undefined;
+          if (kind === "preview" && !previewSize)
+            return reply.code(400).send({
+              error: {
+                code: "invalid_preview_size",
+                message: "Use preview size 256, 768 or 2048.",
+              },
+            });
+          file = await openAssetFile?.(user, request.params.assetId);
+          const legacy =
+            !file && getAssetFile
+              ? await getAssetFile(user, request.params.assetId)
+              : undefined;
+          const mimeType =
+            file?.mimeType ?? legacy?.mimeType ?? "application/octet-stream";
+          if (kind === "preview" && !mimeType.startsWith("image/"))
+            return reply.code(415).send();
+          const version =
+            file?.version ??
+            createHash("sha256")
+              .update(legacy?.buffer ?? "")
+              .digest("hex");
+          const handle = file?.handle;
+          const preview =
+            kind === "preview" && previewSize
+              ? await getPreview(
+                  {
+                    mimeType,
+                    version,
+                    read: () =>
+                      handle
+                        ? handle.readFile()
+                        : Promise.resolve(legacy!.buffer),
+                  },
+                  previewSize,
+                )
+              : null;
+          const media = preview ?? {
+            mimeType,
+            etag: `"${version}"`,
+            originalLongEdge: undefined,
+          };
           reply
-            .header("X-Image-Original-Long-Edge", media.originalLongEdge)
-            .header(
-              "Access-Control-Expose-Headers",
-              "X-Image-Original-Long-Edge",
+            .header("ETag", media.etag)
+            .header("Cache-Control", "private, max-age=0, must-revalidate")
+            .header("X-Content-Type-Options", "nosniff");
+          if ("originalLongEdge" in media && media.originalLongEdge)
+            reply
+              .header("X-Image-Original-Long-Edge", media.originalLongEdge)
+              .header(
+                "Access-Control-Expose-Headers",
+                "X-Image-Original-Long-Edge",
+              );
+          if (media.mimeType === "image/svg+xml")
+            reply.header(
+              "Content-Security-Policy",
+              "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
             );
-        if (media.mimeType === "image/svg+xml")
-          reply.header(
-            "Content-Security-Policy",
-            "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
-          );
-        if (kind === "file" && request.query.download === "1") {
-          const extension = media.mimeType.split("/")[1]?.split("+")[0];
-          const safe =
-            extension && /^[a-z0-9]{1,8}$/i.test(extension) ? extension : "bin";
-          reply.header(
-            "Content-Disposition",
-            `attachment; filename="${media.mimeType.startsWith("video/") ? "video" : "image"}.${safe}"`,
-          );
+          if (kind === "file" && request.query.download === "1") {
+            const extension = media.mimeType.split("/")[1]?.split("+")[0];
+            const safe =
+              extension && /^[a-z0-9]{1,8}$/i.test(extension)
+                ? extension
+                : "bin";
+            reply.header(
+              "Content-Disposition",
+              `attachment; filename="${media.mimeType.startsWith("video/") ? "video" : "image"}.${safe}"`,
+            );
+          }
+          if (file && kind === "file") reply.header("Accept-Ranges", "bytes");
+          if (
+            request.headers["if-none-match"]?.split(",").some((tag) => {
+              const candidate = tag.trim();
+              return (
+                candidate === "*" ||
+                candidate.replace(/^W\//, "") === media.etag
+              );
+            })
+          )
+            return reply.code(304).send();
+          reply.type(media.mimeType);
+          if (preview || !file) {
+            const buffer = preview?.buffer ?? legacy?.buffer;
+            if (request.method === "HEAD")
+              return reply.header("Content-Length", buffer?.length ?? 0).send();
+            return reply.send(buffer);
+          }
+
+          const range =
+            kind === "file"
+              ? assetRange(request, file.length, media.etag)
+              : undefined;
+          if (range === false)
+            return reply
+              .code(416)
+              .header("Content-Range", `bytes */${file.length}`)
+              .send();
+          const length = range ? range.end - range.start + 1 : file.length;
+          reply.header("Content-Length", length);
+          if (range)
+            reply
+              .code(206)
+              .header(
+                "Content-Range",
+                `bytes ${range.start}-${range.end}/${file.length}`,
+              );
+          if (request.method === "HEAD" || !length || reply.raw.destroyed)
+            return reply.send();
+
+          const stream = file.handle.createReadStream({
+            start: range?.start ?? 0,
+            end: range?.end ?? file.length - 1,
+          });
+          const close = () => stream.destroy();
+          reply.raw.once("close", close);
+          stream.once("close", () => reply.raw.off("close", close));
+          file = undefined; // The stream owns the descriptor from here.
+          return reply.send(stream);
+        } catch (error) {
+          return sendUploadError(error, reply);
+        } finally {
+          await file?.handle.close();
         }
-        if (request.headers["if-none-match"] === media.etag)
-          return reply.code(304).send();
-        return reply.type(media.mimeType).send(media.buffer);
-      } catch (error) {
-        return sendUploadError(error, reply);
-      }
+      },
     });
   }
 
@@ -242,6 +320,20 @@ export async function registerUploadRoutes(
       }
     },
   );
+}
+
+function assetRange(request: FastifyRequest, length: number, etag: string) {
+  if (request.method !== "GET") return;
+  const ifRange = request.headers["if-range"];
+  if (ifRange && ifRange !== etag) return;
+  const spec = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.range?.trim() ?? "");
+  if (!spec || (!spec[1] && !spec[2])) return;
+  const start = spec[1]
+    ? Number(spec[1])
+    : Math.max(0, length - Number(spec[2]));
+  const end =
+    spec[1] && spec[2] ? Math.min(length - 1, Number(spec[2])) : length - 1;
+  return start <= end ? { start, end } : false;
 }
 
 function mimeTypeFromPath(path: string): string {

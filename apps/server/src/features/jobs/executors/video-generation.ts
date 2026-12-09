@@ -1,9 +1,14 @@
 import type { MediaPlacementContext } from "@loomic/shared";
+import { GenerationError, invokeProvider } from "../../../generation/utils.js";
 import { generateVideo } from "../../../generation/video-generation.js";
 import {
   fromVideoJobPayload,
   prepareCanonicalVideoRequest,
 } from "../../../generation/video-request-service.js";
+import {
+  localAssetPath,
+  writeClaimedAsset,
+} from "../../../storage/local-assets.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
@@ -13,7 +18,12 @@ import {
   writeLocalAsset,
 } from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
-import { readMp4Metadata, resolveAsyncVideo } from "./async-video.js";
+import { remoteCancellation } from "./remote-cancellation.js";
+import {
+  readMp4FileMetadata,
+  readMp4Metadata,
+  resolveAsyncVideo,
+} from "./async-video.js";
 
 registerExecutor(
   "video_generation",
@@ -21,10 +31,13 @@ registerExecutor(
     const t0 = Date.now();
 
     const admin = ctx.getAdminClient();
+    const cancellation = ctx.beginSubmission
+      ? remoteCancellation(admin, jobId)
+      : undefined;
     const { data: jobRow } = await admin
       .from("background_jobs")
       .select(
-        "created_by, workspace_id, canvas_id, session_id, payload, attempt_count, vendor_prediction_id, vendor_name, vendor_prediction_created_at, generation_started_at, vendor_output",
+        "created_by, workspace_id, canvas_id, session_id, payload, attempt_count, vendor_prediction_id, vendor_name, vendor_prediction_created_at, generation_started_at, vendor_output, vendor_prediction_context, vendor_recovery_key",
       )
       .eq("id", jobId)
       .single();
@@ -114,8 +127,32 @@ registerExecutor(
       undefined,
       (jobRow.vendor_name as string | null) ?? undefined,
     );
+    if (ctx.signal) params.signal = ctx.signal;
     const { model } = params;
+    const stagePath = `${workspaceId}/generated/${jobId}.mp4`;
+    const stagedOutput = "loomic:staged-video";
     const persist = async (fields: Record<string, unknown>) => {
+      if (fields.generation_started_at && ctx.beginSubmission) {
+        await ctx.beginSubmission(
+          providerName,
+          provider.recoveryKey,
+          Boolean(provider.cancelPrediction),
+        );
+        return;
+      }
+      const output = fields.vendor_output as { url?: string } | undefined;
+      if (output?.url?.startsWith("data:video/")) {
+        if (ctx.assetStorage) {
+          const bytes = Buffer.from(
+            output.url.slice(output.url.indexOf(",") + 1),
+            "base64",
+          );
+          await ctx.assetStorage.write("project-assets", stagePath, bytes);
+          fields.vendor_output = { ...output, url: stagedOutput };
+        } else {
+          fields.vendor_output = null;
+        }
+      }
       const { error } = await admin
         .from("background_jobs")
         .update(fields)
@@ -136,64 +173,113 @@ registerExecutor(
 
     try {
       lap("replicate_call_start");
+      if (
+        (!provider.createPrediction || !provider.getPrediction) &&
+        ctx.beginSubmission
+      ) {
+        if (jobRow.generation_started_at || Number(jobRow.attempt_count) > 1)
+          throw new GenerationError(
+            providerName,
+            "provider_recovery_unavailable",
+            "此供应商没有可恢复的视频任务编号，请核对远端记录。",
+          );
+        await ctx.beginSubmission(
+          providerName,
+          provider.recoveryKey,
+          Boolean(provider.cancelPrediction),
+        );
+      }
       let generated =
         provider.createPrediction && provider.getPrediction
-          ? await resolveAsyncVideo(provider, params, jobRow, persist)
-          : await generateVideo(providerName, params);
+          ? await resolveAsyncVideo(
+              provider,
+              params,
+              jobRow,
+              persist,
+              cancellation,
+            )
+          : await invokeProvider(ctx.signal, () =>
+              generateVideo(providerName, params),
+            );
       lap("replicate_call_done");
 
-      // Vertex AI returns inline base64 data URIs; Developer API returns HTTP URLs.
-      let buffer: Buffer;
-      if (generated.url.startsWith("data:")) {
+      const ext = generated.mimeType === "video/webm" ? "webm" : "mp4";
+      const objectPath = `${workspaceId}/generated/${jobId}.${ext}`;
+      const localMode = ctx.env.authMode === "local";
+      let bytes = 0;
+      let buffer: Buffer | undefined;
+      if (generated.url === stagedOutput) {
+        if (!ctx.assetStorage) throw new Error("Video staging is unavailable.");
+        buffer = await ctx.assetStorage.read("project-assets", stagePath);
+      } else if (generated.url.startsWith("data:")) {
         const commaIdx = generated.url.indexOf(",");
         if (commaIdx === -1)
           throw new Error("Invalid data URI: no comma separator");
         buffer = Buffer.from(generated.url.slice(commaIdx + 1), "base64");
       } else {
-        const response = await fetch(generated.url, {
-          signal: AbortSignal.timeout(60_000),
-        });
+        const timeout = AbortSignal.timeout(60_000);
+        const signal = ctx.signal
+          ? AbortSignal.any([ctx.signal, timeout])
+          : timeout;
+        const response = provider.downloadPrediction
+          ? await provider.downloadPrediction(generated.url, signal)
+          : await fetch(generated.url, { signal });
         if (!response.ok) {
+          void response.body?.cancel().catch(() => {});
+          if (
+            [401, 403, 404, 410].includes(response.status) &&
+            jobRow.vendor_prediction_id
+          )
+            await persist({ vendor_output: null });
           throw new Error(
             `Failed to download video: ${response.status} ${response.statusText}`,
           );
         }
         if (!response.body) throw new Error("Video download returned no body");
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        try {
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            total += value.length;
-            if (total > 500 * 1024 * 1024)
-              throw new Error("Video download exceeds 500MB");
-            chunks.push(value);
-          }
-        } finally {
-          await reader.cancel().catch(() => {});
-          reader.releaseLock();
+        const download = boundedVideoDownload(response.body, signal);
+        if (localMode) {
+          bytes = await writeClaimedAsset(
+            admin.database,
+            "project-assets",
+            objectPath,
+            download,
+            signal,
+          );
+        } else {
+          const chunks = [];
+          for await (const chunk of download) chunks.push(chunk);
+          buffer = Buffer.concat(chunks);
         }
-        buffer = Buffer.concat(chunks);
       }
-      generated = { ...generated, ...readMp4Metadata(buffer) };
+      if (buffer) {
+        bytes = buffer.length;
+        generated = { ...generated, ...readMp4Metadata(buffer) };
+      } else {
+        const filePath = localAssetPath(
+          ctx.env.localStorageRoot,
+          "project-assets",
+          objectPath,
+        );
+        generated = { ...generated, ...readMp4FileMetadata(filePath) };
+      }
       if (provider.createPrediction)
         await persist({ download_completed_at: new Date().toISOString() });
+      await cancellation?.observe("succeeded");
       lap("video_download_done");
 
-      const ext = generated.mimeType === "video/webm" ? "webm" : "mp4";
-      const objectPath = `${workspaceId}/generated/${jobId}.${ext}`;
-
-      const localMode = ctx.env.authMode === "local";
-      if (localMode) {
+      if (buffer && localMode) {
         try {
-          await writeLocalAsset(
-            ctx.env.localStorageRoot,
+          await (ctx.assetStorage?.write(
             "project-assets",
             objectPath,
             buffer,
-          );
+          ) ??
+            writeLocalAsset(
+              ctx.env.localStorageRoot,
+              "project-assets",
+              objectPath,
+              buffer,
+            ));
         } catch (error) {
           if (
             (error as NodeJS.ErrnoException).code !== "EEXIST" ||
@@ -207,17 +293,15 @@ registerExecutor(
           )
             throw error;
         }
-      } else {
+      } else if (buffer) {
         const { error: uploadError } = await admin.storage
           .from("project-assets")
           .upload(objectPath, buffer, {
             contentType: generated.mimeType ?? "video/mp4",
             upsert: true,
           });
-
-        if (uploadError) {
+        if (uploadError)
           throw new Error(`Storage upload failed: ${uploadError.message}`);
-        }
       }
       lap("storage_upload_done");
 
@@ -240,7 +324,7 @@ registerExecutor(
             bucket: "project-assets",
             object_path: objectPath,
             mime_type: generated.mimeType ?? "video/mp4",
-            byte_size: buffer.length,
+            byte_size: bytes,
             ...(createdBy ? { created_by: createdBy } : {}),
           })
           .select("id")
@@ -318,4 +402,32 @@ async function createSignedUrl(
     );
   }
   return data.signedUrl;
+}
+
+async function* boundedVideoDownload(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+) {
+  const reader = body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  let bytes = 0;
+  try {
+    signal.throwIfAborted();
+    while (true) {
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return;
+      bytes += value.length;
+      if (bytes > 500 * 1024 * 1024)
+        throw new Error("Video download exceeds 500MB");
+      yield value;
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
 }

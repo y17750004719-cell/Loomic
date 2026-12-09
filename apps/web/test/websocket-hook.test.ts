@@ -125,6 +125,91 @@ describe("useWebSocket", () => {
     expect(socket.onclose).not.toBeNull();
   });
 
+  it("matches run acknowledgements to their requests when they arrive out of order", () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const api = renderHook(() => useWebSocket(() => "token"));
+    const socket = FakeWebSocket.instances.at(-1);
+    if (!socket) throw new Error("WebSocket was not created");
+    const first = vi.fn();
+    const second = vi.fn();
+    act(() => {
+      socket.onopen?.();
+      api.result.current.startRun({ prompt: "first" } as never, first);
+      api.result.current.startRun({ prompt: "second" } as never, second);
+      const [one, two] = socket.sent.map((raw) => JSON.parse(raw).requestId);
+      expect(one).toEqual(expect.any(String));
+      expect(two).not.toBe(one);
+      socket.receive({
+        type: "command.ack",
+        action: "agent.run",
+        payload: { requestId: two, code: "session_busy" },
+      });
+      socket.receive({
+        type: "command.ack",
+        action: "agent.run",
+        payload: { requestId: one, runId: "accepted" },
+      });
+    });
+    expect(first).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ runId: "accepted" }),
+      }),
+    );
+    expect(second).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ code: "session_busy" }),
+      }),
+    );
+  });
+
+  it("resumes from the cursor applied to that session and resets it on a new generation", () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const getToken = () => "token";
+    const api = renderHook(() => useWebSocket(getToken));
+    const socket = FakeWebSocket.instances.at(-1);
+    if (!socket) throw new Error("WebSocket was not created");
+    const callback = vi.fn();
+    act(() => {
+      socket.onopen?.();
+      api.result.current.recordSessionCursor?.(
+        "canvas",
+        "first",
+        30,
+        "old-generation",
+      );
+      api.result.current.recordSessionCursor?.(
+        "canvas",
+        "second",
+        5,
+        "old-generation",
+      );
+      api.result.current.resumeCanvas(
+        "canvas",
+        callback,
+        "second",
+        "awaited-run",
+      );
+    });
+    const command = JSON.parse(socket.sent.at(-1) ?? "{}");
+    expect(command.payload).toMatchObject({
+      lastSeq: 5,
+      generation: "old-generation",
+      sessionId: "second",
+      runId: "awaited-run",
+      replayScope: "session",
+    });
+    act(() => {
+      socket.receive({
+        action: "canvas.resume",
+        type: "command.ack",
+        payload: { requestId: command.requestId, gap: "generation" },
+      });
+      api.result.current.resumeCanvas("canvas", callback, "second");
+    });
+    expect(JSON.parse(socket.sent.at(-1) ?? "{}").payload.lastSeq).toBe(0);
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
   it("routes cancellation ACKs by run and resume ACKs in request order", () => {
     vi.stubGlobal("WebSocket", FakeWebSocket);
     const api = renderHook(() => useWebSocket(() => "token"));

@@ -97,6 +97,9 @@ export const applicationErrorCodeSchema = z.enum([
   "skill_uninstall_failed",
   "skill_toggle_failed",
   "skill_import_failed",
+  "import_timeout",
+  "import_budget_exceeded",
+  "import_interrupted",
   "skill_file_query_failed",
   "marketplace_search_failed",
   "marketplace_detail_failed",
@@ -203,6 +206,7 @@ export const sessionCreateResponseSchema = z.object({
 
 export const messageListResponseSchema = z.object({
   messages: z.array(chatMessageSchema),
+  nextCursor: z.string().nullable().optional(),
 });
 
 export const messageCreateResponseSchema = z.object({

@@ -1,4 +1,4 @@
-import type { SessionStats } from "@loomic/shared";
+import type { SessionStats, StreamEvent } from "@loomic/shared";
 import type { LocalClient } from "../../database/admin.js";
 import { tableRows } from "../../database/file-store.js";
 import { aggregateSessionStats } from "./session-stats.js";
@@ -21,6 +21,7 @@ export class AgentRunPersistenceError extends Error {
 export type AgentRunMetadataService = {
   createAcceptedRun(input: CreateAcceptedAgentRunInput): Promise<void>;
   getSessionStats(sessionId: string): Promise<SessionStats>;
+  getSettlement(sessionId: string, runId: string): Promise<StreamEvent | null>;
   recoverInterruptedRuns(): Promise<number>;
   updateRun(input: UpdateAgentRunInput): Promise<void>;
 };
@@ -42,6 +43,42 @@ export function createAgentRunMetadataService(options: {
         );
       }
       return aggregateSessionStats(sessionId, data ?? []);
+    },
+    async getSettlement(sessionId, runId) {
+      const { data } = await options
+        .getAdminClient()
+        .from("agent_runs")
+        .select(
+          "id,status,completed_at,error_code,error_message,assistant_message_id",
+        )
+        .eq("id", runId)
+        .eq("session_id", sessionId)
+        .maybeSingle();
+      if (!data?.completed_at || !["completed", "failed"].includes(data.status))
+        return null;
+      const row = data as typeof data & { assistant_message_id?: string };
+      const base = {
+        runId,
+        timestamp: data.completed_at,
+        ...(row.assistant_message_id
+          ? { assistantMessageId: row.assistant_message_id }
+          : {}),
+      };
+      if (data.status === "completed")
+        return { ...base, type: "run.completed" };
+      if (data.error_code === "run_canceled")
+        return { ...base, type: "run.canceled" };
+      return {
+        ...base,
+        type: "run.failed",
+        error: {
+          code: "run_failed",
+          message: data.error_message ?? "运行未完成。",
+          ...(data.error_code
+            ? { details: { errorCode: data.error_code } }
+            : {}),
+        },
+      };
     },
     async recoverInterruptedRuns() {
       const completedAt = new Date().toISOString();
@@ -79,23 +116,26 @@ export function createAgentRunMetadataService(options: {
     },
 
     async updateRun(input) {
-      const patch = {
-        ...(input.completedAt ? { completed_at: input.completedAt } : {}),
-        ...(input.errorCode ? { error_code: input.errorCode } : {}),
-        ...(input.errorMessage ? { error_message: input.errorMessage } : {}),
-        ...(input.performance ? { performance: input.performance } : {}),
-        status: input.status,
-        ...(input.usage ? { usage: input.usage } : {}),
-      };
       const { error } = await options
         .getAdminClient()
         .from("agent_runs")
-        .update(patch)
+        .update(agentRunPatch(input))
         .eq("id", input.runId);
 
       if (error) {
         throw new AgentRunPersistenceError("Failed to update run metadata.");
       }
     },
+  };
+}
+
+export function agentRunPatch(input: UpdateAgentRunInput) {
+  return {
+    ...(input.completedAt ? { completed_at: input.completedAt } : {}),
+    ...(input.errorCode ? { error_code: input.errorCode } : {}),
+    ...(input.errorMessage ? { error_message: input.errorMessage } : {}),
+    ...(input.performance ? { performance: input.performance } : {}),
+    status: input.status,
+    ...(input.usage ? { usage: input.usage } : {}),
   };
 }

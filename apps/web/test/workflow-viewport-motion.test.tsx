@@ -150,15 +150,20 @@ it("does not reverse when the first frame timestamp precedes the wheel event", (
   finish();
 });
 
-it("responds immediately when the wheel direction reverses", () => {
-  const { pane } = setup();
+it("reverses smoothly and settles to the new wheel target within 200 ms", () => {
+  const { pane, onSettled } = setup();
   wheel(pane);
   step();
   const zoom = viewport.zoom;
   wheel(pane, 25);
+  const target = zoom * 2 ** -0.05;
   step();
   expect(viewport.zoom).toBeLessThan(zoom);
-  finish();
+  expect(viewport.zoom).toBeGreaterThan(target);
+  for (let i = 1; i < 12; i++) step();
+  expect(viewport.zoom).toBe(target);
+  expect(frames.size).toBe(0);
+  expect(onSettled).toHaveBeenCalledExactlyOnceWith(viewport);
 });
 
 it("anchors the next wheel event at its new cursor position", () => {
@@ -332,7 +337,7 @@ it.each(["pointerdown", "keydown", "onMoveStart"])(
   },
 );
 
-it("hands camera follow over to the default wheel damping at the displayed viewport", () => {
+it("hands camera follow over to wheel damping at the displayed viewport", () => {
   const { pane, result, onSettled } = setup();
   act(() => result.current.focusNode(agentNode));
   step();
@@ -340,7 +345,7 @@ it("hands camera follow over to the default wheel damping at the displayed viewp
   expect(wheel(pane).defaultPrevented).toBe(true);
   expect(onSettled).toHaveBeenCalledExactlyOnceWith(stopped);
   expect(viewport).toBe(stopped);
-  step(55);
+  step(28);
   const targetZoom = 2 ** 0.2;
   expect(viewport.zoom).toBeCloseTo(
     1 + (targetZoom - 1) * (1 - Math.exp(-1)),

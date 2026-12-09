@@ -122,6 +122,31 @@ afterEach(() => {
 });
 
 describe("queued sending", () => {
+  it("keeps a busy session prompt available for retry without saving it twice", async () => {
+    const { result, ws, finish, showToast } = setup();
+    vi.mocked(ws.startRun).mockImplementationOnce((_payload, ack) =>
+      ack?.({
+        type: "command.ack",
+        action: "agent.run",
+        payload: { code: "session_busy" },
+      }),
+    );
+    act(() => {
+      result.current.queue.enqueue(draft("keep it"));
+      result.current.setStreaming(false);
+    });
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        "此会话已有生成任务，请在完成后重试。",
+        "error",
+      ),
+    );
+    act(() => result.current.queueRecovery.retry());
+    await waitFor(() => expect(ws.startRun).toHaveBeenCalledTimes(2));
+    await finish();
+    expect(saveMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("samples canvas bounds when the queued message is sent", async () => {
     const first = { x: 10, y: 20, width: 800, height: 600 };
     const second = { ...first, x: 500 };

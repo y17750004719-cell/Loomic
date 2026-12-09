@@ -13,10 +13,13 @@ import { clientLogger } from "../lib/client-logger";
 import { getServerBaseUrl } from "../lib/env";
 
 type AckCallback = (ack: WsCommandAck) => void;
+type ReplayCursor = { seq: number; generation: string };
+
 type EventCallback = (
   event: StreamEvent,
   seq?: number,
   replay?: boolean,
+  generation?: string,
 ) => void;
 type RPCHandler = (
   params: Record<string, unknown>,
@@ -35,6 +38,13 @@ export type WebSocketHandle = {
     canvasId: string,
     onAck?: AckCallback,
     sessionId?: string,
+    runId?: string,
+  ) => void;
+  recordSessionCursor?: (
+    canvasId: string,
+    sessionId: string,
+    seq: number,
+    generation: string,
   ) => void;
 };
 
@@ -54,7 +64,8 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
   const ackListeners = useRef<Map<string, (ack: WsCommandAck) => void>>(
     new Map(),
   );
-  const resumeAcks = useRef<Array<AckCallback | undefined>>([]);
+  const resumeAcks = useRef(new Map<string, AckCallback | undefined>());
+  const sessionCursors = useRef(new Map<string, ReplayCursor>());
   const rpcHandlers = useRef<Map<string, RPCHandler>>(new Map());
 
   const connect = useCallback(() => {
@@ -117,7 +128,12 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
         for (const cb of eventListeners.current) {
           try {
             if (typeof msg.seq === "number")
-              cb(streamEvent, msg.seq, msg.replay === true);
+              cb(
+                streamEvent,
+                msg.seq,
+                msg.replay === true,
+                typeof msg.generation === "string" ? msg.generation : undefined,
+              );
             else cb(streamEvent);
           } catch (listenerErr) {
             // Prevent one listener's error from breaking others
@@ -126,14 +142,30 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
         }
       } else if (msg.type === "command.ack") {
         const ack = msg as unknown as WsCommandAck;
-        const key =
-          ack.action === "agent.cancel"
-            ? `agent.cancel:${ack.payload?.runId}`
-            : ack.action;
-        const cb =
-          key === "canvas.resume"
-            ? resumeAcks.current.shift()
-            : ackListeners.current.get(key);
+        let key = ack.action;
+        if (ack.action === "agent.cancel")
+          key = `agent.cancel:${ack.payload?.runId}`;
+        if (ack.action === "agent.run") {
+          if (typeof ack.payload?.requestId === "string") {
+            key = `agent.run:${ack.payload.requestId}`;
+          } else {
+            const candidates = [...ackListeners.current.keys()].filter(
+              (entry) => entry.startsWith("agent.run:"),
+            );
+            if (candidates.length === 1 && candidates[0]) key = candidates[0];
+          }
+        }
+        let cb: AckCallback | undefined;
+        if (key === "canvas.resume") {
+          const requestId =
+            typeof ack.payload?.requestId === "string"
+              ? ack.payload.requestId
+              : resumeAcks.current.keys().next().value;
+          if (requestId) {
+            cb = resumeAcks.current.get(requestId);
+            resumeAcks.current.delete(requestId);
+          }
+        } else cb = ackListeners.current.get(key);
         if (cb) {
           ackListeners.current.delete(key);
           try {
@@ -159,7 +191,8 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
       const startAck = ackListeners.current.get("agent.run");
       ackListeners.current.clear();
       if (startAck) ackListeners.current.set("agent.run", startAck);
-      resumeAcks.current = [];
+      resumeAcks.current.clear();
+      sessionCursors.current.clear();
       setConnected(false);
       wsRef.current = null;
 
@@ -230,12 +263,17 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
       wsRef.current = null;
       ws?.close();
       ackListeners.current.clear();
-      resumeAcks.current = [];
+      resumeAcks.current.clear();
+      sessionCursors.current.clear();
     };
   }, [connect]);
 
   const sendCommand = useCallback(
-    (action: string, payload: Record<string, unknown>): boolean => {
+    (
+      action: string,
+      payload: Record<string, unknown>,
+      requestId?: string,
+    ): boolean => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         console.warn(
@@ -245,7 +283,9 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
         return false;
       }
       try {
-        ws.send(JSON.stringify({ type: "command", action, payload }));
+        ws.send(
+          JSON.stringify({ type: "command", action, payload, requestId }),
+        );
         return true;
       } catch (err) {
         // Guard against serialization errors (e.g. circular refs in payload)
@@ -258,17 +298,14 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
 
   const startRun = useCallback(
     (payload: RunCreateRequest, onAck?: (ack: WsCommandAck) => void) => {
-      if (onAck) {
-        ackListeners.current.set("agent.run", onAck);
-      }
-      const sent = sendCommand(
-        "agent.run",
-        payload as unknown as Record<string, unknown>,
-      );
-      if (!sent) {
-        // Remove the dangling ack listener so callers don't hang forever
-        ackListeners.current.delete("agent.run");
-      }
+      const requestId = crypto.randomUUID();
+      const key = `agent.run:${requestId}`;
+      if (!sendCommand("agent.run", payload, requestId) || !onAck) return;
+      const expire = setTimeout(() => ackListeners.current.delete(key), 15_000);
+      ackListeners.current.set(key, (ack) => {
+        clearTimeout(expire);
+        onAck(ack);
+      });
     },
     [sendCommand],
   );
@@ -281,10 +318,52 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
     [sendCommand],
   );
 
+  const recordSessionCursor = useCallback(
+    (canvasId: string, sessionId: string, seq: number, generation: string) => {
+      const key = JSON.stringify([canvasId, sessionId]);
+      const old = sessionCursors.current.get(key);
+      if (!old || old.generation !== generation || seq > old.seq)
+        sessionCursors.current.set(key, { seq, generation });
+    },
+    [],
+  );
+
   const resumeCanvas = useCallback(
-    (canvasId: string, onAck?: AckCallback, sessionId?: string) => {
-      if (sendCommand("canvas.resume", { canvasId, sessionId, lastSeq: 0 }))
-        resumeAcks.current.push(onAck);
+    (
+      canvasId: string,
+      onAck?: AckCallback,
+      sessionId?: string,
+      runId?: string,
+    ) => {
+      const requestId = crypto.randomUUID();
+      const key = JSON.stringify([canvasId, sessionId]);
+      const cursor = sessionId ? sessionCursors.current.get(key) : undefined;
+      if (
+        sendCommand(
+          "canvas.resume",
+          {
+            canvasId,
+            sessionId,
+            runId,
+            lastSeq: cursor?.seq ?? 0,
+            ...(sessionId
+              ? { replayScope: "session", generation: cursor?.generation }
+              : {}),
+          },
+          requestId,
+        )
+      ) {
+        // Pending acknowledgements belong to this connection, including overlapping canvas changes.
+        if (resumeAcks.current.size >= 32)
+          resumeAcks.current.delete(
+            resumeAcks.current.keys().next().value ?? "",
+          );
+        resumeAcks.current.set(requestId, (ack) => {
+          if (ack.payload?.gap === "generation")
+            sessionCursors.current.delete(key);
+          onAck?.(ack);
+        });
+      }
     },
     [sendCommand],
   );
@@ -303,5 +382,13 @@ export function useWebSocket(getToken: () => string | null): WebSocketHandle {
     };
   }, []);
 
-  return { connected, startRun, cancelRun, onEvent, registerRPC, resumeCanvas };
+  return {
+    connected,
+    startRun,
+    cancelRun,
+    onEvent,
+    registerRPC,
+    resumeCanvas,
+    recordSessionCursor,
+  };
 }

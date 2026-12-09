@@ -198,19 +198,20 @@ data/
 
 ```bash
 # Local: start multiple workers
-pnpm --filter @loomic/server dev:workers:2   # 2 workers (6 concurrent jobs)
-pnpm --filter @loomic/server dev:workers:3   # 3 workers (9 concurrent jobs)
+pnpm --filter @loomic/server dev:workers:2   # 2 workers
+pnpm --filter @loomic/server dev:workers:3   # 3 workers
 ```
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WORKER_CONCURRENCY` | `3` | Jobs per worker instance |
 | `WORKER_IMAGE_CONCURRENCY` | `3` | Image generation slots |
 | `WORKER_VIDEO_CONCURRENCY` | `2` | Video generation slots |
-| `WORKER_POLL_INTERVAL_MS` | `5000` | Queue poll interval (ms) |
+| `WORKER_POLL_INTERVAL_MS` | `500` | Maximum wait in milliseconds after an idle queue scan |
 | `WORKER_ID` | random | Worker instance identifier |
 
-本发行版面向单机使用；通常一个 Worker 已足够。
+每个插件队列默认有一个槽位。旧配置里的 `WORKER_CONCURRENCY` 和 `WORKER_MAX_BATCH_SIZE` 会被忽略。
+
+本发行版面向单机使用，通常一个 Worker 已足够。
 
 ---
 
@@ -302,9 +303,9 @@ Loomic/
 | `LOOMIC_WEB_ORIGIN` | `http://localhost:3000` | Frontend origin (CORS) |
 | `LOOMIC_AGENT_BACKEND_MODE` | `state` | Agent persistence (`state` or `filesystem`) |
 | `LOOMIC_SKILLS_ROOT` | `./skills` | Path to skills directory |
-| `WORKER_CONCURRENCY` | `3` | Jobs per worker |
 | `WORKER_IMAGE_CONCURRENCY` | `3` | Image generation slots |
 | `WORKER_VIDEO_CONCURRENCY` | `2` | Video generation slots |
+| `WORKER_POLL_INTERVAL_MS` | `500` | Maximum wait in milliseconds after an idle queue scan |
 | `GOOGLE_FONTS_API_KEY` | — | Google Fonts API |
 
 ---

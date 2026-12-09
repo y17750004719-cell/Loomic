@@ -10,7 +10,7 @@ set -u
 # standard user and Homebrew locations used by Node.js and Corepack first.
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 cd "$ROOT_DIR" || exit 1
 export LOOMIC_NO_WATCH="${LOOMIC_NO_WATCH:-1}"
 
@@ -136,173 +136,36 @@ if [[ -n "$NEXT_PUBLIC_SERVER_BASE_URL_VALUE" ]]; then
   export NEXT_PUBLIC_SERVER_BASE_URL="$NEXT_PUBLIC_SERVER_BASE_URL_VALUE"
 fi
 
-child_pids() {
-  pgrep -P "$1" 2>/dev/null || true
-}
-
-terminate_tree() {
-  local parent="$1"
-  local child
-  for child in $(child_pids "$parent"); do
-    terminate_tree "$child"
-  done
-  kill -TERM "$parent" 2>/dev/null || true
-}
-
-if ! command -v lsof >/dev/null 2>&1; then
-  print_line "错误：未找到 lsof，无法安全清理 Web/API 端口。"
-  pause_before_exit
-  exit 1
-fi
-
-port_pids() {
-  local port="$1"
-  lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | awk 'NF && !seen[$0]++'
-}
-
-process_command() {
-  local pid="$1"
-  ps -p "$pid" -o command= 2>/dev/null | sed 's/^[[:space:]]*//'
-}
-
-is_dev_process() {
-  local command="$1"
-  [[ "$command" == *"next dev"* ]] ||
-    [[ "$command" == *"node --watch"* ]] ||
-    [[ "$command" == *"sh -c node --watch"* ]] ||
-    [[ "$command" == *"dev-server.mjs"* ]] ||
-    [[ "$command" == *"--import tsx src/server.ts"* ]] ||
-    [[ "$command" == *"--import tsx src/worker.ts"* ]] ||
-    [[ "$command" == *"turbo run dev"* ]] ||
-    [[ "$command" == *"pnpm.mjs run dev"* ]] ||
-    [[ "$command" == *"pnpm run dev"* ]]
-}
-
-port_shutdown_pids() {
-  local port="$1"
-  local listener parent command
-  local listeners
-  listeners="$(port_pids "$port")"
-  printf '%s\n' "$listeners"
-
-  while IFS= read -r listener; do
-    [[ -n "$listener" ]] || continue
-    parent="$(ps -p "$listener" -o ppid= 2>/dev/null | tr -d ' ')"
-    while [[ -n "$parent" && "$parent" -gt 1 ]]; do
-      command="$(process_command "$parent")"
-      if ! is_dev_process "$command"; then
-        break
-      fi
-      printf '%s\n' "$parent"
-      parent="$(ps -p "$parent" -o ppid= 2>/dev/null | tr -d ' ')"
-    done
-  done <<< "$listeners" | awk 'NF && !seen[$0]++'
-}
-
-describe_port_processes() {
-  local port="$1"
-  local pid command
-  while IFS= read -r pid; do
-    [[ -n "$pid" ]] || continue
-    command="$(process_command "$pid")"
-    print_line "  PID ${pid}${command:+：${command}}"
-  done <<< "$(port_pids "$port")"
-}
-
-signal_port_processes() {
-  local port="$1"
-  local signal="$2"
-  local pid command
-  local failed=0
-  while IFS= read -r pid; do
-    [[ -n "$pid" ]] || continue
-    command="$(process_command "$pid")"
-    if kill -"$signal" "$pid" 2>/dev/null; then
-      print_line "  已发送 ${signal}：PID ${pid}${command:+（${command}）}"
-    elif kill -0 "$pid" 2>/dev/null; then
-      print_line "  错误：无法向 PID ${pid} 发送 ${signal}${command:+（${command}）}"
-      failed=1
-    fi
-  done <<< "$(port_shutdown_pids "$port")"
-  [[ "$failed" -eq 0 ]]
-}
-
-wait_for_port_clear() {
-  local port="$1"
-  local empty_checks=0
-  local _
-  for _ in $(seq 1 "$PORT_CLEANUP_POLLS"); do
-    if [[ -z "$(port_pids "$port")" ]]; then
-      empty_checks=$((empty_checks + 1))
-      if [[ "$empty_checks" -ge 2 ]]; then
-        return 0
-      fi
-    else
-      empty_checks=0
-    fi
-    sleep "$PORT_CLEANUP_INTERVAL"
-  done
-  return 1
-}
-
-clear_port() {
-  local port="$1"
-  local pids
-  pids="$(port_pids "$port")"
-  if [[ -z "$pids" ]]; then
-    print_line "端口 ${port} 未被占用。"
-    return 0
-  fi
-
-  print_line "端口 ${port} 已被占用，准备清理："
-  describe_port_processes "$port"
-
-  if ! signal_port_processes "$port" TERM; then
-    print_line "错误：无法停止端口 ${port} 的占用进程。"
-    return 1
-  fi
-
-  if wait_for_port_clear "$port"; then
-    print_line "端口 ${port} 已释放。"
-    return 0
-  fi
-
-  print_line "端口 ${port} 在等待后仍被占用，发送 KILL："
-  if ! signal_port_processes "$port" KILL; then
-    print_line "错误：无法强制停止端口 ${port} 的占用进程。"
-    describe_port_processes "$port"
-    return 1
-  fi
-
-  if ! wait_for_port_clear "$port"; then
-    print_line "错误：端口 ${port} 清理失败，仍有进程监听："
-    describe_port_processes "$port"
-    return 1
-  fi
-
-  print_line "端口 ${port} 已强制释放。"
-}
+source "$ROOT_DIR/scripts/mac-launcher-processes.sh"
 
 print_line ""
 print_line "【2/2】准备本地数据并启动服务..."
 print_line ""
 
-for port in "$WEB_PORT" "$API_PORT"; do
-  if ! clear_port "$port"; then
-    print_line "未启动 Loomic，请先处理上述端口清理失败。"
-    pause_before_exit
-    exit 1
-  fi
-done
+if ! loomic_stop_ports "$WEB_PORT" "$API_PORT"; then
+  print_line "未启动 Loomic，请先处理上述端口冲突。"
+  pause_before_exit
+  exit 1
+fi
 
 DEV_PID=""
+DEV_STARTED=""
+is_launcher_child() {
+  [[ -n "$DEV_STARTED" && "$(LC_ALL=C ps -p "$DEV_PID" -o lstart= 2>/dev/null)" == "$DEV_STARTED" &&
+    "$(ps -p "$DEV_PID" -o ppid= 2>/dev/null | tr -d ' ')" == "$$" &&
+    "$(loomic_process_cwd "$DEV_PID")" == "$ROOT_DIR" ]]
+}
+
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
   if [[ -n "$DEV_PID" ]] && kill -0 "$DEV_PID" 2>/dev/null; then
     print_line ""
     print_line "正在停止 Loomic 服务..."
-    terminate_tree "$DEV_PID"
+    if is_launcher_child; then
+      LOOMIC_LAUNCHER_PARENT="$DEV_PID" loomic_stop_ports "$WEB_PORT" "$API_PORT" || true
+      if is_launcher_child; then kill -TERM "$DEV_PID" 2>/dev/null || true; fi
+    fi
     wait "$DEV_PID" 2>/dev/null || true
   fi
   exit "$status"
@@ -319,6 +182,7 @@ print_line ""
 
 "${PNPM_CMD[@]}" dev &
 DEV_PID=$!
+DEV_STARTED="$(LC_ALL=C ps -p "$DEV_PID" -o lstart= 2>/dev/null)"
 
 web_ready=0
 for _ in $(seq 1 60); do

@@ -284,6 +284,58 @@ it.skipIf(!hasRunningHub)(
   },
 );
 
+it.skipIf(!hasRunningHub)(
+  "marks the visible RunningHub input until all hidden field edges are removed",
+  () => {
+    const detail = canvas();
+    const node = detail.content.nodes[0];
+    assert(node);
+    node.type = "runninghub-workflow";
+    const slotIds = ["rh-first", "rh-second"];
+    node.data.workflowFields = slotIds.map((slotId) => ({
+      slotId,
+      nodeId: slotId,
+      fieldName: "image",
+      kind: "image",
+      classType: "LoadImage",
+      label: slotId,
+      required: true,
+    }));
+    detail.content.nodes.push({
+      id: "source",
+      type: "image-input",
+      position: { x: -400, y: 0 },
+      data: { label: "素材" },
+    });
+    show(detail);
+    const input = port(node.id, "left");
+    expect(input).toHaveAttribute("data-handleid", "__canvas_image_input__");
+    expect(input).not.toHaveAttribute("data-connected");
+
+    act(() =>
+      flow.props.onEdgesChange?.(
+        slotIds.map((id) => ({
+          type: "add",
+          item: {
+            id,
+            source: "source",
+            target: node.id,
+            sourceHandle: "image",
+            targetHandle: id,
+          },
+        })),
+      ),
+    );
+    expect(input).toHaveAttribute("data-connected", "true");
+    act(() => flow.props.onEdgesChange?.([{ id: "rh-first", type: "remove" }]));
+    expect(input).toHaveAttribute("data-connected", "true");
+    act(() =>
+      flow.props.onEdgesChange?.([{ id: "rh-second", type: "remove" }]),
+    );
+    expect(input).not.toHaveAttribute("data-connected");
+  },
+);
+
 it.each([
   "image-input",
   "image-preview",

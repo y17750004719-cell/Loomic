@@ -25,10 +25,14 @@ it("persists messages and gives each worker an exclusive visibility lease", asyn
   ]);
   expect(claims.flat()).toHaveLength(1);
   expect(claims.flat()[0]?.msg_id).toBe(id);
-  await first.setVt("images", id, -1);
+  const old = { queue: "images", messageId: id, version: 1 };
+  expect(await first.setVt(old, -1)).toBe(true);
+  expect(await first.setVt(old, 60)).toBe(false);
+  expect(await first.archive(old)).toBe(false);
   const restarted = createFileQueue(root);
   expect((await restarted.read("images", 60, 1))[0]?.read_ct).toBe(2);
-  expect(await restarted.deleteMsg("images", id)).toBe(true);
+  expect(await first.deleteMsg(old)).toBe(false);
+  expect(await restarted.deleteMsg({ ...old, version: 2 })).toBe(true);
   expect(await first.read("images", 60, 1)).toEqual([]);
 });
 
@@ -38,8 +42,9 @@ it("honors delayed delivery and stops polling on shutdown", async () => {
   const queue = createFileQueue(root);
   const id = await queue.send("images", {}, 60);
   expect(await queue.readWithPoll("images", 60, 1, 0)).toEqual([]);
-  expect(await queue.archive("images", id)).toBe(true);
-  expect(await queue.archive("images", id)).toBe(false);
+  expect(
+    await queue.archive({ queue: "images", messageId: id, version: 0 }),
+  ).toBe(false);
   await queue.shutdown();
   expect(await queue.readWithPoll("images", 60, 1)).toEqual([]);
 });

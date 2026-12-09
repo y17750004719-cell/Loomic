@@ -1,4 +1,5 @@
 import type {
+  AsyncVideoPrediction,
   GeneratedVideo,
   VideoGenerateParams,
   VideoModelInfo,
@@ -395,6 +396,126 @@ export class ReplicateVideoProvider implements VideoProvider {
 
   constructor(apiToken: string) {
     this.apiToken = apiToken;
+  }
+
+  readonly recoveryKey = REPLICATE_API_BASE;
+
+  async cancelPrediction(id: string, signal?: AbortSignal): Promise<boolean> {
+    const response = await fetch(
+      `${REPLICATE_API_BASE}/predictions/${encodeURIComponent(id)}/cancel`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.apiToken}` },
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+          : AbortSignal.timeout(15_000),
+      },
+    );
+    if (response.status >= 500 || response.status === 429)
+      throw new Error("Replicate cancellation is temporarily unavailable.");
+    return response.ok;
+  }
+
+  async createPrediction(
+    params: VideoGenerateParams,
+  ): Promise<AsyncVideoPrediction> {
+    const modelInfo = REPLICATE_VIDEO_MODELS.find(
+      (model) => model.id === params.model,
+    );
+    if (!modelInfo)
+      throw new GenerationError(
+        this.name,
+        "model_not_found",
+        "Unknown video model.",
+      );
+    const { endpoint, input } = buildModelInput(params, modelInfo);
+    const response = await fetch(
+      `${REPLICATE_API_BASE}/models/${endpoint}/predictions`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ input }),
+        signal: params.signal ?? AbortSignal.timeout(60_000),
+      },
+    );
+    if (!response.ok)
+      throw new GenerationError(
+        this.name,
+        response.status === 422 ? "invalid_input" : "provider_submit_failed",
+        `Replicate video submission failed (${response.status}).`,
+      );
+    const data = (await response.json()) as { id?: string };
+    if (!data.id)
+      throw new GenerationError(
+        this.name,
+        "provider_recovery_unavailable",
+        "Replicate did not return a prediction ID.",
+      );
+    const { width, height } = getVideoDimensions(
+      params.resolution ?? "720p",
+      params.aspectRatio ?? "16:9",
+    );
+    return {
+      id: data.id,
+      status: "processing",
+      width,
+      height,
+      durationSeconds: params.duration ?? 5,
+    };
+  }
+
+  async getPrediction(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncVideoPrediction> {
+    let response: Response;
+    try {
+      response = await fetch(
+        `${REPLICATE_API_BASE}/predictions/${encodeURIComponent(id)}`,
+        {
+          headers: { Authorization: `Bearer ${this.apiToken}` },
+          signal: signal ?? AbortSignal.timeout(30_000),
+        },
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw new GenerationError(
+        this.name,
+        "provider_query_unavailable",
+        "Could not query the existing Replicate prediction.",
+      );
+    }
+    if (!response.ok)
+      throw new GenerationError(
+        this.name,
+        response.status === 429 || response.status >= 500
+          ? "provider_query_unavailable"
+          : "provider_query_failed",
+        `Replicate prediction query failed (${response.status}).`,
+      );
+    const data = (await response.json()) as {
+      status: string;
+      output?: string | string[] | null;
+    };
+    if (data.status === "succeeded")
+      return {
+        id,
+        status: "succeeded",
+        output:
+          (Array.isArray(data.output) ? data.output[0] : data.output) ?? null,
+      };
+    if (data.status === "failed" || data.status === "canceled")
+      return { id, status: data.status };
+    if (data.status === "starting" || data.status === "processing")
+      return { id, status: data.status };
+    throw new GenerationError(
+      this.name,
+      "provider_query_failed",
+      "Unrecognized Replicate prediction status.",
+    );
   }
 
   async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {

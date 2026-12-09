@@ -18,6 +18,112 @@ import {
 } from "./workflow-canvas.fixtures";
 const api = getApi();
 
+describe("canvas double-click node menu", () => {
+  function pane() {
+    const element = document.querySelector(".react-flow__pane");
+    assert(element instanceof HTMLElement);
+    return element;
+  }
+
+  const menu = () => screen.queryByRole("menu", { name: "添加节点" });
+
+  it("creates and selects a node centered at the converted flow position", () => {
+    show();
+    const flow = getFlow();
+    expect(flow.props.zoomOnDoubleClick).toBe(false);
+    flow.screenToFlowPosition.mockReturnValue({ x: 1560.8, y: -47.2 });
+    act(() =>
+      flow.props.onNodesChange?.([
+        { id: "generator", type: "select", selected: true },
+      ]),
+    );
+    fireEvent.doubleClick(pane(), { clientX: 280, clientY: 210 });
+    const opened = menu();
+    assert(opened);
+    expect(flow.screenToFlowPosition).toHaveBeenLastCalledWith({
+      x: 280,
+      y: 210,
+    });
+    expect(
+      within(opened)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["图片生成", "视频生成"]);
+    fireEvent.click(within(opened).getByRole("menuitem", { name: "图片生成" }));
+    const selected = flow.props.nodes?.filter((node) => node.selected);
+    expect(selected).toEqual([
+      expect.objectContaining({
+        type: "image-generator",
+        position: { x: 1361, y: -247 },
+      }),
+    ]);
+    expect(selected?.[0]?.id).not.toBe("generator");
+    expect(flow.setViewport).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "选择 (V)" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(menu()).toBeNull();
+  });
+
+  it("does not open on a node or while using the hand or reference-selection tool", () => {
+    show();
+    fireEvent.doubleClick(
+      screen.getByRole("button", { name: "选择画布节点 generator" }),
+    );
+    expect(menu()).toBeNull();
+    fireEvent.doubleClick(pane());
+    expect(menu()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "拖拽画布 (H)" }));
+    expect(menu()).toBeNull();
+    fireEvent.doubleClick(pane());
+    expect(menu()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "选择 (V)" }));
+    fireEvent.click(screen.getByRole("button", { name: "上传参考图" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "从画布选择" }));
+    expect(screen.getByText("图片/视频选择模式")).toBeInTheDocument();
+    fireEvent.doubleClick(pane());
+    expect(menu()).toBeNull();
+  });
+
+  it("does not open while editing a layer frame", () => {
+    const detail = canvas();
+    detail.content.nodes.push({
+      id: "frame",
+      type: "layer-frame",
+      position: { x: 500, y: 300 },
+      data: { label: "图层画板", status: "succeeded" },
+    });
+    show(detail);
+    const stage = screen
+      .getByRole("region", { name: "frame" })
+      .querySelector(".layer-frame");
+    assert(stage);
+    fireEvent.doubleClick(stage);
+    expect(screen.getByText("正在编辑图层")).toBeInTheDocument();
+    fireEvent.doubleClick(pane());
+    expect(menu()).toBeNull();
+  });
+
+  it("closes when a viewport move, box selection or node drag starts", () => {
+    show();
+    const { props } = getFlow();
+    const node = props.nodes?.[0];
+    assert(node);
+    const drag = new MouseEvent("mousedown");
+    for (const start of [
+      () => props.onMoveStart?.(drag, { x: 0, y: 0, zoom: 1 }),
+      () => props.onSelectionStart?.({} as React.MouseEvent),
+      () => props.onNodeDragStart?.(drag, node, [node]),
+    ]) {
+      fireEvent.doubleClick(pane());
+      expect(menu()).toBeInTheDocument();
+      act(start);
+      expect(menu()).toBeNull();
+    }
+  });
+});
+
 it.each(["image-generator", "video-generator", "runninghub-workflow"])(
   "selects the connected %s and keeps its composer available",
   (type) => {
@@ -118,7 +224,7 @@ it("samples visible flow bounds from the live viewport and chat inset", () => {
   show(canvas());
   fireEvent.click(screen.getByRole("button", { name: "读取视口范围" }));
   expect(document.querySelector("[data-visible-bounds]")?.textContent).toBe(
-    JSON.stringify({ x: 400, y: 200, width: 2000, height: 1800 }),
+    JSON.stringify({ x: 400, y: 200, width: 1600, height: 1800 }),
   );
 });
 
@@ -206,7 +312,7 @@ it("follows the latest newly synced Agent node and saves the settled viewport", 
   expect(firstFrame.x).toBeGreaterThan(0);
   expect(firstFrame.zoom).toBe(current.zoom);
   await advance(1184);
-  const target = { x: -850, y: -425, zoom: 1.5 };
+  const target = { x: -950, y: -425, zoom: 1.5 };
   expect(flow.getViewport()).toEqual(target);
   expect(api.saveWorkflowCanvas).not.toHaveBeenCalled();
   await advance(1400);
@@ -271,14 +377,46 @@ describe("workflow image loop", () => {
       expect(tool.querySelector("img")?.getAttribute("src")).toMatch(
         /^data:image\/svg\+xml[;,]|runninghub\.svg$/,
       );
-      fireEvent.click(tool);
-      expect(getFlow().props.nodes).toContainEqual(
-        expect.objectContaining({ type: "runninghub-workflow" }),
+      const pane = document.querySelector(".react-flow__pane");
+      assert(pane);
+      fireEvent.doubleClick(pane);
+      const menu = screen.getByRole("menu", { name: "添加节点" });
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((item) => item.textContent),
+      ).toEqual(["图片生成", "视频生成", "RunningHub 工作流"]);
+      const menuItem = within(menu).getByRole("menuitem", {
+        name: "RunningHub 工作流",
+      });
+      expect(menuItem.querySelector("img")?.getAttribute("src")).toBe(
+        tool.querySelector("img")?.getAttribute("src"),
       );
+      fireEvent.click(menuItem);
+      expect(getFlow().props.nodes?.filter((node) => node.selected)).toEqual([
+        expect.objectContaining({
+          type: "runninghub-workflow",
+          position: { x: -200, y: -200 },
+        }),
+      ]);
+      expect(menu).not.toBeInTheDocument();
+      fireEvent.click(tool);
+      expect(
+        getFlow().props.nodes?.filter(
+          (node) => node.type === "runninghub-workflow",
+        ),
+      ).toHaveLength(2);
 
+      fireEvent.doubleClick(pane);
       enabled = false;
       fireEvent.focus(window);
       await waitFor(() => expect(tool).not.toBeInTheDocument());
+      expect(
+        within(screen.getByRole("menu", { name: "添加节点" })).queryByRole(
+          "menuitem",
+          { name: "RunningHub 工作流" },
+        ),
+      ).not.toBeInTheDocument();
     },
   );
 

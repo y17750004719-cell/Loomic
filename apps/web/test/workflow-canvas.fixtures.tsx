@@ -225,12 +225,19 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       }
       const { nodes = [], nodeTypes = {}, children } = props;
       return (
-        <div className={props.className} style={props.style}>
+        <div
+          className={`react-flow__pane ${props.className}`}
+          style={props.style}
+        >
           {nodes.map((node) => {
             const Component = nodeTypes[node.type];
             assert(Component);
             return (
-              <section key={node.id} aria-label={node.id}>
+              <section
+                key={node.id}
+                aria-label={node.id}
+                className="react-flow__node"
+              >
                 <button
                   type="button"
                   className="sr-only"

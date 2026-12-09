@@ -14,6 +14,7 @@ import {
   type Connection,
   type Edge,
   type Viewport,
+  type XYPosition,
   addEdge,
   useEdgesState,
   useNodesState,
@@ -304,24 +305,12 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
   );
 
   const addNode = useCallback(
-    (type: WorkflowNodeType) => {
+    (type: WorkflowNodeType, atPosition?: XYPosition) => {
       if (nodesRef.current.length >= 500) {
         setEditError("画布已达到 500 个节点，请先删除部分节点。");
         return null;
       }
       setEditError(null);
-      const x = (window.innerWidth - rightInset) / 2 - 140;
-      const y = 160;
-      const position = screenToFlowPosition({ x, y });
-      while (
-        nodesRef.current.some(
-          (node) =>
-            Math.abs(node.position.x - position.x) < 480 &&
-            Math.abs(node.position.y - position.y) < 120,
-        )
-      ) {
-        position.x += 480;
-      }
       const data: WorkflowNodeData = addonNodes
         .find((n) => n.type === type)
         ?.initialData() ?? {
@@ -342,6 +331,32 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
             }
           : {}),
       };
+      const size =
+        type === "video-generator"
+          ? getVideoDisplayDimensions("16:9")
+          : getImageDisplayDimensions(
+              (atPosition && data.aspectRatio) || "1:1",
+            );
+      let position: XYPosition;
+      if (atPosition) {
+        position = {
+          x: Math.round(atPosition.x - size.width / 2),
+          y: Math.round(atPosition.y - size.height / 2),
+        };
+      } else {
+        const x = (window.innerWidth - rightInset) / 2 - 140;
+        const y = 160;
+        position = screenToFlowPosition({ x, y });
+        while (
+          nodesRef.current.some(
+            (node) =>
+              Math.abs(node.position.x - position.x) < 480 &&
+              Math.abs(node.position.y - position.y) < 120,
+          )
+        ) {
+          position.x += 480;
+        }
+      }
       const next: WorkflowNode = {
         id: crypto.randomUUID(),
         type,
@@ -355,11 +370,9 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       ];
       nodesRef.current = updated;
       setNodes(updated);
+      if (atPosition) return next.id;
+
       const view = getViewport();
-      const size =
-        type === "video-generator"
-          ? getVideoDisplayDimensions("16:9")
-          : getImageDisplayDimensions("1:1");
       if (
         (position.x + size.width) * view.zoom + view.x >
         window.innerWidth - rightInset - 24

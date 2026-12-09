@@ -33,7 +33,7 @@ export async function insertGeneratedMedia(
       // The receipt outlives node deletion, so replay can never resurrect a deleted result.
       if (previous.canvas_node_id)
         return { canvas_node_id: previous.canvas_node_id };
-      if (job.status === "canceled") return {};
+      if (job.status === "canceled" || job.cancel_requested) return {};
       const fail = (message: string) => {
         job.result = { ...result, canvas_insert_error: message };
         return { canvas_insert_error: message };

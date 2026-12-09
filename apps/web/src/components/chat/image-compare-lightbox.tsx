@@ -6,13 +6,29 @@ import {
   CompareSliderBefore,
   CompareSliderHandle,
   CompareSliderLabel,
+  isCompareHandleHit,
 } from "@/components/ui/motif/compare-slider";
 import { imageDownloadFilename } from "@/lib/image-download-filename";
 import { assetDownloadUrl } from "@/lib/local-media-url";
-import { ArrowLeftRight, Download, ScanSearch, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowLeftRight,
+  Download,
+  ScanSearch,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
-import { ImageLightbox } from "./image-lightbox-viewer";
+import { ImageLightbox, pixelInspectionScale } from "./image-lightbox-viewer";
 
 export type CompareImage = {
   assetId: string;
@@ -24,6 +40,248 @@ export type CompareImage = {
 export type ImageComparePair = { before: CompareImage; after: CompareImage };
 
 type ImageLoad = { width: number; height: number } | "failed" | undefined;
+type Pan = { x: number; y: number };
+type FrameSize = { width: number; height: number };
+
+const centered = { x: 0, y: 0 };
+const zoomStep = 1.25;
+
+function clampComparePan(
+  pan: Pan,
+  scale: number,
+  { width, height }: FrameSize,
+) {
+  if (scale <= 1) return centered;
+  const maxX = ((scale - 1) * width) / 2;
+  const maxY = ((scale - 1) * height) / 2;
+  return {
+    x: Math.max(-maxX, Math.min(maxX, pan.x)),
+    y: Math.max(-maxY, Math.min(maxY, pan.y)),
+  };
+}
+
+function zoomCompareAt(
+  currentScale: number,
+  currentPan: Pan,
+  nextScale: number,
+  anchor: Pan,
+  frame: FrameSize,
+) {
+  const ratio = nextScale / currentScale;
+  return clampComparePan(
+    {
+      x: anchor.x - (anchor.x - currentPan.x) * ratio,
+      y: anchor.y - (anchor.y - currentPan.y) * ratio,
+    },
+    nextScale,
+    frame,
+  );
+}
+
+function useCompareView(before: ImageLoad, after: ImageLoad) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const pointer = useRef<(Pan & { id: number }) | null>(null);
+  const pressedHandle = useRef(false);
+  const [panning, setPanning] = useState(false);
+  const [frame, setFrame] = useState({ width: 0, height: 0, dpr: 1 });
+  const [{ scale, pan }, setView] = useState({ scale: 1, pan: centered });
+
+  const pixelScale = Math.max(
+    1,
+    ...[before, after].map((image) =>
+      image && image !== "failed"
+        ? pixelInspectionScale(
+            image.width,
+            Math.min(frame.width, (frame.height * image.width) / image.height),
+            frame.dpr,
+          )
+        : 1,
+    ),
+  );
+  const maxScale = Math.max(8, pixelScale);
+
+  useLayoutEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      const dpr = window.devicePixelRatio;
+      setFrame((current) =>
+        current.width === width &&
+        current.height === height &&
+        current.dpr === dpr
+          ? current
+          : { width, height, dpr },
+      );
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    setView((current) => {
+      const nextScale = Math.min(current.scale, maxScale);
+      const nextPan = zoomCompareAt(
+        current.scale,
+        current.pan,
+        nextScale,
+        centered,
+        frame,
+      );
+      return nextScale === current.scale &&
+        nextPan.x === current.pan.x &&
+        nextPan.y === current.pan.y
+        ? current
+        : { scale: nextScale, pan: nextPan };
+    });
+  }, [frame, maxScale]);
+
+  const zoom = useCallback(
+    (target: number | ((scale: number) => number), point?: Pan) => {
+      const rect = frameRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const anchor = point
+        ? {
+            x: point.x - rect.left - rect.width / 2,
+            y: point.y - rect.top - rect.height / 2,
+          }
+        : centered;
+      setView((current) => {
+        const next =
+          typeof target === "number" ? target : target(current.scale);
+        const nextScale = Math.max(1, Math.min(maxScale, next));
+        if (nextScale === current.scale) return current;
+        return {
+          scale: nextScale,
+          pan: zoomCompareAt(
+            current.scale,
+            current.pan,
+            nextScale,
+            anchor,
+            rect,
+          ),
+        };
+      });
+    },
+    [maxScale],
+  );
+
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? element.clientHeight
+            : 1;
+      const factor = Math.exp(
+        -event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.002),
+      );
+      zoom((current) => current * factor, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [zoom]);
+
+  const startPan = (event: PointerEvent<HTMLDivElement>) => {
+    pressedHandle.current = isCompareHandleHit(event.target);
+    if (pointer.current) {
+      event.preventDefault();
+      return;
+    }
+    if (event.currentTarget.dataset.dragging) return;
+    if (
+      event.button !== 1 &&
+      (event.button !== 0 || scale <= 1 || pressedHandle.current)
+    )
+      return;
+    event.preventDefault();
+    event.currentTarget
+      .querySelector<HTMLElement>('[data-slot="compare-slider-handle"]')
+      ?.focus({ preventScroll: true });
+    pointer.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+    setPanning(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const movePan = (event: PointerEvent<HTMLDivElement>) => {
+    const previous = pointer.current;
+    if (!previous || previous.id !== event.pointerId) return;
+    const point = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    pointer.current = point;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setView((current) => ({
+      ...current,
+      pan: clampComparePan(
+        {
+          x: current.pan.x + point.x - previous.x,
+          y: current.pan.y + point.y - previous.y,
+        },
+        current.scale,
+        rect,
+      ),
+    }));
+  };
+  const endPan = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pointer.current || pointer.current.id !== event.pointerId) return;
+    pointer.current = null;
+    setPanning(false);
+  };
+
+  return {
+    scale,
+    pan,
+    pixelScale,
+    maxScale,
+    zoom,
+    frameProps: {
+      ref: frameRef,
+      dragMode: scale > 1 ? ("handle-only" as const) : ("anywhere" as const),
+      className: panning
+        ? "touch-none cursor-grabbing"
+        : scale > 1
+          ? "touch-none cursor-grab"
+          : "",
+      onPointerDown: startPan,
+      onPointerMove: movePan,
+      onPointerUp: endPan,
+      onPointerCancel: endPan,
+      onLostPointerCapture: endPan,
+      onPointerLeave: (event: PointerEvent<HTMLDivElement>) => {
+        if (!event.currentTarget.hasPointerCapture?.(event.pointerId))
+          endPan(event);
+      },
+      onDoubleClick: (event: MouseEvent<HTMLDivElement>) => {
+        // Captured clicks can target the frame even when the press hit the handle.
+        if (pressedHandle.current || isCompareHandleHit(event.target)) return;
+        zoom(
+          (current) =>
+            current <= 1.01 ? Math.max(2, Math.min(pixelScale, 2.5)) : 1,
+          { x: event.clientX, y: event.clientY },
+        );
+      },
+    },
+  };
+}
 
 const toolClass =
   "inline-flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-white text-xs whitespace-nowrap hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white disabled:opacity-50";
@@ -61,24 +319,38 @@ export function ImageCompareLightbox({
     if (!inspected) inspectTrigger.current?.focus();
   }, [inspected]);
 
+  const { scale, pan, pixelScale, maxScale, zoom, frameProps } = useCompareView(
+    load[before.src],
+    load[after.src],
+  );
+
   useLayoutEffect(() => {
     if (inspected) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const dialog = dialogRef.current;
       if (!dialog?.open) return;
+      const unmodified = !event.metaKey && !event.ctrlKey && !event.altKey;
+      const key = event.key.toLowerCase();
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         onClose();
-      } else if (
-        event.key.toLowerCase() === "s" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey
-      ) {
+      } else if (unmodified && key === "s") {
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) setSwapped((value) => !value);
+      } else if (
+        unmodified &&
+        (key === "+" || key === "=" || key === "-" || key === "0")
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        zoom(
+          key === "0"
+            ? 1
+            : (current) =>
+                key === "-" ? current / zoomStep : current * zoomStep,
+        );
       } else if (
         !(event.target instanceof Node && dialog.contains(event.target))
       ) {
@@ -87,7 +359,7 @@ export function ImageCompareLightbox({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [inspected, onClose]);
+  }, [inspected, onClose, zoom]);
 
   const [left, right] = swapped ? [after, before] : [before, after];
   const base = [load[before.src], load[after.src]].find(
@@ -107,22 +379,30 @@ export function ImageCompareLightbox({
           </output>
         </div>
       ) : (
-        <img
-          src={image.src}
-          alt={image.label}
-          draggable={false}
-          className="h-full w-full object-contain"
-          onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
-            if (naturalWidth > 0 && naturalHeight > 0)
-              setLoad((current) => ({
-                ...current,
-                [image.src]: { width: naturalWidth, height: naturalHeight },
-              }));
+        <div
+          className="h-full w-full will-change-transform"
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`,
+            transformOrigin: "center center",
           }}
-          onError={() =>
-            setLoad((current) => ({ ...current, [image.src]: "failed" }))
-          }
-        />
+        >
+          <img
+            src={image.src}
+            alt={image.label}
+            draggable={false}
+            className="h-full w-full object-contain"
+            onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+              if (naturalWidth > 0 && naturalHeight > 0)
+                setLoad((current) => ({
+                  ...current,
+                  [image.src]: { width: naturalWidth, height: naturalHeight },
+                }));
+            }}
+            onError={() =>
+              setLoad((current) => ({ ...current, [image.src]: "failed" }))
+            }
+          />
+        </div>
       )}
       <CompareSliderLabel title={image.label}>{image.label}</CompareSliderLabel>
     </>
@@ -184,7 +464,8 @@ export function ImageCompareLightbox({
             style={{ containerType: "size" }}
           >
             <CompareSlider
-              className="pointer-events-auto min-h-40 min-w-40 ring-1 ring-white/20"
+              {...frameProps}
+              className={`pointer-events-auto min-h-40 min-w-40 ring-1 ring-white/20 ${frameProps.className}`}
               style={{
                 width: `min(90vw, 1280px, 100cqw, calc(min(76vh, 860px, 100cqh) * ${ratio}))`,
                 aspectRatio: ratio,
@@ -218,6 +499,46 @@ export function ImageCompareLightbox({
             >
               重置 50%
             </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                className={toolClass}
+                aria-label="缩小对比视图"
+                title="缩小 (-)"
+                disabled={scale <= 1}
+                onClick={() => zoom((current) => current / zoomStep)}
+              >
+                <ZoomOut size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`${toolClass} tabular-nums`}
+                aria-label="重置对比缩放"
+                title="重置缩放 (0)"
+                onClick={() => zoom(1)}
+              >
+                {Math.round(scale * 100)}%
+              </button>
+              <button
+                type="button"
+                className={toolClass}
+                aria-label="放大对比视图"
+                title="放大 (+)"
+                disabled={scale >= maxScale}
+                onClick={() => zoom((current) => current * zoomStep)}
+              >
+                <ZoomIn size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={toolClass}
+                aria-label="1:1 原始像素对比"
+                title="1:1 原始像素"
+                onClick={() => zoom(pixelScale > 1 ? pixelScale : 2)}
+              >
+                1:1
+              </button>
+            </div>
             {(
               [
                 ["左图", left],

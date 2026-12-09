@@ -104,6 +104,33 @@ describe("async video recovery", () => {
     expect(p.createPrediction).not.toHaveBeenCalled();
   });
 
+  it("never queries or submits when a persisted connection identity no longer matches", async () => {
+    const p = { ...provider(), recoveryKey: "current" };
+    await expect(
+      resolveAsyncVideo(
+        p,
+        params,
+        { vendor_recovery_key: "old", vendor_prediction_id: "task-1" },
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ code: "provider_recovery_unavailable" });
+    expect(p.getPrediction).not.toHaveBeenCalled();
+    expect(p.createPrediction).not.toHaveBeenCalled();
+  });
+
+  it("fails a lost submission receipt without attempting another submission", async () => {
+    const p = provider();
+    p.createPrediction.mockRejectedValueOnce(new Error("connection reset"));
+    const persist = vi.fn();
+    await expect(
+      resolveAsyncVideo(p, params, {}, persist),
+    ).rejects.toMatchObject({ code: "provider_recovery_unavailable" });
+    await expect(
+      resolveAsyncVideo(p, params, persist.mock.calls[0]?.[0], persist),
+    ).rejects.toMatchObject({ code: "provider_recovery_unavailable" });
+    expect(p.createPrediction).toHaveBeenCalledOnce();
+  });
+
   it("reads MP4 dimensions and duration while tolerating incomplete metadata", () => {
     const mvhd = Buffer.alloc(28);
     mvhd.writeUInt32BE(28);

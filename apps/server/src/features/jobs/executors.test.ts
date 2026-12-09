@@ -862,6 +862,109 @@ describe("generation job executors", () => {
   });
 });
 
+it.each([
+  {
+    jobType: "image_generation",
+    providerName: "image-provider",
+    model: "image-model",
+  },
+  {
+    jobType: "video_generation",
+    providerName: "video-provider",
+    model: "wan-video/wan-2.6",
+  },
+] as const)(
+  "confirms remote cancellation through the $jobType executor",
+  async ({ jobType, providerName, model }) => {
+    const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import(
+      "@loomic/shared"
+    );
+    const { loadServerEnv } = await import("../../config/env.js");
+    const { createLocalClient } = await import("../../local-client.js");
+    const { createFileQueue } = await import("../../queue/file-queue.js");
+    const { createJobService } = await import("./job-service.js");
+    const root = await mkdtemp(join(tmpdir(), "loomic-provider-cancel-"));
+    const queue = createFileQueue(root);
+    try {
+      const env = loadServerEnv({ dataRoot: root }, {});
+      const client = createLocalClient(env);
+      await client.operation("bootstrap_local_viewer");
+      const service = createJobService({
+        createUserClient: () => client,
+        getAdminClient: () => client,
+      });
+      const user = {
+        id: LOCAL_USER_ID,
+        accessToken: "local",
+        email: "local@example.test",
+        userMetadata: {},
+      };
+      const job = await service.createJob(user, {
+        workspaceId: LOCAL_WORKSPACE_ID,
+        jobType,
+        payload: { prompt: "A cat", model },
+      });
+      await service.markRunning(job.id);
+      const prediction = { id: "fixture-task", status: "canceled" as const };
+      const provider = {
+        name: providerName,
+        models: [],
+        generate: vi.fn(),
+        createPrediction: vi.fn(async () => {
+          expect(await service.cancelJob(user, job.id)).toMatchObject({
+            status: "running",
+            remote_cancel_status: "pending",
+          });
+          return prediction;
+        }),
+        getPrediction: vi.fn(async () => prediction),
+        cancelPrediction: vi.fn(async () => true),
+      };
+      if (jobType === "image_generation")
+        vi.mocked(getImageProvider).mockReturnValueOnce(provider);
+      else vi.mocked(getVideoProvider).mockReturnValueOnce(provider);
+      const executor = getExecutor(jobType);
+      assert(executor);
+      await expect(
+        executor(
+          job.id,
+          {},
+          {
+            env,
+            jobService: service,
+            queueClient: queue,
+            getAdminClient: () => client,
+            queue: job.queue_name,
+            msgId: 1,
+            beginSubmission: (name, recoveryKey, canCancel) =>
+              service.beginProviderSubmission(
+                job.id,
+                name,
+                recoveryKey,
+                canCancel,
+              ),
+            renewVt: async () => {},
+          },
+        ),
+      ).rejects.toMatchObject({ code: "job_canceled" });
+      expect(provider.createPrediction).toHaveBeenCalledOnce();
+      expect(provider.cancelPrediction).toHaveBeenCalledExactlyOnceWith(
+        "fixture-task",
+        undefined,
+      );
+      expect(await service.getJobAdmin(job.id)).toMatchObject({
+        status: "canceled",
+        remote_cancel_status: "confirmed",
+        vendor_prediction_id: "fixture-task",
+      });
+    } finally {
+      await queue.shutdown();
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it("resumes a persisted video download after restart without resubmission or duplicate workflow nodes", async () => {
   const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import("@loomic/shared");
   const { loadServerEnv } = await import("../../config/env.js");

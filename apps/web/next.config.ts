@@ -14,9 +14,6 @@ const nextConfig: NextConfig = {
     };
     return config;
   },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   env: {
     NEXT_PUBLIC_SERVER_BASE_URL: process.env.NEXT_PUBLIC_SERVER_BASE_URL,
   },

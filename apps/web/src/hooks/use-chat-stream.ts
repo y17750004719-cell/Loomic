@@ -338,7 +338,9 @@ export function useChatStream(updateSessionMessages: MessageUpdater) {
       }
 
       if (
-        (event.type === "run.completed" || event.type === "run.canceled") &&
+        (event.type === "run.completed" ||
+          event.type === "run.canceled" ||
+          event.type === "run.failed") &&
         event.assistantMessageId
       ) {
         const savedId = event.assistantMessageId;

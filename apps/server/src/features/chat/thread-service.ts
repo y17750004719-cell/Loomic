@@ -14,6 +14,7 @@ export class ThreadServiceError extends Error {
 }
 
 export type SessionThreadBinding = {
+  canvasId: string;
   sessionId: string;
   threadId: string;
 };
@@ -42,7 +43,7 @@ export function createThreadService(options: {
       const client = options.createUserClient(user.accessToken);
       const { data, error } = await client
         .from("chat_sessions")
-        .select("id, thread_id")
+        .select("id, canvas_id, thread_id")
         .eq("id", sessionId)
         .single();
 
@@ -59,6 +60,7 @@ export function createThreadService(options: {
 
       return {
         sessionId: data.id,
+        canvasId: data.canvas_id,
         threadId: data.thread_id,
       };
     },

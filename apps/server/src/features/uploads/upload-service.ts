@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import type { AssetBucket, AssetObject, Database } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
@@ -38,6 +38,13 @@ export type UploadFileInput = {
   canvasId?: string | undefined;
 };
 
+export type OpenAssetFile = {
+  handle: FileHandle;
+  mimeType: string;
+  length: number;
+  version: string;
+};
+
 export type UploadService = {
   uploadFile(
     user: AuthenticatedUser,
@@ -47,6 +54,10 @@ export type UploadService = {
   getAssetUrl(user: AuthenticatedUser, assetId: string): Promise<string>;
 
   deleteAsset(user: AuthenticatedUser, assetId: string): Promise<void>;
+  openAssetFile?: (
+    user: AuthenticatedUser,
+    assetId: string,
+  ) => Promise<OpenAssetFile>;
   getAssetFile?: (
     user: AuthenticatedUser,
     assetId: string,
@@ -314,47 +325,68 @@ export function createUploadService(options: {
       }
     },
 
+    openAssetFile,
+
     async getAssetFile(user, assetId) {
-      if (!localStorageRoot) {
-        throw new UploadServiceError(
-          "asset_not_found",
-          "Local asset storage is disabled.",
-          404,
-        );
-      }
-      const client = options.createUserClient(user.accessToken);
-      const { data: assetRow, error } = await client
-        .from("asset_objects")
-        .select("bucket, object_path, mime_type")
-        .eq("id", assetId)
-        .single();
-      if (error || !assetRow) {
-        throw new UploadServiceError(
-          "asset_not_found",
-          "Asset not found.",
-          404,
-        );
-      }
+      const { handle, mimeType } = await openAssetFile(user, assetId);
       try {
-        return {
-          buffer: await readFile(
-            localAssetPath(
-              localStorageRoot,
-              assetRow.bucket,
-              assetRow.object_path,
-            ),
-          ),
-          mimeType: assetRow.mime_type ?? "application/octet-stream",
-        };
+        return { buffer: await handle.readFile(), mimeType };
       } catch {
         throw new UploadServiceError(
           "asset_not_found",
           "Asset not found.",
           404,
         );
+      } finally {
+        await handle.close();
       }
     },
   };
+
+  async function openAssetFile(user: AuthenticatedUser, assetId: string) {
+    if (!localStorageRoot) {
+      throw new UploadServiceError(
+        "asset_not_found",
+        "Local asset storage is disabled.",
+        404,
+      );
+    }
+    const { data: asset, error } = await options
+      .createUserClient(user.accessToken)
+      .from("asset_objects")
+      .select("bucket, object_path, mime_type")
+      .eq("id", assetId)
+      .single();
+    if (error || !asset) {
+      throw new UploadServiceError("asset_not_found", "Asset not found.", 404);
+    }
+    let handle: FileHandle | undefined;
+    try {
+      handle = await open(
+        localAssetPath(localStorageRoot, asset.bucket, asset.object_path),
+        "r",
+      );
+      const stat = await handle.stat({ bigint: true });
+      if (!stat.isFile()) throw new Error("Expected a regular asset file.");
+      const contentHash = /\/content\/([a-f0-9]{64})$/.exec(
+        asset.object_path,
+      )?.[1];
+      const version = createHash("sha256")
+        .update(
+          `${contentHash ?? ""}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
+        )
+        .digest("hex");
+      return {
+        handle,
+        mimeType: asset.mime_type ?? "application/octet-stream",
+        length: Number(stat.size),
+        version,
+      };
+    } catch {
+      await handle?.close();
+      throw new UploadServiceError("asset_not_found", "Asset not found.", 404);
+    }
+  }
 }
 
 async function removeStoredAsset(

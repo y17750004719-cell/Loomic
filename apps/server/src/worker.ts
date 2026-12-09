@@ -24,11 +24,20 @@ import {
   getExecutorRegistrations,
   getJobPolicy,
 } from "./features/jobs/job-executor.js";
-import { createJobService } from "./features/jobs/job-service.js";
+import {
+  JobCanceledError,
+  createJobService,
+} from "./features/jobs/job-service.js";
 import { createLocalClient } from "./local-client.js";
 import { createLocalClientFactory } from "./local-client.js";
-import { type FileQueueMessage, createFileQueue } from "./queue/file-queue.js";
-import { readLocalAsset, writeLocalAsset } from "./storage/local-assets.js";
+import {
+  type FileQueueMessage,
+  type QueueClaim,
+  QueueLeaseLostError,
+  createFileQueue,
+  withQueueClaim,
+} from "./queue/file-queue.js";
+import { readLocalAsset, writeClaimedAsset } from "./storage/local-assets.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 // Import executors to trigger registration via side effects
@@ -104,19 +113,14 @@ async function main() {
     assetStorage: {
       read: (bucket: string, objectPath: string) =>
         readLocalAsset(env.localStorageRoot, bucket, objectPath),
-      write: (
-        bucket: string,
-        objectPath: string,
-        buffer: Buffer,
-        upsert?: boolean,
-      ) =>
-        writeLocalAsset(
-          env.localStorageRoot,
+      write: async (bucket: string, objectPath: string, buffer: Buffer) => {
+        await writeClaimedAsset(
+          getAdminClient().database,
           bucket,
           objectPath,
           buffer,
-          upsert,
-        ),
+        );
+      },
     },
     readMp4Metadata,
   };
@@ -126,123 +130,231 @@ async function main() {
     video_generation_jobs: env.workerVideoConcurrency ?? 2,
   };
 
-  const inFlightByQueue = new Map<string, Set<Promise<void>>>(
-    QUEUES.map((q) => [q, new Set()]),
+  const pollIntervalMs = Math.min(
+    2_147_483_647,
+    Math.max(1, env.workerPollIntervalMs ?? 500),
   );
+  const stop = new AbortController();
+  const onStop = () => stop.abort();
+  process.on("SIGINT", onStop);
+  process.on("SIGTERM", onStop);
 
-  // Poll durable messages while respecting each queue’s visibility lease.
-  const pollTimeoutSeconds = Math.max(
-    1,
-    Math.floor((env.workerPollIntervalMs ?? 5000) / 1000),
-  );
-  let running = true;
-
-  // Graceful shutdown — wait for in-flight jobs then exit
-  const shutdown = async () => {
-    if (!running) return;
-    running = false;
-    const totalInFlight = [...inFlightByQueue.values()].reduce(
-      (n, s) => n + s.size,
-      0,
-    );
-    structuredLogger.info("worker_shutdown_started", {
-      tag,
-      inFlight: totalInFlight,
-    });
-    const allTasks = [...inFlightByQueue.values()].flatMap((s) => [...s]);
-    if (allTasks.length > 0) {
-      await Promise.allSettled(allTasks);
-    }
-    await queueClient.shutdown();
-    closeSqlite(env.dataRoot);
-    structuredLogger.info("worker_shutdown_complete", { tag });
-    process.exit(0);
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-
-  const concurrencyDesc = QUEUES.map(
-    (q) => `${q}=${CONCURRENCY_BY_QUEUE[q] ?? 1}`,
-  ).join(", ");
   structuredLogger.info("worker_started", {
     tag,
-    concurrency: concurrencyDesc,
-    longPollTimeoutSeconds: pollTimeoutSeconds,
+    concurrency: QUEUES.map(
+      (queue) => `${queue}=${CONCURRENCY_BY_QUEUE[queue] ?? 1}`,
+    ).join(", "),
+    pollIntervalMs,
   });
 
-  while (running) {
-    for (const queue of QUEUES) {
-      try {
-        const inFlight = inFlightByQueue.get(queue);
-        if (!inFlight) continue;
-        const cap = CONCURRENCY_BY_QUEUE[queue] ?? 1;
-        const available = cap - inFlight.size;
-        if (available <= 0) continue;
-
-        const vt = VT_BY_QUEUE[queue] ?? 120;
-        const messages = await queueClient.readWithPoll(
-          queue,
-          vt,
-          available,
-          pollTimeoutSeconds,
-          500,
-        );
-
-        if (messages.length > 0) {
+  try {
+    await runWorkerLoop({
+      signal: stop.signal,
+      pollIntervalMs,
+      concurrency: CONCURRENCY_BY_QUEUE,
+      read: queueClient.read,
+      prepareBatch: async () => {
+        try {
+          await providerSettingsStore.reload();
+          env.providerConnections =
+            providerSettingsStore.getActiveConnections(true);
+          clearProviders();
+          registerAllProviders(env);
+        } catch (error) {
+          structuredLogger.error("worker_provider_settings_reload_failed", {
+            tag,
+            error,
+          });
+        }
+      },
+      process: (queue, msg) => {
+        const claim = claimFor(queue, msg);
+        const controller = new AbortController();
+        const jobId = msg.message.job_id;
+        const checkCanceled = () => {
+          if (typeof jobId !== "string") return;
           try {
-            await providerSettingsStore.reload();
-            env.providerConnections =
-              providerSettingsStore.getActiveConnections(true);
-            clearProviders();
-            registerAllProviders(env);
+            const row = getAdminClient()
+              .database.sqlite.prepare(
+                "SELECT status FROM background_jobs WHERE id=?",
+              )
+              .get(jobId) as { status: string } | undefined;
+            if (row?.status === "canceled")
+              controller.abort(new JobCanceledError("Job was canceled."));
           } catch (error) {
-            structuredLogger.error("worker_provider_settings_reload_failed", {
+            structuredLogger.warn("worker_job_cancellation_check_failed", {
               tag,
+              jobId,
               error,
             });
           }
-        }
-
-        for (const msg of messages) {
-          const ctx: ExecutorContext = {
-            ...baseCtx,
+        };
+        const timer = setInterval(checkCanceled, 500);
+        return withQueueClaim(env.dataRoot, claim, () =>
+          processMessage(
             queue,
-            msgId: msg.msg_id,
-            renewVt: async (vtSeconds: number) => {
-              try {
-                await queueClient.setVt(queue, msg.msg_id, vtSeconds);
-              } catch (e) {
-                structuredLogger.warn(
-                  "worker_visibility_timeout_renew_failed",
-                  {
-                    tag,
-                    msgId: msg.msg_id,
-                    error: e,
-                  },
-                );
-              }
+            msg,
+            {
+              ...baseCtx,
+              queue,
+              msgId: msg.msg_id,
+              signal: controller.signal,
+              beginSubmission: (provider, recoveryKey, canCancel) =>
+                jobService.beginProviderSubmission(
+                  String(jobId),
+                  provider,
+                  recoveryKey,
+                  canCancel,
+                ),
+              renewVt: async (vtSeconds: number) => {
+                try {
+                  if (!(await queueClient.setVt(claim, vtSeconds))) {
+                    controller.abort(
+                      new QueueLeaseLostError(
+                        "Worker no longer holds the queue lease.",
+                      ),
+                    );
+                    structuredLogger.warn("worker_visibility_lease_lost", {
+                      tag,
+                      msgId: msg.msg_id,
+                    });
+                  }
+                } catch (error) {
+                  structuredLogger.warn(
+                    "worker_visibility_timeout_renew_failed",
+                    { tag, msgId: msg.msg_id, error },
+                  );
+                }
+              },
             },
-          };
-          const task = processMessage(queue, msg, ctx, tag)
-            .catch((error) =>
-              structuredLogger.error("worker_job_processing_failed", {
-                tag,
-                jobId: msg.message.job_id,
-                error,
-              }),
-            )
-            .finally(() => inFlight.delete(task));
-          inFlight.add(task);
-        }
-      } catch (err) {
-        structuredLogger.error("worker_queue_poll_failed", {
-          tag,
-          queue,
-          error: err,
-        });
-      }
-    }
+            tag,
+          ),
+        )
+          .catch((error) => {
+            if (!(error instanceof QueueLeaseLostError)) throw error;
+            structuredLogger.warn("worker_visibility_lease_lost", {
+              tag,
+              msgId: msg.msg_id,
+            });
+          })
+          .finally(() => clearInterval(timer));
+      },
+      tag,
+    });
+  } finally {
+    process.off("SIGINT", onStop);
+    process.off("SIGTERM", onStop);
+    await queueClient.shutdown();
+    closeSqlite(env.dataRoot);
+    structuredLogger.info("worker_shutdown_complete", { tag });
   }
+}
+
+export async function runWorkerLoop({
+  signal,
+  pollIntervalMs,
+  concurrency,
+  read,
+  prepareBatch,
+  process,
+  tag,
+}: {
+  signal: AbortSignal;
+  pollIntervalMs: number;
+  concurrency: Readonly<Record<string, number>>;
+  read: (
+    queue: string,
+    visibilitySeconds: number,
+    count: number,
+  ) => Promise<FileQueueMessage[]>;
+  prepareBatch: () => Promise<void>;
+  process: (queue: string, message: FileQueueMessage) => Promise<void>;
+  tag: string;
+}) {
+  const queues = QUEUES.map((name) => ({
+    name,
+    cap: concurrency[name] ?? 1,
+    tasks: new Set<Promise<void>>(),
+  }));
+  let wake: (() => void) | undefined;
+  let released = false;
+  try {
+    while (!signal.aborted) {
+      let started = false;
+      let readFailed = false;
+      released = false;
+      for (const { name, cap, tasks } of queues) {
+        if (signal.aborted) break;
+        const available = cap - tasks.size;
+        if (available <= 0) continue;
+
+        try {
+          const messages = await read(
+            name,
+            VT_BY_QUEUE[name] ?? 120,
+            available,
+          );
+          if (!messages.length || signal.aborted) continue;
+          await prepareBatch();
+          // A batch returned during shutdown can become visible when its lease expires.
+          if (signal.aborted) break;
+          for (const message of messages) {
+            const task = process(name, message)
+              .catch((error) =>
+                structuredLogger.error("worker_job_processing_failed", {
+                  tag,
+                  jobId: message.message.job_id,
+                  error,
+                }),
+              )
+              .finally(() => {
+                tasks.delete(task);
+                released = true;
+                wake?.();
+              });
+            tasks.add(task);
+          }
+          started = true;
+        } catch (error) {
+          readFailed = true;
+          structuredLogger.error("worker_queue_poll_failed", {
+            tag,
+            queue: name,
+            error,
+          });
+        }
+      }
+      if (signal.aborted) break;
+      if (!readFailed && (started || released)) continue;
+
+      const hasCapacity = queues.some(({ cap, tasks }) => tasks.size < cap);
+      await new Promise<void>((resolve) => {
+        const timer =
+          hasCapacity || readFailed
+            ? setTimeout(() => finish(), pollIntervalMs)
+            : undefined;
+        const finish = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", finish);
+          wake = undefined;
+          resolve();
+        };
+        signal.addEventListener("abort", finish, { once: true });
+        if (!readFailed) wake = finish;
+      });
+    }
+  } finally {
+    const tasks = queues.flatMap((queue) => [...queue.tasks]);
+    structuredLogger.info("worker_shutdown_started", {
+      tag,
+      inFlight: tasks.length,
+    });
+    await Promise.allSettled(tasks);
+  }
+}
+
+function claimFor(queue: string, msg: FileQueueMessage): QueueClaim {
+  return { queue, messageId: msg.msg_id, version: msg.read_ct };
 }
 
 export async function processMessage(
@@ -251,6 +363,7 @@ export async function processMessage(
   ctx: ExecutorContext,
   tag: string,
 ) {
+  const claim = claimFor(queue, msg);
   const jobId = msg.message.job_id as string;
   const jobType =
     (msg.message.job_type as BackgroundJobType) ?? QUEUE_TO_TYPE[queue];
@@ -261,7 +374,7 @@ export async function processMessage(
       queue,
       message: msg.message,
     });
-    await ctx.queueClient.archive(queue, msg.msg_id);
+    await ctx.queueClient.archive(claim);
     return;
   }
 
@@ -271,7 +384,7 @@ export async function processMessage(
     ["canceled", "succeeded", "dead_letter"].includes(job.status) ||
     (policy?.failureMode === "fail" && job.status === "failed")
   ) {
-    await ctx.queueClient.archive(queue, msg.msg_id);
+    await ctx.queueClient.archive(claim);
     return;
   }
 
@@ -291,19 +404,29 @@ export async function processMessage(
   const executor = getExecutor(jobType);
   if (!executor || !policy) {
     structuredLogger.error("worker_executor_missing", { tag, jobId, jobType });
-    await ctx.jobService.markFailed(
+    await ctx.jobService.settleClaimedJob(
+      claim,
       jobId,
-      "no_executor",
-      `No executor registered for ${jobType}`,
+      {
+        status: "failed",
+        errorCode: "no_executor",
+        errorMessage: `No executor registered for ${jobType}`,
+      },
+      true,
     );
-    await ctx.queueClient.archive(queue, msg.msg_id);
     return;
   }
 
-  // Increment attempt count
-  const attempts = policy.incrementAttempt
-    ? await ctx.jobService.incrementAttempt(jobId)
-    : undefined;
+  const started = await ctx.jobService.claimJobForExecution(
+    claim,
+    jobId,
+    policy.incrementAttempt,
+  );
+  if (!started) {
+    await ctx.queueClient.archive(claim);
+    return;
+  }
+  const attempts = policy.incrementAttempt ? started : undefined;
   const heartbeatSeconds = policy.heartbeatSeconds;
   const heartbeat = heartbeatSeconds
     ? setInterval(
@@ -318,15 +441,23 @@ export async function processMessage(
 
   let jobCompleted = false;
   try {
-    // Mark running
-    await ctx.jobService.markRunning(jobId);
+    ctx.signal?.throwIfAborted();
     const result = await executor(
       jobId,
       msg.message as Record<string, unknown>,
       ctx,
     );
-    await ctx.jobService.markSucceeded(jobId, result);
-    await ctx.queueClient.deleteMsg(queue, msg.msg_id);
+    const applied = await ctx.jobService.settleClaimedJob(
+      claim,
+      jobId,
+      { status: "succeeded", result },
+      true,
+    );
+    if (!applied) {
+      await ctx.queueClient.archive(claim);
+      jobCompleted = true;
+      return;
+    }
     jobCompleted = true;
     structuredLogger.info("worker_job_succeeded", {
       tag,
@@ -334,6 +465,19 @@ export async function processMessage(
       elapsedMs: Date.now() - startTime,
     });
   } catch (err) {
+    const reason = ctx.signal?.aborted ? ctx.signal.reason : err;
+    if (
+      reason instanceof JobCanceledError ||
+      (reason as { code?: string })?.code === "job_canceled"
+    ) {
+      await ctx.queueClient.archive(claim);
+      jobCompleted = true;
+      return;
+    }
+    if (reason instanceof QueueLeaseLostError) {
+      jobCompleted = true;
+      throw reason;
+    }
     const errorMessage = err instanceof Error ? err.message : String(err);
     const errorCode = (err as { code?: string })?.code ?? "executor_error";
 
@@ -346,8 +490,12 @@ export async function processMessage(
       return;
     }
     if (policy.failureMode === "fail") {
-      await ctx.jobService.markFailed(jobId, errorCode, errorMessage);
-      await ctx.queueClient.archive(queue, msg.msg_id);
+      await ctx.jobService.settleClaimedJob(
+        claim,
+        jobId,
+        { status: "failed", errorCode, errorMessage },
+        true,
+      );
       jobCompleted = true;
       structuredLogger.error("worker_image_job_failed", {
         tag,
@@ -377,8 +525,12 @@ export async function processMessage(
       attempt_count >= max_attempts || NON_RETRYABLE_CODES.has(errorCode);
 
     if (shouldDeadLetter) {
-      await ctx.jobService.markDeadLetter(jobId, errorCode, errorMessage);
-      await ctx.queueClient.archive(queue, msg.msg_id);
+      await ctx.jobService.settleClaimedJob(
+        claim,
+        jobId,
+        { status: "dead_letter", errorCode, errorMessage },
+        true,
+      );
       jobCompleted = true;
 
       structuredLogger.error("worker_job_dead_lettered", {
@@ -389,7 +541,12 @@ export async function processMessage(
         error: errorMessage,
       });
     } else {
-      await ctx.jobService.markFailed(jobId, errorCode, errorMessage);
+      await ctx.jobService.settleClaimedJob(
+        claim,
+        jobId,
+        { status: "failed", errorCode, errorMessage },
+        false,
+      );
       jobCompleted = true;
       // Message will re-appear after VT expires for retry
       structuredLogger.warn("worker_job_retryable_failure", {
@@ -408,10 +565,16 @@ export async function processMessage(
       try {
         const current = await ctx.jobService.getJobAdmin(jobId);
         if (current.status === "running") {
-          await ctx.jobService.markFailed(
+          await ctx.jobService.settleClaimedJob(
+            claim,
             jobId,
-            "worker_crash",
-            "Job was left in running state due to worker failure",
+            {
+              status: "failed",
+              errorCode: "worker_crash",
+              errorMessage:
+                "Job was left in running state due to worker failure",
+            },
+            false,
           );
           structuredLogger.error("worker_job_orphaned_running_state", {
             tag,
@@ -428,10 +591,6 @@ export async function processMessage(
       }
     }
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 if (

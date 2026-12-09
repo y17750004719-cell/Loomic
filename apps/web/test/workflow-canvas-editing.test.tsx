@@ -209,52 +209,35 @@ it("preserves Shift+Enter and the model dialog's keyboard input", async () => {
   expect(generate).not.toHaveBeenCalled();
 });
 
-it("clamps the composer on both axes and recomputes its bounds on resize", () => {
-  let width = 650;
-  let height = 600;
+it("keeps the composer rigidly anchored below the node across canvas edges", () => {
   const measurements = [
-    vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockImplementation(() => width),
-    vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockImplementation(() => height),
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(450),
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(220),
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(650),
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600),
   ];
-  const resize = vi.fn<() => void>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(callback: () => void) {
-        resize.mockImplementation(callback);
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
   try {
     const detail = emptyCanvas();
     const node = canvas().content.nodes[0];
     assert(node);
-    detail.content.nodes = [{ ...node, position: { x: 540, y: 490 } }];
+    detail.content.nodes = [
+      { ...node, width: 300, height: 300, position: { x: 540, y: 490 } },
+    ];
     const view = show(detail);
     const composer = view.container.querySelector("[data-generator-composer]");
     expect(composer?.parentElement?.parentElement).toHaveClass(
-      "z-[35]",
+      "z-[25]",
       "overflow-hidden",
     );
-    expect(composer).toHaveStyle({ left: "413px", top: "368px" });
-    width = 600;
-    height = 500;
-    act(() => resize());
-    expect(composer).toHaveStyle({ left: "363px", top: "268px" });
+    expect(composer).toHaveStyle({
+      left: "690px",
+      top: "798px",
+      transform: "translateX(-50%)",
+    });
     act(() =>
       flow.props.onNodesChange?.([
         { type: "position", id: node.id, position: { x: -600, y: -600 } },
       ]),
     );
-    expect(composer).toHaveStyle({ left: "237px", top: "12px" });
+    expect(composer).toHaveStyle({ left: "-450px", top: "-292px" });
   } finally {
     for (const measurement of measurements) measurement.mockRestore();
   }
@@ -1272,6 +1255,52 @@ describe("workflow editing and persistence", () => {
         expect.objectContaining({ id: result.id }),
       ]),
     );
+  });
+
+  it("keeps a divergent draft across reload and checks the new base version when explicitly saving it", async () => {
+    window.localStorage.clear();
+    const detail = canvas();
+    const remote = { ...detail, version: 2, content: {
+      ...detail.content,
+      nodes: detail.content.nodes.map((node) => node.id === "generator" ? { ...node, position: { x: 900, y: 12 } } : node),
+    } };
+    api.fetchWorkflowCanvas.mockResolvedValue({ canvas: remote });
+    api.saveWorkflowCanvas.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "canvas_version_conflict" }));
+    const first = show(detail);
+    act(() => flow.props.onNodesChange?.([{ type: "position", id: "generator", position: { x: 42, y: 91 } }]));
+    fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+    await screen.findByRole("button", { name: "恢复草稿" });
+    expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
+    expect(remote.content.nodes.find((node) => node.id === "generator")?.position).toEqual({ x: 900, y: 12 });
+    first.unmount();
+
+    show(remote);
+    fireEvent.click(await screen.findByRole("button", { name: "恢复草稿" }));
+    await waitFor(() => expect(screen.getByText("已恢复到编辑区，等待保存画布。")).toBeInTheDocument());
+    expect(flow.props.nodes?.find((node) => node.id === "generator")?.position).toEqual({ x: 42, y: 91 });
+    expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
+    api.saveWorkflowCanvas.mockResolvedValueOnce({ version: 3 });
+    fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "恢复草稿" })).toBeNull());
+    expect(api.saveWorkflowCanvas.mock.calls.at(-1)?.[3]).toBe(2);
+  });
+
+  it("offers immediate conflict download when browser storage is full", async () => {
+    window.localStorage.clear();
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    try {
+      const detail = canvas();
+      api.fetchWorkflowCanvas.mockResolvedValue({ canvas: { ...detail, version: 2, content: { ...detail.content, viewport: { x: 90, y: 40, zoom: 1 } } } });
+      api.saveWorkflowCanvas.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "canvas_version_conflict" }));
+      show(detail);
+      act(() => flow.props.onNodesChange?.([{ type: "position", id: "generator", position: { x: 31, y: 22 } }]));
+      fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+      expect(await screen.findByRole("button", { name: "下载草稿" })).toBeInTheDocument();
+      expect(screen.getByText("浏览器无法保存此草稿，请下载后再离开。")).toBeInTheDocument();
+      expect(flow.props.nodes?.find((node) => node.id === "generator")?.position).toEqual({ x: 31, y: 22 });
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it("undoes and redoes edits, clears redo on a new edit and leaves text-field shortcuts alone", async () => {

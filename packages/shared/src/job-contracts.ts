@@ -158,6 +158,9 @@ export const backgroundJobSchema = z.object({
   canceled_at: z.string().nullable(),
   vendor_prediction_id: z.string().nullable().optional(),
   vendor_name: z.string().nullable().optional(),
+  remote_cancel_status: z
+    .enum(["pending", "confirmed", "rejected", "local_stop"])
+    .optional(),
   generation_completed_at: z.string().nullable().optional(),
   download_completed_at: z.string().nullable().optional(),
 });

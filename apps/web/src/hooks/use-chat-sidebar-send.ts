@@ -23,7 +23,12 @@ import type {
 import type { ChatInputHandle } from "../components/chat-input";
 import { buildChatDraft } from "../lib/chat-message-draft";
 import { clientLogger } from "../lib/client-logger";
-import { type ChatStreamResume, runChatStream } from "../lib/run-chat-stream";
+import {
+  ChatReplySaveError,
+  ChatSessionBusyError,
+  type ChatStreamResume,
+  runChatStream,
+} from "../lib/run-chat-stream";
 import { saveMessage } from "../lib/server-api";
 import type { Message } from "./use-chat-sessions";
 import type { ReadyAttachment } from "./use-image-attachments";
@@ -367,6 +372,8 @@ export function useChatSidebarSend({
             }
             applyStreamEvent(event, assistantId, currentSessionId);
             onStreamEvent?.(event, currentSessionId);
+            if (event.type === "run.save_pending")
+              showToast("回复暂未保存，正在重试。", "error");
             const backendInserted =
               event.type === "tool.completed" &&
               event.output &&
@@ -409,9 +416,14 @@ export function useChatSidebarSend({
             currentSessionId,
           );
           updateSessionMessages(currentSessionId, (prev) =>
-            prev.map((item) =>
-              item.id === assistantId ? { ...item, pending: false } : item,
-            ),
+            prev
+              .filter(
+                (item) =>
+                  item.id !== assistantId || item.contentBlocks.length > 0,
+              )
+              .map((item) =>
+                item.id === assistantId ? { ...item, pending: false } : item,
+              ),
           );
           void reloadMessages?.(currentSessionId);
         }
@@ -429,6 +441,11 @@ export function useChatSidebarSend({
           if (queuedMessage) messageQueue?.remove(queuedMessage.id);
           return;
         }
+        if (error instanceof ChatReplySaveError) {
+          showToast(error.message, "error");
+          if (queuedMessage) messageQueue?.remove(queuedMessage.id);
+          return;
+        }
         console.error("[chat] Send failed:", error);
         if (activeSessionIdRef.current === currentSessionId) {
           setFailure({
@@ -438,7 +455,18 @@ export function useChatSidebarSend({
             queued,
           });
           if (queued) messageQueue?.updateStatus(message.id, "failed");
-          showToast("Message failed. Queue paused.", "error");
+          showToast(
+            error instanceof ChatSessionBusyError
+              ? error.message
+              : "Message failed. Queue paused.",
+            "error",
+          );
+        }
+        if (error instanceof ChatSessionBusyError) {
+          updateSessionMessages(currentSessionId, (prev) =>
+            prev.filter((item) => item.id !== assistantId),
+          );
+          return;
         }
         updateSessionMessages(currentSessionId, (prev) =>
           prev.map((message) => {

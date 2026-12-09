@@ -87,25 +87,33 @@ describe("ConnectionManager", () => {
     );
     manager.remove("c1");
     expect(manager.get("c1")).toBeUndefined();
-    manager.setActiveRun("canvas-1", "run-1");
+    const claim = manager.claimRun("canvas-1", "session-1");
+    claim?.accept("run-1", 0);
     expect(manager.getActiveRun("canvas-1")?.runId).toBe("run-1");
-    manager.clearActiveRun("canvas-1", "run-1");
+    claim?.release();
     expect(manager.getActiveRun("canvas-1")).toBeNull();
     manager.dispose();
   });
 
-  it("keeps runs independent across sessions and ignores stale clears", () => {
+  it("claims an entire thread and ignores stale releases", () => {
     const manager = new ConnectionManager();
-    manager.setActiveRun("canvas", "first", "a");
-    manager.setActiveRun("canvas", "second", "b");
+    const first = manager.claimRun("canvas", "a", "thread-a");
+    expect(first).not.toBeNull();
+    expect(manager.claimRun("canvas", "a", "thread-a")).toBeNull();
+    expect(
+      manager.claimRun("other-canvas", "other-session", "thread-a"),
+    ).toBeNull();
+    expect(manager.getActiveRun("canvas", "a")).toBeNull();
+    first?.accept("first", 1);
+    const second = manager.claimRun("canvas", "b", "thread-b");
+    second?.accept("second", 2);
     expect(manager.getActiveRun("canvas", "a")?.runId).toBe("first");
     expect(manager.getActiveRun("canvas")?.runId).toBe("second");
-
-    manager.clearActiveRun("canvas", "first", "b");
-    expect(manager.getActiveRun("canvas", "b")?.runId).toBe("second");
-    manager.setActiveRun("canvas", "replacement", "a");
-    manager.clearActiveRun("canvas", "first", "a");
-    manager.clearActiveRun("canvas", "second", "b");
+    first?.release();
+    const replacement = manager.claimRun("canvas", "a", "thread-a");
+    replacement?.accept("replacement", 3);
+    first?.release();
+    second?.release();
     expect(manager.getActiveRun("canvas", "a")?.runId).toBe("replacement");
     expect(manager.getActiveRun("canvas", "b")).toBeNull();
   });

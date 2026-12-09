@@ -173,13 +173,16 @@ export type ServerEnv = {
   volcesBaseUrl?: string;
   skillsRoot?: string;
   webOrigin: string;
-  workerConcurrency?: number;
   workerImageConcurrency?: number;
   workerVideoConcurrency?: number;
   workerId?: string;
   workerPollIntervalMs?: number;
-  workerMaxBatchSize?: number;
 };
+
+function positiveWorkerInteger(value?: number | string) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
 
 export function loadServerEnv(
   overrides: Partial<ServerEnv> = {},
@@ -239,33 +242,17 @@ export function loadServerEnv(
       normalizeOptionalString(source.LOOMIC_SKILLS_ROOT) ??
         join(PROJECT_ROOT, "skills"),
     );
-  const workerConcurrency =
-    overrides.workerConcurrency ??
-    (source.WORKER_CONCURRENCY
-      ? Number.parseInt(source.WORKER_CONCURRENCY, 10)
-      : undefined);
-  const workerImageConcurrency =
-    overrides.workerImageConcurrency ??
-    (source.WORKER_IMAGE_CONCURRENCY
-      ? Number.parseInt(source.WORKER_IMAGE_CONCURRENCY, 10)
-      : undefined);
-  const workerVideoConcurrency =
-    overrides.workerVideoConcurrency ??
-    (source.WORKER_VIDEO_CONCURRENCY
-      ? Number.parseInt(source.WORKER_VIDEO_CONCURRENCY, 10)
-      : undefined);
+  const workerImageConcurrency = positiveWorkerInteger(
+    overrides.workerImageConcurrency ?? source.WORKER_IMAGE_CONCURRENCY,
+  );
+  const workerVideoConcurrency = positiveWorkerInteger(
+    overrides.workerVideoConcurrency ?? source.WORKER_VIDEO_CONCURRENCY,
+  );
   const workerId =
     overrides.workerId ?? normalizeOptionalString(source.WORKER_ID);
-  const workerPollIntervalMs =
-    overrides.workerPollIntervalMs ??
-    (source.WORKER_POLL_INTERVAL_MS
-      ? Number.parseInt(source.WORKER_POLL_INTERVAL_MS, 10)
-      : undefined);
-  const workerMaxBatchSize =
-    overrides.workerMaxBatchSize ??
-    (source.WORKER_MAX_BATCH_SIZE
-      ? Number.parseInt(source.WORKER_MAX_BATCH_SIZE, 10)
-      : undefined);
+  const workerPollIntervalMs = positiveWorkerInteger(
+    overrides.workerPollIntervalMs ?? source.WORKER_POLL_INTERVAL_MS,
+  );
 
   // Explicit LOOMIC_AGENT_MODEL always takes precedence. Otherwise use an
   // enabled chat connection, official Google, or the configured Responses default.
@@ -307,12 +294,10 @@ export function loadServerEnv(
     ...(volcesApiKey ? { volcesApiKey } : {}),
     ...(volcesBaseUrl ? { volcesBaseUrl } : {}),
     ...(skillsRoot ? { skillsRoot } : {}),
-    ...(workerConcurrency ? { workerConcurrency } : {}),
     ...(workerImageConcurrency ? { workerImageConcurrency } : {}),
     ...(workerVideoConcurrency ? { workerVideoConcurrency } : {}),
     ...(workerId ? { workerId } : {}),
     ...(workerPollIntervalMs ? { workerPollIntervalMs } : {}),
-    ...(workerMaxBatchSize ? { workerMaxBatchSize } : {}),
   };
 }
 

@@ -122,6 +122,34 @@ it("prevents native image dragging and keeps a finite position at zero width", (
   expect(onDragStart).toHaveBeenCalledOnce();
 });
 
+it("in handle-only mode leaves the image available for panning and focuses the splitter from its hit area", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const onPositionChange = vi.fn();
+  const capture = vi.fn();
+  render(<Slider dragMode="handle-only" onPositionChange={onPositionChange} />);
+  const frame = screen.getByTestId("frame");
+  const handle = screen.getByRole("slider");
+  const hit = handle.querySelector('[data-slot="compare-slider-handle-hit"]');
+  if (!hit) throw new Error("Missing slider hit area");
+  Object.assign(frame, {
+    getBoundingClientRect: () => new DOMRect(100, 0, 200, 150),
+    setPointerCapture: capture,
+  });
+
+  expect(fireEvent.pointerDown(frame, { clientX: 150 })).toBe(true);
+  fireEvent.pointerMove(frame, { clientX: 175 });
+  fireEvent.pointerUp(frame);
+  expect(onPositionChange).not.toHaveBeenCalled();
+  expect(capture).not.toHaveBeenCalled();
+
+  expect(fireEvent.pointerDown(hit, { clientX: 210 })).toBe(false);
+  fireEvent.pointerMove(frame, { clientX: 250 });
+  fireEvent.pointerUp(frame);
+  expect(capture).toHaveBeenCalledOnce();
+  expect(onPositionChange.mock.calls.flat()).toEqual([0.55, 0.75]);
+  expect(handle).toHaveFocus();
+});
+
 it("reports the next value in controlled mode and follows external reset", () => {
   const onPositionChange = vi.fn();
   const { rerender } = render(

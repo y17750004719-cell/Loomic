@@ -1,7 +1,8 @@
-import { GoogleGenAI } from "@google/genai";
+import { GenerateVideosOperation, GoogleGenAI } from "@google/genai";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
+  AsyncVideoPrediction,
   GeneratedVideo,
   VideoGenerateParams,
   VideoModelInfo,
@@ -225,6 +226,7 @@ export class GoogleVideoProvider implements VideoProvider {
   readonly models: readonly VideoModelInfo[];
 
   private client: GoogleGenAI;
+  readonly recoveryKey: string;
   private apiKey: string;
   private modelMap: Record<string, string>;
 
@@ -259,6 +261,9 @@ export class GoogleVideoProvider implements VideoProvider {
           }))
       : GOOGLE_VIDEO_MODELS;
     this.apiKey = apiKey;
+    this.recoveryKey = new URL(
+      options.baseUrl ?? "https://generativelanguage.googleapis.com",
+    ).origin;
     this.client = new GoogleGenAI({
       apiKey,
       ...(options.baseUrl
@@ -267,7 +272,7 @@ export class GoogleVideoProvider implements VideoProvider {
     });
   }
 
-  async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
+  private async submit(params: VideoGenerateParams) {
     const apiModel = this.modelMap[params.model];
     if (!apiModel) {
       throw new GenerationError(
@@ -336,6 +341,7 @@ export class GoogleVideoProvider implements VideoProvider {
           durationSeconds,
           resolution,
           numberOfVideos: 1,
+          ...(params.signal ? { abortSignal: params.signal } : {}),
         },
       });
     } catch (err) {
@@ -359,32 +365,85 @@ export class GoogleVideoProvider implements VideoProvider {
       );
     }
 
-    // Poll until the operation completes or we hit the timeout.
-    const deadline = Date.now() + MAX_POLL_DURATION_MS;
-    while (!operation.done) {
-      if (Date.now() >= deadline) {
-        throw new GenerationError(
-          PROVIDER_NAME,
-          "timeout",
-          `Video generation timed out after ${MAX_POLL_DURATION_MS / 1000}s`,
-        );
-      }
-      await sleep(POLL_INTERVAL_MS);
-      try {
-        operation = await this.client.operations.getVideosOperation({
-          operation,
-        });
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        structuredLogger.error("google_video_poll_failed", { error: detail });
-        throw new GenerationError(
-          PROVIDER_NAME,
-          "api_error",
-          "Video generation status check failed. Please try again.",
-        );
-      }
-    }
+    return {
+      operation,
+      durationSeconds,
+      ...resolutionToDimensions(resolution, aspectRatio),
+    };
+  }
 
+  async createPrediction(
+    params: VideoGenerateParams,
+  ): Promise<AsyncVideoPrediction> {
+    const { operation, width, height, durationSeconds } =
+      await this.submit(params);
+    if (!operation.name)
+      throw new GenerationError(
+        this.name,
+        "provider_recovery_unavailable",
+        "Provider response does not contain an operation ID.",
+      );
+    return {
+      id: operation.name,
+      status: "processing",
+      width,
+      height,
+      durationSeconds,
+    };
+  }
+
+  async getPrediction(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncVideoPrediction> {
+    const reference = new GenerateVideosOperation();
+    reference.name = id;
+    let operation: GenerateVideosOperation;
+    try {
+      operation = await this.client.operations.getVideosOperation({
+        operation: reference,
+        ...(signal ? { config: { abortSignal: signal } } : {}),
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      const status = (error as { status?: number }).status;
+      throw new GenerationError(
+        this.name,
+        !status || status === 429 || status >= 500
+          ? "provider_query_unavailable"
+          : "provider_query_failed",
+        "Could not query the existing video operation.",
+      );
+    }
+    if (!operation.done) return { id, status: "processing" };
+    const video = this.completedVideo(operation);
+    const mimeType = video?.mimeType ?? "video/mp4";
+    const output = video?.uri;
+    if (!output)
+      throw new GenerationError(
+        this.name,
+        "provider_result_missing",
+        "Provider returned no video output.",
+      );
+    return { id, status: "succeeded", mimeType, output };
+  }
+
+  async downloadPrediction(
+    output: string,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const url = new URL(output);
+    if (url.protocol !== "https:")
+      throw new Error("Invalid Google video download URL.");
+    const headers =
+      url.origin === this.recoveryKey ||
+      url.hostname === "generativelanguage.googleapis.com"
+        ? { "x-goog-api-key": this.apiKey }
+        : undefined;
+    return fetch(url, { signal, ...(headers ? { headers } : {}) });
+  }
+
+  private completedVideo(operation: GenerateVideosOperation) {
     // Check for operation-level errors.
     if (operation.error) {
       structuredLogger.error("google_video_operation_failed", {
@@ -430,7 +489,42 @@ export class GoogleVideoProvider implements VideoProvider {
         "Veo returned no generated videos",
       );
     }
-    const video = generatedVideo.video;
+    return generatedVideo.video;
+  }
+
+  async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
+    const submitted = await this.submit(params);
+    let { operation } = submitted;
+    const { width, height, durationSeconds } = submitted;
+    // Poll until the operation completes or we hit the timeout.
+    const deadline = Date.now() + MAX_POLL_DURATION_MS;
+    while (!operation.done) {
+      if (Date.now() >= deadline) {
+        throw new GenerationError(
+          PROVIDER_NAME,
+          "timeout",
+          `Video generation timed out after ${MAX_POLL_DURATION_MS / 1000}s`,
+        );
+      }
+      await sleep(POLL_INTERVAL_MS);
+      params.signal?.throwIfAborted();
+      try {
+        operation = await this.client.operations.getVideosOperation({
+          operation,
+          ...(params.signal ? { config: { abortSignal: params.signal } } : {}),
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        structuredLogger.error("google_video_poll_failed", { error: detail });
+        throw new GenerationError(
+          PROVIDER_NAME,
+          "api_error",
+          "Video generation status check failed. Please try again.",
+        );
+      }
+    }
+
+    const video = this.completedVideo(operation);
     if (!video?.uri) {
       throw new GenerationError(
         PROVIDER_NAME,
@@ -438,8 +532,6 @@ export class GoogleVideoProvider implements VideoProvider {
         "Veo returned no video URI",
       );
     }
-
-    const { width, height } = resolutionToDimensions(resolution, aspectRatio);
 
     // The Veo download URI requires authentication. Append the API key so
     // the worker can fetch it with a plain `fetch()` call. This URL is only

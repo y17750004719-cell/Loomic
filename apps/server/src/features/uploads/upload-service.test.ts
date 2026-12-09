@@ -1,7 +1,26 @@
+import { statSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import type { FileDatabase } from "../../database/file-store.js";
 import type { AuthenticatedUser } from "../../database/user.js";
+import { writeClaimedAsset } from "../../storage/local-assets.js";
 import { createUploadService } from "./upload-service.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, statSync: vi.fn(fs.statSync) };
+});
 
 const user: AuthenticatedUser = {
   id: "user-1",
@@ -121,4 +140,78 @@ describe("upload service", () => {
     expect(remove).toHaveBeenCalledWith([expect.stringContaining("image.png")]);
     expect(deleteAsset).toHaveBeenCalled();
   });
+});
+
+it("rejects a registered asset when only its size changes inside the write lock", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-claimed-asset-"));
+  const bucket = "project-assets";
+  const objectPath = "video.mp4";
+  const target = join(root, bucket, objectPath);
+  const content = Buffer.from("original");
+  const database = {
+    storageRoot: root,
+    sqlite: { prepare: () => ({ get: () => ({ registered: 1 }) }) },
+    withWriteLock: async (write: () => void) => write(),
+  } as unknown as FileDatabase;
+  try {
+    await mkdir(join(root, bucket));
+    await writeFile(target, content);
+    await expect(writeClaimedAsset(database, bucket, objectPath, content))
+      .resolves.toBe(content.length);
+    const existing = await stat(target);
+    vi.mocked(statSync).mockReturnValueOnce(
+      Object.assign(existing, { size: existing.size + 1 }),
+    );
+    await expect(writeClaimedAsset(database, bucket, objectPath, content))
+      .rejects.toThrow("already registered with different content");
+    expect(await readFile(target)).toEqual(content);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("binds file identity and range metadata to the opened descriptor across replacement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-asset-identity-"));
+  const bucket = "project-assets";
+  const object_path = "video.mp4";
+  const target = join(root, bucket, object_path);
+  const query = {
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    single: vi
+      .fn()
+      .mockResolvedValue({
+        data: { bucket, object_path, mime_type: "video/mp4" },
+      }),
+  };
+  const service = createUploadService({
+    localStorageRoot: root,
+    createUserClient: () => ({ from: () => query }) as never,
+  });
+  try {
+    await mkdir(join(root, bucket));
+    await writeFile(target, "first");
+    const original = await service.openAssetFile!(user, "video");
+    try {
+      await writeFile(`${target}.next`, "other");
+      await rename(`${target}.next`, target);
+      const replacement = await service.openAssetFile!(user, "video");
+      try {
+        expect(replacement.version).not.toBe(original.version);
+        expect(original.length).toBe(5);
+        expect(String(await original.handle.readFile())).toBe("first");
+        expect(String(await replacement.handle.readFile())).toBe("other");
+        await expect(service.getAssetFile!(user, "video")).resolves.toEqual({
+          buffer: Buffer.from("other"),
+          mimeType: "video/mp4",
+        });
+      } finally {
+        await replacement.handle.close();
+      }
+    } finally {
+      await original.handle.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

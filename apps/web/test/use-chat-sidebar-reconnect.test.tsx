@@ -456,3 +456,63 @@ it("keeps a resumed placeholder across a second disconnect and releases it on a 
   expect(result.current.streaming).toBe(false);
   expect(result.current.messages.map(({ id }) => id)).toEqual(["history"]);
 });
+
+it("keeps prepended history and fetches the gap when a whole new page arrives offline", async () => {
+  const line = (id: string, second: number) => ({
+    ...history,
+    id,
+    createdAt: new Date(Date.UTC(2026, 11, 5, 0, 0, second)).toISOString(),
+  });
+  const older = line("older", 1);
+  const initial = line("initial", 2);
+  const gap = line("gap", 3);
+  const latest = line("latest", 4);
+  fetchMessages.mockResolvedValueOnce({
+    messages: [initial],
+    nextCursor: "back",
+  });
+  const { result } = setupReal({ connected: false });
+  await waitFor(() => expect(result.current.hasOlder).toBe(true));
+  expect(result.current.messages.map(({ id }) => id)).toEqual(["initial"]);
+  fetchMessages.mockResolvedValueOnce({
+    messages: [older, initial],
+    nextCursor: null,
+  });
+  const anchor = vi.fn();
+  await act(() => result.current.loadOlder(anchor));
+  expect(anchor).toHaveBeenCalledOnce();
+  expect(result.current.messages.map(({ id }) => id)).toEqual([
+    "older",
+    "initial",
+  ]);
+  expect(result.current.hasOlder).toBe(false);
+  act(() =>
+    result.current.updateSessionMessages("session", (previous) => [
+      ...previous,
+      { id: "live", role: "assistant", contentBlocks: [], pending: true },
+    ]),
+  );
+  fetchMessages.mockResolvedValueOnce({
+    messages: [latest],
+    nextCursor: "latest-back",
+  });
+  fetchMessages.mockResolvedValueOnce({
+    messages: [gap, latest],
+    nextCursor: null,
+  });
+  await act(() => result.current.reloadMessages("session"));
+  expect(fetchMessages).toHaveBeenLastCalledWith(
+    "token",
+    "session",
+    { after: JSON.stringify([initial.createdAt, "initial"]), limit: 40 },
+    expect.any(AbortSignal),
+  );
+  expect(result.current.messages.map(({ id }) => id)).toEqual([
+    "older",
+    "initial",
+    "gap",
+    "latest",
+    "live",
+  ]);
+  expect(result.current.hasOlder).toBe(false);
+});

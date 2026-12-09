@@ -4,6 +4,7 @@ import {
   type FileState,
   type RecordData,
   type TransactionContext,
+  type RecordChange,
 } from "../../database/file-store.js";
 import { sqlTable } from "../../database/sqlite-connection.js";
 import {
@@ -118,6 +119,17 @@ export class MediaPersistenceService {
           change.before.object_path !== change.after.object_path ||
           change.before.bucket !== change.after.bucket),
     );
+    const byTable = new Map<string, Map<string, RecordChange>>();
+    for (const change of changes) {
+      const row = change.before ?? change.after;
+      if (!row) continue;
+      const map = byTable.get(change.table) ?? new Map();
+      map.set(
+        String(row.id ?? JSON.stringify([row.namespace, row.key])),
+        change,
+      );
+      byTable.set(change.table, map);
+    }
     for (const change of registered) {
       const asset = change.after;
       if (!asset) continue;
@@ -129,17 +141,13 @@ export class MediaPersistenceService {
           .all(String(asset.id), String(asset.object_path)) as {
           data: string;
         }[];
-        const current = state[table];
+        const updates = byTable.get(table);
         const rows: RecordData[] = candidates.flatMap(({ data }) => {
           const saved = JSON.parse(data) as RecordData;
-          // A deletion or update in this transaction takes precedence over disk.
-          return current
-            ? current.filter(
-                (row) =>
-                  (row.id ?? JSON.stringify([row.namespace, row.key])) ===
-                  (saved.id ?? JSON.stringify([saved.namespace, saved.key])),
-              )
-            : [saved];
+          const change = updates?.get(
+            String(saved.id ?? JSON.stringify([saved.namespace, saved.key])),
+          );
+          return change ? (change.after ? [change.after] : []) : [saved];
         });
         for (const doc of collectReferenceDocuments({ [table]: rows })) {
           const key = referenceKey(doc.type, doc.row.id);

@@ -1,11 +1,13 @@
 "use client";
 import { CanvasEmptyHint } from "@/components/canvas-empty-hint";
+import { CanvasNodeMenu } from "@/components/canvas/canvas-node-menu";
 import {
   type CanvasTool,
   CanvasToolbar,
 } from "@/components/canvas/canvas-toolbar";
 import { useToast } from "@/components/toast";
 import { useBreakpoint } from "@/hooks/use-breakpoint";
+import { SIDEBAR_MAX } from "@/hooks/use-sidebar-resize";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { cancelJob as cancelBackgroundJob } from "@/lib/server-api";
 import {
@@ -23,11 +25,12 @@ import {
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  type XYPosition,
   useNodesInitialized,
   useReactFlow,
 } from "@xyflow/react";
 import { useReducedMotion } from "framer-motion";
-import { ImageUp, X } from "lucide-react";
+import { ImageUp, Sparkles, Video, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEdgeBoxSelection } from "./hooks/use-edge-box-selection";
 import { useImageAction } from "./hooks/use-image-action";
@@ -39,6 +42,7 @@ import {
 } from "./hooks/use-workflow-graph";
 import { useWorkflowHistory } from "./hooks/use-workflow-history";
 import { useWorkflowMedia } from "./hooks/use-workflow-media";
+import { downloadConflictDraft } from "./utils/conflict-drafts";
 import { useWorkflowPersistence } from "./hooks/use-workflow-persistence";
 import { useWorkflowRecovery } from "./hooks/use-workflow-recovery";
 import {
@@ -54,6 +58,7 @@ import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
   WorkflowNode,
+  WorkflowNodeType,
 } from "./types";
 import {
   getWorkflowImageItems,
@@ -86,9 +91,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const [chatOpen, setChatOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 1024,
   );
-  const [sidebarWidth, setSidebarWidth] = useState(400);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_MAX);
   const [activeTool, setActiveTool] =
     useState<Exclude<CanvasTool, "image">>("selection");
+  const [nodeMenu, setNodeMenu] = useState<{
+    position: XYPosition;
+    flowPosition: XYPosition;
+  } | null>(null);
+  const closeNodeMenu = useCallback(() => setNodeMenu(null), []);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const composerBoundaryRef = useRef<HTMLDivElement>(null);
   const canvasPasteTargetRef = useRef<HTMLElement>(null);
@@ -160,14 +170,24 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     graph,
     toast ?? graph.setEditError,
   );
-  const { persistNow, syncRemote, flush, saveError, saveState } =
-    useWorkflowPersistence(
-      props,
-      graph,
-      history.acceptExternal,
-      history.layerHistoryAssetIds,
-      onAgentNodesAdded,
-    );
+  const {
+    persistNow,
+    syncRemote,
+    flush,
+    saveError,
+    saveState,
+    drafts,
+    undurableDraftId,
+    restoredDraft,
+    restoreDraft,
+    discardDraft,
+  } = useWorkflowPersistence(
+    props,
+    graph,
+    history.acceptExternal,
+    history.layerHistoryAssetIds,
+    onAgentNodesAdded,
+  );
 
   const { selectOutput } = useWorkflowMedia(graph);
   const { uploadImage, uploadAsset, appendImage } = useWorkflowUpload(
@@ -224,6 +244,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     ],
   );
   const addonCanvasContexts = useDiscoveredCanvasContexts(addonHost);
+  const enabledAddonNodes = addonNodes.filter((node) => {
+    const context = addonCanvasContexts[node.manifest.id];
+    return !node.isEnabled || node.isEnabled(context);
+  });
   const runNode = useNodeExecution(
     {
       ...props,
@@ -343,17 +367,50 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       )
     );
   };
-  const onToolChange = useCallback((tool: CanvasTool) => {
-    if (tool === "image") {
-      imageInputRef.current?.click();
-      setActiveTool("selection");
-    } else setActiveTool(tool);
-  }, []);
+  const onToolChange = useCallback(
+    (tool: CanvasTool) => {
+      closeNodeMenu();
+      if (tool === "image") {
+        imageInputRef.current?.click();
+        setActiveTool("selection");
+      } else setActiveTool(tool);
+    },
+    [closeNodeMenu],
+  );
+  const canOpenNodeMenu =
+    !referenceSelection && !frameDnd.editingFrameId && activeTool !== "hand";
+  useEffect(() => {
+    if (!canOpenNodeMenu) closeNodeMenu();
+  }, [canOpenNodeMenu, closeNodeMenu]);
+  const handleCanvasDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
+    const { target, clientX, clientY } = event;
+    if (
+      !canOpenNodeMenu ||
+      !(target instanceof Element) ||
+      !target.closest(".react-flow__pane") ||
+      target.closest(
+        ".react-flow__node, .react-flow__edge, .react-flow__handle, .react-flow__panel, [data-generator-composer], [role=toolbar], [role=menu]",
+      )
+    )
+      return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    setNodeMenu({
+      position: { x: clientX - bounds.left, y: clientY - bounds.top },
+      flowPosition: screenToFlowPosition({ x: clientX, y: clientY }),
+    });
+  };
+  const createNodeFromMenu = (type: WorkflowNodeType) => {
+    if (!nodeMenu) return;
+    addNode(type, nodeMenu.flowPosition);
+    setActiveTool("selection");
+    closeNodeMenu();
+  };
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const target = event.target instanceof Element ? event.target : null;
-      if (hasOpenDialog(target)) return;
+      if (hasOpenDialog(target) || target?.closest("[data-canvas-node-menu]"))
+        return;
       if (referenceSelection || edgeCut) {
         setReferenceSelection(null);
         setEdgeCut(null);
@@ -552,12 +609,13 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           aria-label="工作流画布"
           tabIndex={-1}
           onPaste={handleCanvasPaste}
+          onDoubleClick={handleCanvasDoubleClick}
           className="relative min-h-0 min-w-0 flex-1 overflow-hidden outline-none"
         >
           {/* Keep node controls in the canvas layer below the Agent sidebar. */}
           <div
             ref={composerBoundaryRef}
-            className="pointer-events-none absolute inset-y-0 left-0 z-[35] overflow-hidden"
+            className="pointer-events-none absolute inset-y-0 left-0 z-[25] overflow-hidden"
             style={{ right: rightInset }}
           />
           <ReactFlow<WorkflowNode, Edge>
@@ -569,6 +627,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
             onNodeDragStart={(_, node) => {
+              closeNodeMenu();
               frameDnd.startDrag(node);
               history.commit();
               setNodeDragging(true);
@@ -595,9 +654,16 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
                 }),
               });
             }}
-            onSelectionStart={() => setEdgeCut(null)}
+            onSelectionStart={() => {
+              closeNodeMenu();
+              setEdgeCut(null);
+            }}
             onPaneClick={focusCanvasPasteTarget}
             {...viewportMotionHandlers}
+            onMoveStart={(event, viewport) => {
+              closeNodeMenu();
+              viewportMotionHandlers.onMoveStart(event, viewport);
+            }}
             isValidConnection={isValidConnection}
             deleteKeyCode={["Backspace", "Delete"]}
             onBeforeDelete={async ({ nodes, edges }) => {
@@ -624,6 +690,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             nodesDraggable={activeTool !== "hand" && !referenceSelection}
             nodesConnectable={activeTool !== "hand" && !referenceSelection}
             fitView={nodes.length === 0}
+            zoomOnDoubleClick={false}
             minZoom={0.2}
             maxZoom={2}
             className={`workflow-flow${referenceSelection ? " workflow-flow--picking-reference" : ""}`}
@@ -649,6 +716,33 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
                 />
               )}
           </ReactFlow>
+          {nodeMenu && canOpenNodeMenu && (
+            <CanvasNodeMenu
+              position={nodeMenu.position}
+              rightInset={rightInset}
+              onClose={closeNodeMenu}
+              items={[
+                {
+                  id: "image-generator",
+                  label: "图片生成",
+                  icon: <Sparkles className="size-4" />,
+                  onSelect: () => createNodeFromMenu("image-generator"),
+                },
+                {
+                  id: "video-generator",
+                  label: "视频生成",
+                  icon: <Video className="size-4" />,
+                  onSelect: () => createNodeFromMenu("video-generator"),
+                },
+                ...enabledAddonNodes.map((node) => ({
+                  id: node.type,
+                  label: node.menuLabel,
+                  iconSrc: node.menuIconSrc,
+                  onSelect: () => createNodeFromMenu(node.type),
+                })),
+              ]}
+            />
+          )}
         </section>
         {referenceSelection && (
           <output
@@ -687,7 +781,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             canRedo: history.canRedo,
             importImage,
             fitAll: () => void fitView(fitViewOptions),
-            save: persistNow,
+            save: () => persistNow(true),
             saveState,
             addPreview: () => addNode("image-preview"),
           }}
@@ -712,20 +806,15 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             addNode("image-generator");
             setActiveTool("selection");
           }}
-          workflowTools={addonNodes
-            .filter((node) => {
-              const context = addonCanvasContexts[node.manifest.id];
-              return !node.isEnabled || node.isEnabled(context);
-            })
-            .map((n) => ({
-              type: n.type,
-              label: n.menuLabel,
-              iconSrc: n.menuIconSrc,
-              create: () => {
-                addNode(n.type);
-                setActiveTool("selection");
-              },
-            }))}
+          workflowTools={enabledAddonNodes.map((node) => ({
+            type: node.type,
+            label: node.menuLabel,
+            iconSrc: node.menuIconSrc,
+            create: () => {
+              addNode(node.type);
+              setActiveTool("selection");
+            },
+          }))}
           onCreateVideo={() => {
             addNode("video-generator");
             setActiveTool("selection");
@@ -750,13 +839,29 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           empty={nodes.length === 0}
           onOpenChat={() => setChatOpen(true)}
         />
-        {(saveError || graph.editError || imageImportError) && (
-          <p
-            role="alert"
-            className="absolute left-3 top-14 z-20 max-w-sm rounded-xl border border-destructive bg-card p-3 text-xs text-destructive"
-          >
-            {saveError || graph.editError || imageImportError}
-          </p>
+        {(saveError || graph.editError || imageImportError || drafts.length > 0 || restoredDraft) && (
+          <div className="absolute left-3 top-14 z-20 max-w-sm rounded-xl border border-destructive bg-card p-3 text-xs">
+            {(saveError || graph.editError || imageImportError) && (
+              <p role="alert" className="text-destructive">{saveError || graph.editError || imageImportError}</p>
+            )}
+            {restoredDraft && <p role="status">已恢复到编辑区，等待保存画布。</p>}
+            {drafts.length > 0 && (
+              <section aria-label="画布冲突草稿" className="mt-2 space-y-2">
+                <p>草稿只引用仍可访问的素材。</p>
+                {drafts.map((draft) => (
+                  <div key={draft.id} className="space-y-1">
+                    <p>{new Date(draft.createdAt).toLocaleString()} · 版本 {draft.baseVersion}</p>
+                    {draft.id === undurableDraftId && <p>浏览器无法保存此草稿，请下载后再离开。</p>}
+                    <div className="flex gap-3 underline">
+                      <button type="button" onClick={() => void restoreDraft(draft).catch(() => undefined)}>恢复草稿</button>
+                      <button type="button" onClick={() => downloadConflictDraft(draft)}>下载草稿</button>
+                      <button type="button" onClick={() => discardDraft(draft.id)}>丢弃草稿</button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+          </div>
         )}
       </div>
     </WorkflowCanvasContext.Provider>

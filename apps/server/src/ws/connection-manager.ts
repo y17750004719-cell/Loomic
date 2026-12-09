@@ -26,6 +26,7 @@ export class ConnectionManager {
   private userIndex = new Map<string, Set<string>>();
   /** Canvas-level index: canvasId -> set of connectionIds */
   private canvasIndex = new Map<string, Set<string>>();
+  private runClaims = new Map<string, symbol>();
   private activeRuns = new Map<string, Map<string, ActiveRun>>();
   /** Pending RPC calls, keyed by unique request UUID (unchanged) */
   private pendingRPCs = new Map<string, PendingRPC>();
@@ -93,28 +94,27 @@ export class ConnectionManager {
     canvasSet.add(connectionId);
   }
 
-  setActiveRun(
-    canvasId: string,
-    runId: string,
-    sessionId?: string,
-    startedAt = Date.now(),
-  ): void {
-    const runs = this.activeRuns.get(canvasId) ?? new Map<string, ActiveRun>();
-    // Keep insertion order so legacy resume requests pick the latest run.
-    runs.delete(sessionId ?? "");
-    runs.set(sessionId ?? "", {
-      runId,
-      startedAt,
-      ...(sessionId ? { sessionId } : {}),
-    });
-    this.activeRuns.set(canvasId, runs);
-  }
-
-  clearActiveRun(canvasId: string, runId: string, sessionId?: string): void {
-    const runs = this.activeRuns.get(canvasId);
-    if (runs?.get(sessionId ?? "")?.runId !== runId) return;
-    runs.delete(sessionId ?? "");
-    if (!runs.size) this.activeRuns.delete(canvasId);
+  claimRun(canvasId: string, sessionId: string, threadId?: string) {
+    const key = threadId ? `thread:${threadId}` : `session:${sessionId}`;
+    if (this.runClaims.has(key)) return null;
+    const claim = Symbol();
+    this.runClaims.set(key, claim);
+    return {
+      accept: (runId: string, startedAt: number) => {
+        if (this.runClaims.get(key) !== claim) return;
+        const runs =
+          this.activeRuns.get(canvasId) ?? new Map<string, ActiveRun>();
+        runs.set(sessionId, { runId, startedAt, sessionId });
+        this.activeRuns.set(canvasId, runs);
+      },
+      release: () => {
+        if (this.runClaims.get(key) !== claim) return;
+        this.runClaims.delete(key);
+        const runs = this.activeRuns.get(canvasId);
+        runs?.delete(sessionId);
+        if (!runs?.size) this.activeRuns.delete(canvasId);
+      },
+    };
   }
 
   getActiveRun(canvasId: string, sessionId?: string) {
@@ -149,7 +149,12 @@ export class ConnectionManager {
   // ---------------------------------------------------------------------------
 
   /** Send a StreamEvent to ALL connections viewing a specific canvas. */
-  pushToCanvas(canvasId: string, event: StreamEvent, seq?: number): void {
+  pushToCanvas(
+    canvasId: string,
+    event: StreamEvent,
+    seq?: number,
+    scope?: { sessionId: string; generation: string },
+  ): void {
     const ids = this.canvasIndex.get(canvasId);
     if (!ids) return;
     const normalizedEvent = normalizeStreamEvent(event);
@@ -163,6 +168,7 @@ export class ConnectionManager {
       type: "event",
       event: normalizedEvent,
       seq,
+      ...scope,
     });
     for (const cid of ids) {
       const entry = this.connections.get(cid);
@@ -303,6 +309,7 @@ export class ConnectionManager {
     this.userIndex.clear();
     this.canvasIndex.clear();
     this.activeRuns.clear();
+    this.runClaims.clear();
   }
 
   // ---------------------------------------------------------------------------

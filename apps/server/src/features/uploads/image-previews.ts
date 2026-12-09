@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import sharp from "sharp";
 
 type ImagePreview = {
@@ -10,27 +9,26 @@ type ImagePreview = {
 
 export function createImagePreviews() {
   const limit = 32 * 1024 * 1024;
-  const stored = new Map<string, ImagePreview>();
-  const pending = new Map<string, Promise<ImagePreview>>();
-  const active = new Set<Promise<ImagePreview>>();
+  const stored = new Map<string, ImagePreview | null>();
+  const pending = new Map<string, Promise<ImagePreview | null>>();
+  const active = new Set<Promise<ImagePreview | null>>();
   let bytes = 0;
 
   return async (
-    asset: { buffer: Buffer; mimeType: string },
+    asset: { read: () => Promise<Buffer>; mimeType: string; version: string },
     size: 256 | 768 | 2048,
   ) => {
-    const hash = createHash("sha256").update(asset.buffer).digest("hex");
-    const original = { ...asset, etag: `"${hash}"` };
     if (
       !["image/png", "image/jpeg", "image/webp", "image/avif"].includes(
         asset.mimeType,
       )
-    )
-      return original;
+    ) {
+      return null;
+    }
 
-    const key = `${asset.mimeType}:${hash}:${size}`;
+    const key = `${asset.mimeType}:${asset.version}:${size}`;
     const cached = stored.get(key);
-    if (cached) {
+    if (cached !== undefined) {
       stored.delete(key);
       stored.set(key, cached);
       return cached;
@@ -39,36 +37,40 @@ export function createImagePreviews() {
     if (existing) return existing;
 
     const generate = async () => {
-      while (active.size >= 4) await Promise.race(active);
+      while (active.size >= 4)
+        await Promise.race(active).catch(() => undefined);
       const processing = (async () => {
+        const input = await asset.read();
+        let preview: ImagePreview | null = null;
         try {
-          const source = sharp(asset.buffer, { limitInputPixels: 64_000_000 });
+          const source = sharp(input, { limitInputPixels: 64_000_000 });
           const { pages, width, height } = await source.metadata();
-          if (pages && pages > 1) return original;
-          const buffer = await source
-            .rotate()
-            .resize(size, size, { fit: "inside", withoutEnlargement: true })
-            .webp({ quality: 78 })
-            .toBuffer();
-          const preview = {
-            buffer,
-            mimeType: "image/webp",
-            etag: `"${hash}-${size}"`,
-            originalLongEdge: Math.max(width, height),
-          };
-          if (buffer.length <= limit) {
-            for (const [oldKey, old] of stored) {
-              if (bytes + buffer.length <= limit) break;
-              stored.delete(oldKey);
-              bytes -= old.buffer.length;
-            }
-            stored.set(key, preview);
-            bytes += buffer.length;
+          if (!pages || pages === 1) {
+            preview = {
+              buffer: await source
+                .rotate()
+                .resize(size, size, { fit: "inside", withoutEnlargement: true })
+                .webp({ quality: 78 })
+                .toBuffer(),
+              mimeType: "image/webp",
+              etag: `"${asset.version}-${size}"`,
+              originalLongEdge: Math.max(width, height),
+            };
           }
-          return preview;
         } catch {
-          return original;
+          // Preserve the original representation if Sharp cannot decode an image.
         }
+        const added = preview?.buffer.length ?? 0;
+        if (added <= limit) {
+          for (const [oldKey, old] of stored) {
+            if (bytes + added <= limit && stored.size < 512) break;
+            stored.delete(oldKey);
+            bytes -= old?.buffer.length ?? 0;
+          }
+          stored.set(key, preview);
+          bytes += added;
+        }
+        return preview;
       })();
       active.add(processing);
       try {

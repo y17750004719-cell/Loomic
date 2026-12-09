@@ -25,6 +25,8 @@ import type {
 import {
   downloadImageBuffer,
   getImageDimensions,
+  invokeProvider,
+  providerDelay,
 } from "../../../generation/utils.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import {
@@ -43,6 +45,8 @@ import {
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 import { buildRegionEditGenerateParams } from "../region-edit-request.js";
 import { buildUpscaleGenerateParams } from "../upscale-request.js";
+
+import { remoteCancellation } from "./remote-cancellation.js";
 
 const MAX_PROVIDER_WAIT_MS = 30 * 60 * 1000;
 const PROVIDER_POLL_INTERVAL_MS = 5_000;
@@ -64,10 +68,6 @@ class ImageJobError extends Error {
     super(message, options);
     this.name = "ImageJobError";
   }
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isPersistedOutput(value: unknown): value is PersistedProviderOutput {
@@ -103,6 +103,9 @@ registerExecutor(
   async (jobId, _rawPayload, ctx: ExecutorContext) => {
     const t0 = Date.now();
     const admin = ctx.getAdminClient();
+    const cancellation = ctx.beginSubmission
+      ? remoteCancellation(admin, jobId)
+      : undefined;
     const { data: jobRow, error: readError } = await admin
       .from("background_jobs")
       .select(
@@ -161,21 +164,6 @@ registerExecutor(
           "invalid_input",
           "拆图层任务归属无效或已开始执行。",
         );
-      const { data, error } = await admin
-        .from("background_jobs")
-        .update({
-          generation_started_at: new Date().toISOString(),
-          vendor_name: provider.name,
-        })
-        .eq("id", jobId)
-        .is("generation_started_at", null)
-        .select("id")
-        .maybeSingle();
-      if (error || !data)
-        throw new ImageJobError(
-          "job_state_persist_failed",
-          "无法认领拆图层任务。",
-        );
       const heartbeat = setInterval(() => {
         void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
       }, IMAGE_VISIBILITY_TIMEOUT_SECONDS * 500);
@@ -186,7 +174,29 @@ registerExecutor(
             workspaceId: jobRow.workspace_id,
           }),
           input.imageAssetId,
-          (image) => decompose({ model, image, prompt: input.note }),
+          async (image) => {
+            if (ctx.beginSubmission) await ctx.beginSubmission(provider.name);
+            else {
+              const { data, error } = await admin
+                .from("background_jobs")
+                .update({
+                  generation_started_at: new Date().toISOString(),
+                  vendor_name: provider.name,
+                })
+                .eq("id", jobId)
+                .is("generation_started_at", null)
+                .select("id")
+                .maybeSingle();
+              if (error || !data)
+                throw new ImageJobError(
+                  "job_state_persist_failed",
+                  "无法认领拆图层任务。",
+                );
+            }
+            return invokeProvider(ctx.signal, () =>
+              decompose({ model, image, prompt: input.note }),
+            );
+          },
         );
       } finally {
         clearInterval(heartbeat);
@@ -279,28 +289,6 @@ registerExecutor(
             edit
               ? `${editLabel}任务已中断，供应商状态未知。重新提交可能再次计费。`
               : "图片生成已中断，但供应商没有返回可恢复的任务编号。为避免重复提交，本任务已停止，请手动重新生成。",
-          );
-        }
-
-        const start = admin
-          .from("background_jobs")
-          .update({
-            generation_started_at: new Date().toISOString(),
-            vendor_name: providerName,
-          })
-          .eq("id", jobId);
-        const { error, data: claimed } = edit
-          ? await start
-              .is("generation_started_at", null)
-              .select("id")
-              .maybeSingle()
-          : await start;
-        if (error || (edit && !claimed)) {
-          throw new ImageJobError(
-            "job_state_persist_failed",
-            error
-              ? `Failed to record image generation start: ${error.message}`
-              : `${editLabel}任务已在执行。`,
           );
         }
 
@@ -425,10 +413,44 @@ registerExecutor(
           );
         }
 
+        if (ctx.beginSubmission)
+          await ctx.beginSubmission(
+            providerName,
+            undefined,
+            Boolean(provider.cancelPrediction),
+          );
+        else {
+          const start = admin
+            .from("background_jobs")
+            .update({
+              generation_started_at: new Date().toISOString(),
+              vendor_name: providerName,
+            })
+            .eq("id", jobId);
+          const { error, data: claimed } = edit
+            ? await start
+                .is("generation_started_at", null)
+                .select("id")
+                .maybeSingle()
+            : await start;
+          if (error || (edit && !claimed)) {
+            throw new ImageJobError(
+              "job_state_persist_failed",
+              error
+                ? `Failed to record image generation start: ${error.message}`
+                : `${editLabel}任务已在执行。`,
+            );
+          }
+        }
+        ctx.signal?.throwIfAborted();
+        if (ctx.signal) params.signal = ctx.signal;
+
         if (provider.createPrediction && provider.getPrediction) {
           let prediction: AsyncImagePrediction;
           try {
-            prediction = await provider.createPrediction(params);
+            prediction = await invokeProvider(ctx.signal, () =>
+              provider.createPrediction!(params),
+            );
           } catch (error) {
             throw new ImageJobError(
               "provider_submit_failed",
@@ -455,7 +477,9 @@ registerExecutor(
         } else {
           let result: GeneratedImage;
           try {
-            result = await provider.generate(params);
+            result = await invokeProvider(ctx.signal, () =>
+              provider.generate(params),
+            );
           } catch (error) {
             throw new ImageJobError(
               region ? "erase_provider_failed" : "provider_generation_failed",
@@ -485,11 +509,19 @@ registerExecutor(
         const deadline = createdAt + MAX_PROVIDER_WAIT_MS;
 
         while (Date.now() < deadline) {
+          if (provider.cancelPrediction)
+            await cancellation?.request(() =>
+              provider.cancelPrediction!(predictionId!, ctx.signal),
+            );
           let prediction: AsyncImagePrediction;
           try {
             prediction =
               submittedPrediction ??
-              (await provider.getPrediction(predictionId));
+              (await invokeProvider(ctx.signal, () =>
+                ctx.signal
+                  ? provider.getPrediction!(predictionId!, ctx.signal)
+                  : provider.getPrediction!(predictionId!),
+              ));
             submittedPrediction = undefined;
           } catch (error) {
             const code = (error as { code?: string })?.code;
@@ -508,10 +540,11 @@ registerExecutor(
               predictionId,
               error: error instanceof Error ? error.message : String(error),
             });
-            await delay(PROVIDER_POLL_INTERVAL_MS);
+            await providerDelay(PROVIDER_POLL_INTERVAL_MS, ctx.signal);
             continue;
           }
 
+          await cancellation?.observe(prediction.status);
           if (prediction.status === "succeeded") {
             const url = getPredictionOutputUrl(prediction.output);
             if (!url) {
@@ -553,10 +586,11 @@ registerExecutor(
               `供应商生图${prediction.status === "canceled" ? "已取消" : "失败"}：${prediction.error ?? "未提供具体原因"}`,
             );
           }
-          await delay(PROVIDER_POLL_INTERVAL_MS);
+          await providerDelay(PROVIDER_POLL_INTERVAL_MS, ctx.signal);
         }
 
         if (!generated) {
+          await cancellation?.stopWithoutConfirmation();
           throw new ImageJobError(
             "provider_timeout",
             "供应商在 30 分钟内没有返回生图结果。",
@@ -571,11 +605,13 @@ registerExecutor(
         );
       }
 
+      await cancellation?.observe("succeeded");
       let buffer: Buffer;
       try {
         buffer = await downloadImageBuffer(
           generated.url,
           `Failed to download generated image from ${model}`,
+          ctx.signal,
         );
       } catch (error) {
         throw new ImageJobError(
@@ -647,12 +683,17 @@ registerExecutor(
       try {
         if (localMode) {
           try {
-            await writeLocalAsset(
-              ctx.env.localStorageRoot,
+            await (ctx.assetStorage?.write(
               "project-assets",
               objectPath,
               buffer,
-            );
+            ) ??
+              writeLocalAsset(
+                ctx.env.localStorageRoot,
+                "project-assets",
+                objectPath,
+                buffer,
+              ));
           } catch (error) {
             if (
               (error as NodeJS.ErrnoException).code !== "EEXIST" ||

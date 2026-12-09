@@ -108,6 +108,8 @@ export function getSqlite(root: string): Database.Database {
   db.transaction(() => {
     db.exec(`CREATE INDEX IF NOT EXISTS idx_background_jobs_canvas_node_job_recovery
       ON background_jobs(canvas_id, json_extract(data, '$.payload.node_id'), job_type, created_at DESC)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_chat_messages_session_history
+      ON chat_messages(session_id, created_at, id)`);
     db.prepare("INSERT OR IGNORE INTO schema_migrations VALUES (2)").run();
   }).immediate();
   connections.set(location, db);

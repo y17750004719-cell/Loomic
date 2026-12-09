@@ -28,9 +28,10 @@ test("dev server can disable watch and limits development watch paths", async ()
   );
   assert.ok(!watched.some((arg) => /data|logs|node_modules/.test(arg)));
 
-  const [bat, command] = await Promise.all([
+  const [bat, command, stop] = await Promise.all([
     readFile(new URL("../start.bat", import.meta.url), "utf8"),
     readFile(new URL("../start.command", import.meta.url), "utf8"),
+    readFile(new URL("../stop.command", import.meta.url), "utf8"),
   ]);
   const turbo = JSON.parse(
     await readFile(new URL("../turbo.json", import.meta.url), "utf8"),
@@ -41,7 +42,8 @@ test("dev server can disable watch and limits development watch paths", async ()
   ]);
   assert.match(bat, /if not defined LOOMIC_NO_WATCH set "LOOMIC_NO_WATCH=1"/);
   assert.match(command, /export LOOMIC_NO_WATCH="\$\{LOOMIC_NO_WATCH:-1\}"/);
-  assert.match(command, /dev-server\.mjs/);
-  assert.match(command, /--import tsx src\/server\.ts/);
-  assert.match(command, /--import tsx src\/worker\.ts/);
+  for (const script of [command, stop]) {
+    assert.match(script, /source "\$ROOT_DIR\/scripts\/mac-launcher-processes\.sh"/);
+    assert.match(script, /loomic_stop_ports /);
+  }
 });

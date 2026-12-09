@@ -14,6 +14,7 @@ import {
 import type { RequestAuthenticator } from "../database/user.js";
 import {
   type ChatService,
+  type MessagePage,
   ChatServiceError,
 } from "../features/chat/chat-service.js";
 
@@ -129,35 +130,36 @@ export async function registerChatRoutes(
     },
   );
 
-  // List messages for a session
-  app.get<{ Params: { sessionId: string } }>(
-    "/api/sessions/:sessionId/messages",
-    async (request, reply) => {
-      try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+  // The unpaged response remains available for existing clients.
+  app.get<{
+    Params: { sessionId: string };
+    Querystring: Record<string, unknown>;
+  }>("/api/sessions/:sessionId/messages", async (request, reply) => {
+    try {
+      const user = await options.auth.authenticate(request);
+      if (!user) return sendUnauthorized(reply);
+      const { sessionId } = request.params;
+      const page = parseMessagePage(request.query);
+      const response = page
+        ? await options.chatService.listMessagePage(user, sessionId, page)
+        : { messages: await options.chatService.listMessages(user, sessionId) };
 
-        const messages = await options.chatService.listMessages(
-          user,
-          request.params.sessionId,
-        );
-
-        request.log.info(
-          { sessionId: request.params.sessionId, count: messages.length },
-          "chat.listMessages OK",
-        );
-        return reply
-          .code(200)
-          .send(messageListResponseSchema.parse({ messages }));
-      } catch (error) {
-        request.log.error(
-          { sessionId: request.params.sessionId, err: error },
-          "chat.listMessages FAILED",
-        );
-        return sendChatError(error, reply);
-      }
-    },
-  );
+      request.log.info(
+        {
+          sessionId: request.params.sessionId,
+          count: response.messages.length,
+        },
+        "chat.listMessages OK",
+      );
+      return reply.code(200).send(messageListResponseSchema.parse(response));
+    } catch (error) {
+      request.log.error(
+        { sessionId: request.params.sessionId, err: error },
+        "chat.listMessages FAILED",
+      );
+      return sendChatError(error, reply);
+    }
+  });
 
   // Create a message
   app.post<{ Params: { sessionId: string } }>(
@@ -195,6 +197,58 @@ export async function registerChatRoutes(
       }
     },
   );
+}
+
+function parseMessagePage(
+  query: Record<string, unknown>,
+): MessagePage | undefined {
+  const { limit, before, after, messageId } = query;
+  if ([limit, before, after, messageId].every((value) => value === undefined))
+    return;
+  const invalid = () =>
+    new ChatServiceError("chat_error", "Invalid message page.", 400);
+  if (
+    limit !== undefined &&
+    (typeof limit !== "string" || !/^(?:[1-9][0-9]?|100)$/.test(limit))
+  )
+    throw invalid();
+  if (
+    [before, after, messageId].filter((value) => value !== undefined).length > 1
+  )
+    throw invalid();
+  const page: MessagePage = { limit: Number(limit ?? 40) };
+  if (messageId !== undefined) {
+    if (
+      typeof messageId !== "string" ||
+      !messageId.length ||
+      messageId.length > 256
+    )
+      throw invalid();
+    page.messageId = messageId;
+  }
+  const cursorKind = before !== undefined ? "before" : "after";
+  const cursor = query[cursorKind];
+  if (cursor !== undefined) {
+    if (typeof cursor !== "string" || cursor.length > 512) throw invalid();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(cursor);
+    } catch {
+      throw invalid();
+    }
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length !== 2 ||
+      typeof parsed[0] !== "string" ||
+      !Number.isFinite(Date.parse(parsed[0])) ||
+      typeof parsed[1] !== "string" ||
+      !parsed[1].length ||
+      parsed[1].length > 256
+    )
+      throw invalid();
+    page[cursorKind] = [parsed[0], parsed[1]];
+  }
+  return page;
 }
 
 function sendUnauthorized(reply: FastifyReply) {

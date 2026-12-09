@@ -69,12 +69,14 @@ function selectActiveConnectionStartKey(state: ReactFlowState): string | null {
 export function WorkflowPort({
   type,
   id,
+  connectedHandleIds,
   title,
   connectable = true,
   hidden = false,
 }: {
   type: "source" | "target";
   id: string;
+  connectedHandleIds?: readonly string[] | undefined;
   title?: string | undefined;
   connectable?: boolean;
   hidden?: boolean;
@@ -86,7 +88,11 @@ export function WorkflowPort({
     for (const connection of connections.values()) {
       const handle =
         type === "source" ? connection.sourceHandle : connection.targetHandle;
-      if (connection[type] === nodeId && (handle || "image") === id)
+      if (
+        connection[type] === nodeId &&
+        ((handle || "image") === id ||
+          (handle && connectedHandleIds?.includes(handle)))
+      )
         return true;
     }
     return false;

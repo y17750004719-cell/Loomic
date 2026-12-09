@@ -9,6 +9,8 @@ export const wsServerEventSchema = z.object({
   event: streamEventSchema,
   seq: z.number().int().positive().optional(),
   replay: z.boolean().optional(),
+  sessionId: z.string().optional(),
+  generation: z.string().optional(),
 });
 
 // --- Server → Client: RPC Request ---
@@ -33,6 +35,7 @@ export const wsCommandAckSchema = z.object({
 export const wsRunCommandSchema = z.object({
   type: z.literal("command"),
   action: z.literal("agent.run"),
+  requestId: z.string().min(1).max(128).optional(),
   payload: runCreateRequestSchema,
 });
 
@@ -45,10 +48,14 @@ export const wsCancelCommandSchema = z.object({
 export const wsResumeCommandSchema = z.object({
   type: z.literal("command"),
   action: z.literal("canvas.resume"),
+  requestId: z.string().min(1).max(128).optional(),
   payload: z.object({
     canvasId: z.string().min(1),
     sessionId: z.string().min(1).optional(),
     lastSeq: z.number().int().min(0).default(0),
+    replayScope: z.literal("session").optional(),
+    generation: z.string().min(1).max(128).optional(),
+    runId: z.string().min(1).max(128).optional(),
   }),
 });
 

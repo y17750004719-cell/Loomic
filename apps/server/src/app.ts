@@ -209,7 +209,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.connectionManager ?? new ConnectionManager();
   const eventBuffer = new CanvasEventBuffer();
   const cleanupTimer = setInterval(() => eventBuffer.cleanup(), 5 * 60 * 1000);
-  app.addHook("onClose", async () => clearInterval(cleanupTimer));
+  app.addHook("onClose", async () => {
+    clearInterval(cleanupTimer);
+    agentRuns.dispose();
+  });
   registerTrashRoutes(app, { auth, getAdminClient });
   const agentRuns = createAgentRunService({
     agentPersistenceService,

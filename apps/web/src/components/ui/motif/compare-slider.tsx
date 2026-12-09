@@ -12,10 +12,20 @@ import {
   useState,
 } from "react";
 
+type DragMode = "anywhere" | "handle-only";
+
 const CompareContext = createContext<{
   position: number;
   setPosition: (position: number) => void;
+  dragMode: DragMode;
 } | null>(null);
+
+export function isCompareHandleHit(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    target.closest('[data-slot="compare-slider-handle-hit"]') !== null
+  );
+}
 
 export function useCompare() {
   const state = useContext(CompareContext);
@@ -35,11 +45,13 @@ export function CompareSlider({
   style,
   defaultPosition = 0.5,
   position: controlledPosition,
+  dragMode = "anywhere",
   onPositionChange,
   ...props
 }: ComponentProps<"div"> & {
   defaultPosition?: number;
   position?: number;
+  dragMode?: DragMode;
   onPositionChange?: (position: number) => void;
 }) {
   const [uncontrolledPosition, setUncontrolledPosition] = useState(() =>
@@ -70,7 +82,7 @@ export function CompareSlider({
   };
 
   return (
-    <CompareContext.Provider value={{ position, setPosition }}>
+    <CompareContext.Provider value={{ position, setPosition, dragMode }}>
       <div
         {...props}
         data-slot="compare-slider"
@@ -86,7 +98,8 @@ export function CompareSlider({
           if (
             event.defaultPrevented ||
             event.button !== 0 ||
-            activePointer.current !== null
+            activePointer.current !== null ||
+            (dragMode === "handle-only" && !isCompareHandleHit(event.target))
           )
             return;
           const handle = event.currentTarget.querySelector<HTMLElement>(
@@ -204,7 +217,11 @@ export function CompareSliderHandle({
   label?: string;
   formatValueText?: (percent: number) => string;
 }) {
-  const { position, setPosition } = useCompare();
+  const { position, setPosition, dragMode } = useCompare();
+  const hitClass =
+    dragMode === "handle-only"
+      ? "pointer-events-auto cursor-ew-resize"
+      : "pointer-events-none";
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
@@ -254,11 +271,21 @@ export function CompareSliderHandle({
       style={style}
     >
       <span
+        aria-hidden="true"
+        data-slot="compare-slider-handle-hit"
+        className={cn("absolute inset-y-0 w-[40px] -translate-x-1/2", hitClass)}
+        style={{ left: `${position * 100}%` }}
+      />
+      <span
         className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_4px_rgb(0_0_0/0.6)]"
         style={{ left: `${position * 100}%` }}
       />
       <span
-        className="absolute top-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-popover text-popover-foreground shadow-md group-focus-visible/handle:ring-2 group-focus-visible/handle:ring-ring"
+        data-slot="compare-slider-handle-hit"
+        className={cn(
+          "absolute top-1/2 flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-popover text-popover-foreground shadow-md group-focus-visible/handle:ring-2 group-focus-visible/handle:ring-ring",
+          hitClass,
+        )}
         style={{ left: `clamp(16px, ${position * 100}%, calc(100% - 16px))` }}
       >
         <ChevronsLeftRight className="size-4" aria-hidden="true" />

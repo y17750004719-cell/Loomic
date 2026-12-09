@@ -56,12 +56,12 @@
 }
 
 .workflow-flow .workflow-handle.react-flow__handle-left {
-  --workflow-handle-enter-x: calc(16px / var(--workflow-zoom, 1));
+  --workflow-handle-enter-x: calc(200% / 3);
   left: 0;
 }
 
 .workflow-flow .workflow-handle.react-flow__handle-right {
-  --workflow-handle-enter-x: calc(-16px / var(--workflow-zoom, 1));
+  --workflow-handle-enter-x: calc(-200% / 3);
   right: 0;
 }
 
@@ -119,6 +119,7 @@
   pointer-events: none;
   opacity: var(--workflow-handle-plus-opacity, 0);
   visibility: var(--workflow-handle-plus-visibility, hidden);
+  /* Slide 16px relative to the 24px icon so zoom never changes the transition target. */
   transform: translateY(-50%) translateX(var(--workflow-handle-x, var(--workflow-handle-enter-x)));
   transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1), opacity 280ms cubic-bezier(0.16, 1, 0.3, 1), visibility 280ms;
 }

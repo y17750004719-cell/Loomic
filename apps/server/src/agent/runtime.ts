@@ -179,6 +179,8 @@ type RuntimeRunRecord = RunCreateRequest & {
   accessToken?: string;
   consumed: boolean;
   controller: AbortController;
+  expiresAt: number;
+  retainedForSocket: boolean;
   modelOverride?: string;
   runId: string;
   status: RuntimeRunStatus;
@@ -205,6 +207,34 @@ export type AgentRunService = ReturnType<typeof createAgentRunService>;
 export function createAgentRunService(options: CreateAgentRuntimeOptions) {
   const now = options.now ?? (() => new Date().toISOString());
   const runs = new Map<string, RuntimeRunRecord>();
+  const pendingTtlMs = 5 * 60_000;
+  const recent = new Map<
+    string,
+    { expiresAt: number; consumed: boolean; canceled: boolean }
+  >();
+  let cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  const findRun = (runId: string) => {
+    const run = runs.get(runId);
+    if (run && !run.consumed && run.expiresAt <= Date.now()) {
+      runs.delete(runId);
+      return undefined;
+    }
+    return run;
+  };
+  const getRecentRun = (runId: string) => {
+    const record = recent.get(runId);
+    if (record && record.expiresAt > Date.now()) return record;
+    recent.delete(runId);
+    return undefined;
+  };
+  const retainTerminal = (
+    runId: string,
+    consumed: boolean,
+    canceled: boolean,
+  ) => {
+    if (recent.size >= 128) recent.delete(recent.keys().next().value ?? "");
+    recent.set(runId, { expiresAt: Date.now() + 60_000, consumed, canceled });
+  };
   const runIdFactory = options.runIdFactory ?? (() => randomUUID());
 
   const resolvedAgentFactory: LoomicAgentFactory =
@@ -217,9 +247,11 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           : {}),
       }));
 
-  return {
+  const service = {
     cancelRun(runId: string): RunCancelResponse | null {
-      const run = runs.get(runId);
+      const run = findRun(runId);
+      if (!run && getRecentRun(runId)?.canceled)
+        return { runId, status: "canceled" };
       if (!run || run.status === "completed" || run.status === "failed") {
         return null;
       }
@@ -229,6 +261,10 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       }
 
       run.status = "canceled";
+      if (!run.consumed && !run.retainedForSocket) {
+        runs.delete(runId);
+        retainTerminal(runId, false, true);
+      }
       return {
         runId,
         status: "canceled",
@@ -240,6 +276,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       runOptions?: {
         accessToken?: string;
         model?: string;
+        retainedForSocket?: boolean;
         threadId?: string;
         userId?: string;
       },
@@ -254,12 +291,19 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           : {}),
         consumed: false,
         controller: new AbortController(),
+        expiresAt: Date.now() + pendingTtlMs,
+        retainedForSocket: Boolean(runOptions?.retainedForSocket),
         ...(runOptions?.model ? { modelOverride: runOptions.model } : {}),
         ...(runOptions?.threadId ? { threadId: runOptions.threadId } : {}),
         ...(runOptions?.userId ? { userId: runOptions.userId } : {}),
         runId,
         status: "accepted",
       });
+
+      cleanupTimer ??= setInterval(() => {
+        for (const id of runs.keys()) findRun(id);
+        for (const id of recent.keys()) getRecentRun(id);
+      }, 60_000).unref();
 
       return {
         conversationId: input.conversationId,
@@ -270,10 +314,13 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
     },
 
     hasRun(runId: string) {
-      return runs.has(runId);
+      return Boolean(findRun(runId));
     },
 
-    async *streamRun(runId: string): AsyncGenerator<StreamEvent> {
+    async *streamRun(
+      runId: string,
+      streamOptions?: { deferSettlement: boolean },
+    ): AsyncGenerator<StreamEvent> {
       const run = runs.get(runId);
       if (!run) {
         throw new Error(`Run not found: ${runId}`);
@@ -286,12 +333,15 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       run.consumed = true;
       run.status = "running";
 
+      const settlementService = streamOptions?.deferSettlement
+        ? undefined
+        : options.agentRunMetadataService;
       const rlog = createPipelineLogger("runtime", { runId });
       const signal = run.controller.signal;
       const cancelEvent = () => {
         run.status = "canceled";
         return syncPersistedRunFromEvent(
-          options.agentRunMetadataService,
+          settlementService,
           run,
           { runId, timestamp: now(), type: "run.canceled" },
           now,
@@ -327,12 +377,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
       } catch (error) {
         const failedEvent = toFailedEvent(runId, now, error);
         run.status = "failed";
-        await updatePersistedRunFailure(
-          options.agentRunMetadataService,
-          run,
-          now,
-          error,
-        );
+        await updatePersistedRunFailure(settlementService, run, now, error);
         yield failedEvent;
         return;
       }
@@ -347,7 +392,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         );
         run.status = "failed";
         await updatePersistedRunFailure(
-          options.agentRunMetadataService,
+          settlementService,
           run,
           now,
           new Error(
@@ -497,12 +542,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
         } catch (error) {
           const failedEvent = toFailedEvent(runId, now, error);
           run.status = "failed";
-          await updatePersistedRunFailure(
-            options.agentRunMetadataService,
-            run,
-            now,
-            error,
-          );
+          await updatePersistedRunFailure(settlementService, run, now, error);
           yield failedEvent;
           return;
         }
@@ -686,12 +726,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           }
           const failedEvent = toFailedEvent(runId, now, error);
           run.status = "failed";
-          await updatePersistedRunFailure(
-            options.agentRunMetadataService,
-            run,
-            now,
-            error,
-          );
+          await updatePersistedRunFailure(settlementService, run, now, error);
           yield failedEvent;
           return;
         }
@@ -709,7 +744,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             let synchronizedEvent: StreamEvent;
             try {
               synchronizedEvent = await syncPersistedRunFromEvent(
-                options.agentRunMetadataService,
+                settlementService,
                 run,
                 event,
                 now,
@@ -743,7 +778,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           const failedEvent = toFailedEvent(runId, now, streamError);
           run.status = "failed";
           await updatePersistedRunFailure(
-            options.agentRunMetadataService,
+            settlementService,
             run,
             now,
             streamError,
@@ -767,6 +802,52 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           );
         }
       }
+    },
+  };
+
+  return {
+    ...service,
+    async *streamRun(
+      ...args: Parameters<typeof service.streamRun>
+    ): AsyncGenerator<StreamEvent> {
+      const [runId] = args;
+      const run = findRun(runId);
+      if (!run) {
+        const cancellation = getRecentRun(runId);
+        if (!cancellation) throw new Error(`Run not found: ${runId}`);
+        if (cancellation.canceled && !cancellation.consumed) {
+          cancellation.consumed = true;
+          yield { type: "run.canceled", runId, timestamp: now() };
+        }
+        return;
+      }
+      if (run.consumed) return;
+      const release = () => {
+        if (runs.get(runId) !== run) return;
+        runs.delete(runId);
+        retainTerminal(runId, true, run.status === "canceled");
+      };
+      const stream = service.streamRun(...args);
+      try {
+        for await (const event of stream) {
+          if (isTerminalEvent(event)) {
+            await stream.return(undefined);
+            release();
+            yield event;
+            return;
+          }
+          yield event;
+        }
+      } finally {
+        release();
+      }
+    },
+    dispose() {
+      clearInterval(cleanupTimer);
+      cleanupTimer = undefined;
+      for (const run of runs.values()) run.controller.abort();
+      runs.clear();
+      recent.clear();
     },
   };
 }

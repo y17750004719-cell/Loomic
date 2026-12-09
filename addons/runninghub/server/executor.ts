@@ -386,7 +386,11 @@ export async function executeWorkflow(
           "rejected" in error
         ) {
           rejected = true;
-          await patch({ cancel_rejected: true, error_message: cancelRejected });
+          await patch({
+            cancel_rejected: true,
+            remote_cancel_status: "rejected",
+            error_message: cancelRejected,
+          });
         }
       }
     }
@@ -417,6 +421,7 @@ export async function executeWorkflow(
     ) {
       await patch({
         status: "canceled",
+        remote_cancel_status: "confirmed",
         error_message: "远端已确认取消。",
         canceled_at: new Date().toISOString(),
       });
@@ -446,6 +451,8 @@ export async function executeWorkflow(
             ? "已请求取消，等待远端确认。"
             : "等待 RunningHub 生成。",
       );
+    if (current.cancel_requested && !rejected)
+      await patch({ remote_cancel_status: "rejected", cancel_rejected: true });
     if (!remote.results?.length)
       fail("provider_result_missing", "RunningHub 没有返回结果。");
     const firstImage =

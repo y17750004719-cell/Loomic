@@ -10,10 +10,10 @@ import { createLocalClient } from "../local-client.js";
 import { importSkillFromUrl } from "../features/skills/skill-import-service.js";
 import { registerSkillRoutes } from "./skills.js";
 
-vi.mock("../features/skills/skill-import-service.js", () => ({
-  SkillImportError: class SkillImportError extends Error {
-    code = "unsupported_url";
-  },
+vi.mock("../features/skills/skill-import-service.js", async (original) => ({
+  ...(await original<
+    typeof import("../features/skills/skill-import-service.js")
+  >()),
   importSkillFromUrl: vi.fn(),
 }));
 
@@ -226,6 +226,69 @@ describe("skill HTTP routes", () => {
         })
       ).statusCode,
     ).toBe(204);
+  });
+
+  it("leaves all skill tables unchanged after a real import exceeds its budget", async () => {
+    const { app, client } = await setup();
+    const { importSkillFromUrl: performImport } = await vi.importActual<
+      typeof import("../features/skills/skill-import-service.js")
+    >("../features/skills/skill-import-service.js");
+    vi.mocked(importSkillFromUrl).mockImplementationOnce(performImport);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json([
+          {
+            name: "SKILL.md",
+            type: "file",
+            path: "SKILL.md",
+            size: 60,
+            download_url: "https://raw.test/manifest",
+          },
+          { name: "scripts", type: "dir", path: "scripts", size: 0 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        new Response("---\nname: partial\ndescription: Fixture\n---\ntext"),
+      )
+      .mockResolvedValueOnce(
+        Response.json([
+          {
+            name: "small.txt",
+            type: "file",
+            path: "scripts/small.txt",
+            size: 5,
+            download_url: "https://raw.test/small",
+          },
+          {
+            name: "large.txt",
+            type: "file",
+            path: "scripts/large.txt",
+            size: 5,
+            download_url: "https://raw.test/large",
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(new Response("small"))
+      .mockResolvedValueOnce(new Response(new Uint8Array(2 * 1024 * 1024 + 1)));
+    const tables = ["skills", "skill_files", "workspace_skills"];
+    const before = tables.map((table) => client.database.rows(table));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/skills/import",
+        payload: { url: "https://github.com/acme/demo" },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.code).toBe("import_budget_exceeded");
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(tables.map((table) => client.database.rows(table))).toEqual(
+        before,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("returns validation and authentication errors", async () => {
