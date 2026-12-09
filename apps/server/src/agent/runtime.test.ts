@@ -59,6 +59,61 @@ function createService(streamEvents: TestStreamEvents, extra = {}) {
 describe("agent runtime", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("expires unconsumed inputs and bounds cancellation records", async () => {
+    vi.useFakeTimers();
+    let sequence = 0;
+    const { service } = createService(async function* () {}, {
+      runIdFactory: () => `run-${++sequence}`,
+    });
+    try {
+      const runs = Array.from(
+        { length: 1_000 },
+        () => service.createRun(baseInput).runId,
+      );
+      for (const id of runs) service.cancelRun(id);
+      expect(runs.filter((id) => service.hasRun(id))).toHaveLength(0);
+      expect(service.cancelRun("run-1")).toBeNull();
+      expect(service.cancelRun("run-1000")).toEqual({
+        runId: "run-1000",
+        status: "canceled",
+      });
+      expect(await collect(service.streamRun("run-1000"))).toEqual([
+        expect.objectContaining({ type: "run.canceled" }),
+      ]);
+      const accepted = service.createRun(baseInput, {
+        retainedForSocket: true,
+      });
+      service.cancelRun(accepted.runId);
+      expect(service.hasRun(accepted.runId)).toBe(true);
+      expect(await collect(service.streamRun(accepted.runId))).toEqual([
+        expect.objectContaining({ type: "run.canceled" }),
+      ]);
+      expect(service.hasRun(accepted.runId)).toBe(false);
+      const unused = service.createRun(baseInput);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(service.hasRun(unused.runId)).toBe(false);
+      await expect(collect(service.streamRun(unused.runId))).rejects.toThrow(
+        "Run not found",
+      );
+    } finally {
+      service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases the full record when the consumer ends the stream early", async () => {
+    const { service } = createService(async function* () {});
+    try {
+      const { runId } = service.createRun(baseInput);
+      const stream = service.streamRun(runId);
+      await stream.next();
+      await stream.return(undefined);
+      expect(service.hasRun(runId)).toBe(false);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it("builds escaped prompt metadata and attachment data URIs", () => {
     expect(
       buildUserMessage("Make it", [
@@ -181,6 +236,7 @@ describe("agent runtime", () => {
     expect(streamEvents.mock.calls[0]?.[1]).not.toHaveProperty(
       "configurable.canvasVisibleBounds",
     );
+    expect(service.hasRun(response.runId)).toBe(false);
     expect(await collect(service.streamRun(response.runId))).toEqual([]);
     expect(dispose).toHaveBeenCalledOnce();
   });

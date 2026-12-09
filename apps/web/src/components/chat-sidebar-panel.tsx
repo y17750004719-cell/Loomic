@@ -39,6 +39,8 @@ import {
 import { useToast } from "./toast";
 import { useConfirmDialog } from "./ui/confirm-dialog";
 
+const BOTTOM_TOLERANCE = 2;
+
 type ChatSidebarPanelProps = Pick<
   React.ComponentProps<typeof ChatInput>,
   | "activeModelInfo"
@@ -58,6 +60,10 @@ type ChatSidebarPanelProps = Pick<
   messages: Message[];
   sessionsLoading: boolean;
   messagesLoading: boolean;
+  hasOlder: boolean;
+  olderLoading: boolean;
+  olderError: boolean;
+  loadOlder: (beforePrepend: () => void) => Promise<void>;
   streaming: boolean;
   connected: boolean;
   inputRef: React.RefObject<ChatInputHandle | null>;
@@ -97,6 +103,10 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     messages,
     sessionsLoading,
     messagesLoading,
+    hasOlder,
+    olderLoading,
+    olderError,
+    loadOlder,
     streaming,
     connected,
     inputRef,
@@ -123,7 +133,52 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     onRetryInitialSend,
     onSendInitialWithDefault,
   } = props;
-  const messagesEndRef = React.useRef<HTMLDivElement>(null);
+  const messageViewportRef = React.useRef<HTMLDivElement>(null);
+  const messageContentRef = React.useRef<HTMLDivElement>(null);
+  const messageScroll = React.useRef({
+    top: 0,
+    width: 0,
+    height: 0,
+    following: true,
+  });
+  const prependAnchor = React.useRef<{
+    sessionId: string | null;
+    element: Element | undefined;
+    y: number;
+    top: number;
+    height: number;
+  } | null>(null);
+  const loadPrevious = () => {
+    void loadOlder(() => {
+      const viewport = messageViewportRef.current;
+      if (!viewport) return;
+      const top = viewport.getBoundingClientRect().top;
+      const element = Array.from(
+        viewport.querySelectorAll("[data-message-id]"),
+      ).find((item) => item.getBoundingClientRect().bottom > top);
+      prependAnchor.current = {
+        sessionId: activeSessionId,
+        element,
+        y: element?.getBoundingClientRect().top ?? top,
+        top: viewport.scrollTop,
+        height: viewport.scrollHeight,
+      };
+      messageScroll.current.following = false;
+    });
+  };
+  React.useLayoutEffect(() => {
+    const anchor = prependAnchor.current;
+    if (!anchor) return;
+    prependAnchor.current = null;
+    const viewport = messageViewportRef.current;
+    if (!viewport || anchor.sessionId !== activeSessionId) return;
+    viewport.scrollTop = anchor.element?.isConnected
+      ? viewport.scrollTop +
+        anchor.element.getBoundingClientRect().top -
+        anchor.y
+      : anchor.top + viewport.scrollHeight - anchor.height;
+    messageScroll.current.top = viewport.scrollTop;
+  }, [messages, activeSessionId]);
   const [showQueuePanel, setShowQueuePanel] = React.useState(false);
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const { toast } = useToast();
@@ -196,12 +251,28 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
     },
     [messageQueue, inputRef, toast],
   );
-  // Scroll when a new message is appended; the callback intentionally only
-  // reads the stable ref while the count is the trigger.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: message count is the intended trigger.
-  React.useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each session starts at its own latest message.
+  React.useLayoutEffect(() => {
+    const viewport = messageViewportRef.current;
+    const content = messageContentRef.current;
+    if (!viewport || !content) return;
+
+    const scroll = messageScroll.current;
+    scroll.following = true;
+    const followBottom = () => {
+      if (!scroll.following) return;
+      viewport.scrollTop = viewport.scrollHeight;
+      scroll.top = viewport.scrollTop;
+      scroll.width = viewport.clientWidth;
+      scroll.height = viewport.clientHeight;
+    };
+    followBottom();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(followBottom);
+    observer.observe(content);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [activeSessionId]);
 
   return (
     <>
@@ -245,24 +316,65 @@ export function ChatSidebarPanel(props: ChatSidebarPanelProps) {
         }
       >
         <div
-          className="flex flex-1 flex-col gap-6 overflow-y-auto overflow-x-hidden px-4 py-4"
+          ref={messageViewportRef}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
           aria-live="polite"
           aria-relevant="additions"
+          onScroll={({ currentTarget }) => {
+            const { scrollTop, scrollHeight, clientWidth, clientHeight } =
+              currentTarget;
+            const scroll = messageScroll.current;
+            const resized =
+              clientWidth !== scroll.width || clientHeight !== scroll.height;
+            // Layout can move the viewport before its resize observer runs.
+            if (!scroll.following || (scrollTop < scroll.top && !resized))
+              scroll.following =
+                scrollHeight - clientHeight - scrollTop <= BOTTOM_TOLERANCE;
+            if (
+              scrollTop < scroll.top &&
+              scrollTop < 80 &&
+              hasOlder &&
+              !olderLoading &&
+              !olderError
+            )
+              loadPrevious();
+            scroll.top = scrollTop;
+          }}
         >
-          {sessionsLoading || messagesLoading ? (
-            <div className="flex h-full items-center justify-center">
-              <div className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-foreground" />
-            </div>
-          ) : messages.length === 0 ? (
-            <ChatSkills onSend={(text) => void onSend(text)} />
-          ) : (
-            <MessageThread
-              messages={messages}
-              accessToken={accessToken}
-              streaming={streaming}
-            />
-          )}
-          <div ref={messagesEndRef} />
+          <div
+            ref={messageContentRef}
+            className="flex min-h-full shrink-0 flex-col gap-6 px-4 py-4"
+          >
+            {hasOlder && !messagesLoading && (
+              <button
+                type="button"
+                onClick={loadPrevious}
+                disabled={olderLoading}
+                className="self-center rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-60"
+              >
+                {olderLoading
+                  ? "正在载入…"
+                  : olderError
+                    ? "重新载入较早消息"
+                    : "载入较早消息"}
+              </button>
+            )}
+            {sessionsLoading || messagesLoading ? (
+              <div className="flex flex-1 items-center justify-center">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-foreground" />
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="flex flex-1 flex-col justify-center">
+                <ChatSkills onSend={(text) => void onSend(text)} />
+              </div>
+            ) : (
+              <MessageThread
+                messages={messages}
+                accessToken={accessToken}
+                streaming={streaming}
+              />
+            )}
+          </div>
         </div>
       </ErrorBoundary>
       <div className="relative">

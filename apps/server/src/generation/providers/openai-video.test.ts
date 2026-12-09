@@ -61,6 +61,28 @@ describe("OpenAIVideoProvider", () => {
     expect(JSON.stringify(result)).not.toContain("private-video-key");
   });
 
+  it("separates task submission, retrieval and content download for restart recovery", async () => {
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ...job, status: "queued" }))
+      .mockResolvedValueOnce(Response.json(job))
+      .mockResolvedValueOnce(new Response("bytes"));
+    const submitted = await createProvider().createPrediction({
+      model,
+      prompt: "fixture",
+    });
+    const restarted = createProvider();
+    const result = await restarted.getPrediction(submitted.id);
+    expect(result).toMatchObject({ status: "succeeded", output: job.id });
+    const response = await restarted.downloadPrediction(
+      job.id,
+      AbortSignal.timeout(1000),
+    );
+    expect(await response.text()).toBe("bytes");
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(1);
+  });
+
   it("passes the configured model and image reference with portrait dimensions", async () => {
     fetchMock
       .mockResolvedValueOnce(

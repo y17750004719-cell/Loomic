@@ -105,8 +105,9 @@ it.each([-40, 890])(
       width: "300px",
     });
     expect(panel.style.maxHeight).toBe("");
-    expect(panel.parentElement).toHaveClass("overflow-hidden", "z-[35]");
-    expect(panel.parentElement).toHaveStyle({ right: "400px" });
+    expect(panel.parentElement).toHaveClass("overflow-hidden", "z-[25]");
+    expect(button("图片素材").parentElement).toHaveClass("z-30");
+    expect(panel.parentElement).toHaveStyle({ right: "600px" });
   },
 );
 

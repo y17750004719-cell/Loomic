@@ -53,6 +53,7 @@ export interface ImageGenerateParams
   aspectRatioMode?: "provider" | undefined;
   metadata?: Record<string, unknown>;
   editMask?: Buffer;
+  signal?: AbortSignal;
 }
 
 export interface GeneratedImage {
@@ -75,10 +76,17 @@ export interface ImageProvider {
   ): Promise<RawDecomposedLayer[]>;
   readonly name: string;
   readonly models: readonly ModelInfo[];
+  cancelPrediction?(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
   validateParams?(params: ImageGenerateParams): void;
   generate(params: ImageGenerateParams): Promise<GeneratedImage>;
   createPrediction?(params: ImageGenerateParams): Promise<AsyncImagePrediction>;
-  getPrediction?(predictionId: string): Promise<AsyncImagePrediction>;
+  getPrediction?(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncImagePrediction>;
   getBalance?(): Promise<number>;
 }
 
@@ -101,6 +109,7 @@ export interface VideoGenerateParams {
   /** Enable audio generation (only supported by some providers). */
   enableAudio?: boolean | undefined;
   providerOptions?: Record<string, unknown> | undefined;
+  signal?: AbortSignal;
 }
 
 export interface GeneratedVideo {
@@ -114,13 +123,22 @@ export interface GeneratedVideo {
 
 export interface VideoProvider {
   readonly name: string;
+  readonly recoveryKey?: string;
+  downloadPrediction?(output: string, signal: AbortSignal): Promise<Response>;
   readonly models: readonly ModelInfo[];
+  cancelPrediction?(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
   /** Opaque provider-owned model metadata, passed through by model listing APIs. */
   getModelDetails?(modelId: string): unknown;
   generate(params: VideoGenerateParams): Promise<GeneratedVideo>;
   validateParams?(params: VideoGenerateParams): void;
   createPrediction?(params: VideoGenerateParams): Promise<AsyncVideoPrediction>;
-  getPrediction?(predictionId: string): Promise<AsyncVideoPrediction>;
+  getPrediction?(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncVideoPrediction>;
 }
 
 export interface AsyncVideoPrediction {
@@ -128,6 +146,7 @@ export interface AsyncVideoPrediction {
   status: "starting" | "processing" | "succeeded" | "failed" | "canceled";
   output?: string | null;
   error?: string | null;
+  mimeType?: string;
   progress?: number;
   width?: number;
   height?: number;

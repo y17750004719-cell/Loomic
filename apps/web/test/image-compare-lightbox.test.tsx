@@ -45,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
 });
@@ -98,9 +99,9 @@ it("labels each layer and fits portrait images with resolution information", () 
     });
     fireEvent.load(image);
     expect(image).toHaveClass("object-contain");
-    expect(image.parentElement).toHaveTextContent(
-      image.getAttribute("alt") ?? "",
-    );
+    const label = image.getAttribute("alt") ?? "";
+    expect(image.parentElement?.parentElement).toHaveTextContent(label);
+    expect(image.parentElement).not.toHaveTextContent(label);
   }
   expect(screen.getByText("1024×1536 → 2048×3072")).toBeVisible();
   expect(original.closest('[data-slot="compare-slider"]')).toHaveStyle({
@@ -197,6 +198,178 @@ it("holds focus through a drag, supports keyboard adjustment and stops canvas ke
     document.removeEventListener("keydown", canvasKey);
     window.removeEventListener("keydown", canvasKey);
   }
+});
+
+function compareFrame() {
+  const { dialog } = open();
+  const handle = screen.getByRole("slider");
+  const frame = handle.closest<HTMLElement>('[data-slot="compare-slider"]');
+  if (!frame) throw new Error("Missing compare frame");
+  frame.getBoundingClientRect = () => new DOMRect(100, 0, 200, 150);
+  fireEvent(window, new Event("resize"));
+  return { dialog, frame, handle };
+}
+
+function expectView(scale: number, x = 0, y = 0) {
+  const images = screen.getAllByRole("img");
+  expect(images).toHaveLength(2);
+  for (const image of images) {
+    expect(image.parentElement).toHaveStyle({
+      transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`,
+      transformOrigin: "center center",
+    });
+  }
+  expect(
+    screen.getByRole("button", { name: "重置对比缩放" }),
+  ).toHaveTextContent(`${Math.round(scale * 100)}%`);
+}
+
+it("zooms via toolbar and unmodified keys and uses the highest fitted pixel ratio", () => {
+  vi.stubGlobal("devicePixelRatio", 2);
+  const { handle } = compareFrame();
+  const shrink = screen.getByRole("button", { name: "缩小对比视图" });
+  const magnify = screen.getByRole("button", { name: "放大对比视图" });
+  const reset = screen.getByRole("button", { name: "重置对比缩放" });
+  const inspect = screen.getByRole("button", { name: "1:1 原始像素对比" });
+  expect(shrink).toBeDisabled();
+  fireEvent.click(magnify);
+  expectView(1.25);
+  fireEvent.click(shrink);
+  expectView(1);
+
+  fireEvent.click(inspect);
+  expectView(2);
+  fireEvent.click(reset);
+  expectView(1);
+  for (const [label, width, height] of [
+    ["原图", 400, 300],
+    ["高清结果", 3600, 2700],
+  ] as const) {
+    const image = screen.getByRole("img", { name: label });
+    Object.defineProperties(image, {
+      naturalWidth: { value: width },
+      naturalHeight: { value: height },
+    });
+    fireEvent.load(image);
+  }
+  fireEvent.click(inspect);
+  expectView(9);
+  expect(magnify).toBeDisabled();
+  fireEvent.click(reset);
+  expectView(1);
+
+  for (const [key, scale] of [
+    ["+", 1.25],
+    ["=", 1.5625],
+    ["-", 1.25],
+    ["0", 1],
+  ] as const) {
+    expect(fireEvent.keyDown(handle, { key })).toBe(false);
+    expectView(scale);
+  }
+  for (const modifier of ["metaKey", "ctrlKey", "altKey"]) {
+    for (const key of ["+", "=", "-", "0"]) {
+      expect(fireEvent.keyDown(handle, { key, [modifier]: true })).toBe(true);
+    }
+  }
+  expectView(1);
+});
+
+it("cancels wheel scrolling only in the frame and zooms around the cursor with clamped bounds", () => {
+  const { dialog, frame } = compareFrame();
+  expect(fireEvent.wheel(dialog, { deltaY: -100 })).toBe(true);
+  expectView(1);
+  expect(
+    fireEvent.wheel(frame, {
+      deltaY: -Math.log(2) / 0.002,
+      clientX: 250,
+      clientY: 100,
+    }),
+  ).toBe(false);
+  expectView(2, -50, -25);
+  fireEvent.wheel(frame, {
+    ctrlKey: true,
+    deltaY: -Math.log(2) / 0.01,
+    clientX: 250,
+    clientY: 100,
+  });
+  expectView(4, -150, -75);
+  fireEvent.wheel(frame, { deltaY: -10000, clientX: 300, clientY: 150 });
+  expectView(8, -400, -225);
+  fireEvent.wheel(frame, { deltaY: 10000 });
+  expectView(1);
+});
+
+it("pans both images behind fixed clipping and keeps the splitter, swap and reset independent", () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  const { dialog, frame, handle } = compareFrame();
+  const capture = vi.fn();
+  Object.assign(frame, { setPointerCapture: capture });
+  const image = screen.getByRole("img", { name: "原图" });
+  const hit = handle.querySelector('[data-slot="compare-slider-handle-hit"]');
+  if (!hit) throw new Error("Missing splitter hit area");
+  const canvasKey = vi.fn();
+  document.addEventListener("keydown", canvasKey);
+  try {
+    expect(fireEvent.pointerDown(image, { button: 1, clientX: 125 })).toBe(
+      false,
+    );
+    fireEvent.pointerMove(frame, { clientX: 200, clientY: 50 });
+    fireEvent.pointerUp(frame, { button: 1 });
+    expectView(1);
+    expect(handle).toHaveAttribute("aria-valuenow", "50");
+
+    fireEvent.click(screen.getByRole("button", { name: "1:1 原始像素对比" }));
+    fireEvent.pointerDown(image, { clientX: 125, clientY: 60 });
+    expect(frame).toHaveClass("cursor-grabbing");
+    expect(handle).toHaveFocus();
+    fireEvent.keyDown(handle, { key: "Delete" });
+    fireEvent.pointerMove(frame, { clientX: 145, clientY: 70 });
+    expectView(2, 20, 10);
+    fireEvent.pointerMove(frame, { clientX: 800, clientY: -100 });
+    fireEvent.pointerCancel(frame);
+    fireEvent.pointerMove(frame, { clientX: 125, clientY: 60 });
+    expect(frame).toHaveClass("cursor-grab");
+    expectView(2, 100, -75);
+    expect(handle).toHaveAttribute("aria-valuenow", "50");
+
+    fireEvent.pointerDown(hit, { clientX: 210 });
+    fireEvent.pointerMove(frame, { clientX: 260 });
+    fireEvent.pointerUp(frame);
+    expect(handle).toHaveFocus();
+    expect(handle).toHaveAttribute("aria-valuenow", "80");
+    expect(dialog.querySelector('[data-side="before"]')).toHaveStyle({
+      clipPath: "inset(0 20% 0 0)",
+    });
+    expect(dialog.querySelector('[data-side="after"]')).toHaveStyle({
+      clipPath: "inset(0 0 0 80%)",
+    });
+    expectView(2, 100, -75);
+
+    fireEvent.keyDown(handle, { key: "S" });
+    expect(screen.getByRole("heading")).toHaveTextContent(
+      /高清结果\s*vs\s*原图/,
+    );
+    expectView(2, 100, -75);
+    fireEvent.keyDown(handle, { key: "0" });
+    expectView(1);
+    expect(capture).toHaveBeenCalledTimes(3);
+    expect(canvasKey).not.toHaveBeenCalled();
+  } finally {
+    document.removeEventListener("keydown", canvasKey);
+  }
+});
+
+it("double-clicks the image around its cursor and ignores a double-click on the splitter", () => {
+  const { frame, handle } = compareFrame();
+  fireEvent.doubleClick(frame, { clientX: 175, clientY: 125 });
+  expectView(2, 25, -50);
+  const hit = handle.querySelector('[data-slot="compare-slider-handle-hit"]');
+  if (!hit) throw new Error("Missing splitter hit area");
+  fireEvent.doubleClick(hit, { clientX: 200, clientY: 125 });
+  expectView(2, 25, -50);
+  fireEvent.doubleClick(frame, { clientX: 175, clientY: 125 });
+  expectView(1);
 });
 
 it("resets the comparison and keeps keyboard actions in the top pixel viewer", () => {

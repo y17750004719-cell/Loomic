@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const SIDEBAR_MIN = 300;
-const SIDEBAR_MAX = 600;
+export const SIDEBAR_MAX = 600;
 const SIDEBAR_KEYBOARD_STEP = 20;
 
 export function useSidebarResize(onWidthChange?: (width: number) => void) {
-  const [sidebarWidth, setSidebarWidth] = useState(400);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_MAX);
   const isResizing = useRef(false);
   const clampWidth = useCallback(
     (width: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)),

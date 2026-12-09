@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
@@ -7,6 +7,8 @@ import { expect, it } from "vitest";
 import { restoreJobMedia } from "../features/uploads/inline-media.js";
 import { createUploadService } from "../features/uploads/upload-service.js";
 import { createLocalClient } from "../local-client.js";
+import { readLocalAsset, writeClaimedAsset } from "../storage/local-assets.js";
+import { FileDatabase } from "./file-store.js";
 import { closeSqlite } from "./sqlite-connection.js";
 
 it("stores only references on new writes, deduplicates uploads against existing media and restores provider inputs", async () => {
@@ -95,6 +97,50 @@ it("stores only references on new writes, deduplicates uploads against existing 
     await expect(uploads.deleteAsset(user, one.asset.id)).rejects.toMatchObject(
       { statusCode: 409 },
     );
+  } finally {
+    closeSqlite(root);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("cleans interrupted stream staging and protects registered media from replacement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-stream-staging-"));
+  const database = new FileDatabase(root);
+  const bucket = "project-assets";
+  const objectPath = "fixture/generated.mp4";
+  async function* download(body: string, fail = false) {
+    yield Buffer.from(body);
+    if (fail) throw new Error("fixture: download interrupted");
+  }
+  try {
+    await expect(
+      writeClaimedAsset(
+        database,
+        bucket,
+        objectPath,
+        download("partial", true),
+      ),
+    ).rejects.toThrow("download interrupted");
+    expect(await readdir(database.storageRoot)).toEqual([]);
+    await expect(
+      writeClaimedAsset(database, bucket, objectPath, download("complete")),
+    ).resolves.toBe(8);
+    database.sqlite
+      .prepare("INSERT INTO asset_objects(_key,data) VALUES (?,?)")
+      .run(
+        "fixture",
+        JSON.stringify({ id: "fixture", bucket, object_path: objectPath }),
+      );
+    await expect(
+      writeClaimedAsset(database, bucket, objectPath, download("complete")),
+    ).resolves.toBe(8);
+    await expect(
+      writeClaimedAsset(database, bucket, objectPath, download("modified")),
+    ).rejects.toThrow("registered with different content");
+    expect(
+      await readLocalAsset(database.storageRoot, bucket, objectPath),
+    ).toEqual(Buffer.from("complete"));
+    expect(await readdir(database.storageRoot)).toEqual([bucket]);
   } finally {
     closeSqlite(root);
     await rm(root, { recursive: true, force: true });

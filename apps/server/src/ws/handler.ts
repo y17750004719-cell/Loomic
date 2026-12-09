@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 
 import {
   type RunCreateRequest,
+  type WsResumeCommand,
   compactionNotice,
   normalizeStreamEvent,
   wsCommandSchema,
@@ -147,6 +149,7 @@ async function authenticateAndBind(
     }
   }, 30_000);
 
+  let resumeRequest = 0;
   const handleMessage = (raw: Buffer | string) => {
     let parsed: unknown;
     try {
@@ -192,12 +195,8 @@ async function authenticateAndBind(
 
       if (msg.action === "agent.run") {
         const p = msg.payload;
-        const runToken = p.accessToken ?? token;
         void handleRunCommand(
-          {
-            ...authenticatedUser,
-            accessToken: runToken,
-          },
+          authenticatedUser,
           connectionId,
           {
             sessionId: p.sessionId,
@@ -225,6 +224,7 @@ async function authenticateAndBind(
           agentRuns,
           connectionManager,
           options,
+          msg.requestId,
         );
       } else if (msg.action === "agent.cancel") {
         log.info("run_cancel", {
@@ -248,58 +248,20 @@ async function authenticateAndBind(
           },
         });
       } else if (msg.action === "canvas.resume") {
-        const p = msg.payload;
-        log.info("canvas_resume", {
-          userId: authenticatedUser.id,
-          canvasId: p.canvasId,
-          lastSeq: p.lastSeq,
-        });
-
-        // Re-bind this connection to the canvas
-        connectionManager.bindCanvas(connectionId, p.canvasId);
-
-        const missed =
-          options.eventBuffer?.getAfter(p.canvasId, p.lastSeq) ?? [];
-        const activeRun = connectionManager.getActiveRun(
-          p.canvasId,
-          p.sessionId,
-        );
-
-        // IMPORTANT: Send ACK FIRST so client registers event listener
-        // BEFORE replay events arrive. Otherwise replayed events have no handler.
-        connectionManager.sendTo(connectionId, {
-          type: "command.ack",
-          action: "canvas.resume",
-          payload: {
-            canvasId: p.canvasId,
-            latestSeq: options.eventBuffer?.getLatestSeq(p.canvasId) ?? 0,
-            activeRunId: activeRun?.runId ?? null,
-            activeRunStartedAt: activeRun?.startedAt ?? null,
-            activeSessionId: activeRun?.sessionId ?? null,
-            replayed: missed.length,
-            replayedTerminalRunIds: [
-              ...new Set(
-                missed.flatMap(({ event }) =>
-                  event.type === "run.completed" ||
-                  event.type === "run.failed" ||
-                  event.type === "run.canceled"
-                    ? [event.runId]
-                    : [],
-                ),
-              ),
-            ],
-          },
-        });
-
-        // THEN replay missed events from buffer
-        for (const entry of missed) {
-          connectionManager.sendTo(connectionId, {
-            type: "event",
-            event: entry.event,
-            seq: entry.seq,
-            replay: true,
+        const current = ++resumeRequest;
+        void resumeCanvas(
+          authenticatedUser,
+          connectionId,
+          msg,
+          options,
+          () =>
+            current === resumeRequest &&
+            connectionManager.get(connectionId) === socket,
+        ).catch((error) => {
+          log.warn("canvas_resume_failed", {
+            error: sanitizeErrorForClient(error),
           });
-        }
+        });
       }
     }
   };
@@ -322,6 +284,104 @@ async function authenticateAndBind(
   });
 }
 
+async function resumeCanvas(
+  user: AuthenticatedUser,
+  connectionId: string,
+  command: WsResumeCommand,
+  options: RegisterWsOptions,
+  isCurrent: () => boolean,
+) {
+  const { payload, requestId } = command;
+  const { canvasId, sessionId, lastSeq, generation, runId } = payload;
+  const {
+    connectionManager,
+    eventBuffer,
+    threadService,
+    agentRunMetadataService,
+  } = options;
+  const scoped = payload.replayScope === "session" && Boolean(sessionId);
+  let authorized = true;
+  if (scoped && sessionId && threadService) {
+    try {
+      authorized =
+        (await threadService.resolveOwnedSessionThread(user, sessionId))
+          .canvasId === canvasId;
+    } catch {
+      authorized = false;
+    }
+  }
+  if (!isCurrent()) return;
+  let settlement: StreamEvent | null = null;
+  if (
+    authorized &&
+    scoped &&
+    sessionId &&
+    runId &&
+    !connectionManager.hasActiveRun(canvasId, runId)
+  ) {
+    settlement =
+      (await agentRunMetadataService?.getSettlement(sessionId, runId)) ?? null;
+  }
+  if (!isCurrent()) return;
+  // Re-snapshot after the history query so events arriving during the read are included.
+  const current =
+    scoped && sessionId
+      ? eventBuffer?.getSessionReplay(canvasId, sessionId, lastSeq, generation)
+      : undefined;
+  const missed = !authorized
+    ? []
+    : (current?.missed ?? eventBuffer?.getAfter(canvasId, lastSeq) ?? []);
+  const active = authorized
+    ? connectionManager.getActiveRun(canvasId, sessionId)
+    : null;
+  const terminalIds = new Set(
+    missed.flatMap(({ event }) =>
+      event.type === "run.completed" ||
+      event.type === "run.failed" ||
+      event.type === "run.canceled"
+        ? [event.runId]
+        : [],
+    ),
+  );
+  if (settlement && terminalIds.has(settlement.runId)) settlement = null;
+  if (settlement) terminalIds.add(settlement.runId);
+  if (authorized) connectionManager.bindCanvas(connectionId, canvasId);
+  connectionManager.sendTo(connectionId, {
+    type: "command.ack",
+    action: "canvas.resume",
+    payload: {
+      ...(requestId ? { requestId } : {}),
+      canvasId,
+      latestSeq: authorized ? (eventBuffer?.getLatestSeq(canvasId) ?? 0) : 0,
+      ...(scoped
+        ? {
+            generation: current?.generation,
+            gap: current?.gap ?? null,
+          }
+        : {}),
+      activeRunId: active?.runId ?? null,
+      activeRunStartedAt: active?.startedAt ?? null,
+      activeSessionId: active?.sessionId ?? null,
+      replayed: missed.length,
+      replayedTerminalRunIds: [...terminalIds],
+    },
+  });
+  for (const entry of missed)
+    connectionManager.sendTo(connectionId, {
+      type: "event",
+      event: entry.event,
+      seq: entry.seq,
+      replay: true,
+      ...(scoped ? { sessionId, generation: current?.generation } : {}),
+    });
+  if (settlement)
+    connectionManager.sendTo(connectionId, {
+      type: "event",
+      event: settlement,
+      replay: true,
+    });
+}
+
 async function handleRunCommand(
   authenticatedUser: AuthenticatedUser,
   connectionId: string,
@@ -329,106 +389,146 @@ async function handleRunCommand(
   agentRuns: AgentRunService,
   connectionManager: ConnectionManager,
   services: RegisterWsOptions,
+  requestId?: string,
 ) {
   const log = createPipelineLogger("agent.run", {
     userId: authenticatedUser.id,
     sessionId: payload.sessionId,
   });
-  log.info("started", { prompt: payload.prompt.slice(0, 80) });
+  const ack = (result: Record<string, unknown>) =>
+    connectionManager.sendTo(connectionId, {
+      type: "command.ack",
+      action: "agent.run",
+      payload: { ...result, ...(requestId === undefined ? {} : { requestId }) },
+    });
+  const reject = (code: string) =>
+    ack({ status: "rejected", code, sessionId: payload.sessionId });
+  const canvasId = payload.canvasId ?? payload.conversationId;
+  let threadId: string | undefined;
+  if (services.threadService) {
+    try {
+      const binding = await services.threadService.resolveOwnedSessionThread(
+        authenticatedUser,
+        payload.sessionId,
+      );
+      if (binding.canvasId !== canvasId) {
+        reject("session_not_found");
+        return;
+      }
+      threadId = binding.threadId;
+    } catch (error) {
+      log.warn("thread_resolve_failed", {
+        error: sanitizeErrorForClient(error),
+      });
+      reject("session_not_found");
+      return;
+    }
+  }
+  const claim = connectionManager.claimRun(
+    canvasId,
+    payload.sessionId,
+    threadId,
+  );
+  if (!claim) {
+    reject("session_busy");
+    return;
+  }
+  try {
+    await runClaimedCommand(
+      authenticatedUser,
+      connectionId,
+      payload,
+      canvasId,
+      threadId,
+      agentRuns,
+      connectionManager,
+      services,
+      claim.accept,
+      ack,
+      log,
+    );
+  } catch (error) {
+    log.error("run_start_failed", { error: sanitizeErrorForClient(error) });
+    reject("run_start_failed");
+  } finally {
+    claim.release();
+  }
+}
 
-  // Resolve thread + model in parallel
-  const [threadId, model] = await Promise.all([
-    (async (): Promise<string | undefined> => {
-      if (!services.threadService) return undefined;
-      try {
-        const sessionThread =
-          await services.threadService.resolveOwnedSessionThread(
-            authenticatedUser,
-            payload.sessionId,
-          );
-        return sessionThread.threadId;
-      } catch (error) {
-        log.warn("thread_resolve_failed", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return undefined;
-      }
-    })(),
-    (async (): Promise<string | undefined> => {
-      if (!services.settingsService || !services.viewerService)
-        return undefined;
-      try {
-        const viewer =
-          await services.viewerService.ensureViewer(authenticatedUser);
-        const settings = await services.settingsService.getWorkspaceSettings(
-          authenticatedUser,
-          viewer.workspace.id,
-        );
-        return settings.defaultModel;
-      } catch (error) {
-        log.warn("model_resolve_failed", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return undefined;
-      }
-    })(),
-  ]);
-  // Client-provided model takes priority over workspace default
+async function runClaimedCommand(
+  authenticatedUser: AuthenticatedUser,
+  connectionId: string,
+  payload: Omit<RunCreateRequest, "accessToken">,
+  canvasId: string,
+  threadId: string | undefined,
+  agentRuns: AgentRunService,
+  connectionManager: ConnectionManager,
+  services: RegisterWsOptions,
+  accept: (runId: string, startedAt: number) => void,
+  acknowledge: (result: Record<string, unknown>) => boolean,
+  log: ReturnType<typeof createPipelineLogger>,
+) {
+  let model: string | undefined;
+  if (!payload.model && services.settingsService && services.viewerService) {
+    try {
+      const viewer =
+        await services.viewerService.ensureViewer(authenticatedUser);
+      const settings = await services.settingsService.getWorkspaceSettings(
+        authenticatedUser,
+        viewer.workspace.id,
+      );
+      model = settings.defaultModel;
+    } catch (error) {
+      log.warn("model_resolve_failed", {
+        error: sanitizeErrorForClient(error),
+      });
+    }
+  }
   const resolvedModel = payload.model ?? model;
-  log.lap("resolve", { threadId: !!threadId, model: resolvedModel });
-
   const response = agentRuns.createRun(payload, {
     accessToken: authenticatedUser.accessToken,
     userId: authenticatedUser.id,
+    retainedForSocket: true,
     ...(resolvedModel ? { model: resolvedModel } : {}),
     ...(threadId ? { threadId } : {}),
   });
-  const runId = response.runId;
-  log.lap("run_created", { runId });
-
-  // Persist run metadata
-  if (threadId && services.agentRunMetadataService) {
-    try {
+  const { runId } = response;
+  try {
+    if (threadId && services.agentRunMetadataService) {
       await services.agentRunMetadataService.createAcceptedRun({
         ...(resolvedModel ? { model: resolvedModel } : {}),
         runId,
         sessionId: payload.sessionId,
         threadId,
       });
-    } catch {
-      // Non-fatal
     }
+  } catch (error) {
+    agentRuns.cancelRun(runId);
+    throw error;
   }
-
-  // Bind this connection to the canvas so events route correctly
-  const canvasId = payload.canvasId ?? payload.conversationId;
-  connectionManager.bindCanvas(connectionId, canvasId);
-
-  // Send ACK to the specific connection that initiated the run.
-  // Retry with short delays if the connection is temporarily unavailable
-  // (e.g., brief disconnect/reconnect during page transitions).
-  const ackMessage = {
-    type: "command.ack",
-    action: "agent.run",
-    payload: response,
-  };
   const runStartedAt = Date.now();
-  connectionManager.setActiveRun(
-    canvasId,
-    runId,
-    payload.sessionId,
-    runStartedAt,
-  );
-  let ackSent = connectionManager.sendTo(connectionId, ackMessage);
+  accept(runId, runStartedAt);
+  connectionManager.bindCanvas(connectionId, canvasId);
+  let ackSent = acknowledge(response);
   if (!ackSent) {
     for (let i = 0; i < 5; i++) {
       await new Promise((r) => setTimeout(r, 500));
-      ackSent = connectionManager.sendTo(connectionId, ackMessage);
+      ackSent = acknowledge(response);
       if (ackSent) break;
     }
   }
   log.lap("ack_sent", { runId, connectionId, delivered: ackSent });
 
+  const publish = (event: StreamEvent) => {
+    const seq = services.eventBuffer?.push(canvasId, event, payload.sessionId);
+    const generation = services.eventBuffer?.getGeneration(canvasId);
+    connectionManager.pushToCanvas(
+      canvasId,
+      event,
+      seq,
+      generation ? { sessionId: payload.sessionId, generation } : undefined,
+    );
+  };
   const keepAlive = setInterval(() => {
     connectionManager.sendTo(connectionId, { type: "keep-alive" });
   }, 15_000);
@@ -445,7 +545,9 @@ async function handleRunCommand(
 
   try {
     let firstEvent = true;
-    for await (const event of agentRuns.streamRun(runId)) {
+    for await (const event of agentRuns.streamRun(runId, {
+      deferSettlement: Boolean(services.chatService),
+    })) {
       const normalizedEvent = normalizeStreamEvent(event);
       if (!normalizedEvent) {
         log.error("invalid_stream_event", {
@@ -474,8 +576,7 @@ async function handleRunCommand(
       }
 
       // Buffer for replay on reconnect
-      const seq = services.eventBuffer?.push(canvasId, normalizedEvent);
-      connectionManager.pushToCanvas(canvasId, normalizedEvent, seq);
+      publish(normalizedEvent);
 
       // Accumulate content for server-side persistence
       const lastBlock = assistantBlocks.at(-1);
@@ -606,47 +707,142 @@ async function handleRunCommand(
       );
     }
 
-    // ── Server-side assistant message persistence ──
-    if (
-      services.chatService &&
-      (assistantText.length > 0 || assistantBlocks.length > 0)
-    ) {
-      try {
-        const saved = await services.chatService.createMessage(
-          authenticatedUser,
-          payload.sessionId,
-          {
-            role: "assistant",
-            content: assistantText.join(""),
-            contentBlocks: assistantBlocks,
-            activityMeta: {
-              startedAt: runStartedAt,
-              completedAt,
-              durationMs: Math.max(0, completedAt - runStartedAt),
-              status,
-            },
-          },
-        );
-        if (
-          saved?.id &&
-          (terminalEvent?.type === "run.completed" ||
-            terminalEvent?.type === "run.canceled")
-        ) {
-          terminalEvent = { ...terminalEvent, assistantMessageId: saved.id };
-        }
-        log.lap("assistant_message_persisted", { runId });
-      } catch (err) {
-        log.warn("assistant_message_persist_failed", {
+    try {
+      if (!terminalEvent) {
+        terminalEvent = {
+          type: "run.failed",
           runId,
-          error: err instanceof Error ? err.message : String(err),
+          timestamp: new Date(completedAt).toISOString(),
+          error: { code: "run_failed", message: "Agent 运行提前结束。" },
+        };
+      }
+      if (services.chatService) {
+        terminalEvent = await persistChatTerminal({
+          user: authenticatedUser,
+          sessionId: payload.sessionId,
+          threadId: services.agentRunMetadataService ? threadId : undefined,
+          terminal: terminalEvent,
+          startedAt: runStartedAt,
+          content: assistantText.join(""),
+          contentBlocks: assistantBlocks,
+          status,
+          chatService: services.chatService,
+          publish,
+          log,
         });
       }
-    }
-    clearInterval(keepAlive);
-    connectionManager.clearActiveRun(canvasId, runId, payload.sessionId);
-    if (terminalEvent) {
-      const seq = services.eventBuffer?.push(canvasId, terminalEvent);
-      connectionManager.pushToCanvas(canvasId, terminalEvent, seq);
+      publish(terminalEvent);
+    } finally {
+      clearInterval(keepAlive);
     }
   }
+}
+
+async function persistChatTerminal({
+  user,
+  sessionId,
+  threadId,
+  terminal,
+  startedAt,
+  content,
+  contentBlocks,
+  status,
+  chatService,
+  publish,
+  log,
+}: {
+  user: AuthenticatedUser;
+  sessionId: string;
+  threadId: string | undefined;
+  terminal: Extract<
+    StreamEvent,
+    { type: "run.completed" | "run.failed" | "run.canceled" }
+  >;
+  startedAt: number;
+  content: string;
+  contentBlocks: ContentBlock[];
+  status: "completed" | "canceled" | "failed";
+  chatService: ChatService;
+  publish: (event: StreamEvent) => void;
+  log: ReturnType<typeof createPipelineLogger>;
+}): Promise<typeof terminal> {
+  const { runId, timestamp } = terminal;
+  const completedAt = Date.parse(timestamp);
+  const retryDelays = [0, 250, 1_000, 3_000, 10_000];
+  for (const wait of retryDelays) {
+    if (wait) await delay(wait);
+    let savedId: string | null;
+    try {
+      savedId = await chatService.settleAgentReply(user, sessionId, {
+        ...(threadId ? { threadId } : {}),
+        content,
+        contentBlocks,
+        activityMeta: {
+          startedAt,
+          completedAt,
+          durationMs: Math.max(0, completedAt - startedAt),
+          status,
+        },
+        run: {
+          runId,
+          completedAt: timestamp,
+          status: status === "completed" ? "completed" : "failed",
+          ...(terminal.usage ? { usage: terminal.usage } : {}),
+          ...(terminal.type === "run.completed" && terminal.performance
+            ? { performance: terminal.performance }
+            : {}),
+          ...(terminal.type === "run.canceled"
+            ? {
+                errorCode: "run_canceled",
+                errorMessage: "Agent run was canceled.",
+              }
+            : {}),
+          ...(terminal.type === "run.failed"
+            ? {
+                errorCode: terminal.error.code,
+                errorMessage: terminal.error.message,
+              }
+            : {}),
+        },
+      });
+    } catch (error) {
+      log.warn("assistant_message_persist_failed", {
+        runId,
+        error: sanitizeErrorForClient(error),
+      });
+      if (!wait)
+        publish({
+          type: "run.save_pending",
+          runId,
+          timestamp: new Date().toISOString(),
+        });
+      continue;
+    }
+    const saved = savedId
+      ? { ...terminal, assistantMessageId: savedId }
+      : terminal;
+    if (saved.type !== "run.completed") return saved;
+    try {
+      return {
+        ...saved,
+        sessionStats: await chatService.getSessionStats(user, sessionId),
+      };
+    } catch (error) {
+      log.warn("assistant_session_stats_failed", {
+        runId,
+        error: sanitizeErrorForClient(error),
+      });
+      return saved;
+    }
+  }
+  return {
+    type: "run.failed",
+    runId,
+    timestamp: new Date().toISOString(),
+    error: {
+      code: "run_failed",
+      details: { errorCode: "reply_save_failed" },
+      message: "回复保存失败。请复制当前回复以免丢失。",
+    },
+  };
 }

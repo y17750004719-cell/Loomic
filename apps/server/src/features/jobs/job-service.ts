@@ -4,6 +4,8 @@ import type {
   BackgroundJobType,
   Json,
 } from "@loomic/shared";
+import { tableRows } from "../../database/file-store.js";
+import { type QueueClaim, withQueueClaim } from "../../queue/file-queue.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getExecutorRegistration } from "./job-executor.js";
 
@@ -42,6 +44,18 @@ export type CreateJobInput = {
   payload: Record<string, unknown>;
 };
 
+export class JobCanceledError extends Error {
+  readonly code = "job_canceled";
+}
+
+type QueueJobOutcome =
+  | { status: "succeeded"; result: Record<string, unknown> }
+  | {
+      status: "failed" | "dead_letter";
+      errorCode: string;
+      errorMessage: string;
+    };
+
 export type JobService = {
   createJob(
     user: AuthenticatedUser,
@@ -54,6 +68,24 @@ export type JobService = {
   ): Promise<BackgroundJob[]>;
   cancelJob(user: AuthenticatedUser, jobId: string): Promise<BackgroundJob>;
   getJobAdmin(jobId: string): Promise<BackgroundJob>;
+
+  claimJobForExecution(
+    claim: QueueClaim,
+    jobId: string,
+    increment: boolean,
+  ): Promise<{ attempt_count: number; max_attempts: number } | null>;
+  beginProviderSubmission(
+    jobId: string,
+    provider: string,
+    recoveryKey?: string,
+    canCancel?: boolean,
+  ): Promise<void>;
+  settleClaimedJob(
+    claim: QueueClaim,
+    jobId: string,
+    outcome: QueueJobOutcome,
+    acknowledge: boolean,
+  ): Promise<boolean>;
 
   // Admin-only methods (use admin client, no user auth)
   markRunning(jobId: string): Promise<void>;
@@ -103,13 +135,20 @@ export function createJobService(options: {
       canceled_at: (row.canceled_at as string) ?? null,
       vendor_prediction_id: (row.vendor_prediction_id as string) ?? null,
       vendor_name: (row.vendor_name as string) ?? null,
+      ...(row.remote_cancel_status
+        ? {
+            remote_cancel_status: row.remote_cancel_status as NonNullable<
+              BackgroundJob["remote_cancel_status"]
+            >,
+          }
+        : {}),
       generation_completed_at: (row.generation_completed_at as string) ?? null,
       download_completed_at: (row.download_completed_at as string) ?? null,
     };
   }
 
   const SELECT_COLS =
-    "id, workspace_id, project_id, canvas_id, session_id, thread_id, queue_name, job_type, status, payload, result, error_code, error_message, attempt_count, max_attempts, created_by, created_at, updated_at, started_at, completed_at, failed_at, canceled_at, vendor_prediction_id, vendor_name, generation_completed_at, download_completed_at";
+    "id, workspace_id, project_id, canvas_id, session_id, thread_id, queue_name, job_type, status, payload, result, error_code, error_message, attempt_count, max_attempts, created_by, created_at, updated_at, started_at, completed_at, failed_at, canceled_at, vendor_prediction_id, vendor_name, generation_completed_at, download_completed_at, remote_cancel_status";
 
   return {
     async createJob(user, input) {
@@ -229,82 +268,62 @@ export function createJobService(options: {
     async cancelJob(user, jobId) {
       const client = options.createUserClient(user.accessToken);
       const database = client.database;
-      const existingJob = await client
-        .from("background_jobs")
-        .select(SELECT_COLS)
-        .eq("id", jobId)
-        .eq("created_by", user.id)
-        .maybeSingle();
-      if (existingJob.error || !existingJob.data)
-        throw new JobServiceError("job_not_found", "Job not found.", 404);
-      const policy = getExecutorRegistration(
-        existingJob.data.job_type as BackgroundJobType,
-      )?.policy;
-      const remoteAck =
-        policy?.cancel === "remote-ack" &&
-        database &&
-        (await database.withWriteLock(() =>
-          database.sqlite
-            .transaction(() => {
-              const row = database.sqlite
-                .prepare(
-                  "SELECT data FROM background_jobs WHERE id=? AND json_extract(data,'$.created_by')=? AND job_type=?",
-                )
-                .get(jobId, user.id, existingJob.data?.job_type) as
-                | { data: string }
-                | undefined;
-              if (!row) return;
-              const rowJob = JSON.parse(row.data);
-              if (!["queued", "running", "failed"].includes(rowJob.status))
-                throw new JobServiceError(
-                  "job_cancel_failed",
-                  "任务已经结束。",
-                  409,
-                );
-              const fields = rowJob.generation_started_at
-                ? {
-                    cancel_requested: true,
-                    error_message: "已请求取消，远端状态待确认。",
-                  }
-                : { status: "canceled", canceled_at: new Date().toISOString() };
-              database.sqlite
-                .prepare(
-                  "UPDATE background_jobs SET data=json_patch(data,?) WHERE id=?",
-                )
-                .run(JSON.stringify(fields), jobId);
-              return mapJobRow({ ...rowJob, ...fields });
-            })
-            .immediate(),
-        ));
-      if (remoteAck) return remoteAck;
-      const { data: canceledJob, error } = await client
-        .from("background_jobs")
-        .update({ status: "canceled", canceled_at: new Date().toISOString() })
-        .eq("id", jobId)
-        .in(
-          "status",
-          policy?.failureMode === "retry"
-            ? ["queued", "running", "failed"]
-            : ["queued", "running"],
+      return database.withWriteLock(() => {
+        const row = database.sqlite
+          .prepare(
+            "SELECT data FROM background_jobs WHERE id=? AND json_extract(data,'$.created_by')=?",
+          )
+          .get(jobId, user.id) as { data: string } | undefined;
+        if (!row)
+          throw new JobServiceError("job_not_found", "Job not found.", 404);
+        const job = JSON.parse(row.data) as Record<string, unknown>;
+        if (
+          job.status === "canceled" ||
+          (job.cancel_requested && job.remote_cancel_status === "pending")
         )
-        .select(SELECT_COLS)
-        .maybeSingle();
-
-      if (error) {
-        throw new JobServiceError(
-          "job_cancel_failed",
-          "Failed to cancel job.",
-          500,
+          return mapJobRow(job);
+        const policy = getExecutorRegistration(
+          job.job_type as BackgroundJobType,
+        )?.policy;
+        if (
+          !(
+            ["queued", "running"].includes(String(job.status)) ||
+            (policy?.failureMode === "retry" && job.status === "failed")
+          )
+        ) {
+          throw new JobServiceError("job_cancel_failed", "任务已经结束。", 409);
+        }
+        const submitted = Boolean(
+          job.generation_started_at || job.vendor_prediction_id,
         );
-      }
-      if (!canceledJob) {
-        throw new JobServiceError(
-          "job_not_found",
-          "Job not found or already completed.",
-          404,
-        );
-      }
-      return mapJobRow(canceledJob as unknown as Record<string, unknown>);
+        const now = new Date().toISOString();
+        // Persisted capabilities also cover jobs submitted before policies declared provider support.
+        const supportsRemoteCancel =
+          policy?.cancel === "remote-ack" || job.remote_cancel_capable;
+        const fields =
+          submitted && supportsRemoteCancel
+            ? {
+                cancel_requested: true,
+                remote_cancel_status: "pending",
+                error_message: "已请求取消，远端状态待确认。",
+              }
+            : {
+                status: "canceled",
+                canceled_at: now,
+                ...(submitted
+                  ? {
+                      remote_cancel_status: "local_stop",
+                      error_message: "已停止本地等待，远端任务可能继续。",
+                    }
+                  : {}),
+              };
+        database.sqlite
+          .prepare(
+            "UPDATE background_jobs SET data=json_patch(data,?) WHERE id=?",
+          )
+          .run(JSON.stringify({ ...fields, updated_at: now }), jobId);
+        return mapJobRow({ ...job, ...fields, updated_at: now });
+      });
     },
 
     async getJobAdmin(jobId) {
@@ -326,6 +345,142 @@ export function createJobService(options: {
         throw new JobServiceError("job_not_found", "Job not found.", 404);
       }
       return mapJobRow(job as unknown as Record<string, unknown>);
+    },
+
+    async claimJobForExecution(claim, jobId, increment) {
+      const database = options.getAdminClient().database;
+      return withQueueClaim(database.root, claim, () =>
+        database.transaction(
+          (state) => {
+            const job = tableRows(state, "background_jobs")[0];
+            if (
+              !job ||
+              !["queued", "running", "failed"].includes(String(job.status))
+            )
+              return null;
+            const started = new Date().toISOString();
+            const count = Number(job.attempt_count ?? 0) + Number(increment);
+            Object.assign(job, {
+              status: "running",
+              attempt_count: count,
+              started_at: started,
+              updated_at: started,
+            });
+            return {
+              attempt_count: count,
+              max_attempts: Number(job.max_attempts ?? 3),
+            };
+          },
+          ["background_jobs"],
+          { table: "background_jobs", ids: [jobId] },
+        ),
+      );
+    },
+    async beginProviderSubmission(jobId, provider, recoveryKey, canCancel) {
+      const database = options.getAdminClient().database;
+      await database.withWriteLock(() => {
+        const row = database.sqlite
+          .prepare("SELECT job_type, status FROM background_jobs WHERE id=?")
+          .get(jobId) as
+          | { job_type: BackgroundJobType; status: BackgroundJobStatus }
+          | undefined;
+        const cancelPolicy = row
+          ? getExecutorRegistration(row.job_type)?.policy.cancel
+          : undefined;
+        const recordRemoteCancel =
+          canCancel &&
+          (cancelPolicy === "remote-ack" ||
+            cancelPolicy === "provider-remote-ack");
+        const updated = database.sqlite
+          .prepare(`UPDATE background_jobs SET data=json_patch(data,?)
+          WHERE id=? AND status='running' AND json_extract(data,'$.generation_started_at') IS NULL
+          AND coalesce(json_extract(data,'$.cancel_requested'),0)=0`)
+          .run(
+            JSON.stringify({
+              generation_started_at: new Date().toISOString(),
+              vendor_name: provider,
+              ...(recordRemoteCancel ? { remote_cancel_capable: true } : {}),
+              ...(recoveryKey ? { vendor_recovery_key: recoveryKey } : {}),
+            }),
+            jobId,
+          );
+        if (!updated.changes) {
+          if (row?.status === "canceled")
+            throw new JobCanceledError(
+              "Job was canceled before provider submission.",
+            );
+          throw Object.assign(
+            new Error(
+              "Provider submission has already started or the job is no longer running.",
+            ),
+            { code: "provider_recovery_unavailable" },
+          );
+        }
+      });
+    },
+
+    async settleClaimedJob(claim, jobId, outcome, acknowledge) {
+      const database = options.getAdminClient().database;
+      return withQueueClaim(database.root, claim, () =>
+        database.transaction(
+          (state) => {
+            const job = tableRows(state, "background_jobs")[0];
+            if (
+              !job ||
+              !["queued", "running", "failed"].includes(String(job.status))
+            )
+              return false;
+            const now = new Date().toISOString();
+            if (
+              job.cancel_requested &&
+              job.job_type !== "workflow_run" &&
+              (outcome.status === "succeeded" || acknowledge)
+            ) {
+              Object.assign(job, {
+                status: "canceled",
+                canceled_at: now,
+                remote_cancel_status: "local_stop",
+                error_message: "已停止本地等待，未收到远端取消确认。",
+                updated_at: now,
+              });
+            } else
+              Object.assign(
+                job,
+                outcome.status === "succeeded"
+                  ? {
+                      status: outcome.status,
+                      result: outcome.result,
+                      completed_at: now,
+                      error_code: null,
+                      error_message: null,
+                    }
+                  : {
+                      status: outcome.status,
+                      failed_at: now,
+                      error_code: outcome.errorCode,
+                      error_message: outcome.errorMessage,
+                    },
+                { updated_at: now },
+              );
+            if (acknowledge) {
+              const messages = tableRows(state, "queue_messages");
+              const index = messages.findIndex(
+                (message) =>
+                  message.queue === claim.queue &&
+                  message.msg_id === claim.messageId,
+              );
+              if (index >= 0) messages.splice(index, 1);
+            }
+            return true;
+          },
+          ["background_jobs", "queue_messages"],
+          {
+            table: "background_jobs",
+            ids: [jobId],
+            related: { queue_messages: [claim.messageId] },
+          },
+        ),
+      );
     },
 
     // --- Admin-only methods (admin client, bypasses RLS) ---

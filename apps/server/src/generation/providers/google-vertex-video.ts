@@ -1,8 +1,9 @@
-import { GoogleGenAI } from "@google/genai";
+import { GenerateVideosOperation, GoogleGenAI } from "@google/genai";
 import { GoogleAuth } from "google-auth-library";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
 import type {
+  AsyncVideoPrediction,
   GeneratedVideo,
   VideoGenerateParams,
   VideoModelInfo,
@@ -271,9 +272,11 @@ export class GoogleVertexVideoProvider implements VideoProvider {
   readonly models = GOOGLE_VERTEX_VIDEO_MODELS;
 
   private client: GoogleGenAI;
+  readonly recoveryKey: string;
   private auth: GoogleAuth;
 
   constructor(config: GoogleVertexConfig) {
+    this.recoveryKey = `vertex:${config.project}:${config.location}`;
     this.client = new GoogleGenAI({
       vertexai: true,
       project: config.project,
@@ -289,7 +292,7 @@ export class GoogleVertexVideoProvider implements VideoProvider {
     });
   }
 
-  async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
+  private async submit(params: VideoGenerateParams) {
     const apiModel = MODEL_MAP[params.model];
     if (!apiModel) {
       throw new GenerationError(
@@ -357,6 +360,7 @@ export class GoogleVertexVideoProvider implements VideoProvider {
           durationSeconds,
           resolution,
           numberOfVideos: 1,
+          ...(params.signal ? { abortSignal: params.signal } : {}),
           ...(caps.supportsAudio && params.enableAudio !== undefined
             ? { generateAudio: params.enableAudio }
             : {}),
@@ -385,34 +389,96 @@ export class GoogleVertexVideoProvider implements VideoProvider {
       );
     }
 
-    // Poll until the operation completes or we hit the timeout.
-    const deadline = Date.now() + MAX_POLL_DURATION_MS;
-    while (!operation.done) {
-      if (Date.now() >= deadline) {
-        throw new GenerationError(
-          PROVIDER_NAME,
-          "timeout",
-          `Video generation timed out after ${MAX_POLL_DURATION_MS / 1000}s`,
-        );
-      }
-      await sleep(POLL_INTERVAL_MS);
-      try {
-        operation = await this.client.operations.getVideosOperation({
-          operation,
-        });
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        structuredLogger.error("google_vertex_video_poll_failed", {
-          error: detail,
-        });
-        throw new GenerationError(
-          PROVIDER_NAME,
-          "api_error",
-          "Video generation status check failed. Please try again.",
-        );
-      }
-    }
+    return {
+      operation,
+      durationSeconds,
+      ...resolutionToDimensions(resolution, aspectRatio),
+    };
+  }
 
+  async createPrediction(
+    params: VideoGenerateParams,
+  ): Promise<AsyncVideoPrediction> {
+    const { operation, width, height, durationSeconds } =
+      await this.submit(params);
+    if (!operation.name)
+      throw new GenerationError(
+        this.name,
+        "provider_recovery_unavailable",
+        "Provider response does not contain an operation ID.",
+      );
+    return {
+      id: operation.name,
+      status: "processing",
+      width,
+      height,
+      durationSeconds,
+    };
+  }
+
+  async getPrediction(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncVideoPrediction> {
+    const reference = new GenerateVideosOperation();
+    reference.name = id;
+    let operation: GenerateVideosOperation;
+    try {
+      operation = await this.client.operations.getVideosOperation({
+        operation: reference,
+        ...(signal ? { config: { abortSignal: signal } } : {}),
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      const status = (error as { status?: number }).status;
+      throw new GenerationError(
+        this.name,
+        !status || status === 429 || status >= 500
+          ? "provider_query_unavailable"
+          : "provider_query_failed",
+        "Could not query the existing video operation.",
+      );
+    }
+    if (!operation.done) return { id, status: "processing" };
+    const video = this.completedVideo(operation);
+    const mimeType = video?.mimeType ?? "video/mp4";
+    const output = video?.videoBytes
+      ? `data:${mimeType};base64,${video.videoBytes}`
+      : video?.uri;
+    if (!output)
+      throw new GenerationError(
+        this.name,
+        "provider_result_missing",
+        "Provider returned no video output.",
+      );
+    return { id, status: "succeeded", mimeType, output };
+  }
+
+  async downloadPrediction(
+    output: string,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const url = new URL(
+      output.startsWith("gs://")
+        ? output.replace(/^gs:\/\//, "https://storage.googleapis.com/")
+        : output,
+    );
+    if (url.protocol !== "https:")
+      throw new Error("Invalid Vertex video download URL.");
+    if (
+      url.hostname === "storage.googleapis.com" ||
+      url.hostname.endsWith("-aiplatform.googleapis.com")
+    ) {
+      const token = await (await this.auth.getClient()).getAccessToken();
+      return fetch(url, {
+        signal,
+        headers: { Authorization: `Bearer ${token.token}` },
+      });
+    }
+    return fetch(url, { signal });
+  }
+
+  private completedVideo(operation: GenerateVideosOperation) {
     // Check for operation-level errors.
     if (operation.error) {
       structuredLogger.error("google_vertex_video_operation_failed", {
@@ -458,9 +524,45 @@ export class GoogleVertexVideoProvider implements VideoProvider {
         "Veo returned no generated videos",
       );
     }
-    const video = generatedVideo.video;
+    return generatedVideo.video;
+  }
+
+  async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
+    const submitted = await this.submit(params);
+    let { operation } = submitted;
+    const { width, height, durationSeconds } = submitted;
+    // Poll until the operation completes or we hit the timeout.
+    const deadline = Date.now() + MAX_POLL_DURATION_MS;
+    while (!operation.done) {
+      if (Date.now() >= deadline) {
+        throw new GenerationError(
+          PROVIDER_NAME,
+          "timeout",
+          `Video generation timed out after ${MAX_POLL_DURATION_MS / 1000}s`,
+        );
+      }
+      await sleep(POLL_INTERVAL_MS);
+      params.signal?.throwIfAborted();
+      try {
+        operation = await this.client.operations.getVideosOperation({
+          operation,
+          ...(params.signal ? { config: { abortSignal: params.signal } } : {}),
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        structuredLogger.error("google_vertex_video_poll_failed", {
+          error: detail,
+        });
+        throw new GenerationError(
+          PROVIDER_NAME,
+          "api_error",
+          "Video generation status check failed. Please try again.",
+        );
+      }
+    }
+
+    const video = this.completedVideo(operation);
     const mimeType = video?.mimeType ?? "video/mp4";
-    const { width, height } = resolutionToDimensions(resolution, aspectRatio);
 
     // Vertex AI returns videoBytes (base64 inline data) instead of a download URI.
     // Developer API returns a URI; Vertex AI returns the raw bytes directly.

@@ -1,19 +1,38 @@
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import type {
   AsyncVideoPrediction,
   GeneratedVideo,
   VideoGenerateParams,
   VideoProvider,
 } from "../../../generation/types.js";
-import { GenerationError } from "../../../generation/utils.js";
+import {
+  GenerationError,
+  invokeProvider,
+  providerDelay,
+} from "../../../generation/utils.js";
+
+import type { remoteCancellation } from "./remote-cancellation.js";
 
 export async function resolveAsyncVideo(
   provider: VideoProvider,
   params: VideoGenerateParams,
   job: Record<string, unknown>,
   persist: (fields: Record<string, unknown>) => Promise<void>,
+  cancellation?: ReturnType<typeof remoteCancellation>,
 ): Promise<GeneratedVideo> {
+  if (
+    job.vendor_recovery_key &&
+    job.vendor_recovery_key !== provider.recoveryKey
+  ) {
+    throw new GenerationError(
+      provider.name,
+      "provider_recovery_unavailable",
+      "原视频连接的端点或项目已改变，无法继续查询原任务。",
+    );
+  }
   const saved = job.vendor_output as Record<string, unknown> | null;
-  if (saved && typeof saved.url === "string")
+  if (saved && typeof saved.url === "string") {
+    await cancellation?.observe("succeeded");
     return {
       url: saved.url,
       mimeType: String(saved.mime_type ?? "video/mp4"),
@@ -29,6 +48,7 @@ export async function resolveAsyncVideo(
           }
         : {}),
     };
+  }
   if (!provider.createPrediction || !provider.getPrediction)
     throw new GenerationError(
       provider.name,
@@ -39,32 +59,54 @@ export async function resolveAsyncVideo(
     typeof job.vendor_prediction_id === "string"
       ? job.vendor_prediction_id
       : undefined;
+  let dimensions = job.vendor_prediction_context as
+    | Pick<AsyncVideoPrediction, "width" | "height" | "durationSeconds">
+    | undefined;
   if (!id) {
-    if (job.generation_started_at || Number(job.attempt_count) > 1)
+    if (job.generation_started_at || Number(job.attempt_count) > 1) {
+      await cancellation?.stopWithoutConfirmation();
       throw new GenerationError(
         provider.name,
         "provider_recovery_unavailable",
         "视频提交已中断且没有可恢复的任务编号。为避免重复扣费，请手动重新生成。",
       );
+    }
     provider.validateParams?.(params);
     await persist({
       generation_started_at: new Date().toISOString(),
       vendor_name: provider.name,
+      ...(provider.recoveryKey
+        ? { vendor_recovery_key: provider.recoveryKey }
+        : {}),
     });
     let prediction: AsyncVideoPrediction;
     try {
-      prediction = await provider.createPrediction(params);
+      prediction = await invokeProvider(params.signal, () =>
+        provider.createPrediction!(params),
+      );
     } catch (error) {
+      if (
+        ["invalid_input", "model_not_found"].includes(
+          String((error as { code?: string }).code),
+        )
+      )
+        throw error;
       throw new GenerationError(
         provider.name,
-        "provider_submit_failed",
-        `供应商视频任务提交失败：${error instanceof Error ? error.message : String(error)}`,
+        "provider_recovery_unavailable",
+        "供应商视频提交回执不明确。请核对远端记录，系统不会自动重新提交。",
       );
     }
     id = prediction.id;
+    dimensions = prediction;
     await persist({
       vendor_prediction_id: id,
       vendor_prediction_created_at: new Date().toISOString(),
+      vendor_prediction_context: {
+        width: dimensions.width,
+        height: dimensions.height,
+        durationSeconds: dimensions.durationSeconds,
+      },
     });
   }
   const started = Date.parse(
@@ -77,9 +119,17 @@ export async function resolveAsyncVideo(
   const deadline =
     (Number.isFinite(started) ? started : Date.now()) + 30 * 60_000;
   while (Date.now() < deadline) {
+    if (provider.cancelPrediction)
+      await cancellation?.request(() =>
+        provider.cancelPrediction!(id, params.signal),
+      );
     let prediction: AsyncVideoPrediction;
     try {
-      prediction = await provider.getPrediction(id);
+      prediction = await invokeProvider(params.signal, () =>
+        params.signal
+          ? provider.getPrediction!(id, params.signal)
+          : provider.getPrediction!(id),
+      );
     } catch (error) {
       if (
         ![
@@ -88,9 +138,10 @@ export async function resolveAsyncVideo(
         ].includes(String((error as { code?: string }).code))
       )
         throw error;
-      await delay(5000);
+      await providerDelay(5000, params.signal);
       continue;
     }
+    await cancellation?.observe(prediction.status);
     if (prediction.status === "failed" || prediction.status === "canceled")
       throw new GenerationError(
         provider.name,
@@ -117,12 +168,20 @@ export async function resolveAsyncVideo(
       const rh = ratio[1] || 9;
       const generated = {
         url: prediction.output,
-        mimeType: "video/mp4",
+        mimeType: prediction.mimeType ?? "video/mp4",
         width:
-          prediction.width ?? Math.round((shortEdge * rw) / Math.min(rw, rh)),
+          prediction.width ??
+          dimensions?.width ??
+          Math.round((shortEdge * rw) / Math.min(rw, rh)),
         height:
-          prediction.height ?? Math.round((shortEdge * rh) / Math.min(rw, rh)),
-        durationSeconds: prediction.durationSeconds ?? params.duration ?? 0,
+          prediction.height ??
+          dimensions?.height ??
+          Math.round((shortEdge * rh) / Math.min(rw, rh)),
+        durationSeconds:
+          prediction.durationSeconds ??
+          dimensions?.durationSeconds ??
+          params.duration ??
+          0,
         ...(prediction.providerMetadata
           ? { providerMetadata: prediction.providerMetadata }
           : {}),
@@ -142,8 +201,9 @@ export async function resolveAsyncVideo(
       });
       return generated;
     }
-    await delay(5000);
+    await providerDelay(5000, params.signal);
   }
+  await cancellation?.stopWithoutConfirmation();
   throw new GenerationError(
     provider.name,
     "provider_timeout",
@@ -152,44 +212,71 @@ export async function resolveAsyncVideo(
 }
 
 /** Read standard MP4 metadata without requiring an external ffprobe binary. */
-export function readMp4Metadata(buffer: Buffer): {
-  width?: number;
-  height?: number;
-  durationSeconds?: number;
-} {
+export function readMp4Metadata(buffer: Buffer) {
+  return readMp4Boxes(buffer.length, (offset, length) =>
+    buffer.subarray(offset, offset + length),
+  );
+}
+
+export function readMp4FileMetadata(path: string) {
+  const fd = openSync(path, "r");
+  try {
+    // Skip media data boxes and read only the headers and fields required for metadata.
+    const bytes = Buffer.allocUnsafe(32);
+    return readMp4Boxes(fstatSync(fd).size, (offset, length) => {
+      const read = readSync(fd, bytes, 0, length, offset);
+      if (read !== length)
+        throw new Error("Video changed while reading metadata.");
+      return bytes.subarray(0, length);
+    });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readMp4Boxes(
+  length: number,
+  read: (offset: number, length: number) => Buffer,
+) {
   const result: { width?: number; height?: number; durationSeconds?: number } =
     {};
+  let visited = 0;
   function boxes(start: number, end: number, depth = 0) {
-    for (let offset = start; offset + 8 <= end; ) {
-      let size = buffer.readUInt32BE(offset);
+    for (let offset = start; offset + 8 <= end && visited++ < 10_000; ) {
+      const block = read(offset, 8);
+      let size = block.readUInt32BE(0);
+      const type = block.toString("ascii", 4, 8);
       let header = 8;
-      if (size === 1 && offset + 16 <= end) {
-        size = Number(buffer.readBigUInt64BE(offset + 8));
+      if (size === 1) {
+        if (offset + 16 > end) break;
+        size = Number(read(offset + 8, 8).readBigUInt64BE(0));
         header = 16;
       }
       if (size === 0) size = end - offset;
       if (size < header || !Number.isSafeInteger(size) || offset + size > end)
         break;
-      const type = buffer.toString("ascii", offset + 4, offset + 8);
       const data = offset + header;
       if ((type === "moov" || type === "trak") && depth < 2)
         boxes(data, offset + size, depth + 1);
       if (type === "mvhd" && size >= header + 20) {
-        const version = buffer[data];
+        const version = read(data, 1)[0];
         const scaleOffset = data + (version === 1 ? 20 : 12);
-        if (scaleOffset + (version === 1 ? 12 : 8) <= offset + size) {
-          const scale = buffer.readUInt32BE(scaleOffset);
+        const fieldSize = version === 1 ? 12 : 8;
+        if (scaleOffset + fieldSize <= offset + size) {
+          const fields = read(scaleOffset, fieldSize);
+          const scale = fields.readUInt32BE(0);
           const duration =
             version === 1
-              ? Number(buffer.readBigUInt64BE(scaleOffset + 4))
-              : buffer.readUInt32BE(scaleOffset + 4);
+              ? Number(fields.readBigUInt64BE(4))
+              : fields.readUInt32BE(4);
           if (scale > 0 && duration > 0)
             result.durationSeconds = duration / scale;
         }
       }
       if (type === "tkhd" && size >= header + 84) {
-        const width = buffer.readUInt32BE(offset + size - 8) / 65536;
-        const height = buffer.readUInt32BE(offset + size - 4) / 65536;
+        const dimensions = read(offset + size - 8, 8);
+        const width = dimensions.readUInt32BE(0) / 65536;
+        const height = dimensions.readUInt32BE(4) / 65536;
         if (width > 0 && height > 0) {
           result.width = Math.round(width);
           result.height = Math.round(height);
@@ -198,10 +285,6 @@ export function readMp4Metadata(buffer: Buffer): {
       offset += size;
     }
   }
-  boxes(0, buffer.length);
+  boxes(0, length);
   return result;
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

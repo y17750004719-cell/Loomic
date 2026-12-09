@@ -156,3 +156,32 @@ describe("loadServerEnv AI routes", () => {
     expect(env.agentModel).toBe("gemini-2.5-flash");
   });
 });
+
+it("loads queue slots and idle waits while accepting ignored legacy worker keys", () => {
+  const env = loadServerEnv(
+    {},
+    {
+      WORKER_CONCURRENCY: "1",
+      WORKER_MAX_BATCH_SIZE: "1",
+      WORKER_IMAGE_CONCURRENCY: "4",
+      WORKER_VIDEO_CONCURRENCY: "2",
+      WORKER_POLL_INTERVAL_MS: "750",
+    },
+  );
+  expect(env).toMatchObject({
+    workerImageConcurrency: 4,
+    workerVideoConcurrency: 2,
+    workerPollIntervalMs: 750,
+  });
+  expect(env).not.toHaveProperty("workerConcurrency");
+  expect(env).not.toHaveProperty("workerMaxBatchSize");
+  expect(
+    loadServerEnv(
+      {},
+      { WORKER_IMAGE_CONCURRENCY: "-3", WORKER_POLL_INTERVAL_MS: "0" },
+    ),
+  ).not.toHaveProperty("workerImageConcurrency");
+  expect(
+    loadServerEnv({}, { WORKER_POLL_INTERVAL_MS: "0" }),
+  ).not.toHaveProperty("workerPollIntervalMs");
+});

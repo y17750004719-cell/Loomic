@@ -195,3 +195,40 @@ export class GenerationError extends Error {
     this.name = "GenerationError";
   }
 }
+
+/** Stop waiting locally even when an adapter cannot interrupt its remote request. */
+export async function invokeProvider<T>(
+  signal: AbortSignal | undefined,
+  invoke: () => Promise<T>,
+): Promise<T> {
+  signal?.throwIfAborted();
+  if (!signal) return invoke();
+  let onAbort!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([invoke(), stopped]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+export async function providerDelay(
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await invokeProvider(
+      signal,
+      () =>
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, ms);
+        }),
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}

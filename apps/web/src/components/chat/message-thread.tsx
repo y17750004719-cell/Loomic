@@ -27,16 +27,18 @@ const MessageGroup = React.memo(
     const last = messages.at(-1);
     if (!first) return null;
     return (
-      <MessageErrorBoundary messageId={first.id}>
-        <ChatMessage
-          role={first.role}
-          contentBlocks={contentBlocks}
-          isStreaming={isStreaming}
-          {...(accessToken ? { accessToken } : {})}
-          {...(last?.startTime != null ? { startTime: last.startTime } : {})}
-          {...(last?.activityMeta ? { activityMeta: last.activityMeta } : {})}
-        />
-      </MessageErrorBoundary>
+      <div data-message-id={first.id}>
+        <MessageErrorBoundary messageId={first.id}>
+          <ChatMessage
+            role={first.role}
+            contentBlocks={contentBlocks}
+            isStreaming={isStreaming}
+            {...(accessToken ? { accessToken } : {})}
+            {...(last?.startTime != null ? { startTime: last.startTime } : {})}
+            {...(last?.activityMeta ? { activityMeta: last.activityMeta } : {})}
+          />
+        </MessageErrorBoundary>
+      </div>
     );
   },
   (previous, next) =>

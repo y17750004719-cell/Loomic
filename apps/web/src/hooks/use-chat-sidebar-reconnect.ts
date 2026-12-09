@@ -5,7 +5,12 @@ import type { ChatStreamResume } from "../lib/run-chat-stream";
 import type { Message } from "./use-chat-sessions";
 import type { WebSocketHandle } from "./use-websocket";
 
-type ResumedRun = { runId: string; sessionId: string; lastSeq: number };
+type ResumedRun = {
+  runId: string;
+  sessionId: string;
+  lastSeq: number;
+  generation?: string;
+};
 
 type MessageUpdater = (
   sessionId: string,
@@ -46,7 +51,7 @@ export function useChatSidebarReconnect({
   onImageGenerated: ((artifact: ImageArtifact) => void) | undefined;
   onStreamEvent: ((event: StreamEvent, sessionId: string) => void) | undefined;
   onVideoGenerated: ((artifact: VideoArtifact) => void) | undefined;
-  reloadMessages: (sessionId: string) => Promise<void>;
+  reloadMessages: (sessionId: string, messageId?: string) => Promise<void>;
   messagesLoading?: boolean;
   sessionsLoading: boolean;
   setStreaming: (streaming: boolean) => void;
@@ -89,10 +94,13 @@ export function useChatSidebarReconnect({
       await reloadMessages(sessionId);
       if (resumeScope.current !== scope) return;
       const localSend = getActiveSend?.();
+      const knownRunId =
+        localSend?.runId ?? resumedRuns.current.get(sessionId)?.runId;
       ws.resumeCanvas(
         canvasId,
         (ack) => {
           if (resumeScope.current !== scope) return;
+          if (ack.payload.gap) void reloadMessages(sessionId);
           const currentSend = getActiveSend?.();
           if (currentSend || localSend) {
             if (currentSend === localSend) currentSend?.onResume?.(ack);
@@ -115,7 +123,7 @@ export function useChatSidebarReconnect({
                 (!runSessionId || runSessionId === sessionId)
               ? activeRunId
               : null;
-          if (previous && previous.runId !== runId) {
+          if (previous && previous.runId !== runId && !ack.payload.gap) {
             resumedRuns.current.delete(sessionId);
             updateSessionMessages(sessionId, (messages) =>
               messages.filter(
@@ -155,13 +163,19 @@ export function useChatSidebarReconnect({
             ];
           });
 
-          const unsub = ws.onEvent((event, seq, replay) => {
+          const unsub = ws.onEvent((event, seq, _replay, generation) => {
             if (event.runId !== runId) return;
             if (seq !== undefined) {
-              if (replay && seq <= run.lastSeq) return;
+              if (generation && run.generation !== generation) {
+                run.generation = generation;
+                run.lastSeq = 0;
+              }
+              if (seq <= run.lastSeq) return;
               run.lastSeq = seq;
             }
             applyStreamEvent(event, assistantId, sessionId);
+            if (seq !== undefined && generation)
+              ws.recordSessionCursor?.(canvasId, sessionId, seq, generation);
             onStreamEvent?.(event, sessionId);
 
             const backendInserted =
@@ -187,7 +201,13 @@ export function useChatSidebarReconnect({
               event.type === "run.failed" ||
               event.type === "run.canceled"
             ) {
-              if (event.type === "run.failed") onRunFailed?.();
+              if (
+                event.type === "run.failed" &&
+                event.error.details?.errorCode !== "reply_save_failed"
+              )
+                onRunFailed?.();
+              if (ack.payload.gap && event.assistantMessageId)
+                void reloadMessages(sessionId, event.assistantMessageId);
               resumedRuns.current.delete(sessionId);
               updateSessionMessages(sessionId, (messages) =>
                 messages.map((message) =>
@@ -204,6 +224,7 @@ export function useChatSidebarReconnect({
           resumeUnsubscribe.current = unsub;
         },
         sessionId,
+        ...(knownRunId ? ([knownRunId] as const) : []),
       );
     })();
   }, [

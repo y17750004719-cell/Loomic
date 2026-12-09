@@ -398,10 +398,20 @@ export async function deleteSession(
 export async function fetchMessages(
   accessToken: string,
   sessionId: string,
+  page?: {
+    limit?: number;
+    before?: string;
+    after?: string;
+    messageId?: string;
+  },
+  signal?: AbortSignal,
 ): Promise<MessageListResponse> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(page ?? {}))
+    query.set(key, String(value));
   const response = await fetch(
-    `${getServerBaseUrl()}/api/sessions/${sessionId}/messages`,
-    { headers: authHeaders(accessToken) },
+    `${getServerBaseUrl()}/api/sessions/${sessionId}/messages${query.size ? `?${query}` : ""}`,
+    { headers: authHeaders(accessToken), ...(signal ? { signal } : {}) },
   );
   if (!response.ok) return handleErrorResponse(response);
   return (await response.json()) as MessageListResponse;

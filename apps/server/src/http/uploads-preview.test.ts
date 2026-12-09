@@ -1,3 +1,6 @@
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import Fastify from "fastify";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
@@ -15,18 +18,29 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
   })
     .jpeg()
     .toBuffer();
+  const root = await mkdtemp(join(tmpdir(), "loomic-preview-test-"));
+  await Promise.all([
+    writeFile(join(root, "asset"), buffer),
+    writeFile(join(root, "large"), large),
+    writeFile(join(root, "svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>"),
+    writeFile(join(root, "video"), "0123456789"),
+  ]);
   const app = Fastify();
-  const getAssetFile = vi.fn(async (user: { id: string }, id: string) => {
+  const reads: { id: string; calls: unknown[][] }[] = [];
+  const openAssetFile = vi.fn(async (user: { id: string }, id: string) => {
     if (user.id !== "owner" || id === "missing")
       throw new UploadServiceError("asset_not_found", "Asset not found", 404);
-    return id === "svg"
-      ? {
-          buffer: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"),
-          mimeType: "image/svg+xml",
-        }
-      : id === "large"
-        ? { buffer: large, mimeType: "image/jpeg" }
-        : { buffer, mimeType: "image/png" };
+    const handle = await open(join(root, id), "r");
+    reads.push({ id, calls: vi.spyOn(handle, "readFile").mock.calls });
+    const mimeType =
+      { svg: "image/svg+xml", large: "image/jpeg", video: "video/mp4" }[id] ??
+      "image/png";
+    return {
+      handle,
+      mimeType,
+      length: (await handle.stat()).size,
+      version: id,
+    };
   });
   await registerUploadRoutes(app, {
     auth: {
@@ -41,7 +55,7 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
           : null,
     },
     uploadService: {
-      getAssetFile,
+      openAssetFile,
       getAssetUrl: vi.fn(),
       uploadFile: vi.fn(),
       deleteAsset: vi.fn(),
@@ -68,6 +82,14 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
       "if-none-match": String(preview.headers.etag),
     };
     expect((await app.inject({ url, headers: cached })).statusCode).toBe(304);
+    expect(
+      (await app.inject({ url, headers })).rawPayload.equals(
+        preview.rawPayload,
+      ),
+    ).toBe(true);
+    expect(reads.filter(({ calls }) => calls.length)).toEqual([
+      { id: "asset", calls: [[]] },
+    ]);
     expect(
       (
         await app.inject({
@@ -135,7 +157,58 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
     expect(svg.headers["content-security-policy"]).toContain(
       "default-src 'none'",
     );
+    const videoUrl = "/api/uploads/video/file";
+    const headVideo = await app.inject({
+      method: "HEAD",
+      url: videoUrl,
+      headers: { ...headers, range: "bytes=1-3" },
+    });
+    expect(headVideo.statusCode).toBe(200);
+    expect(headVideo.headers).toMatchObject({
+      "content-length": "10",
+      "accept-ranges": "bytes",
+    });
+    expect(headVideo.rawPayload.length).toBe(0);
+    for (const [range, body, contentRange] of [
+      ["bytes=1-3", "123", "bytes 1-3/10"],
+      ["bytes=7-", "789", "bytes 7-9/10"],
+      ["bytes=-2", "89", "bytes 8-9/10"],
+    ]) {
+      const partial = await app.inject({
+        url: videoUrl,
+        headers: { ...headers, range, "if-range": '"video"' },
+      });
+      expect([
+        partial.statusCode,
+        partial.body,
+        partial.headers["content-range"],
+      ]).toEqual([206, body, contentRange]);
+    }
+    const unsatisfied = await app.inject({
+      url: videoUrl,
+      headers: { ...headers, range: "bytes=10-" },
+    });
+    expect([
+      unsatisfied.statusCode,
+      unsatisfied.headers["content-range"],
+    ]).toEqual([416, "bytes */10"]);
+    const replaced = await app.inject({
+      url: videoUrl,
+      headers: { ...headers, range: "bytes=1-3", "if-range": '"old"' },
+    });
+    expect([replaced.statusCode, replaced.body]).toEqual([200, "0123456789"]);
+    const notModified = await app.inject({
+      url: videoUrl,
+      headers: { ...headers, range: "bytes=1-3", "if-none-match": 'W/"video"' },
+    });
+    expect(notModified.statusCode).toBe(304);
+    expect(
+      reads
+        .filter(({ id }) => id === "video")
+        .every(({ calls }) => !calls.length),
+    ).toBe(true);
   } finally {
     await app.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

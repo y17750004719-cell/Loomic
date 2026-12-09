@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const helper = fileURLToPath(
+  new URL("../scripts/mac-launcher-processes.sh", import.meta.url),
+);
+
+function roots(t) {
+  const temp = mkdtempSync(join(tmpdir(), "loomic-mac-launcher-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const root = join(temp, "loomic");
+  const peer = `${root}-peer`;
+  for (const path of [root, peer]) {
+    for (const directory of ["apps/web", "apps/server", "data"])
+      mkdirSync(join(path, directory), { recursive: true });
+  }
+  return { root, peer };
+}
+
+const fixture = String.raw`
+ROOT_DIR="$(cd -P "$2" && pwd -P)"
+PEER="$3"
+scenario="$4"
+PORT_CLEANUP_POLLS=3 PORT_CLEANUP_INTERVAL=0
+web=71 api=72 birth=100
+source "$1"
+ps() {
+  local pid='' fields=''
+  while (( $# )); do
+    case "$1" in
+      -p) pid="$2"; shift ;;
+      -o) fields="$fields $2"; shift ;;
+    esac
+    shift
+  done
+  case "$pid" in
+    "$web") cmd='next dev' ;;
+    "$api") cmd='node --import tsx src/server.ts' ;;
+    900) cmd='node unrelated.mjs' ;;
+    *) return 1 ;;
+  esac
+  case "$fields" in
+    *lstart*) printf '%s %s\n' "$birth" "$cmd" ;;
+    *command*) printf '%s\n' "$cmd" ;;
+    *ppid*) printf '1\n' ;;
+  esac
+}
+lsof() {
+  case "$*" in
+    *iTCP:40000*) [[ "$web" ]] && printf '%s\n' "$web" ;;
+    *iTCP:40001*) [[ "$api" ]] && printf '%s\n' "$api" ;;
+    *"-p $web -d cwd"*)
+      path="$ROOT_DIR"
+      [[ "$scenario" != peer ]] || path="$PEER"
+      [[ "$scenario" != unknown ]] || return 1
+      printf 'p%s\nn%s/apps/web\n' "$web" "$path" ;;
+    *"-p $api -d cwd"*)
+      path="$ROOT_DIR"
+      [[ "$scenario" != mixed ]] || path="$PEER"
+      printf 'p%s\nn%s/apps/server\n' "$api" "$path" ;;
+    *'-p 900 -d cwd'*) printf 'p900\nn%s\n' "$ROOT_DIR" ;;
+    *) return 1 ;;
+  esac
+}
+kill() {
+  local sig="$1" pid="$2"
+  if [[ "$sig" == -0 ]]; then ps -p "$pid" -o command= >/dev/null; return; fi
+  printf 'SIGNAL %s %s\n' "$sig" "$pid"
+  if [[ "$pid" == "$web" ]]; then
+    case "$scenario:$sig" in
+      replacement:-TERM) web=73 ;;
+      reuse:-TERM) birth=101 ;;
+      stubborn:-TERM) : ;;
+      *) web='' ;;
+    esac
+  else
+    api=''
+  fi
+}
+loomic_stop_ports 40000 40001
+`;
+
+for (const [scenario, status, signals, conflict] of [
+  ["peer", 1, [], 71],
+  ["mixed", 1, [], 72],
+  ["unknown", 1, [], 71],
+  ["legitimate", 0, ["-TERM 71", "-TERM 72"]],
+  ["stale", 0, ["-TERM 71", "-TERM 72"]],
+  ["replacement", 1, ["-TERM 71"], 73],
+  ["reuse", 1, ["-TERM 71"], 71],
+  ["stubborn", 0, ["-TERM 71", "-TERM 72", "-KILL 71"]],
+]) {
+  test(`launcher process table: ${scenario}`, (t) => {
+    const { root, peer } = roots(t);
+    if (scenario === "stale")
+      writeFileSync(join(root, "data/.dev-server.pid"), "900");
+    const result = spawnSync(
+      "bash",
+      ["-uc", fixture, "fixture", helper, root, peer, scenario],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.deepEqual(
+      [...result.stdout.matchAll(/^SIGNAL (.*)$/gm)].map(
+        ([, signal]) => signal,
+      ),
+      signals,
+    );
+    if (conflict) assert.match(result.stderr, new RegExp(`PID ${conflict} `));
+  });
+}
+
+for (const scenario of ["own", "peer", "changes-during-cleanup"]) {
+  test(`launcher exit checks child cwd: ${scenario}`, (t) => {
+    const { root, peer } = roots(t);
+    for (const dir of ["node_modules", "scripts", "packages/shared/dist"])
+      mkdirSync(join(root, dir), { recursive: true });
+    for (const file of [
+      "package.json",
+      ".env.local",
+      "packages/shared/dist/index.js",
+    ])
+      writeFileSync(join(root, file), "");
+    const launcher = join(root, "start.command");
+    copyFileSync(new URL("../start.command", import.meta.url), launcher);
+    writeFileSync(
+      join(root, "scripts/mac-launcher-processes.sh"),
+      `${readFileSync(helper, "utf8")}\n${String.raw`
+loomic_stop_ports() {
+  if [[ -n "$LOOMIC_LAUNCHER_PARENT" ]]; then
+    printf 'CLEANUP_PORTS %s\n' "$LOOMIC_LAUNCHER_PARENT"
+    [[ "$SCENARIO" != changes-during-cleanup ]] || child_cwd="$PEER"
+  fi
+}
+`}`,
+    );
+    const mocks = join(root, "mocks.sh");
+    writeFileSync(mocks, String.raw`
+LOOMIC_LAUNCHER_PARENT=""
+child_cwd="$ROOT_FIXTURE"
+[[ "$SCENARIO" != peer ]] || child_cwd="$PEER"
+corepack() { [[ "$1" != pnpm || "$2" != dev ]] || printf 'DEV\n'; }
+node() { :; }
+curl() { :; }
+open() { :; }
+ps() {
+  [[ "$2" == "$DEV_PID" ]] || return 1
+  case "$4" in
+    lstart=) printf 'Wed Dec  9 22:00:00 2026\n' ;;
+    ppid=) printf '  %s\n' "$$" ;;
+    *) return 1 ;;
+  esac
+}
+lsof() {
+  [[ "$*" == "-a -p $DEV_PID -d cwd -Fn" ]] || return 1
+  printf 'p%s\nn%s\n' "$DEV_PID" "$child_cwd"
+}
+kill() {
+  [[ "$2" == "$DEV_PID" ]] || return 1
+  [[ "$1" == -0 ]] || printf 'SIGNAL %s %s\n' "$1" "$2"
+}
+`);
+    const result = spawnSync("bash", [launcher], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        BASH_ENV: mocks,
+        TMPDIR: root,
+        ROOT_FIXTURE: root,
+        PEER: peer,
+        SCENARIO: scenario,
+      },
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /^DEV$/m);
+    const cleanup = result.stdout.match(/^CLEANUP_PORTS (\d+)$/m);
+    assert.equal(Boolean(cleanup), scenario !== "peer");
+    assert.equal(
+      result.stdout.match(/^SIGNAL -TERM (\d+)$/m)?.[1],
+      scenario === "own" ? cleanup?.[1] : undefined,
+    );
+  });
+}
+
+if (process.platform === "darwin") {
+  test(
+    "real macOS listeners on isolated ports",
+    { timeout: 15_000 },
+    async (t) => {
+      const { root, peer } = roots(t);
+      const start = async (checkout) => {
+        const child = spawn(
+          process.execPath,
+          [
+            "-e",
+            `
+        process.title = 'next dev';
+        require('node:net').createServer().listen(0, '127.0.0.1', function () {
+          console.log(this.address().port);
+        });
+      `,
+          ],
+          {
+            cwd: join(checkout, "apps/web"),
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        t.after(() => {
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill();
+        });
+        const [port] = await once(child.stdout, "data");
+        return { child, port: String(port).trim() };
+      };
+      const own = await start(root);
+      const other = await start(peer);
+      const script =
+        'ROOT_DIR="$(cd -P "$2" && pwd -P)"; PORT_CLEANUP_POLLS=25; PORT_CLEANUP_INTERVAL=0.1; source "$1"; shift 2; loomic_stop_ports "$@"';
+      const mixed = spawnSync(
+        "bash",
+        ["-uc", script, "real", helper, root, own.port, other.port],
+        { encoding: "utf8", timeout: 8_000 },
+      );
+      assert.equal(mixed.status, 1, mixed.stderr);
+      assert.match(mixed.stderr, new RegExp(`PID ${other.child.pid} `));
+      process.kill(own.child.pid, 0);
+      const exit = once(own.child, "exit");
+      execFileSync("bash", ["-uc", script, "real", helper, root, own.port], {
+        timeout: 8_000,
+      });
+      assert.deepEqual(await exit, [null, "SIGTERM"]);
+      process.kill(other.child.pid, 0);
+    },
+  );
+}

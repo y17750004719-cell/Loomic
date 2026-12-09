@@ -12,6 +12,7 @@ import { loadServerEnv } from "../config/env.js";
 import { createLocalRequestAuthenticator } from "../database/user.js";
 import type { ChatService } from "../features/chat/chat-service.js";
 import { ConnectionManager } from "./connection-manager.js";
+import { CanvasEventBuffer } from "./event-buffer.js";
 import { registerWsRoute } from "./handler.js";
 
 vi.mock("../agent/backends/index.js", () => ({
@@ -39,14 +40,9 @@ describe("Agent WebSocket stream", () => {
   it.each([true, false])(
     "saves the reply before confirming cancellation (has token: %s)",
     async (hasToken) => {
-      const createMessage = vi
-        .fn<ChatService["createMessage"]>()
-        .mockResolvedValue({
-          id: "saved-reply",
-          role: "assistant",
-          content: "",
-          createdAt: "2026-12-05T00:00:00.000Z",
-        });
+      const settleAgentReply = vi
+        .fn<ChatService["settleAgentReply"]>()
+        .mockResolvedValue("saved-reply");
       const terminal = vi.fn();
       const streamEvents = vi.fn(
         (_input: unknown, { signal }: { signal: AbortSignal }) =>
@@ -75,7 +71,7 @@ describe("Agent WebSocket stream", () => {
       await registerWsRoute(server, {
         agentRuns,
         auth: createLocalRequestAuthenticator(),
-        chatService: { createMessage } as unknown as ChatService,
+        chatService: { settleAgentReply } as unknown as ChatService,
         connectionManager: new ConnectionManager(),
       });
       await server.listen({ host: "127.0.0.1", port: 0 });
@@ -121,7 +117,7 @@ describe("Agent WebSocket stream", () => {
       expect(terminal).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ assistantMessageId: "saved-reply" }),
       );
-      expect(createMessage).toHaveBeenCalledExactlyOnceWith(
+      expect(settleAgentReply).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ id: LOCAL_USER_ID }),
         "session-1",
         expect.objectContaining({
@@ -136,8 +132,119 @@ describe("Agent WebSocket stream", () => {
     },
   );
 
+  it("rejects a second tab during reservation and allows retry after metadata failure", async () => {
+    const connectionManager = new ConnectionManager();
+    let completeFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      completeFirst = resolve;
+    });
+    const createAcceptedRun = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(async () => {
+        await gate;
+        throw new Error("temporary write error");
+      })
+      .mockResolvedValue(undefined);
+    const agentRuns = {
+      createRun: vi.fn(() => ({ runId: "run-1", status: "accepted" })),
+      cancelRun: vi.fn(() => null),
+      async *streamRun() {},
+    };
+    const server = Fastify();
+    servers.push(server);
+    await server.register(websocket);
+    await registerWsRoute(server, {
+      agentRuns: agentRuns as never,
+      agentRunMetadataService: { createAcceptedRun } as never,
+      threadService: {
+        createThreadId: () => "thread-a",
+        resolveOwnedSessionThread: async (_user, sessionId) => ({
+          sessionId,
+          canvasId: "canvas",
+          threadId: "thread-a",
+        }),
+      },
+      auth: createLocalRequestAuthenticator(),
+      connectionManager,
+    });
+    await server.listen({ host: "127.0.0.1", port: 0 });
+    const address = server.server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Test port unavailable");
+    const tab = async () => {
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/ws`);
+      sockets.push(socket);
+      const ack = vi.fn();
+      socket.on("message", (raw) => {
+        const message = JSON.parse(raw.toString());
+        if (message.action === "agent.run") ack(message.payload);
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
+      return {
+        ack,
+        send: (requestId: string, canvasId = "canvas") =>
+          socket.send(
+            JSON.stringify({
+              type: "command",
+              action: "agent.run",
+              requestId,
+              payload: {
+                sessionId: "a",
+                conversationId: canvasId,
+                prompt: "test",
+              },
+            }),
+          ),
+      };
+    };
+    const [one, two] = await Promise.all([tab(), tab()]);
+    try {
+      one.send("one");
+      await vi.waitFor(() =>
+        expect(createAcceptedRun).toHaveBeenCalledTimes(1),
+      );
+      two.send("wrong-canvas", "different");
+      two.send("two");
+      await vi.waitFor(() => {
+        expect(two.ack).toHaveBeenCalledWith(
+          expect.objectContaining({ code: "session_busy", requestId: "two" }),
+        );
+        expect(two.ack).toHaveBeenCalledWith(
+          expect.objectContaining({
+            code: "session_not_found",
+            requestId: "wrong-canvas",
+          }),
+        );
+      });
+      expect(agentRuns.createRun).toHaveBeenCalledTimes(1);
+      completeFirst();
+      await vi.waitFor(() =>
+        expect(one.ack).toHaveBeenCalledWith(
+          expect.objectContaining({
+            code: "run_start_failed",
+            requestId: "one",
+          }),
+        ),
+      );
+      two.send("retry");
+      await vi.waitFor(() =>
+        expect(two.ack).toHaveBeenCalledWith(
+          expect.objectContaining({ status: "accepted", requestId: "retry" }),
+        ),
+      );
+      expect(agentRuns.cancelRun).toHaveBeenCalledWith("run-1");
+      expect(agentRuns.createRun).toHaveBeenCalledTimes(2);
+    } finally {
+      completeFirst();
+    }
+  });
+
   it("resumes concurrent runs by session and acknowledges a missing cancellation", async () => {
     const connectionManager = new ConnectionManager();
+    const eventBuffer = new CanvasEventBuffer({ maxPerCanvas: 3 });
     const ends = new Map<string, () => void>();
     const agentRuns = {
       createRun: vi.fn(({ sessionId }) => ({
@@ -147,6 +254,11 @@ describe("Agent WebSocket stream", () => {
       cancelRun: vi.fn(() => null),
       async *streamRun(runId: string) {
         await new Promise<void>((resolve) => ends.set(runId, resolve));
+        yield {
+          type: "run.completed",
+          runId,
+          timestamp: new Date().toISOString(),
+        };
       },
     };
     const server = Fastify();
@@ -156,6 +268,7 @@ describe("Agent WebSocket stream", () => {
       agentRuns: agentRuns as never,
       auth: createLocalRequestAuthenticator(),
       connectionManager,
+      eventBuffer,
     });
     await server.listen({ host: "127.0.0.1", port: 0 });
     const address = server.server.address();
@@ -223,6 +336,26 @@ describe("Agent WebSocket stream", () => {
         activeRunId: "run-a",
         activeRunStartedAt: startedAt,
         activeSessionId: "a",
+      });
+
+      const event = {
+        type: "run.completed" as const,
+        runId: "run-b",
+        timestamp: new Date().toISOString(),
+      };
+      eventBuffer.push("canvas", { ...event, runId: "old-a" }, "a");
+      send("canvas.resume", {
+        canvasId: "canvas",
+        sessionId: "b",
+        replayScope: "session",
+        lastSeq: 0,
+      });
+      await vi.waitFor(() => expect(acks).toHaveLength(7));
+      expect(acks[6]?.payload).toMatchObject({
+        activeRunId: null,
+        replayed: 1,
+        replayedTerminalRunIds: ["run-b"],
+        gap: null,
       });
     } finally {
       for (const end of ends.values()) end();
@@ -426,15 +559,10 @@ describe("Agent WebSocket stream", () => {
       ),
     } as unknown as LoomicAgent;
     const env = loadServerEnv({}, {});
-    const createMessage = vi
-      .fn<ChatService["createMessage"]>()
-      .mockResolvedValue({
-        id: "message-1",
-        role: "assistant",
-        content: "Hello",
-        contentBlocks: [{ type: "text", text: "Hello" }],
-        createdAt: "2026-10-18T00:00:00.000Z",
-      });
+    const settleAgentReply = vi
+      .fn<ChatService["settleAgentReply"]>()
+      .mockRejectedValueOnce(new Error("temporary storage error"))
+      .mockResolvedValue("message-1");
     const agentRuns = createAgentRunService({
       agentFactory: () => agent,
       env,
@@ -448,11 +576,13 @@ describe("Agent WebSocket stream", () => {
       agentRuns,
       auth: createLocalRequestAuthenticator(),
       chatService: {
-        createMessage,
+        createMessage: vi.fn(),
+        settleAgentReply,
         getSessionStats: vi.fn(),
         createSession: vi.fn(),
         deleteSession: vi.fn(),
         listMessages: vi.fn(),
+        listMessagePage: vi.fn(),
         listSessions: vi.fn(),
         updateSessionTitle: vi.fn(),
       },
@@ -529,17 +659,22 @@ describe("Agent WebSocket stream", () => {
       "tool.started",
       "tool.completed",
       "tool.started",
+      "run.save_pending",
       "run.completed",
     ]);
+    expect(settleAgentReply).toHaveBeenCalledTimes(2);
+    expect(settleAgentReply.mock.calls[0]).toEqual(
+      settleAgentReply.mock.calls[1],
+    );
     await vi.waitFor(() =>
-      expect(createMessage).toHaveBeenCalledWith(
+      expect(settleAgentReply).toHaveBeenCalledWith(
         expect.objectContaining({
           id: LOCAL_USER_ID,
           accessToken: "local",
         }),
         "session-1",
         {
-          role: "assistant",
+          run: expect.objectContaining({ runId: "run-1", status: "completed" }),
           content: "Hello",
           activityMeta: {
             startedAt: expect.any(Number),

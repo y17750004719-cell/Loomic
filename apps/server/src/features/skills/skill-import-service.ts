@@ -8,9 +8,18 @@
  * @module skill-import-service
  */
 
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import yaml from "js-yaml";
 import { Parser as TarParser } from "tar";
 import { structuredLogger } from "../../utils/structured-logger.js";
+import {
+  SKILL_IMPORT_BYTES,
+  SkillImportBudget,
+  SkillImportError,
+} from "./skill-import-budget.js";
+export { SkillImportError } from "./skill-import-budget.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -47,24 +56,6 @@ export interface ImportedSkill {
 
 /** Classification of an import URL */
 export type ImportSourceType = "github" | "npm-tarball" | "zip" | "unknown";
-
-// ── Error Types ───────────────────────────────────────────────────────────
-
-export class SkillImportError extends Error {
-  readonly code:
-    | "manifest_not_found"
-    | "manifest_parse_error"
-    | "manifest_validation_error"
-    | "github_fetch_error"
-    | "tarball_extract_error"
-    | "unsupported_source";
-
-  constructor(code: SkillImportError["code"], message: string) {
-    super(message);
-    this.name = "SkillImportError";
-    this.code = code;
-  }
-}
 
 // ── MIME Type Detection ───────────────────────────────────────────────────
 
@@ -354,17 +345,19 @@ function parseGitHubUrl(url: string): GitHubUrlInfo {
  *
  * @throws SkillImportError on non-2xx responses
  */
-async function githubApiFetch(url: string): Promise<Response> {
+async function githubApiFetch(
+  budget: SkillImportBudget,
+  url: string,
+): Promise<Response> {
   structuredLogger.info("skill_import_github_request", { url });
 
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/vnd.github.v3+json",
-      "User-Agent": "Loomic-Skill-Importer/1.0",
-    },
+  const response = await budget.request(url, {
+    Accept: "application/vnd.github.v3+json",
+    "User-Agent": "Loomic-Skill-Importer/1.0",
   });
 
   if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     // Provide helpful messages for common error codes
     const rateLimitRemaining = response.headers.get("x-ratelimit-remaining");
     if (response.status === 403 && rateLimitRemaining === "0") {
@@ -398,6 +391,7 @@ async function githubApiFetch(url: string): Promise<Response> {
  * List directory contents using the GitHub Contents API.
  */
 async function listGitHubDirectory(
+  budget: SkillImportBudget,
   owner: string,
   repo: string,
   path: string,
@@ -411,33 +405,58 @@ async function listGitHubDirectory(
     apiUrl += `?ref=${encodeURIComponent(ref)}`;
   }
 
-  const response = await githubApiFetch(apiUrl);
-  const data: unknown = await response.json();
-
-  if (!Array.isArray(data)) {
-    // Single file response — wrap as array for consistent handling
-    return [data as GitHubContentItem];
+  const response = await githubApiFetch(budget, apiUrl);
+  const raw = await budget.text(response);
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new SkillImportError(
+      "github_fetch_error",
+      "Invalid GitHub contents response.",
+    );
   }
-
-  return data as GitHubContentItem[];
+  const items = (Array.isArray(data) ? data : [data]) as GitHubContentItem[];
+  for (const item of items) {
+    if (
+      !item ||
+      typeof item.name !== "string" ||
+      typeof item.path !== "string" ||
+      typeof item.type !== "string"
+    ) {
+      throw new SkillImportError(
+        "github_fetch_error",
+        "Invalid GitHub contents entry.",
+      );
+    }
+    budget.entry(
+      item.type,
+      item.type === "file" && !isBinaryFile(item.name) ? item.size : undefined,
+    );
+  }
+  return items;
 }
 
 /**
  * Download a file's text content from its download_url.
  */
-async function downloadGitHubFile(downloadUrl: string): Promise<string> {
-  const response = await fetch(downloadUrl, {
-    headers: { "User-Agent": "Loomic-Skill-Importer/1.0" },
+async function downloadGitHubFile(
+  budget: SkillImportBudget,
+  downloadUrl: string,
+): Promise<string> {
+  const response = await budget.request(downloadUrl, {
+    "User-Agent": "Loomic-Skill-Importer/1.0",
   });
 
   if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     throw new SkillImportError(
       "github_fetch_error",
       `Failed to download file from GitHub: HTTP ${response.status} for ${downloadUrl}`,
     );
   }
 
-  return response.text();
+  return budget.text(response);
 }
 
 /**
@@ -445,13 +464,14 @@ async function downloadGitHubFile(downloadUrl: string): Promise<string> {
  * the allowed subdirectory pattern (scripts/, references/, assets/).
  */
 async function collectGitHubFiles(
+  budget: SkillImportBudget,
   owner: string,
   repo: string,
   basePath: string,
   ref: string | null,
   parentRelative: string,
 ): Promise<ImportedSkillFile[]> {
-  const items = await listGitHubDirectory(owner, repo, basePath, ref);
+  const items = await listGitHubDirectory(budget, owner, repo, basePath, ref);
   const files: ImportedSkillFile[] = [];
 
   for (const item of items) {
@@ -473,7 +493,7 @@ async function collectGitHubFiles(
         continue;
       }
 
-      const content = await downloadGitHubFile(item.download_url);
+      const content = await downloadGitHubFile(budget, item.download_url);
       files.push({
         filePath: relativePath,
         content,
@@ -482,6 +502,7 @@ async function collectGitHubFiles(
     } else if (item.type === "dir") {
       // Recurse into subdirectories
       const nested = await collectGitHubFiles(
+        budget,
         owner,
         repo,
         item.path,
@@ -508,6 +529,14 @@ async function collectGitHubFiles(
 export async function importFromGitHub(
   repoUrl: string,
 ): Promise<ImportedSkill> {
+  const budget = new SkillImportBudget();
+  return budget.run(() => importGitHub(budget, repoUrl));
+}
+
+async function importGitHub(
+  budget: SkillImportBudget,
+  repoUrl: string,
+): Promise<ImportedSkill> {
   const { owner, repo, path, ref } = parseGitHubUrl(repoUrl);
   structuredLogger.info("skill_import_github_started", {
     owner,
@@ -517,7 +546,7 @@ export async function importFromGitHub(
   });
 
   // Step 1: List the target directory contents
-  const contents = await listGitHubDirectory(owner, repo, path, ref);
+  const contents = await listGitHubDirectory(budget, owner, repo, path, ref);
 
   // Step 2: Find SKILL.md
   const skillMdItem = contents.find(
@@ -531,7 +560,10 @@ export async function importFromGitHub(
     );
   }
 
-  const skillContent = await downloadGitHubFile(skillMdItem.download_url);
+  const skillContent = await downloadGitHubFile(
+    budget,
+    skillMdItem.download_url,
+  );
   const manifest = parseSkillManifest(skillContent);
 
   structuredLogger.info("skill_import_manifest_parsed", {
@@ -549,6 +581,7 @@ export async function importFromGitHub(
     }
 
     const dirFiles = await collectGitHubFiles(
+      budget,
       owner,
       repo,
       item.path,
@@ -582,120 +615,162 @@ interface TarballEntry {
   content: string;
 }
 
-/**
- * Extract text files from a .tgz/.tar.gz tarball in memory.
- *
- * npm tarballs typically have a `package/` prefix on all paths;
- * this is automatically detected and stripped.
- */
-async function extractTarballEntries(buffer: Buffer): Promise<TarballEntry[]> {
-  return new Promise((resolve, reject) => {
-    const entries: TarballEntry[] = [];
-    let rootPrefix: string | null = null;
+const SKILL_DIR = /^(scripts|references|assets)\//i;
 
-    const parser = new TarParser({
-      // Let tar auto-detect gzip compression
-      onReadEntry(entry) {
-        const entryPath = entry.path;
+async function extractTarballEntries(
+  budget: SkillImportBudget,
+  response: Response,
+): Promise<TarballEntry[]> {
+  const body = budget.body(response, SKILL_IMPORT_BYTES);
+  const entries: TarballEntry[] = [];
+  let rootPrefix: string | undefined;
+  let parserError: Error | undefined;
+  const parser = new TarParser({
+    strict: true,
+    zstd: false,
+    onReadEntry(entry) {
+      const entryPath = entry.path.replace(/^\.\//, "");
+      const safe =
+        entryPath &&
+        !entryPath.startsWith("/") &&
+        !/[\\:\x00-\x1f]/.test(entryPath) &&
+        !entryPath
+          .split("/")
+          .some((component) => component === "." || component === "..");
+      const isFile = entry.type === "File";
+      budget.entry(
+        isFile ? "file" : entry.type === "Directory" ? "dir" : "other",
+        isFile ? entry.size : undefined,
+      );
+      if (!safe) {
+        entry.resume();
+        return;
+      }
+      if (rootPrefix === undefined) {
+        const slash = entryPath.indexOf("/");
+        rootPrefix =
+          slash >= 0 && !SKILL_DIR.test(entryPath)
+            ? entryPath.slice(0, slash + 1)
+            : "";
+      }
+      const path = entryPath.startsWith(rootPrefix)
+        ? entryPath.slice(rootPrefix.length)
+        : entryPath;
+      const relevant =
+        /(^|\/)SKILL\.MD$/i.test(path) ||
+        /^(README\.MD|package\.json)$/i.test(path) ||
+        SKILL_DIR.test(path);
+      if (!isFile || !relevant || isBinaryFile(path)) {
+        entry.resume();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      entry.on("data", (chunk: Buffer) => chunks.push(chunk));
+      entry.on("end", () =>
+        entries.push({ path, content: Buffer.concat(chunks).toString("utf8") }),
+      );
+    },
+  });
+  parser.on("error", (error: Error) => {
+    parserError ??= error;
+  });
+  parser.on("ignoredEntry", () => budget.entry("other"));
 
-        // Skip directories
-        if (entry.type === "Directory") {
-          // Detect root prefix from first directory (e.g. "package/")
-          if (rootPrefix === null && entryPath.endsWith("/")) {
-            rootPrefix = entryPath;
+  const archiveError = (error: unknown) =>
+    error instanceof SkillImportError
+      ? error
+      : new SkillImportError(
+          "tarball_extract_error",
+          `Failed to extract tarball: ${error instanceof Error ? error.message : "invalid archive"}`,
+        );
+  const rejectArchive = (error: unknown) => budget.abort(archiveError(error));
+  const gzip = (chunk: Buffer) => chunk[0] === 0x1f && chunk[1] === 0x8b;
+  try {
+    let first = Buffer.alloc(0);
+    while (first.length < 2) {
+      const next = await body.next();
+      if (next.done) break;
+      first = Buffer.concat([first, next.value]);
+    }
+    const input = Readable.from(
+      (async function* () {
+        yield first;
+        yield* body;
+      })(),
+    );
+    let unpacked = 0;
+    let firstByte: number | undefined;
+    const output = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        try {
+          if (!unpacked) {
+            firstByte = chunk[0];
+            if (gzip(chunk))
+              throw new Error("Unexpected nested archive compression.");
+          } else if (
+            unpacked === 1 &&
+            firstByte === 0x1f &&
+            chunk[0] === 0x8b
+          ) {
+            throw new Error("Unexpected nested archive compression.");
           }
-          entry.resume();
-          return;
+          unpacked += chunk.length;
+          if (unpacked > SKILL_IMPORT_BYTES) budget.exceed("32 MiB unpacked");
+          parser.write(chunk);
+          if (parserError) rejectArchive(parserError);
+          done(parserError);
+        } catch (error) {
+          rejectArchive(error);
+          done(error as Error);
         }
-
-        // Only process regular files
-        if (entry.type !== "File") {
-          entry.resume();
-          return;
+      },
+      final(done) {
+        try {
+          parser.end();
+          done(parserError);
+        } catch (error) {
+          done(error as Error);
         }
-
-        // Collect the entry's data chunks
-        const chunks: Buffer[] = [];
-        entry.on("data", (chunk: Buffer) => {
-          chunks.push(chunk);
-        });
-        entry.on("end", () => {
-          const fullContent = Buffer.concat(chunks);
-
-          // Detect root prefix from first file if we haven't seen a directory
-          if (rootPrefix === null) {
-            const firstSlash = entryPath.indexOf("/");
-            if (firstSlash !== -1) {
-              rootPrefix = entryPath.slice(0, firstSlash + 1);
-            }
-          }
-
-          entries.push({
-            path: entryPath,
-            content: fullContent.toString("utf-8"),
-          });
-        });
       },
     });
-
-    parser.on("error", (err: Error) => {
-      reject(
-        new SkillImportError(
-          "tarball_extract_error",
-          `Failed to extract tarball: ${err.message}`,
-        ),
-      );
-    });
-
-    parser.on("end", () => {
-      // Strip root prefix from all paths if one was detected
-      if (rootPrefix) {
-        for (const entry of entries) {
-          if (entry.path.startsWith(rootPrefix)) {
-            entry.path = entry.path.slice(rootPrefix.length);
-          }
-        }
-      }
-
-      resolve(entries);
-    });
-
-    // Feed the buffer into the parser
-    parser.write(buffer);
-    parser.end();
-  });
+    if (gzip(first)) {
+      const decompressor = createGunzip();
+      decompressor.once("error", rejectArchive);
+      await pipeline(input, decompressor, output, { signal: budget.signal });
+    } else {
+      await pipeline(input, output, { signal: budget.signal });
+    }
+    return entries;
+  } catch (error) {
+    throw archiveError(error);
+  } finally {
+    await body.return(undefined);
+  }
 }
 
-/**
- * Import a skill from a .tgz/.tar.gz URL (typically an npm tarball).
- *
- * Downloads the tarball, extracts SKILL.md, and collects files under
- * scripts/, references/, assets/.
- */
 export async function importFromTarballUrl(
   url: string,
 ): Promise<ImportedSkill> {
+  const budget = new SkillImportBudget();
+  return budget.run(() => importTarball(budget, url));
+}
+
+async function importTarball(
+  budget: SkillImportBudget,
+  url: string,
+): Promise<ImportedSkill> {
   structuredLogger.info("skill_import_tarball_download", { url });
-
-  const response = await fetch(url, {
-    headers: { "User-Agent": "Loomic-Skill-Importer/1.0" },
+  const response = await budget.request(url, {
+    "User-Agent": "Loomic-Skill-Importer/1.0",
   });
-
   if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
     throw new SkillImportError(
       "tarball_extract_error",
       `Failed to download tarball: HTTP ${response.status} ${response.statusText} for ${url}`,
     );
   }
-
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  structuredLogger.info("skill_import_tarball_downloaded", {
-    sizeKb: Number((buffer.length / 1024).toFixed(1)),
-  });
-
-  const entries = await extractTarballEntries(buffer);
+  const entries = await extractTarballEntries(budget, response);
 
   // Find SKILL.md (case-insensitive, at the root level after prefix stripping)
   const skillMdEntry = entries.find((e) => e.path.toUpperCase() === "SKILL.MD");
@@ -764,12 +839,10 @@ export async function importFromTarballUrl(
   });
 
   // Collect files from allowed subdirectories
-  const ALLOWED_DIR_PATTERN = /^(scripts|references|assets)\//i;
-
   const files: ImportedSkillFile[] = entries
     .filter((entry) => {
       // Must be in an allowed subdirectory
-      if (!ALLOWED_DIR_PATTERN.test(entry.path)) return false;
+      if (!SKILL_DIR.test(entry.path)) return false;
       // Must not be binary
       if (isBinaryFile(entry.path)) return false;
       return true;

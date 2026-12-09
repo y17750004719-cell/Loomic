@@ -384,6 +384,22 @@ export class ReplicateImageProvider implements ImageProvider {
     return { input, width, height, mimeType };
   }
 
+  async cancelPrediction(id: string, signal?: AbortSignal): Promise<boolean> {
+    const response = await fetch(
+      `${REPLICATE_API_BASE}/predictions/${encodeURIComponent(id)}/cancel`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.apiToken}` },
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+          : AbortSignal.timeout(15_000),
+      },
+    );
+    if (response.status >= 500 || response.status === 429)
+      throw new Error("Replicate cancellation is temporarily unavailable.");
+    return response.ok;
+  }
+
   async createPrediction(
     params: ImageGenerateParams,
   ): Promise<AsyncImagePrediction> {
@@ -399,7 +415,9 @@ export class ReplicateImageProvider implements ImageProvider {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ input }),
-          signal: AbortSignal.timeout(30_000),
+          signal: params.signal
+            ? AbortSignal.any([params.signal, AbortSignal.timeout(30_000)])
+            : AbortSignal.timeout(30_000),
         },
       );
     } catch (error) {
@@ -422,14 +440,19 @@ export class ReplicateImageProvider implements ImageProvider {
     return parsePrediction(await response.json());
   }
 
-  async getPrediction(predictionId: string): Promise<AsyncImagePrediction> {
+  async getPrediction(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncImagePrediction> {
     let response: Response;
     try {
       response = await fetch(
         `${REPLICATE_API_BASE}/predictions/${encodeURIComponent(predictionId)}`,
         {
           headers: { Authorization: `Bearer ${this.apiToken}` },
-          signal: AbortSignal.timeout(10_000),
+          signal: signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+            : AbortSignal.timeout(10_000),
         },
       );
     } catch (error) {

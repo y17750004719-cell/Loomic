@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 // Fast unit coverage gate. External provider adapters, process entrypoints,
-// and Supabase-only integration paths are exercised by their dedicated tests.
+// and integration paths are exercised by their dedicated tests.
 export default defineConfig({
   test: {
     maxWorkers: 4,
@@ -17,8 +17,13 @@ export default defineConfig({
         "src/features/settings/settings-service.ts",
         "src/features/uploads/upload-service.ts",
         "src/generation/utils.ts",
-        "src/queue/pgmq-client.ts",
-        "src/supabase/user.ts",
+        "src/database/user.ts",
+        "src/features/chat/chat-service.ts",
+        "src/features/skills/skill-import-*.ts",
+        "src/features/uploads/asset-reference-service.ts",
+        "src/features/uploads/image-previews.ts",
+        "src/http/uploads.ts",
+        "src/queue/file-queue.ts",
         "src/utils/**/*.ts",
         "src/ws/connection-manager.ts",
         "src/ws/event-buffer.ts",

@@ -23,6 +23,7 @@ export type Message = {
   role: "user" | "assistant";
   contentBlocks: ContentBlock[];
   pending?: boolean;
+  createdAt?: string;
   startTime?: number; // Unix timestamp when run.started
   activityMeta?: ActivityMeta;
 };
@@ -33,15 +34,17 @@ export type Message = {
 
 const MAX_CACHED_SESSIONS = 10;
 
+type CachedHistory = { messages: Message[]; before?: string | null };
+
 type LRUMessageCache = {
-  get(sessionId: string): Message[] | undefined;
-  set(sessionId: string, messages: Message[]): void;
+  get(sessionId: string): CachedHistory | undefined;
+  set(sessionId: string, history: CachedHistory): void;
   delete(sessionId: string): void;
 };
 
 function createLRUMessageCache(): LRUMessageCache {
   // Map preserves insertion order; we move accessed keys to the end.
-  const cache = new Map<string, Message[]>();
+  const cache = new Map<string, CachedHistory>();
 
   return {
     get(sessionId) {
@@ -54,10 +57,10 @@ function createLRUMessageCache(): LRUMessageCache {
       return value;
     },
 
-    set(sessionId, messages) {
+    set(sessionId, history) {
       // Delete first so re-insert moves to end
       cache.delete(sessionId);
-      cache.set(sessionId, messages);
+      cache.set(sessionId, history);
 
       // Evict oldest if over capacity
       if (cache.size > MAX_CACHED_SESSIONS) {
@@ -98,6 +101,7 @@ export function mapServerMessages(
     return {
       id: m.id,
       role: m.role,
+      createdAt: m.createdAt,
       contentBlocks,
       ...(m.activityMeta ? { activityMeta: m.activityMeta } : {}),
     };
@@ -125,6 +129,9 @@ export function useChatSessions({
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [before, setBefore] = useState<string | null>(null);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState(false);
 
   // Refs to avoid stale closures in callbacks
   const accessTokenRef = useRef(accessToken);
@@ -132,6 +139,9 @@ export function useChatSessions({
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
   const messageRequest = useRef(0);
+  const requests = useRef<AbortController | null>(null);
+  const loadingOlder = useRef<string | null>(null);
+  useEffect(() => () => requests.current?.abort(), []);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const messagesRef = useRef(messages);
@@ -147,9 +157,9 @@ export function useChatSessions({
   // Always writes to cache; only syncs to React state if the session is visible.
   const updateSessionMessages = useCallback(
     (targetSessionId: string, updater: (prev: Message[]) => Message[]) => {
-      const prev = msgCacheRef.current.get(targetSessionId) ?? [];
-      const next = updater(prev);
-      msgCacheRef.current.set(targetSessionId, next);
+      const history = msgCacheRef.current.get(targetSessionId);
+      const next = updater(history?.messages ?? []);
+      msgCacheRef.current.set(targetSessionId, { ...history, messages: next });
       if (activeSessionIdRef.current === targetSessionId) {
         setMessages(next);
       }
@@ -157,43 +167,108 @@ export function useChatSessions({
     [],
   );
 
+  const setHistoryCursor = useCallback(
+    (sessionId: string, cursor: string | null) => {
+      const history = msgCacheRef.current.get(sessionId);
+      msgCacheRef.current.set(sessionId, {
+        messages: history?.messages ?? [],
+        before: cursor,
+      });
+      if (activeSessionIdRef.current === sessionId) setBefore(cursor);
+    },
+    [],
+  );
+
   const selectSession = useCallback((sessionId: string) => {
     messageRequest.current++;
+    requests.current?.abort();
+    requests.current = new AbortController();
+    loadingOlder.current = null;
     activeSessionIdRef.current = sessionId;
+    const history = msgCacheRef.current.get(sessionId);
     setActiveSessionId(sessionId);
-    setMessages(msgCacheRef.current.get(sessionId) ?? []);
+    setMessages(history?.messages ?? []);
+    setBefore(history?.before ?? null);
     setMessagesLoading(false);
+    setOlderLoading(false);
+    setOlderError(false);
   }, []);
 
   const loadMessages = useCallback(
     async (sessionId: string, { reload = false } = {}) => {
-      if (activeSessionIdRef.current !== sessionId) return;
+      const signal = requests.current?.signal;
+      if (activeSessionIdRef.current !== sessionId || !signal || signal.aborted)
+        return;
       const request = ++messageRequest.current;
-      const existing = new Map(
-        msgCacheRef.current
-          .get(sessionId)
-          ?.map((message) => [message.id, message]),
-      );
+      const existing = msgCacheRef.current.get(sessionId);
       const isCurrent = () =>
+        !signal.aborted &&
         request === messageRequest.current &&
         activeSessionIdRef.current === sessionId;
       if (!reload) setMessagesLoading(true);
       try {
-        const { messages } = await fetchMessages(
-          accessTokenRef.current,
+        const token = accessTokenRef.current;
+        const page = await fetchMessages(
+          token,
           sessionId,
+          { limit: 40 },
+          signal,
         );
-        if (!isCurrent() || (reload && !messages.length)) return;
-        const mapped = mapServerMessages(messages);
-        const serverIds = new Set(mapped.map(({ id }) => id));
-        updateSessionMessages(sessionId, (previous) => [
-          ...mapped,
-          ...previous.filter(
-            (message) =>
-              !serverIds.has(message.id) &&
-              (message.pending || message !== existing.get(message.id)),
-          ),
-        ]);
+        if (!isCurrent()) return;
+        const latest = mapServerMessages(page.messages);
+        const persisted =
+          existing?.messages.filter((message) => message.createdAt) ?? [];
+        const serverIds = new Set(latest.map(({ id }) => id));
+        const tail = persisted.at(-1);
+        const catchup: Message[] = [];
+        if (
+          reload &&
+          page.nextCursor &&
+          tail &&
+          !persisted.some(({ id }) => serverIds.has(id))
+        ) {
+          let after: string | null = JSON.stringify([tail.createdAt, tail.id]);
+          while (after && isCurrent()) {
+            const next = await fetchMessages(
+              token,
+              sessionId,
+              { after, limit: 40 },
+              signal,
+            );
+            const mapped = mapServerMessages(next.messages);
+            catchup.push(...mapped.filter(({ id }) => !serverIds.has(id)));
+            if (
+              mapped.some(({ id }) => serverIds.has(id)) ||
+              next.nextCursor === after
+            )
+              break;
+            after = next.nextCursor ?? null;
+          }
+        }
+        if (!isCurrent()) return;
+        updateSessionMessages(sessionId, (previous) => {
+          const refreshed = new Map(
+            [...catchup, ...latest].map((message) => [message.id, message]),
+          );
+          const first = previous.findIndex(({ id }) => refreshed.has(id));
+          if (first >= 0) {
+            const older = previous
+              .slice(0, first)
+              .filter((message) => message.createdAt);
+            const olderIds = new Set(older.map(({ id }) => id));
+            const remaining = previous.filter(
+              ({ id }) => !refreshed.has(id) && !olderIds.has(id),
+            );
+            return [...older, ...refreshed.values(), ...remaining];
+          }
+          return [
+            ...previous.filter((message) => message.createdAt),
+            ...refreshed.values(),
+            ...previous.filter((message) => !message.createdAt),
+          ];
+        });
+        if (existing?.before === undefined || !reload)
+          setHistoryCursor(sessionId, page.nextCursor ?? null);
       } catch (err) {
         if (isCurrent())
           console.warn("[chat] Failed to load session messages:", err);
@@ -201,12 +276,88 @@ export function useChatSessions({
         if (isCurrent()) setMessagesLoading(false);
       }
     },
-    [updateSessionMessages],
+    [setHistoryCursor, updateSessionMessages],
+  );
+
+  const loadOlder = useCallback(
+    async (beforePrepend: () => void) => {
+      const sessionId = activeSessionIdRef.current;
+      const signal = requests.current?.signal;
+      if (!sessionId || !signal || loadingOlder.current) return;
+      const cursor = msgCacheRef.current.get(sessionId)?.before;
+      if (!cursor) return;
+      loadingOlder.current = sessionId;
+      setOlderLoading(true);
+      setOlderError(false);
+      try {
+        const page = await fetchMessages(
+          accessTokenRef.current,
+          sessionId,
+          { before: cursor, limit: 40 },
+          signal,
+        );
+        if (signal.aborted || activeSessionIdRef.current !== sessionId) return;
+        const older = mapServerMessages(page.messages);
+        if (older.length) {
+          beforePrepend();
+          updateSessionMessages(sessionId, (previous) => {
+            const ids = new Set(previous.map(({ id }) => id));
+            return [...older.filter(({ id }) => !ids.has(id)), ...previous];
+          });
+        }
+        setHistoryCursor(sessionId, page.nextCursor ?? null);
+      } catch (error) {
+        if (!signal.aborted) {
+          setOlderError(true);
+          console.warn("[chat] Failed to load older messages:", error);
+        }
+      } finally {
+        if (!signal.aborted) {
+          loadingOlder.current = null;
+          setOlderLoading(false);
+        }
+      }
+    },
+    [setHistoryCursor, updateSessionMessages],
   );
 
   const reloadMessages = useCallback(
-    (sessionId: string) => loadMessages(sessionId, { reload: true }),
-    [loadMessages],
+    async (sessionId: string, messageId?: string) => {
+      if (!messageId) return loadMessages(sessionId, { reload: true });
+      const signal = requests.current?.signal;
+      if (!signal || signal.aborted || activeSessionIdRef.current !== sessionId)
+        return;
+      try {
+        const page = await fetchMessages(
+          accessTokenRef.current,
+          sessionId,
+          { messageId },
+          signal,
+        );
+        const reply = mapServerMessages(page.messages)[0];
+        if (!reply || signal.aborted || reply.id !== messageId) return;
+        updateSessionMessages(sessionId, (previous) => {
+          if (previous.some(({ id }) => id === reply.id)) {
+            return previous.map((message) =>
+              message.id === reply.id ? reply : message,
+            );
+          }
+          const index = previous.findIndex(
+            ({ createdAt, id }) =>
+              createdAt &&
+              (createdAt > reply.createdAt! ||
+                (createdAt === reply.createdAt && id > reply.id)),
+          );
+          return index < 0
+            ? [...previous, reply]
+            : [...previous.slice(0, index), reply, ...previous.slice(index)];
+        });
+      } catch (error) {
+        if (!signal.aborted)
+          console.warn("[chat] Failed to recover saved reply:", error);
+      }
+    },
+    [loadMessages, updateSessionMessages],
   );
 
   // ── Load sessions on mount ──
@@ -270,7 +421,7 @@ export function useChatSessions({
       const cached = msgCacheRef.current.get(sessionId);
       selectSession(sessionId);
       onSessionChangeRef.current?.(sessionId);
-      if (!cached?.length) await loadMessages(sessionId);
+      if (cached?.before === undefined) await loadMessages(sessionId);
     },
     [loadMessages, selectSession, streaming],
   );
@@ -351,6 +502,10 @@ export function useChatSessions({
     setMessages,
     sessionsLoading,
     messagesLoading,
+    hasOlder: before !== null,
+    olderLoading,
+    olderError,
+    loadOlder,
     streaming,
     setStreaming,
     updateSessionMessages,

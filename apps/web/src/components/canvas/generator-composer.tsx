@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  type ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { useComposerBoundary } from "./composer-boundary";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 export const imageReferenceSize = "h-16 w-16 rounded-xl";
 
@@ -149,12 +142,6 @@ export function GeneratorComposer({
 }) {
   const isVideo = kind === "video";
   const ref = useRef<HTMLDivElement>(null);
-  const boundary = useComposerBoundary();
-  const [bounds, setBounds] = useState<{
-    minX: number;
-    maxX: number;
-    maxY: number;
-  }>();
   useEffect(() => {
     const composer = ref.current;
     if (!composer) return;
@@ -169,32 +156,6 @@ export function GeneratorComposer({
     composer.addEventListener("keydown", stopEditorKeyDown);
     return () => composer.removeEventListener("keydown", stopEditorKeyDown);
   }, []);
-  useLayoutEffect(() => {
-    const composer = ref.current;
-    if (!boundary || !composer) return;
-    const measure = () => {
-      if (!boundary.clientWidth || !boundary.clientHeight) return;
-      const minX = 12 + composer.offsetWidth / 2;
-      const maxX = Math.max(minX, boundary.clientWidth - minX);
-      const maxY = Math.max(
-        12,
-        boundary.clientHeight - composer.offsetHeight - 12,
-      );
-      setBounds((previous) =>
-        previous?.minX === minX &&
-        previous.maxX === maxX &&
-        previous.maxY === maxY
-          ? previous
-          : { minX, maxX, maxY },
-      );
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(boundary);
-    observer.observe(composer);
-    return () => observer.disconnect();
-  }, [boundary]);
   const fields: readonly ComposerTextInput[] = textInputs?.length
     ? textInputs
     : [
@@ -211,15 +172,11 @@ export function GeneratorComposer({
       data-generator-composer={kind}
       style={{
         position: "absolute",
-        left: bounds
-          ? Math.min(bounds.maxX, Math.max(bounds.minX, position.x))
-          : position.x,
-        top: bounds
-          ? Math.min(bounds.maxY, Math.max(12, position.y))
-          : position.y,
+        left: position.x,
+        top: position.y,
         transform: "translateX(-50%)",
       }}
-      className={`nodrag nopan nowheel nokey pointer-events-auto z-[100] max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] overflow-y-auto border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] rounded-[24px]" : "w-[450px] rounded-xl p-2"}`}
+      className={`nodrag nopan nowheel nokey pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
       onKeyDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}

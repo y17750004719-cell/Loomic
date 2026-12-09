@@ -8,6 +8,8 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
 import type { WorkflowNode } from "../types";
 import { createViewportMotion } from "../utils/viewport-motion";
 
+const WHEEL_ZOOM_OPTIONS = { dampingMs: 28, maxDurationMs: 180 };
+
 const CAMERA_FOLLOW_OPTIONS = {
   dampingMs: 165,
   maxDurationMs: 1150,
@@ -146,11 +148,14 @@ export function useWorkflowViewportMotion(
         (targetZoom - current.zoom) * delta < 0 ? current.zoom : targetZoom;
       const zoom = Math.min(2, Math.max(0.2, baseZoom * 2 ** delta));
       start();
-      motion.moveTo({
-        x: x - ((x - current.x) / current.zoom) * zoom,
-        y: y - ((y - current.y) / current.zoom) * zoom,
-        zoom,
-      });
+      motion.moveTo(
+        {
+          x: x - ((x - current.x) / current.zoom) * zoom,
+          y: y - ((y - current.y) / current.zoom) * zoom,
+          zoom,
+        },
+        WHEEL_ZOOM_OPTIONS,
+      );
     };
     container.addEventListener("wheel", wheel, {
       capture: true,

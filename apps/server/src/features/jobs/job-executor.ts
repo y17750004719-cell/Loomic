@@ -16,6 +16,12 @@ export type ExecutorContext = {
   queue: string;
   /** Local queue message id for the current job (set per-message by the worker). */
   msgId: number;
+  signal?: AbortSignal;
+  beginSubmission?: (
+    provider: string,
+    recoveryKey?: string,
+    canCancel?: boolean,
+  ) => Promise<void>;
   /**
    * Best-effort VT renewal — extends visibility timeout so the message
    * stays invisible while the executor is still working.
@@ -54,14 +60,14 @@ const defaultPolicies: Partial<Record<BackgroundJobType, JobPolicy>> = {
     queue: "image_generation_jobs",
     incrementAttempt: true,
     visibilityTimeoutSeconds: 120,
-    cancel: "immediate",
+    cancel: "provider-remote-ack",
     failureMode: imageGenerationFailureMode,
   },
   video_generation: {
     queue: "video_generation_jobs",
     incrementAttempt: true,
     visibilityTimeoutSeconds: 300,
-    cancel: "immediate",
+    cancel: "provider-remote-ack",
     failureMode: "retry",
   },
 };

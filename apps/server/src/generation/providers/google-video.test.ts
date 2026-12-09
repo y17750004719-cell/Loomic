@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ constructor: vi.fn(), generate: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  constructor: vi.fn(),
+  generate: vi.fn(),
+  query: vi.fn(),
+}));
 vi.mock("@google/genai", () => ({
+  GenerateVideosOperation: class {},
   GoogleGenAI: vi.fn().mockImplementation((options: unknown) => {
     mocks.constructor(options);
-    return { models: { generateVideos: mocks.generate } };
+    return {
+      models: { generateVideos: mocks.generate },
+      operations: { getVideosOperation: mocks.query },
+    };
   }),
 }));
 
@@ -62,6 +70,42 @@ describe("GoogleVideoProvider configured connections", () => {
       width: 1280,
       height: 720,
     });
+  });
+
+  it("queries a persisted operation from a fresh provider without embedding its key in the output", async () => {
+    const id = "models/veo-2.0-generate-001/operations/task-1";
+    mocks.generate.mockResolvedValueOnce({ name: id });
+    mocks.query.mockResolvedValueOnce({
+      done: true,
+      response: {
+        generatedVideos: [
+          {
+            video: {
+              uri: "https://generativelanguage.googleapis.com/v1beta/files/clip:download",
+            },
+          },
+        ],
+      },
+    });
+    const submitted = await new GoogleVideoProvider(
+      "private-key",
+    ).createPrediction({
+      model: "google-official/veo-2.0-generate-001",
+      prompt: "fixture",
+    });
+    const result = await new GoogleVideoProvider("private-key").getPrediction(
+      submitted.id,
+    );
+    expect(result).toMatchObject({
+      status: "succeeded",
+      id,
+      output: expect.stringContaining("files/clip"),
+    });
+    expect(result.output).not.toContain("private-key");
+    expect(mocks.query).toHaveBeenCalledWith({
+      operation: expect.objectContaining({ name: id }),
+    });
+    expect(mocks.generate).toHaveBeenCalledOnce();
   });
 
   it("does not advertise unknown video capabilities or another protocol's models", () => {

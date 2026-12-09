@@ -214,7 +214,8 @@ export interface JobPolicy {
   heartbeatSeconds?: number;
   visibilityTimeoutSeconds?: number;
   retrySignal?: { code: string; defaultDelaySeconds: number };
-  cancel: "immediate" | "remote-ack";
+  /** Provider-dependent acknowledgement requires a capability recorded on submission. */
+  cancel: "immediate" | "remote-ack" | "provider-remote-ack";
   failureMode: "fail" | "retry";
 }
 export interface CanvasHost<Node = unknown, Job = unknown> {

@@ -29,13 +29,6 @@ LOOMIC_SKILLS_ROOT=./skills
    - User receives downloadable URL
    - Sandbox tmpdir cleaned up after run
 
-### Production Deployment
-
-The Dockerfile handles everything:
-- Python + Pillow + reportlab installed in image
-- Skills + fonts copied to `/opt/loomic/skills/`
-- Default env vars work out of the box
-
 ### Troubleshooting
 
 | Issue | Cause | Fix |
@@ -43,7 +36,7 @@ The Dockerfile handles everything:
 | `execute` tool not available | Backend not sandbox | Check `LOOMIC_AGENT_BACKEND_MODE=state` and backend factory returns LocalShellBackend |
 | Fonts not found | Wrong FONT_DIR | Check `LOOMIC_SKILLS_ROOT` env var |
 | Sandbox dir fills up | Cleanup failed | Check runtime.ts finally block; add cron cleanup as safety net |
-| Python not found | Not in Docker image | Rebuild Docker image |
+| Python not found | Python is missing from the local PATH | Install Python 3 and the packages above |
 | Skill not discovered | Skills path misconfigured | Check `/skills/` route in CompositeBackend |
 
 ### Adding New Skills

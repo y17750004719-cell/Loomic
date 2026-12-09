@@ -34,7 +34,8 @@ function strings(value: unknown): string[] {
   if (typeof value === "string") {
     if (value.startsWith("data:")) return [];
     try {
-      return [value, decodeURIComponent(value)];
+      const decoded = decodeURIComponent(value);
+      return decoded === value ? [value] : [value, decoded];
     } catch {
       return [value];
     }
@@ -43,17 +44,67 @@ function strings(value: unknown): string[] {
   return Object.values(record(value)).flatMap(strings);
 }
 
-export function assetIsMentioned(values: string[], asset: RecordData): boolean {
-  const id = String(asset.id);
-  const path = String(asset.object_path);
-  return values.some(
-    (value) =>
-      value === id ||
-      value === path ||
-      value.includes(`oss://${id}`) ||
-      value.includes(`/uploads/${id}/`) ||
-      value.includes(`${asset.bucket}/${path}`),
-  );
+type MatchNode = {
+  edges: Map<string, MatchNode>;
+  matches: RecordData[];
+  fallback?: MatchNode;
+};
+
+function indexAssetMentions(assets: RecordData[]) {
+  const exact = new Map<string, RecordData[]>();
+  const root: MatchNode = { edges: new Map(), matches: [] };
+  for (const asset of assets) {
+    const id = String(asset.id);
+    const path = String(asset.object_path);
+    for (const key of new Set([id, path])) {
+      const matches = exact.get(key) ?? [];
+      matches.push(asset);
+      exact.set(key, matches);
+    }
+    for (const marker of new Set([
+      `oss://${id}`,
+      `/uploads/${id}/`,
+      `${asset.bucket}/${path}`,
+    ])) {
+      let node = root;
+      for (const char of marker) {
+        let next = node.edges.get(char);
+        if (!next) {
+          next = { edges: new Map(), matches: [] };
+          node.edges.set(char, next);
+        }
+        node = next;
+      }
+      node.matches.push(asset);
+    }
+  }
+  // Aho–Corasick preserves historical substring matches in one pass over each value.
+  const pending = [...root.edges.values()];
+  for (const child of pending) child.fallback = root;
+  for (const node of pending) {
+    for (const [char, child] of node.edges) {
+      let fallback = node.fallback;
+      while (fallback && !fallback.edges.has(char))
+        fallback = fallback.fallback;
+      child.fallback = fallback?.edges.get(char) ?? root;
+      for (const match of child.fallback.matches) child.matches.push(match);
+      pending.push(child);
+    }
+  }
+  return (values: string[]) => {
+    const found = new Set<RecordData>();
+    for (const value of values) {
+      for (const asset of exact.get(value) ?? []) found.add(asset);
+      if (!value.includes("/")) continue;
+      let node = root;
+      for (const char of value) {
+        while (node.fallback && !node.edges.has(char)) node = node.fallback;
+        node = node.edges.get(char) ?? root;
+        for (const asset of node.matches) found.add(asset);
+      }
+    }
+    return found;
+  };
 }
 
 export type ReferenceDocument = {
@@ -108,6 +159,9 @@ export function synchronizeAssetReferences(
 ) {
   const documents = scope?.documents ?? collectReferenceDocuments(state);
   const assets = state.asset_objects ?? [];
+  const projects = new Map(
+    state.projects?.map((project) => [project.id, project]),
+  );
   const paths = new Set(
     assets.map((asset) => `${asset.bucket}/${asset.object_path}`),
   );
@@ -128,7 +182,7 @@ export function synchronizeAssetReferences(
           continue;
         const key = `${bucket}/${objectPath}`;
         if (paths.has(key)) continue;
-        const project = state.projects?.find((p) => p.id === doc.projectId);
+        const project = projects.get(doc.projectId);
         assets.push({
           id: randomUUID(),
           bucket,
@@ -145,59 +199,74 @@ export function synchronizeAssetReferences(
     }
   }
   state.asset_objects = assets;
-  const previous = new Map(
-    (state.asset_references ?? []).map((ref) => [
+  const previous = new Map<string, RecordData>();
+  const previouslyReferenced = new Set<unknown>();
+  const nextCounts = new Map<unknown, number>();
+  const affected = new Set<unknown>();
+  const references: RecordData[] = [];
+  const byDocument = new Map<string, unknown[]>();
+  const append = (ref: RecordData) => {
+    references.push(ref);
+    nextCounts.set(ref.asset_id, (nextCounts.get(ref.asset_id) ?? 0) + 1);
+    const key = referenceKey(ref.reference_type, ref.reference_id);
+    const ids = byDocument.get(key) ?? [];
+    ids.push(ref.asset_id);
+    byDocument.set(key, ids);
+  };
+  for (const ref of state.asset_references ?? []) {
+    previous.set(
       JSON.stringify([ref.asset_id, ref.reference_type, ref.reference_id]),
       ref,
-    ]),
-  );
-  const references: RecordData[] = scope
-    ? [...previous.values()].filter(
-        (ref) =>
-          !scope.keys.has(referenceKey(ref.reference_type, ref.reference_id)),
-      )
-    : [];
+    );
+    previouslyReferenced.add(ref.asset_id);
+  }
+  if (scope)
+    for (const ref of previous.values()) {
+      if (scope.keys.has(referenceKey(ref.reference_type, ref.reference_id)))
+        affected.add(ref.asset_id);
+      else append(ref);
+    }
+  const findMentions = indexAssetMentions(assets);
+  const byAsset = new Map<unknown, ReferenceDocument[]>();
+  for (const doc of documents) {
+    for (const asset of findMentions(doc.values)) {
+      const related = byAsset.get(asset.id) ?? [];
+      related.push(doc);
+      byAsset.set(asset.id, related);
+      affected.add(asset.id);
+    }
+  }
+  const timestamp = new Date(now).toISOString();
+  const scheduledAt = new Date(now + DELETION_GRACE_MS).toISOString();
   for (const asset of assets) {
-    for (const doc of documents) {
-      if (!assetIsMentioned(doc.values, asset)) continue;
+    if (scope && !affected.has(asset.id)) continue;
+    for (const doc of byAsset.get(asset.id) ?? []) {
       const key = JSON.stringify([asset.id, doc.type, doc.row.id]);
-      references.push(
+      append(
         previous.get(key) ?? {
           id: randomUUID(),
           asset_id: asset.id,
           reference_type: doc.type,
           reference_id: doc.row.id,
-          created_at: new Date(now).toISOString(),
+          created_at: timestamp,
         },
       );
     }
-    const referenced = references.some((ref) => ref.asset_id === asset.id);
-    if (referenced) {
+    if (nextCounts.has(asset.id)) {
       asset.orphaned_at = null;
       asset.deleted_at = null;
       asset.delete_scheduled_at = null;
-    } else if (
-      [...previous.values()].some((ref) => ref.asset_id === asset.id) &&
-      !asset.deleted_at
-    ) {
-      asset.orphaned_at = new Date(now).toISOString();
-      asset.deleted_at = new Date(now).toISOString();
-      asset.delete_scheduled_at = new Date(
-        now + DELETION_GRACE_MS,
-      ).toISOString();
+    } else if (previouslyReferenced.has(asset.id) && !asset.deleted_at) {
+      asset.orphaned_at = timestamp;
+      asset.deleted_at = timestamp;
+      asset.delete_scheduled_at = scheduledAt;
     }
   }
   state.asset_references = references;
-  // Retained checkpoints need their asset IDs, not another copy of their messages.
+  // Retained checkpoints only need the assets they keep live.
   for (const checkpoint of state.checkpoint_assets ?? []) {
-    if (scope && !scope.keys.has(referenceKey("agent_run", checkpoint.id)))
-      continue;
-    checkpoint.values = references
-      .filter(
-        (ref) =>
-          ref.reference_type === "agent_run" &&
-          ref.reference_id === checkpoint.id,
-      )
-      .map((ref) => ref.asset_id);
+    const key = referenceKey("agent_run", checkpoint.id);
+    if (!scope || scope.keys.has(key))
+      checkpoint.values = byDocument.get(key) ?? [];
   }
 }

@@ -7,6 +7,13 @@ import { fetchWorkflowCanvas, saveWorkflowCanvas } from "@/lib/server-api";
 import type { Edge } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkflowCanvasProps, WorkflowNode } from "../types";
+import {
+  type WorkflowConflictDraft,
+  conflictDraftPrefix,
+  discardConflictDraft,
+  readConflictDrafts,
+  writeConflictDraft,
+} from "../utils/conflict-drafts";
 import type { GraphSnapshot } from "../utils/history";
 import { serializeGraph } from "../utils/serialization";
 import {
@@ -62,6 +69,14 @@ export function useWorkflowPersistence(
   const [savedSnapshot, setSavedSnapshot] = useState(snapshotKey);
   const [pendingSaves, setPendingSaves] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const prefix = conflictDraftPrefix(canvas.projectId, canvas.id);
+  const [drafts, setDrafts] = useState<WorkflowConflictDraft[]>([]);
+  const [undurableDraft, setUndurableDraft] =
+    useState<WorkflowConflictDraft | null>(null);
+  const [restoredDraft, setRestoredDraft] = useState<string | null>(null);
+  const ownDraft = useRef<string | null>(null);
+  const restoredRef = useRef<string | null>(null);
+  useEffect(() => setDrafts(readConflictDrafts(prefix)), [prefix]);
   const dirty = snapshotKey !== savedSnapshot;
   const saveState = saveError
     ? "error"
@@ -91,6 +106,37 @@ export function useWorkflowPersistence(
         layerHistoryRef.current,
       ),
     [nodesRef, edgesRef, viewportRef, backgroundColorRef],
+  );
+  const discardDraft = useCallback(
+    (id: string) => {
+      discardConflictDraft(prefix, id);
+      setDrafts((previous) => previous.filter((draft) => draft.id !== id));
+      setUndurableDraft((previous) => (previous?.id === id ? null : previous));
+      if (ownDraft.current === id) ownDraft.current = null;
+    },
+    [prefix],
+  );
+  const captureConflict = useCallback(
+    (content: ReturnType<typeof snapshot>, version: number) => {
+      const uploading = new Set(
+        nodesRef.current
+          .filter((node) => node.data.uploading && !node.data.assetId)
+          .map((node) => node.id),
+      );
+      const safe = {
+        ...content,
+        nodes: content.nodes.filter((node) => !uploading.has(node.id)),
+        edges: content.edges.filter(
+          (edge) => !uploading.has(edge.source) && !uploading.has(edge.target),
+        ),
+      };
+      const id = ownDraft.current ?? crypto.randomUUID();
+      ownDraft.current = id;
+      const { draft, stored } = writeConflictDraft(prefix, id, safe, version);
+      setDrafts(readConflictDrafts(prefix));
+      setUndurableDraft(stored ? null : draft);
+    },
+    [nodesRef, prefix],
   );
   const generateThumbnail = useWorkflowThumbnail(
     canvas.projectId,
@@ -168,9 +214,65 @@ export function useWorkflowPersistence(
     queue.current = next;
     return next;
   }, []);
-  const persistContent = useCallback(
-    (skipUnchanged = false) =>
+  const restoreDraft = useCallback(
+    (draft: WorkflowConflictDraft) =>
       enqueue(async () => {
+        const { canvas: remote } = await fetchWorkflowCanvas(
+          accessToken,
+          canvas.id,
+        );
+        if (!mounted.current) return;
+        const local = snapshot();
+        if (
+          dirty &&
+          workflowContentKey(local) !== workflowContentKey(draft.content)
+        ) {
+          captureConflict(local, versionRef.current);
+        }
+        ownDraft.current = null;
+        const nextNodes = reconcileWorkflowNodes(
+          draft.content.nodes,
+          nodesRef.current,
+        );
+        const nextEdges = draft.content.edges as Edge[];
+        acceptExternal?.({ nodes: nextNodes, edges: nextEdges });
+        nodesRef.current = nextNodes;
+        edgesRef.current = nextEdges;
+        viewportRef.current = draft.content.viewport;
+        backgroundColorRef.current = draft.content.backgroundColor;
+        setNodes(nextNodes);
+        setEdges(nextEdges);
+        setViewport(draft.content.viewport);
+        setBackgroundColor(draft.content.backgroundColor);
+        baseRef.current = remote.content;
+        versionRef.current = remote.version;
+        setSavedSnapshot(workflowContentKey(remote.content));
+        restoredRef.current = draft.id;
+        setRestoredDraft(draft.id);
+      }),
+    [
+      enqueue,
+      snapshot,
+      dirty,
+      captureConflict,
+      accessToken,
+      canvas.id,
+      nodesRef,
+      edgesRef,
+      viewportRef,
+      backgroundColorRef,
+      acceptExternal,
+      setNodes,
+      setEdges,
+      setViewport,
+      setBackgroundColor,
+    ],
+  );
+  const persistContent = useCallback(
+    (skipUnchanged = false, confirmRestore = false) =>
+      enqueue(async () => {
+        if (restoredRef.current && !confirmRestore)
+          throw new Error("恢复的草稿待保存，请点击保存画布。");
         for (let attempt = 0; attempt < 2; attempt++) {
           const content = snapshot();
           if (
@@ -178,22 +280,26 @@ export function useWorkflowPersistence(
             workflowContentKey(content) === workflowContentKey(baseRef.current)
           )
             return;
+          const version = versionRef.current;
           try {
             const result = await saveWorkflowCanvas(
               accessToken,
               canvas.id,
               content,
-              versionRef.current,
+              version,
             );
             versionRef.current = result.version;
             baseRef.current = content;
             if (mounted.current) {
               setSavedSnapshot(workflowContentKey(content));
+              if (restoredRef.current) discardDraft(restoredRef.current);
+              if (ownDraft.current) discardDraft(ownDraft.current);
+              restoredRef.current = null;
+              setRestoredDraft(null);
             }
             return;
           } catch (error) {
             if (
-              attempt ||
               !(
                 error &&
                 typeof error === "object" &&
@@ -202,34 +308,58 @@ export function useWorkflowPersistence(
               )
             )
               throw error;
-            await sync();
+            if (!attempt) {
+              try {
+                await sync();
+              } catch (mergeError) {
+                captureConflict(content, version);
+                throw mergeError;
+              }
+            } else {
+              captureConflict(content, version);
+              throw error;
+            }
           }
         }
       }),
-    [enqueue, snapshot, accessToken, canvas.id, sync],
+    [
+      enqueue,
+      snapshot,
+      accessToken,
+      canvas.id,
+      sync,
+      captureConflict,
+      discardDraft,
+    ],
   );
-  const persistNow = useCallback(async () => {
-    await persistContent();
-    await generateThumbnail(thumbnailAssetId(snapshot().nodes));
-  }, [persistContent, generateThumbnail, snapshot]);
+  const persistNow = useCallback(
+    async (confirmRestore = false) => {
+      await persistContent(false, confirmRestore);
+      await generateThumbnail(thumbnailAssetId(snapshot().nodes));
+    },
+    [persistContent, generateThumbnail, snapshot],
+  );
   const syncRemote = useCallback(() => enqueue(sync), [enqueue, sync]);
-  const flush = useCallback(async () => {
-    if (nodesRef.current.some((node) => node.data.uploading)) {
-      const message = "图片正在上传，请等待上传完成后继续。";
-      setSaveError(message);
-      throw new Error(message);
-    }
-    await persistNow();
-  }, [nodesRef, persistNow]);
+  const flush = useCallback(
+    async (confirmRestore = false) => {
+      if (nodesRef.current.some((node) => node.data.uploading)) {
+        const message = "图片正在上传，请等待上传完成后继续。";
+        setSaveError(message);
+        throw new Error(message);
+      }
+      await persistNow(confirmRestore);
+    },
+    [nodesRef, persistNow],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Every persistent edit restarts the existing debounce.
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || restoredDraft) return;
     const timer = window.setTimeout(
       () => void persistContent(true).catch(() => undefined),
       1500,
     );
     return () => window.clearTimeout(timer);
-  }, [snapshotKey, dirty, persistContent]);
+  }, [snapshotKey, dirty, persistContent, restoredDraft]);
   useEffect(() => {
     if (beforeLeaveRef) beforeLeaveRef.current = flush;
     return () => {
@@ -251,5 +381,15 @@ export function useWorkflowPersistence(
     flush,
     saveError,
     saveState,
+    drafts: undurableDraft
+      ? [
+          undurableDraft,
+          ...drafts.filter((draft) => draft.id !== undurableDraft.id),
+        ]
+      : drafts,
+    undurableDraftId: undurableDraft?.id,
+    restoredDraft,
+    restoreDraft,
+    discardDraft,
   };
 }

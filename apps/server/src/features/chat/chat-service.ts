@@ -1,14 +1,21 @@
+import { createHash } from "node:crypto";
 import type {
   ActivityMeta,
   ChatMessage,
   ChatMessageCreateRequest,
   ChatSessionSummary,
   ContentBlock,
+  Database,
   Json,
+  MessageListResponse,
   SessionStats,
 } from "@loomic/shared";
 import { activityMetaSchema } from "@loomic/shared";
 
+import { tableRows } from "../../database/file-store.js";
+import { insertRecord, isVisibleRecord } from "../../database/records.js";
+import { agentRunPatch } from "../agent-runs/agent-run-service.js";
+import type { UpdateAgentRunInput } from "../agent-runs/types.js";
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
 import { aggregateSessionStats } from "../agent-runs/session-stats.js";
 import { DeletionError, createTrashService } from "../cleanup/trash-service.js";
@@ -30,6 +37,14 @@ export class ChatServiceError extends Error {
   }
 }
 
+type MessageRow = Database["public"]["Tables"]["chat_messages"]["Row"];
+export type MessagePage = {
+  limit: number;
+  before?: [string, string];
+  after?: [string, string];
+  messageId?: string;
+};
+
 export type ChatService = {
   listSessions(
     user: AuthenticatedUser,
@@ -50,10 +65,26 @@ export type ChatService = {
     user: AuthenticatedUser,
     sessionId: string,
   ): Promise<ChatMessage[]>;
+  listMessagePage(
+    user: AuthenticatedUser,
+    sessionId: string,
+    page: MessagePage,
+  ): Promise<MessageListResponse>;
   getSessionStats(
     user: AuthenticatedUser,
     sessionId: string,
   ): Promise<SessionStats>;
+  settleAgentReply(
+    user: AuthenticatedUser,
+    sessionId: string,
+    input: {
+      run: UpdateAgentRunInput & { completedAt: string };
+      threadId?: string;
+      content: string;
+      contentBlocks: ContentBlock[];
+      activityMeta: ActivityMeta;
+    },
+  ): Promise<string | null>;
   createMessage(
     user: AuthenticatedUser,
     sessionId: string,
@@ -193,38 +224,133 @@ export function createChatService(options: {
         );
       }
 
-      const { data: jobRows, error: jobError } = await client
-        .from("background_jobs")
-        .select(
-          "id, job_type, status, result, error_code, error_message, attempt_count, max_attempts",
-        )
-        .eq("session_id", sessionId);
-      if (jobError) {
+      return hydrateMessages(client, sessionId, data ?? []);
+    },
+
+    async listMessagePage(user, sessionId, page) {
+      const client = options.createUserClient(user.accessToken);
+      const { data: session, error } = await client
+        .from("chat_sessions")
+        .select("id, created_by")
+        .eq("id", sessionId)
+        .maybeSingle();
+      if (
+        error ||
+        !session ||
+        (session.created_by && session.created_by !== user.id)
+      ) {
         throw new ChatServiceError(
-          "chat_error",
-          "Failed to synchronize image job status.",
-          500,
+          "session_not_found",
+          "Session not found.",
+          404,
         );
       }
-      const imageJobs = new Map(
-        (jobRows ?? []).map((job) => [
-          job.id,
-          job as unknown as Record<string, unknown>,
-        ]),
-      );
+      const limit = Math.max(1, Math.min(100, page.limit));
+      const boundary = page.before ?? page.after;
+      const [operator, order] = page.after ? [">", "ASC"] : ["<", "DESC"];
+      const filter = page.messageId
+        ? "AND id=?"
+        : boundary
+          ? `AND (created_at, id) ${operator} (?, ?)`
+          : "";
+      const params = page.messageId ? [page.messageId] : (boundary ?? []);
+      const result = client.database.sqlite
+        .prepare(`
+        SELECT data FROM chat_messages
+        WHERE session_id=? AND (coalesce(deleted_at, '')='' OR deleted_at=0) ${filter}
+        ORDER BY created_at ${order}, id ${order} LIMIT ?
+      `)
+        .all(sessionId, ...params, limit + 1) as { data: string }[];
+      const rows = result
+        .slice(0, limit)
+        .map(({ data }) => JSON.parse(data) as MessageRow);
+      const last = result.length > limit ? rows.at(-1) : undefined;
+      return {
+        messages: await hydrateMessages(
+          client,
+          sessionId,
+          page.after ? rows : rows.reverse(),
+          true,
+        ),
+        nextCursor: last ? JSON.stringify([last.created_at, last.id]) : null,
+      };
+    },
 
-      return (data ?? []).map((row) => {
-        const contentBlocks = row.content_blocks as ContentBlock[] | null;
-        const activity = activityMetaSchema.safeParse(row.activity_meta);
-        return {
-          id: row.id,
-          role: row.role as "user" | "assistant",
-          content: row.content,
-          contentBlocks: reconcileImageJobBlocks(contentBlocks, imageJobs),
-          createdAt: row.created_at,
-          ...(activity.success ? { activityMeta: activity.data } : {}),
-        };
-      });
+    async settleAgentReply(user, sessionId, input) {
+      const client = options.createUserClient(user.accessToken);
+      const { run, threadId, content, contentBlocks, activityMeta } = input;
+      const id = `reply-${createHash("sha256")
+        .update(JSON.stringify([sessionId, run.runId]))
+        .digest("hex")}`;
+      const database = client.database;
+      return database.transaction(
+        (state) => {
+          const session = tableRows(state, "chat_sessions")[0];
+          const canvas =
+            session &&
+            database.rows("canvases", [String(session.canvas_id)])[0];
+          const project =
+            canvas && database.rows("projects", [String(canvas.project_id)])[0];
+          if (
+            !session ||
+            !canvas ||
+            !project ||
+            !isVisibleRecord(
+              { ...state, canvases: [canvas], projects: [project] },
+              "chat_sessions",
+              session,
+            ) ||
+            (session.created_by && session.created_by !== user.id)
+          ) {
+            throw new ChatServiceError(
+              "session_not_found",
+              "Session not found.",
+              404,
+            );
+          }
+          const persistedRun = tableRows(state, "agent_runs")[0];
+          if (
+            threadId &&
+            (session.thread_id !== threadId ||
+              persistedRun?.thread_id !== threadId ||
+              persistedRun.session_id !== sessionId)
+          ) {
+            throw new ChatServiceError(
+              "chat_error",
+              "Agent run does not match this session.",
+              409,
+            );
+          }
+          const existing = tableRows(state, "chat_messages")[0];
+          if (persistedRun?.settled_at || existing) return existing ? id : null;
+          const hasReply = Boolean(content || contentBlocks.length);
+          if (hasReply) {
+            insertRecord(state, "chat_messages", {
+              id,
+              session_id: sessionId,
+              agent_run_id: run.runId,
+              role: "assistant",
+              content,
+              content_blocks: contentBlocks,
+              activity_meta: activityMeta,
+            });
+            session.updated_at = new Date().toISOString();
+          }
+          if (persistedRun)
+            Object.assign(persistedRun, agentRunPatch(run), {
+              assistant_message_id: hasReply ? id : null,
+              settled_at: run.completedAt,
+              updated_at: new Date().toISOString(),
+            });
+          return hasReply ? id : null;
+        },
+        ["chat_sessions", "chat_messages", "agent_runs"],
+        {
+          table: "chat_sessions",
+          ids: [sessionId],
+          related: { chat_messages: [id], agent_runs: [run.runId] },
+        },
+      );
     },
 
     async createMessage(user, sessionId, input) {
@@ -270,4 +396,61 @@ export function createChatService(options: {
       };
     },
   };
+}
+
+async function hydrateMessages(
+  client: LocalClient,
+  sessionId: string,
+  rows: MessageRow[],
+  paged = false,
+): Promise<ChatMessage[]> {
+  const jobIds = paged
+    ? [
+        ...new Set(
+          rows.flatMap((row) =>
+            ((row.content_blocks as ContentBlock[] | null) ?? []).flatMap(
+              (block) =>
+                block.type === "tool" && typeof block.output?.jobId === "string"
+                  ? [block.output.jobId]
+                  : [],
+            ),
+          ),
+        ),
+      ]
+    : undefined;
+  const query = client
+    .from("background_jobs")
+    .select(
+      "id, job_type, status, result, error_code, error_message, attempt_count, max_attempts",
+    )
+    .eq("session_id", sessionId);
+  if (jobIds?.length) query.in("id", jobIds);
+  const { data: jobRows, error: jobError } =
+    jobIds?.length === 0 ? { data: [], error: null } : await query;
+  if (jobError) {
+    throw new ChatServiceError(
+      "chat_error",
+      "Failed to synchronize image job status.",
+      500,
+    );
+  }
+  const imageJobs = new Map(
+    (jobRows ?? []).map((job) => [
+      job.id,
+      job as unknown as Record<string, unknown>,
+    ]),
+  );
+
+  return rows.map((row) => {
+    const contentBlocks = row.content_blocks as ContentBlock[] | null;
+    const activity = activityMetaSchema.safeParse(row.activity_meta);
+    return {
+      id: row.id,
+      role: row.role as "user" | "assistant",
+      content: row.content,
+      contentBlocks: reconcileImageJobBlocks(contentBlocks, imageJobs),
+      createdAt: row.created_at,
+      ...(activity.success ? { activityMeta: activity.data } : {}),
+    };
+  });
 }

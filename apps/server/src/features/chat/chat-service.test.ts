@@ -1,5 +1,11 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { FileDatabase, tableRows } from "../../database/file-store.js";
+import { createRepositoryClient } from "../../database/repositories.js";
+import { closeSqlite } from "../../database/sqlite-connection.js";
 import type { AuthenticatedUser } from "../../database/user.js";
 import { createChatService } from "./chat-service.js";
 
@@ -270,4 +276,211 @@ describe("chat service", () => {
       }),
     ]);
   });
+});
+
+it("settles agent metadata and the assistant message together across write and response failures", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-settlement-"));
+  let failBeforeCommit = false;
+  const database = new FileDatabase(
+    root,
+    join(root, "storage"),
+    async ({ result }) => {
+      if (failBeforeCommit) throw new Error("write interrupted");
+      return result;
+    },
+  );
+  const client = createRepositoryClient(
+    { port: 0, localStorageRoot: database.storageRoot },
+    database,
+  );
+  const service = createChatService({
+    createUserClient: () => client,
+    threadService: { createThreadId: () => "thread" },
+  });
+  try {
+    await database.transaction(
+      (state) => {
+        tableRows(state, "projects").push({ id: "project" });
+        tableRows(state, "canvases").push({
+          id: "canvas",
+          project_id: "project",
+        });
+        tableRows(state, "chat_sessions").push({
+          id: "session",
+          canvas_id: "canvas",
+          thread_id: "thread",
+          created_by: user.id,
+        });
+        tableRows(state, "agent_runs").push(
+          {
+            id: "run",
+            thread_id: "thread",
+            session_id: "session",
+            status: "running",
+          },
+          {
+            id: "empty",
+            thread_id: "thread",
+            session_id: "session",
+            status: "running",
+          },
+        );
+      },
+      ["projects", "canvases", "chat_sessions", "agent_runs"],
+    );
+    const input = {
+      threadId: "thread",
+      content: "reply",
+      contentBlocks: [{ type: "text" as const, text: "reply" }],
+      activityMeta: { status: "completed" as const },
+      run: {
+        runId: "run",
+        status: "completed" as const,
+        completedAt: "2026-12-08T00:00:00.000Z",
+      },
+    };
+    failBeforeCommit = true;
+    await expect(
+      service.settleAgentReply(user, "session", input),
+    ).rejects.toThrow("write interrupted");
+    expect(database.rows("agent_runs", ["run"])[0]?.status).toBe("running");
+    expect(database.rows("chat_messages")).toEqual([]);
+    failBeforeCommit = false;
+    const messageId = await service.settleAgentReply(user, "session", input);
+    expect(await service.settleAgentReply(user, "session", input)).toBe(
+      messageId,
+    );
+    expect(database.rows("chat_messages")).toEqual([
+      expect.objectContaining({
+        id: messageId,
+        agent_run_id: "run",
+        content_blocks: input.contentBlocks,
+      }),
+    ]);
+    expect(database.rows("agent_runs", ["run"])[0]).toMatchObject({
+      status: "completed",
+      assistant_message_id: messageId,
+      settled_at: input.run.completedAt,
+    });
+    const empty = {
+      ...input,
+      content: "",
+      contentBlocks: [],
+      run: { ...input.run, runId: "empty" },
+    };
+    expect(await service.settleAgentReply(user, "session", empty)).toBeNull();
+    expect(await service.settleAgentReply(user, "session", empty)).toBeNull();
+    expect(database.rows("chat_messages")).toHaveLength(1);
+    expect(database.rows("agent_runs", ["empty"])[0]).toMatchObject({
+      status: "completed",
+      assistant_message_id: null,
+    });
+  } finally {
+    closeSqlite(root);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("pages a stable SQLite timeline and only reconciles jobs referenced by the page", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-chat-pagination-"));
+  const database = new FileDatabase(root);
+  const client = createRepositoryClient(
+    { port: 0, localStorageRoot: database.storageRoot },
+    database,
+  );
+  const service = createChatService({
+    createUserClient: () => client,
+    threadService: { createThreadId: () => "thread" },
+  });
+  try {
+    const sqlite = database.sqlite;
+    const insert = (
+      table: string,
+      row: { id: string } & Record<string, unknown>,
+    ) =>
+      sqlite
+        .prepare(`INSERT INTO ${table} (_key,data) VALUES (?,?)`)
+        .run(row.id, JSON.stringify(row));
+    const date = "2026-12-08T12:00:00.000Z";
+    insert("chat_sessions", { id: "session", created_by: user.id });
+    const add = (id: string, content_blocks = [] as unknown[]) =>
+      insert("chat_messages", {
+        id,
+        session_id: "session",
+        role: "assistant",
+        content: "",
+        created_at: date,
+        content_blocks,
+      });
+    for (const id of ["m1", "m3", "m2", "m4"])
+      add(id, [
+        {
+          type: "tool",
+          toolCallId: id,
+          toolName: "generate_image",
+          status: "completed",
+          output: { jobId: id, jobPending: true },
+        },
+      ]);
+    for (const id of ["m1", "m2", "m3", "m4"])
+      insert("background_jobs", {
+        id,
+        session_id: "session",
+        status: "dead_letter",
+        error_message: `failed ${id}`,
+      });
+    const query = vi.spyOn(client, "from");
+    const latest = await service.listMessagePage(user, "session", { limit: 2 });
+    expect(latest.messages.map(({ id }) => id)).toEqual(["m3", "m4"]);
+    expect(latest.messages[0]?.contentBlocks).toEqual([
+      expect.objectContaining({ outputSummary: "生成失败：failed m3" }),
+    ]);
+    expect(query).toHaveBeenCalledWith("background_jobs");
+    expect(latest.nextCursor).toBe(JSON.stringify([date, "m3"]));
+    add("m5");
+    const older = await service.listMessagePage(user, "session", {
+      limit: 2,
+      before: [date, "m3"],
+    });
+    expect(older.messages.map(({ id }) => id)).toEqual(["m1", "m2"]);
+    expect(older.nextCursor).toBeNull();
+    expect(
+      (
+        await service.listMessagePage(user, "session", {
+          limit: 1,
+          after: [date, "m3"],
+        })
+      ).nextCursor,
+    ).toBe(JSON.stringify([date, "m4"]));
+    expect(
+      (
+        await service.listMessagePage(user, "session", {
+          limit: 40,
+          messageId: "m1",
+        })
+      ).messages.map(({ id }) => id),
+    ).toEqual(["m1"]);
+    expect(
+      (await service.listMessages(user, "session")).map(({ id }) => id),
+    ).toHaveLength(5);
+    await expect(
+      service.listMessagePage({ ...user, id: "other" }, "session", {
+        limit: 1,
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(
+      sqlite
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT data FROM chat_messages WHERE session_id=? AND (created_at, id) < (?, ?) ORDER BY created_at DESC, id DESC LIMIT ?`,
+        )
+        .all("session", date, "m4", 40),
+    ).toEqual([
+      expect.objectContaining({
+        detail: expect.stringContaining("idx_chat_messages_session_history"),
+      }),
+    ]);
+  } finally {
+    closeSqlite(root);
+    await rm(root, { recursive: true, force: true });
+  }
 });

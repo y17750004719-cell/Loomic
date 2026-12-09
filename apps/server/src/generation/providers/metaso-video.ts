@@ -1,4 +1,5 @@
 import type {
+  AsyncVideoPrediction,
   GeneratedVideo,
   VideoGenerateParams,
   VideoModelInfo,
@@ -132,6 +133,104 @@ export class MetasoVideoProvider implements VideoProvider {
           setTimeout(resolve, milliseconds);
         }));
     this.now = options.now ?? Date.now;
+  }
+
+  get recoveryKey() {
+    return this.baseUrl;
+  }
+
+  async cancelPrediction(id: string, signal?: AbortSignal): Promise<boolean> {
+    try {
+      await this.requestJson(`v2/video_generation/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        ...(signal ? { signal } : {}),
+      });
+      return true;
+    } catch (error) {
+      const status = Number((error as { status?: number }).status);
+      if (status >= 400 && status < 500 && status !== 429) return false;
+      throw error;
+    }
+  }
+
+  async createPrediction(
+    params: VideoGenerateParams,
+  ): Promise<AsyncVideoPrediction> {
+    const request = buildCreateRequest(params);
+    const response = await this.requestJson("v2/video_generation", {
+      method: "POST",
+      body: JSON.stringify(request),
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
+    const { width, height } = estimateDimensions(
+      request.resolution,
+      request.ratio,
+    );
+    return {
+      id: readRequiredString(response, "task_id"),
+      status: "processing",
+      width,
+      height,
+      durationSeconds: request.duration,
+    };
+  }
+
+  async getPrediction(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncVideoPrediction> {
+    let response: Record<string, unknown>;
+    try {
+      response = await this.requestJson(
+        `v2/query/video_generation/${encodeURIComponent(id)}`,
+        { method: "GET", ...(signal ? { signal } : {}) },
+      );
+    } catch (error) {
+      if (
+        error instanceof GenerationError &&
+        (error.code === "network_error" ||
+          Number((error as { status?: number }).status) === 429 ||
+          Number((error as { status?: number }).status) >= 500)
+      )
+        throw new GenerationError(
+          this.name,
+          "provider_query_unavailable",
+          error.message,
+        );
+      throw error;
+    }
+    const task = readTask(response);
+    switch (readRequiredString(task, "status")) {
+      case "queued":
+        return { id, status: "starting" };
+      case "running":
+        return { id, status: "processing" };
+      case "cancelled":
+        return { id, status: "canceled" };
+      case "failed":
+        return {
+          id,
+          status: "failed",
+          error: "Metaso video generation failed.",
+        };
+      case "succeeded": {
+        if (task.modality != null && task.modality !== "video")
+          throw new GenerationError(
+            this.name,
+            "provider_result_missing",
+            "Metaso returned a non-video result.",
+          );
+        const url = readRequiredString(task.content, "url");
+        validateOutputUrl(url);
+        return { id, status: "succeeded", output: url };
+      }
+      default:
+        throw new GenerationError(
+          this.name,
+          "provider_query_failed",
+          "Unrecognized Metaso video status.",
+        );
+    }
   }
 
   async generate(params: VideoGenerateParams): Promise<GeneratedVideo> {
@@ -294,7 +393,9 @@ export class MetasoVideoProvider implements VideoProvider {
     }
 
     if (!response.ok) {
-      throw mapApiError(response.status, body, this.apiKey);
+      throw Object.assign(mapApiError(response.status, body, this.apiKey), {
+        status: response.status,
+      });
     }
     if (!isRecord(body)) {
       throw new GenerationError(

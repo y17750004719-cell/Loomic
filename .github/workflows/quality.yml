@@ -19,6 +19,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm --filter @loomic/shared test
+      - run: pnpm --filter @loomic/addon-runninghub exec vitest run server --exclude 'acceptance/**'
+      - run: pnpm --filter @loomic/addon-zhenzhen test
       - run: pnpm --filter @loomic/web exec vitest run test --coverage
       - run: pnpm --filter @loomic/server exec vitest run --coverage
       - run: pnpm --filter @loomic/server benchmark:media

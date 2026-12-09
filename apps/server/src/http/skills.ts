@@ -66,7 +66,12 @@ export async function registerSkillRoutes(
       return reply.code(status).send(
         applicationErrorResponseSchema.parse({
           error: {
-            code: error instanceof SkillServiceError ? error.code : code,
+            code:
+              error instanceof SkillServiceError ||
+              (error instanceof SkillImportError &&
+                error.code.startsWith("import_"))
+                ? error.code
+                : code,
             message:
               error instanceof SkillServiceError ||
               error instanceof SkillImportError

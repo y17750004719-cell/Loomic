@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { FileDatabase } from "../database/file-store.js";
+import type Database from "better-sqlite3";
+import { FileDatabase, guardDatabaseWrites } from "../database/file-store.js";
 import { enqueue } from "../database/operations.js";
 
 export type FileQueueMessage<T = Record<string, unknown>> = {
@@ -10,9 +11,58 @@ export type FileQueueMessage<T = Record<string, unknown>> = {
   message: T;
 };
 
+export type QueueClaim = { queue: string; messageId: number; version: number };
+
+export class QueueLeaseLostError extends Error {
+  readonly code = "queue_lease_lost";
+}
+
+function ownsClaim(
+  database: Database.Database,
+  { queue, messageId, version }: QueueClaim,
+) {
+  return (
+    Number.isSafeInteger(version) &&
+    version > 0 &&
+    Boolean(
+      database
+        .prepare(`SELECT 1 FROM queue_messages
+    WHERE queue=? AND msg_id=? AND json_extract(data,'$.read_ct')=? AND vt>?`)
+        .get(queue, messageId, version, new Date().toISOString()),
+    )
+  );
+}
+
+export function withQueueClaim<T>(
+  root: string,
+  claim: QueueClaim,
+  work: () => T,
+): T {
+  return guardDatabaseWrites(
+    root,
+    (database) => {
+      if (!ownsClaim(database, claim))
+        throw new QueueLeaseLostError(
+          "Worker no longer holds the queue lease.",
+        );
+    },
+    work,
+  );
+}
+
 export function createFileQueue(dataRoot: string) {
   const db = new FileDatabase(dataRoot);
   let closed = false;
+  const applyClaim = async (claim: QueueClaim, apply: () => boolean) => {
+    try {
+      return await db.withWriteLock(
+        () => ownsClaim(db.sqlite, claim) && apply(),
+      );
+    } catch (error) {
+      if (error instanceof QueueLeaseLostError) return false;
+      throw error;
+    }
+  };
   const client = {
     send: (queue: string, payload: Record<string, unknown>, seconds = 0) =>
       db.transaction(
@@ -44,7 +94,11 @@ export function createFileQueue(dataRoot: string) {
                 .prepare(
                   "SELECT _key,data FROM queue_messages WHERE queue=? AND vt<=? ORDER BY msg_id LIMIT ?",
                 )
-                .all(queue, now, Math.max(0, Math.floor(qty))) as {
+                .all(
+                  queue,
+                  new Date().toISOString(),
+                  Math.max(0, Math.floor(qty)),
+                ) as {
                 _key: string;
                 data: string;
               }[];
@@ -78,22 +132,29 @@ export function createFileQueue(dataRoot: string) {
       }
       return [];
     },
-    deleteMsg: (queue: string, msgId: number) =>
-      db.withWriteLock(
+    deleteMsg: (claim: QueueClaim) =>
+      applyClaim(
+        claim,
         () =>
           db.sqlite
             .prepare("DELETE FROM queue_messages WHERE queue=? AND msg_id=?")
-            .run(queue, msgId).changes > 0,
+            .run(claim.queue, claim.messageId).changes > 0,
       ),
-    archive: (queue: string, msgId: number) => client.deleteMsg(queue, msgId),
-    setVt: (queue: string, msgId: number, vt: number) =>
-      db.withWriteLock(() => {
-        db.sqlite
-          .prepare(
-            "UPDATE queue_messages SET data=json_set(data,'$.vt',?) WHERE queue=? AND msg_id=?",
-          )
-          .run(new Date(Date.now() + vt * 1000).toISOString(), queue, msgId);
-      }),
+    archive: (claim: QueueClaim) => client.deleteMsg(claim),
+    setVt: (claim: QueueClaim, vt: number) =>
+      applyClaim(
+        claim,
+        () =>
+          db.sqlite
+            .prepare(
+              "UPDATE queue_messages SET data=json_set(data,'$.vt',?) WHERE queue=? AND msg_id=?",
+            )
+            .run(
+              new Date(Date.now() + vt * 1000).toISOString(),
+              claim.queue,
+              claim.messageId,
+            ).changes > 0,
+      ),
     async shutdown() {
       closed = true;
     },

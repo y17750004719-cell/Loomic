@@ -52,6 +52,7 @@ export function AddonGenerationFrame({
             <WorkflowPort
               type="target"
               id={groupedImageHandle}
+              connectedHandleIds={imagePorts.map((port) => port.input)}
               title="输入图片"
               connectable={isConnectable}
             />
