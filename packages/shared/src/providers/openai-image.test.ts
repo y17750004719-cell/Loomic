@@ -1,11 +1,153 @@
 import { describe, expect, it } from "vitest";
 import {
+  calculateGeminiImageSize,
+  getGeminiImageCapabilities,
+  isGeminiNanoBanana3,
+} from "./gemini.js";
+import { getNanoBananaCapabilities } from "./nano-image.js";
+import {
   calculateOpenAIImageSize,
   getOpenAIImageCapabilities,
   resolveOpenAIImageOptions,
 } from "./openai-image.js";
 
+describe("Nano Banana 3 image contracts", () => {
+  it.each([
+    "nano-banana-3",
+    "relay/images: GEMINI-NANO-BANANA-3 ",
+    "models/nano-banana-3-preview",
+    "nano-banana-3-latest",
+    "nano-banana-3-2026-12-10",
+  ])("recognizes %s on both relay formats", (model) => {
+    expect(isGeminiNanoBanana3(model)).toBe(true);
+    const gemini = getGeminiImageCapabilities(model);
+    expect(gemini).toMatchObject({
+      resolutions: ["1k", "2k", "4k", "8k", "auto"],
+      defaultResolution: "1k",
+      supportsImageSize: true,
+      maxInputImages: 14,
+      thinkingLevels: ["minimal", "medium", "high"],
+      defaultThinkingLevel: "medium",
+    });
+    expect(Object.values(gemini.ratios)).toHaveLength(14);
+    expect(getOpenAIImageCapabilities(model)).toMatchObject({
+      supportsQuality: false,
+      qualities: [],
+      imageCapabilities: {
+        outputFormats: [],
+        qualities: [],
+        resolutions: gemini.resolutions,
+        defaultResolution: "auto",
+        requestFields: ["aspect_ratio", "image_size"],
+        aspectRatios: Object.values(gemini.ratios),
+        inputModes: ["text-to-image", "image-to-image"],
+        maxInputImages: 14,
+        maxOutputs: 1,
+      },
+    });
+    expect(resolveOpenAIImageOptions({ model })).not.toHaveProperty("quality");
+    expect(() => resolveOpenAIImageOptions({ model, quality: "high" })).toThrow(
+      "quality",
+    );
+  });
+
+  it.each([
+    "nano-banana-2",
+    "nano-banana-2.1",
+    "nano-banana-pro",
+    "nano-banana-3-pro",
+    "gemini-3-pro-image",
+    "gemini-3.1-flash-image",
+    "gemini-2.5-flash-image",
+    "nano-banana-3.1",
+    "nano-banana-30",
+    "nano-banana-3-preview-extra",
+  ])("keeps %s outside the Nano Banana 3 profile", (model) => {
+    expect(isGeminiNanoBanana3(model)).toBe(false);
+    expect(getGeminiImageCapabilities(model).resolutions).not.toContain("8k");
+    const openai = getOpenAIImageCapabilities(model);
+    expect(openai.resolutions).not.toContain("8k");
+    expect(openai.qualities).toEqual(["auto", "low", "medium", "high"]);
+    if (model === "nano-banana-2.1" || model === "nano-banana-pro")
+      expect(openai.resolutions).toEqual(["1k", "2k", "4k", "auto"]);
+  });
+
+  it("keeps the ZHENZHEN NB3 identifier outside both generic NB3 profiles", () => {
+    const model = "zhenzhen-image-nb-3";
+    expect(isGeminiNanoBanana3(model)).toBe(false);
+    expect(getGeminiImageCapabilities(model).resolutions).not.toContain("8k");
+    expect(getOpenAIImageCapabilities(model).resolutions).not.toContain("8k");
+    expect(getNanoBananaCapabilities(model)).toBeUndefined();
+  });
+
+  const tiers = [
+    [0, "1k"],
+    [1, "2k"],
+    [2, "4k"],
+    [3, "8k"],
+  ] as const;
+  const sizes = [
+    ["1:1", "1024x1024", "2048x2048", "4096x4096", "8192x8192"],
+    ["1:4", "512x2048", "1024x4096", "2048x8192", "4096x16384"],
+    ["1:8", "352x2816", "704x5632", "1408x11264", "2816x22528"],
+    ["2:3", "832x1248", "1664x2496", "3328x4992", "6656x9984"],
+    ["3:2", "1248x832", "2496x1664", "4992x3328", "9984x6656"],
+    ["3:4", "864x1152", "1752x2336", "3504x4672", "7008x9344"],
+    ["4:1", "2048x512", "4096x1024", "8192x2048", "16384x4096"],
+    ["4:3", "1152x864", "2336x1752", "4672x3504", "9344x7008"],
+    ["4:5", "895x1120", "1817x2272", "3634x4544", "7268x9088"],
+    ["5:4", "1120x895", "2272x1817", "4544x3634", "9088x7268"],
+    ["8:1", "2816x352", "5632x704", "11264x1408", "22528x2816"],
+    ["9:16", "756x1344", "1530x2720", "3060x5440", "6120x10880"],
+    ["16:9", "1344x756", "2720x1530", "5440x3060", "10880x6120"],
+    ["21:9", "1493x640", "3061x1312", "6122x2624", "12244x5248"],
+  ] as const;
+  it.each(
+    sizes.flatMap(([aspectRatio, ...dimensions]) =>
+      tiers.map(
+        ([index, resolution]) =>
+          [aspectRatio, resolution, dimensions[index]] as const,
+      ),
+    ),
+  )(
+    "uses the exact %s %s preview dimensions",
+    (aspectRatio, resolution, dimensions) => {
+      const [width, height] = dimensions.split("x").map(Number);
+      const input = { model: "nano-banana-3", aspectRatio, resolution };
+      expect(calculateGeminiImageSize(input)).toEqual({ width, height });
+      expect(calculateOpenAIImageSize(input)).toEqual({
+        width,
+        height,
+        size: resolution.toUpperCase(),
+      });
+    },
+  );
+
+  it.each(["auto", undefined])(
+    "uses 1K preview dimensions and lowercase auto for %s",
+    (resolution) => {
+      const aspectRatio = "1:8";
+      const input = { model: "nano-banana-3", aspectRatio, resolution };
+      expect(calculateGeminiImageSize(input)).toEqual({
+        width: 352,
+        height: 2816,
+      });
+      expect(calculateOpenAIImageSize(input)).toEqual({
+        width: 352,
+        height: 2816,
+        size: "auto",
+      });
+    },
+  );
+});
+
 describe("OpenAI image contracts", () => {
+  it("trims the native Nano model name in routed IDs", () => {
+    expect(
+      getNanoBananaCapabilities("relay/images:  NANO-BANANA-2.1 "),
+    ).toMatchObject({ resolutions: ["1k", "2k", "4k", "auto"] });
+  });
+
   it("keeps capability decisions with the model family, including routed relay model IDs", () => {
     expect(
       getOpenAIImageCapabilities("relay/images:gpt-image-2.6-flare"),

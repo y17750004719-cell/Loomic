@@ -44,7 +44,7 @@ export const imageRequestFields = {
     .string()
     .optional()
     .describe(
-      `${imageGenerationFields.resolution.description} Gemini 3.1 Flash Image and ZHENZHEN Nano Banana 2 also accept 0.5k; Nano Banana Flash/Lite use 1k; Seedream 5.5 also accepts 1.5k.`,
+      `${imageGenerationFields.resolution.description} Nano Banana 3 supports 8k. Gemini 3.1 Flash Image and ZHENZHEN Nano Banana 2 also accept 0.5k; Nano Banana Flash/Lite use 1k; Seedream 5.5 also accepts 1.5k.`,
     ),
   quality: z
     .string()
@@ -55,7 +55,9 @@ export const imageRequestFields = {
   thinkingLevel: z
     .enum(["minimal", "medium", "high"])
     .optional()
-    .describe("Gemini Nano Banana 2.1 thinking level; defaults to medium."),
+    .describe(
+      "Thinking level for Gemini Nano Banana 2.1 and 3 (default: medium).",
+    ),
   ...imageOutputFields,
 };
 

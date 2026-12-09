@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeSqlite } from "../../database/sqlite-connection.js";
 
 const mocks = vi.hoisted(() => ({
@@ -103,6 +103,7 @@ vi.mock("./image-erase.js", async (importOriginal) => ({
   readImageToolAsset: mocks.readImageToolAsset,
 }));
 vi.mock("./region-edit-request.js", { spy: true });
+vi.mock("./layer-decomposition.js", { spy: true });
 
 import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
@@ -113,10 +114,20 @@ import {
   getImageProvider,
   getVideoProvider,
 } from "../../generation/providers/registry.js";
-import type { ImageGenerateParams } from "../../generation/types.js";
+import type {
+  AsyncLayerDecompositionPrediction,
+  ImageGenerateParams,
+  ImageProvider,
+} from "../../generation/types.js";
 import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
 import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { getExecutor } from "./job-executor.js";
+import {
+  executeLayerDecompositionJob,
+  finalizeLayerDecompositionJob,
+  prepareLayerDecompositionInput,
+  readLayerDecompositionCanvasMetadata,
+} from "./layer-decomposition.js";
 import { buildRegionEditGenerateParams } from "./region-edit-request.js";
 import "./executors/image-generation.js";
 import "./executors/video-generation.js";
@@ -171,7 +182,11 @@ function adminClient(
   } as never;
 }
 
-function context(admin: unknown, env: Record<string, unknown> = {}) {
+function context(
+  admin: unknown,
+  env: Record<string, unknown> = {},
+  signal?: AbortSignal,
+) {
   return {
     env,
     getAdminClient: () => admin,
@@ -180,8 +195,393 @@ function context(admin: unknown, env: Record<string, unknown> = {}) {
     queueClient: {},
     queue: "generation",
     renewVt: vi.fn(async () => undefined),
+    signal,
   } as never;
 }
+
+describe("layer decomposition job executor", () => {
+  const assetId = "00000000-0000-0000-0000-000000000023";
+  const nodeId = "layers-node";
+  const note = "Keep the subject separate";
+  const dimensions = { canvasWidth: 800, canvasHeight: 600 };
+  const rawLayers = [0, 1].map((zIndex) => ({
+    zIndex,
+    url: `https://fixture.test/${zIndex}.png`,
+    name: undefined,
+    b64Json: undefined,
+    description: undefined,
+    size: undefined,
+    outputFormat: undefined,
+    boundingBox: undefined,
+  }));
+  const result = {
+    ...dimensions,
+    layers: [],
+    composite_asset_id: assetId,
+    composite_signature: "fixture",
+  };
+  const prepare = vi.mocked(prepareLayerDecompositionInput);
+  const readMetadata = vi.mocked(readLayerDecompositionCanvasMetadata);
+  const finalize = vi.mocked(finalizeLayerDecompositionJob);
+
+  afterEach(() => {
+    prepare.mockReset();
+    readMetadata.mockReset();
+    finalize.mockReset();
+    vi.mocked(executeLayerDecompositionJob).mockReset();
+    vi.useRealTimers();
+  });
+
+  function fixture(
+    modelId = "zhenzhen-image-nb-3-layer-decomposition",
+    isAsync = true,
+  ) {
+    const name = "ZHENZHEN/z-image";
+    const model = `${name}:${modelId}`;
+    const connection = {
+      providerId: "ZHENZHEN",
+      connectionId: "z-image",
+      protocol: "openai-image" as const,
+      enabled: true,
+      apiKey: "fixture-key",
+      models: [modelId],
+    };
+    const modelInfo = {
+      ...connection,
+      id: model,
+      model: modelId,
+      provider: name,
+      displayName: modelId,
+      description: "",
+      imageCapabilities: {
+        outputFormats: ["png"] as const,
+        qualities: [],
+        resolutions: ["2k"],
+        maxOutputs: 1,
+        inputModes: [],
+        layerDecomposition: "dedicated-model" as const,
+      },
+    };
+    const create = vi
+      .fn<NonNullable<ImageProvider["createLayerDecompositionPrediction"]>>()
+      .mockResolvedValue({ id: "layer-task", status: "starting" });
+    const get = vi
+      .fn<NonNullable<ImageProvider["getLayerDecompositionPrediction"]>>()
+      .mockResolvedValue({
+        id: "layer-task",
+        status: "succeeded",
+        layers: rawLayers,
+      });
+    const decompose = vi
+      .fn<NonNullable<ImageProvider["decomposeLayers"]>>()
+      .mockResolvedValue(rawLayers);
+    const provider = {
+      name,
+      models: [modelInfo],
+      generate: vi.fn(),
+      ...(isAsync
+        ? {
+            createLayerDecompositionPrediction: create,
+            getLayerDecompositionPrediction: get,
+          }
+        : { decomposeLayers: decompose }),
+    };
+    vi.mocked(getAvailableImageModels).mockReturnValueOnce([modelInfo]);
+    vi.mocked(getImageProvider).mockReturnValueOnce(provider);
+    const payload = {
+      model,
+      node_id: nodeId,
+      layer_decomposition: {
+        canvasId: jobId,
+        requestId: assetId,
+        sourceNodeId: "source",
+        nodeId,
+        imageAssetId: assetId,
+        binding: { connectionId: name, modelId },
+        note,
+      },
+    };
+    const env = { providerConnections: [connection] };
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    prepare.mockResolvedValue({
+      ...dimensions,
+      dataUrl: "data:image/png;base64,AAAA",
+      modelInputWidth: 800,
+      modelInputHeight: 600,
+    });
+    readMetadata.mockResolvedValue(dimensions);
+    finalize.mockResolvedValue(result);
+    return { executor, model, payload, name, create, get, decompose, env };
+  }
+
+  it("persists the ID before polling and retries a transient query failure", async () => {
+    vi.useFakeTimers();
+    const { executor, model, payload, create, get, env } = fixture();
+    const admin = adminClient(payload);
+    const from = (admin as { from: ReturnType<typeof vi.fn> }).from;
+    get.mockImplementationOnce(async () => {
+      expect(
+        from.mock.results.some(({ value }) =>
+          value.update.mock.calls.some(
+            ([row]: [Record<string, unknown>]) =>
+              row.vendor_prediction_id === "layer-task" &&
+              typeof row.vendor_prediction_created_at === "string",
+          ),
+        ),
+      ).toBe(true);
+      throw Object.assign(new Error("temporary outage"), {
+        code: "provider_query_unavailable",
+      });
+    });
+    const pending = executor(jobId, {}, context(admin, env));
+    const outcome = expect(pending).resolves.toEqual(result);
+    await vi.advanceTimersByTimeAsync(5000);
+    await outcome;
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      model,
+      image: "data:image/png;base64,AAAA",
+      prompt: note,
+    });
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(readMetadata).not.toHaveBeenCalled();
+    expect(finalize).toHaveBeenCalledWith(
+      expect.anything(),
+      assetId,
+      expect.objectContaining(dimensions),
+      rawLayers,
+      undefined,
+    );
+  });
+
+  it("resumes a saved ID using original canvas metadata without preparing a new submission", async () => {
+    const { executor, payload, create, get, env } = fixture();
+    const signal = new AbortController().signal;
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient(payload, {
+            attempt_count: 2,
+            vendor_prediction_id: "saved",
+            generation_started_at: new Date().toISOString(),
+          }),
+          env,
+          signal,
+        ),
+      ),
+    ).resolves.toEqual(result);
+    expect(readMetadata).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      assetId,
+    );
+    expect(prepare).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledExactlyOnceWith("saved", signal);
+    expect(finalize).toHaveBeenCalledWith(
+      expect.anything(),
+      assetId,
+      dimensions,
+      rawLayers,
+      signal,
+    );
+  });
+
+  it.each([
+    { attempt_count: 2 },
+    { generation_started_at: new Date().toISOString() },
+  ])(
+    "never submits an interrupted job missing its supplier ID",
+    async (fields) => {
+      const { executor, payload, create, get, env } = fixture();
+      await expect(
+        executor(jobId, {}, context(adminClient(payload, fields), env)),
+      ).rejects.toMatchObject({ code: "provider_recovery_unavailable" });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the persisted clock for the polling deadline", async () => {
+    const { executor, payload, create, get, env } = fixture();
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient(payload, {
+            vendor_prediction_id: "saved",
+            vendor_prediction_created_at: new Date(
+              Date.now() - 31 * 60_000,
+            ).toISOString(),
+          }),
+          env,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "provider_timeout" });
+    expect(create).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["failed", "provider_generation_failed"],
+    ["canceled", "provider_generation_canceled"],
+    ["succeeded", "invalid_output"],
+  ] as const)(
+    "ends a %s task without writing a frame",
+    async (status, code) => {
+      const { executor, payload, get, env } = fixture();
+      get.mockResolvedValueOnce({
+        id: "saved",
+        status,
+        error: "provider detail",
+      } satisfies AsyncLayerDecompositionPrediction);
+      await expect(
+        executor(
+          jobId,
+          {},
+          context(
+            adminClient(payload, {
+              vendor_prediction_id: "saved",
+            }),
+            env,
+          ),
+        ),
+      ).rejects.toMatchObject({ code });
+      expect(finalize).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records a paid task ID before honoring cancellation during submission", async () => {
+    const { executor, payload, create, get, env } = fixture();
+    const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import(
+      "@loomic/shared"
+    );
+    const { loadServerEnv } = await import("../../config/env.js");
+    const { createLocalClient } = await import("../../local-client.js");
+    const { createFileQueue } = await import("../../queue/file-queue.js");
+    const { createJobService, JobCanceledError } = await import(
+      "./job-service.js"
+    );
+    const root = await mkdtemp(join(tmpdir(), "loomic-layer-cancel-"));
+    const queue = createFileQueue(root);
+    try {
+      const config = loadServerEnv(
+        {
+          dataRoot: root,
+          providerConnections: env.providerConnections.map((connection) => ({
+            ...connection,
+            baseUrl: "https://fixture.test/v1",
+            capabilities: ["image"],
+          })),
+        },
+        {},
+      );
+      const client = createLocalClient(config);
+      await client.operation("bootstrap_local_viewer");
+      const service = createJobService({
+        createUserClient: () => client,
+        getAdminClient: () => client,
+      });
+      const user = {
+        id: LOCAL_USER_ID,
+        accessToken: "local",
+        email: "local@example.test",
+        userMetadata: {},
+      };
+      const job = await service.createJob(user, {
+        workspaceId: LOCAL_WORKSPACE_ID,
+        jobType: "image_generation",
+        payload,
+      });
+      await service.markRunning(job.id);
+      const controller = new AbortController();
+      const canceled = new JobCanceledError("canceled locally");
+      create.mockImplementationOnce(async () => {
+        expect(await service.cancelJob(user, job.id)).toMatchObject({
+          status: "canceled",
+          remote_cancel_status: "local_stop",
+        });
+        controller.abort(canceled);
+        return { id: "paid", status: "starting" };
+      });
+      await expect(
+        executor(
+          job.id,
+          {},
+          {
+            env: config,
+            jobService: service,
+            queueClient: queue,
+            getAdminClient: () => client,
+            queue: job.queue_name,
+            msgId: 1,
+            signal: controller.signal,
+            beginSubmission: (provider, recoveryKey, canCancel) =>
+              service.beginProviderSubmission(
+                job.id,
+                provider,
+                recoveryKey,
+                canCancel,
+              ),
+            renewVt: async () => {},
+          },
+        ),
+      ).rejects.toBe(canceled);
+      expect(await service.getJobAdmin(job.id)).toMatchObject({
+        status: "canceled",
+        remote_cancel_status: "local_stop",
+        vendor_prediction_id: "paid",
+      });
+      expect(get).not.toHaveBeenCalled();
+      expect(finalize).not.toHaveBeenCalled();
+    } finally {
+      await queue.shutdown();
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the existing synchronous call for Seedream 5.5", async () => {
+    const modelId = "seedream-v5.5/layer-decomposition";
+    const { executor, model, payload, decompose, env } = fixture(
+      modelId,
+      false,
+    );
+    vi.mocked(executeLayerDecompositionJob).mockImplementationOnce(
+      async (_assets, _sourceId, run) => {
+        expect(await run("data:image/png;base64,AAAA")).toEqual(rawLayers);
+        return result;
+      },
+    );
+    await expect(
+      executor(jobId, {}, context(adminClient(payload), env)),
+    ).resolves.toEqual(result);
+    expect(decompose).toHaveBeenCalledExactlyOnceWith({
+      model,
+      image: "data:image/png;base64,AAAA",
+      prompt: note,
+    });
+    const retry = fixture(modelId, false);
+    await expect(
+      retry.executor(
+        jobId,
+        {},
+        context(
+          adminClient(retry.payload, {
+            attempt_count: 2,
+          }),
+          retry.env,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(retry.decompose).not.toHaveBeenCalled();
+  });
+});
 
 describe("generation job executors", () => {
   it.each([

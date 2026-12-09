@@ -47,3 +47,33 @@ it("skips auto in the density scale and keeps unsupported resolutions disabled",
     transform: "translateX(calc(1 * (100% + 0.25rem)))",
   });
 });
+
+it.each([
+  [
+    ["1K", "4K"],
+    [4, 16, 0],
+  ],
+  [
+    ["1K", "2K", "4K", "8K"],
+    [1, 4, 9, 16, 0],
+  ],
+])(
+  "scales the dot density for %j and keeps auto without dots",
+  (tiers, counts) => {
+    const options = [...tiers, { value: "auto", label: "自动" }];
+    render(
+      <ResolutionPicker options={options} value="auto" onChange={vi.fn()} />,
+    );
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      ...tiers,
+      "自动",
+    ]);
+    expect(
+      buttons.map((button) => button.querySelectorAll("circle").length),
+    ).toEqual(counts);
+    expect(buttons[0]?.parentElement).toHaveStyle({
+      gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
+    });
+  },
+);

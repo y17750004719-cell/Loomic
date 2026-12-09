@@ -153,7 +153,7 @@ export function GenerationComposer({
     ratio === IMAGE_ASPECT_RATIO_AUTO ? "1:1" : (aspectRatio ?? "1:1");
   const outputOptions: ImageSettingsValue = {
     aspectRatio: ratioOptions.length ? data.aspectRatio : undefined,
-    resolution: data.resolution,
+    resolution,
     size: ratio === IMAGE_ASPECT_RATIO_AUTO ? undefined : data.size,
     inputFidelity: data.inputFidelity,
     quality: data.quality,
@@ -205,8 +205,8 @@ export function GenerationComposer({
         dimensions = calculateImageSizeForModel(
           {
             model,
-            resolution,
             ...normalizedOutputOptions,
+            resolution,
           },
           imageModel,
         );

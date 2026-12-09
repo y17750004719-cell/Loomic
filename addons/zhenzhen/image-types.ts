@@ -27,6 +27,7 @@ export interface ImageModelCapabilities {
   /** Native request-body fields supported by this model on its selected protocol. */
   requestFields?: readonly string[] | undefined;
   supportsEditMask?: boolean | undefined;
+  layerDecomposition?: "parameter" | "dedicated-model" | undefined;
   customSize?: ImageCustomSizeBounds | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
@@ -116,5 +117,34 @@ export interface AsyncImagePrediction {
   id: string;
   status: "starting" | "processing" | "succeeded" | "failed" | "canceled";
   output?: string | string[] | null;
+  error?: string | null;
+}
+
+export interface LayerDecompositionProviderParams {
+  model: string;
+  image: string;
+  prompt?: string | undefined;
+}
+
+export interface RawDecomposedLayer {
+  url: string | undefined;
+  b64Json: string | undefined;
+  zIndex: number;
+  name: string | undefined;
+  description: string | undefined;
+  size: string | undefined;
+  outputFormat: string | undefined;
+  boundingBox:
+    | {
+        absolute?: [number, number, number, number] | undefined;
+        normalized?: [number, number, number, number] | undefined;
+      }
+    | undefined;
+}
+
+export interface AsyncLayerDecompositionPrediction {
+  id: string;
+  status: AsyncImagePrediction["status"];
+  layers?: RawDecomposedLayer[];
   error?: string | null;
 }

@@ -1,0 +1,1 @@
+export const AGENT_IMAGE_PIXEL_LIMIT = 80_000_000;

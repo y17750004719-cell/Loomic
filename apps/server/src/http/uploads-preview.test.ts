@@ -14,7 +14,12 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
     .png()
     .toBuffer();
   const large = await sharp({
-    create: { width: 2400, height: 1200, channels: 3, background: "white" },
+    create: { width: 16384, height: 4096, channels: 3, background: "white" },
+  })
+    .jpeg()
+    .toBuffer();
+  const overPixelLimit = await sharp({
+    create: { width: 10000, height: 8001, channels: 3, background: "white" },
   })
     .jpeg()
     .toBuffer();
@@ -22,6 +27,7 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
   await Promise.all([
     writeFile(join(root, "asset"), buffer),
     writeFile(join(root, "large"), large),
+    writeFile(join(root, "over-pixel-limit"), overPixelLimit),
     writeFile(join(root, "svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>"),
     writeFile(join(root, "video"), "0123456789"),
   ]);
@@ -33,8 +39,12 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
     const handle = await open(join(root, id), "r");
     reads.push({ id, calls: vi.spyOn(handle, "readFile").mock.calls });
     const mimeType =
-      { svg: "image/svg+xml", large: "image/jpeg", video: "video/mp4" }[id] ??
-      "image/png";
+      {
+        svg: "image/svg+xml",
+        large: "image/jpeg",
+        "over-pixel-limit": "image/jpeg",
+        video: "video/mp4",
+      }[id] ?? "image/png";
     return {
       handle,
       mimeType,
@@ -128,15 +138,25 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
       expect(result.headers["content-type"]).toBe("image/webp");
       expect(await sharp(result.rawPayload).metadata()).toMatchObject({
         width,
-        height: width / 2,
+        height: assetId === "large" ? width / 4 : width / 2,
       });
     }
+    const oversizedPreview = await app.inject({
+      url: "/api/uploads/over-pixel-limit/preview?size=2048",
+      headers,
+    });
+    expect(oversizedPreview.statusCode).toBe(200);
+    expect(oversizedPreview.headers["content-type"]).toBe("image/jpeg");
+    expect(
+      oversizedPreview.headers["x-image-original-long-edge"],
+    ).toBeUndefined();
+    expect(oversizedPreview.rawPayload.equals(overPixelLimit)).toBe(true);
     const head = await app.inject({
       method: "HEAD",
       url: "/api/uploads/large/preview?size=2048",
       headers,
     });
-    expect(head.headers["x-image-original-long-edge"]).toBe("2400");
+    expect(head.headers["x-image-original-long-edge"]).toBe("16384");
     expect(head.headers["access-control-expose-headers"]).toBe(
       "X-Image-Original-Long-Edge",
     );

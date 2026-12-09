@@ -1,13 +1,18 @@
 import { ZHENZHEN_CONFIG } from "../config.js";
 import {
+  ZHENZHEN_NB3_LAYER_MODEL,
   getZhenzhenImageCapabilities,
+  getZhenzhenNb3Variant,
   resolveZhenzhenImageOptions,
 } from "../image-options.js";
 import type {
   AsyncImagePrediction,
+  AsyncLayerDecompositionPrediction,
   GeneratedImage,
   ImageGenerateParams,
+  LayerDecompositionProviderParams,
   ModelInfo,
+  RawDecomposedLayer,
 } from "../image-types.js";
 import { readZhenzhenResponse, uploadZhenzhenReference } from "./client.js";
 import { ZhenzhenVideoError as GenerationError } from "./errors.js";
@@ -32,6 +37,70 @@ const STATUS_MAP: Record<string, AsyncImagePrediction["status"]> = {
   CANCELED: "canceled",
   CANCELLED: "canceled",
 };
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value))
+    return value as Record<string, unknown>;
+}
+
+function imageUrl(value: unknown, httpsOnly = false) {
+  if (typeof value !== "string" || !value.trim()) return;
+  try {
+    const url = new URL(value);
+    if (
+      (url.protocol === "https:" || (!httpsOnly && url.protocol === "http:")) &&
+      !url.username &&
+      !url.password
+    )
+      return url.href;
+  } catch {
+    return;
+  }
+}
+
+function readDecomposedLayers(
+  task: Record<string, unknown>,
+): RawDecomposedLayer[] {
+  const content = asRecord(asRecord(task.data)?.content ?? task.content);
+  const structured = content?.layers;
+  const candidates = Array.isArray(structured)
+    ? structured
+    : (structured === null || structured === undefined) &&
+        Array.isArray(content?.image_urls)
+      ? content.image_urls.map((url: unknown, zindex: number) => ({
+          url,
+          zindex,
+        }))
+      : [];
+  const sorted = candidates
+    .flatMap((candidate: unknown) => {
+      const layer = asRecord(candidate);
+      const url = imageUrl(layer?.url);
+      const zIndex = layer?.zindex;
+      return url &&
+        typeof zIndex === "number" &&
+        Number.isInteger(zIndex) &&
+        zIndex >= 0
+        ? [{ url, zIndex }]
+        : [];
+    })
+    .sort((a, b) => a.zIndex - b.zIndex);
+  const layers = new Map<string, RawDecomposedLayer>();
+  for (const { url, zIndex } of sorted) {
+    if (layers.has(url)) continue;
+    layers.set(url, {
+      url,
+      zIndex,
+      name: layers.size === 0 ? "背景层" : undefined,
+      b64Json: undefined,
+      description: undefined,
+      size: undefined,
+      outputFormat: undefined,
+      boundingBox: undefined,
+    });
+  }
+  return [...layers.values()];
+}
 
 export class ZhenzhenImageProvider {
   readonly name: string;
@@ -78,6 +147,37 @@ export class ZhenzhenImageProvider {
   validateParams(initialParams: ImageGenerateParams): void {
     const model = this.nativeModel(initialParams.model);
     const capabilities = getZhenzhenImageCapabilities(model);
+    if (
+      capabilities.imageCapabilities.layerDecomposition === "dedicated-model" &&
+      capabilities.imageCapabilities.inputModes.length === 0
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `${model} is only available for layer decomposition.`,
+      );
+    const nb3Variant = getZhenzhenNb3Variant(model);
+    if (nb3Variant) {
+      const maxPromptLength = nb3Variant === "lowprice" ? 5000 : 10000;
+      if (
+        !initialParams.prompt.trim() ||
+        [...initialParams.prompt].length > maxPromptLength
+      )
+        throw new GenerationError(
+          this.name,
+          "invalid_input",
+          `ZHENZHEN prompt must contain 1–${maxPromptLength} characters.`,
+        );
+      if (
+        initialParams.metadata?.seed !== undefined ||
+        initialParams.metadata?.negative_prompt !== undefined
+      )
+        throw new GenerationError(
+          this.name,
+          "unsupported_option",
+          `seed and negative_prompt are not supported for ${model}.`,
+        );
+    }
     if (initialParams.editMask) {
       if (capabilities.imageCapabilities.supportsEditMask !== true)
         throw new GenerationError(
@@ -240,6 +340,7 @@ export class ZhenzhenImageProvider {
   }
 
   private outputOptions(params: ImageGenerateParams) {
+    const model = this.nativeModel(params.model);
     const {
       prompt: _prompt,
       metadata: _metadata,
@@ -247,15 +348,12 @@ export class ZhenzhenImageProvider {
       aspectRatioMode: _aspectRatioMode,
       ...options
     } = params;
-    return zhenzhenImageRequestSchema.parse({
-      ...options,
-      model: this.nativeModel(params.model),
-    });
+    return zhenzhenImageRequestSchema.parse({ ...options, model });
   }
 
   private buildRequest(params: ImageGenerateParams): ZhenzhenImageRequest {
     const model = this.nativeModel(params.model);
-    const options = resolveZhenzhenImageOptions(params);
+    const options = resolveZhenzhenImageOptions({ ...params, model });
     const nativeSize = params.aspectRatioMode ? "auto" : params.size;
     const body: ZhenzhenImageRequest = {
       model,
@@ -263,6 +361,11 @@ export class ZhenzhenImageProvider {
       n: params.n ?? 1,
       ...(params.inputImages?.length ? { images: params.inputImages } : {}),
     };
+    if (getZhenzhenNb3Variant(model)) {
+      body.aspect_ratio = params.aspectRatioMode ? "auto" : options.aspectRatio;
+      body.resolution = options.resolution.toUpperCase();
+      return body;
+    }
     if (/^zhenzhen-image-nb-/i.test(model)) {
       body.size = nativeSize ?? options.aspectRatio;
       if (options.resolution !== "auto")
@@ -276,7 +379,10 @@ export class ZhenzhenImageProvider {
     } else if (nativeSize || options.resolution === "auto") {
       body.size = nativeSize ?? "auto";
     } else {
-      const { width, height } = getZhenzhenImageDimensions(params);
+      const { width, height } = getZhenzhenImageDimensions({
+        ...params,
+        model,
+      });
       body.size = `${width}x${height}`;
     }
     if (options.quality !== undefined) body.quality = options.quality;
@@ -329,14 +435,67 @@ export class ZhenzhenImageProvider {
     };
     const body = this.buildRequest(params);
     if (body.images?.length) {
+      const maxBytes =
+        getZhenzhenNb3Variant(body.model) === "lowprice"
+          ? 10 * 1024 * 1024
+          : undefined;
       body.images = await Promise.all(
-        body.images.map((source) => this.uploadReference(source)),
+        body.images.map((source) => this.uploadReference(source, maxBytes)),
       );
     }
     if (params.editMask)
       body.mask_url = await this.uploadReference(
         `data:image/png;base64,${params.editMask.toString("base64")}`,
       );
+    return this.submitImageRequest(body);
+  }
+
+  async createLayerDecompositionPrediction(
+    params: LayerDecompositionProviderParams,
+  ): Promise<AsyncLayerDecompositionPrediction> {
+    const model = this.nativeModel(params.model);
+    if (model.toLowerCase() !== ZHENZHEN_NB3_LAYER_MODEL)
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        `Unsupported ZHENZHEN layer model: ${model}.`,
+      );
+    const prompt = params.prompt?.trim();
+    if (prompt && [...prompt].length > 10000)
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "ZHENZHEN layer prompt must not exceed 10000 characters.",
+      );
+    if (
+      typeof params.image !== "string" ||
+      (!params.image.startsWith("data:image/") && !imageUrl(params.image, true))
+    )
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "ZHENZHEN layer decomposition requires one image.",
+      );
+    const uploaded = await this.uploadReference(params.image);
+    const url = imageUrl(uploaded, true);
+    if (!url)
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        "ZHENZHEN layer decomposition requires a public HTTPS image URL.",
+      );
+    return this.submitImageRequest({
+      model,
+      images: [url],
+      n: 1,
+      metadata: { num_layers: 4, resolution: "2K", aspect_ratio: "auto" },
+      ...(prompt ? { prompt } : {}),
+    });
+  }
+
+  private async submitImageRequest(
+    body: ZhenzhenImageRequest,
+  ): Promise<{ id: string; status: "starting" }> {
     // A timed-out paid submission must never be automatically submitted again.
     const response = await this.fetchImpl(`${this.baseUrl}/image/generations`, {
       method: "POST",
@@ -360,47 +519,86 @@ export class ZhenzhenImageProvider {
     return { id, status: "starting" };
   }
 
-  private uploadReference(source: string): Promise<string> {
+  private uploadReference(source: string, maxBytes?: number): Promise<string> {
     return uploadZhenzhenReference(source, {
       apiKey: this.apiKey,
       provider: this.name,
       fetchImpl: this.fetchImpl,
+      maxBytes,
     });
   }
 
   async getPrediction(predictionId: string): Promise<AsyncImagePrediction> {
-    let response: Response;
+    const { task, status, error } = await this.getImageTask(predictionId);
+    return {
+      id: predictionId,
+      status,
+      ...(typeof task.result_url === "string"
+        ? { output: task.result_url }
+        : {}),
+      ...(error !== undefined ? { error } : {}),
+    };
+  }
+
+  async getLayerDecompositionPrediction(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncLayerDecompositionPrediction> {
+    const { task, status, error } = await this.getImageTask(
+      predictionId,
+      signal,
+    );
+    if (status !== "succeeded")
+      return {
+        id: predictionId,
+        status,
+        ...(error !== undefined ? { error } : {}),
+      };
+    const layers = readDecomposedLayers(task);
+    if (layers.length < 2 || layers.length > 50)
+      throw new GenerationError(
+        this.name,
+        "invalid_output",
+        `ZHENZHEN returned ${layers.length} valid layers. Expected 2–50.`,
+      );
+    return { id: predictionId, status, layers };
+  }
+
+  private async getImageTask(predictionId: string, signal?: AbortSignal) {
+    const timeout = AbortSignal.timeout(10_000);
+    let body: Record<string, unknown>;
     try {
-      response = await this.fetchImpl(
+      const response = await this.fetchImpl(
         `${this.baseUrl}/image/generations/${encodeURIComponent(predictionId)}`,
         {
           headers: { Authorization: `Bearer ${this.apiKey}` },
-          signal: AbortSignal.timeout(10_000),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           redirect: "error",
         },
       );
+      body = await this.readResponse(
+        response,
+        response.status === 429 || response.status >= 500
+          ? "provider_query_unavailable"
+          : "provider_query_failed",
+      );
     } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof GenerationError) throw error;
       throw new GenerationError(
         this.name,
         "provider_query_network_error",
         `ZHENZHEN task query failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const body = await this.readResponse(
-      response,
-      response.status === 429 || response.status >= 500
-        ? "provider_query_unavailable"
-        : "provider_query_failed",
-    );
-    const data = body.data;
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
+    const task = asRecord(body.data);
+    if (!task) {
       throw new GenerationError(
         this.name,
         "provider_query_failed",
         "ZHENZHEN returned an invalid task record.",
       );
     }
-    const task = data as Record<string, unknown>;
     const status =
       typeof task.status === "string"
         ? STATUS_MAP[task.status.toUpperCase()]
@@ -411,15 +609,11 @@ export class ZhenzhenImageProvider {
         "provider_query_failed",
         `ZHENZHEN returned an unknown task status: ${String(task.status)}`,
       );
+    const error = task.fail_reason ?? task.error;
     return {
-      id: predictionId,
+      task,
       status,
-      ...(typeof task.result_url === "string"
-        ? { output: task.result_url }
-        : {}),
-      ...(typeof (task.fail_reason ?? task.error) === "string"
-        ? { error: (task.fail_reason ?? task.error) as string }
-        : {}),
+      error: typeof error === "string" ? error : undefined,
     };
   }
 

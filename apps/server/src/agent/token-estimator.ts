@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ModelContext } from "@loomic/shared";
 import sharp from "sharp";
+import { AGENT_IMAGE_PIXEL_LIMIT } from "./image-limits.js";
 
 export const IMAGE_TOKEN_ESTIMATE = 1_844;
 
@@ -158,7 +159,7 @@ export async function estimateRequestMessage(
         Promise.resolve()
           .then(() =>
             sharp(Buffer.from(url.slice(url.indexOf(",") + 1), "base64"), {
-              limitInputPixels: 64 * 1024 * 1024,
+              limitInputPixels: AGENT_IMAGE_PIXEL_LIMIT,
             }).metadata(),
           )
           .then(({ width, height }) => ({ width, height }))

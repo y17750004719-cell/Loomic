@@ -1,17 +1,25 @@
 import type { LookupAddress, LookupAllOptions } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { get as httpsGet } from "node:https";
-import { Readable } from "node:stream";
+import { PassThrough, Readable, addAbortSignal } from "node:stream";
+import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import {
   type LayerFrameItem,
   computeLayerCompositionSignature,
+  imageToolModelBindingFor,
 } from "@loomic/shared";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { parseDecomposedLayersResponse } from "../../generation/providers/layer-decomposition.js";
 import {
+  getAvailableImageModels,
+  registerImageProvider,
+} from "../../generation/providers/registry.js";
+import {
   executeLayerDecompositionJob,
+  finalizeLayerDecompositionJob,
   normalizeDecomposedLayer,
+  readLayerDecompositionCanvasMetadata,
 } from "./layer-decomposition.js";
 import { compositeLayerFrame } from "./layer-frame-composite.js";
 
@@ -129,6 +137,81 @@ describe("normalizing decomposed images", () => {
     size: undefined,
     outputFormat: undefined,
   };
+
+  it("offers the dedicated ZHENZHEN model only to image-tool bindings", () => {
+    const name = "ZHENZHEN/z-image";
+    const model = "zhenzhen-image-nb-3-layer-decomposition";
+    const id = `${name}:${model}`;
+    registerImageProvider(
+      new ZhenzhenImageProvider("fixture", {
+        name,
+        models: [
+          {
+            id,
+            model,
+            displayName: model,
+            description: "",
+            providerId: "ZHENZHEN",
+            connectionId: "z-image",
+            protocol: "openai-image",
+          },
+        ],
+      }),
+    );
+    expect(getAvailableImageModels()).not.toContainEqual(
+      expect.objectContaining({ id }),
+    );
+    const tool = getAvailableImageModels(true).find((entry) => entry.id === id);
+    expect(tool && imageToolModelBindingFor(tool, "decompose")).toEqual({
+      connectionId: name,
+      modelId: model,
+    });
+  });
+
+  it("uses oriented source dimensions to finalize recovered aligned layers", async () => {
+    const source = await sharp(await png(12, 16, "#336699ff"))
+      .withMetadata({ orientation: 6 })
+      .png()
+      .toBuffer();
+    const background = await png(8, 6, "#336699ff");
+    const foreground = await sharp(await png(8, 6, "#00000000"))
+      .composite([{ input: await png(2, 3, "#ff0000ff"), left: 3, top: 1 }])
+      .png()
+      .toBuffer();
+    const written = new Map<string, Buffer>();
+    const assets = {
+      read: async (id: string) => written.get(id) ?? source,
+      write: vi.fn(async (buffer: Buffer) => {
+        const id = crypto.randomUUID();
+        written.set(id, buffer);
+        return id;
+      }),
+    };
+    const dimensions = await readLayerDecompositionCanvasMetadata(
+      assets,
+      assetId,
+    );
+    expect(dimensions).toEqual({ canvasWidth: 16, canvasHeight: 12 });
+    expect(assets.write).not.toHaveBeenCalled();
+    const result = await finalizeLayerDecompositionJob(
+      assets,
+      assetId,
+      dimensions,
+      [
+        { ...raw, b64Json: background.toString("base64") },
+        { ...raw, zIndex: 5, b64Json: foreground.toString("base64") },
+      ],
+    );
+    expect(result).toMatchObject({
+      ...dimensions,
+      layers: [
+        { name: "背景层", x: 0, y: 0, width: 16, height: 12, zIndex: 0 },
+        { name: "图层 1", x: 6, y: 2, width: 4, height: 6, zIndex: 1 },
+      ],
+    });
+    expect(assets.write).toHaveBeenCalledTimes(3);
+    expect(written.has(result.composite_asset_id)).toBe(true);
+  });
   it.each([
     {
       alpha: "ff",
@@ -442,6 +525,50 @@ describe("normalizing decomposed images", () => {
     await expect(
       normalizeDecomposedLayer(Buffer.from("not an image"), raw, 2, 2),
     ).rejects.toThrow("非图片");
+  });
+
+  it("aborts the ongoing layer download body and leaves the asset unwritten", async () => {
+    const controller = new AbortController();
+    const canceled = new Error("layer job canceled");
+    const lookupAll: (
+      host: string,
+      options: LookupAllOptions,
+    ) => Promise<LookupAddress[]> = lookup;
+    vi.mocked(lookupAll).mockResolvedValueOnce([
+      { address: "93.184.216.34", family: 4 },
+    ]);
+    const response = Object.assign(new PassThrough(), {
+      statusCode: 200,
+      headers: {},
+    });
+    vi.mocked(httpsGet).mockImplementationOnce((...args: unknown[]) => {
+      const [, { signal }, callback] = args as [
+        URL,
+        { signal: AbortSignal },
+        (stream: PassThrough) => void,
+      ];
+      expect(signal).not.toBe(controller.signal);
+      addAbortSignal(signal, response);
+      callback(response);
+      response.write(Buffer.from("partial layer"));
+      queueMicrotask(() => controller.abort(canceled));
+      return { on: vi.fn() } as unknown as ReturnType<typeof httpsGet>;
+    });
+    const assets = { read: vi.fn(), write: vi.fn() };
+    await expect(
+      finalizeLayerDecompositionJob(
+        assets,
+        assetId,
+        { canvasWidth: 16, canvasHeight: 16 },
+        [{ ...raw, url: "https://cdn.example.test/image.png" }],
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({
+      code: "ABORT_ERR",
+      cause: canceled,
+    });
+    expect(response.destroyed).toBe(true);
+    expect(assets.write).not.toHaveBeenCalled();
   });
 });
 

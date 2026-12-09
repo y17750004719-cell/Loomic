@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import { formatImageModelCatalogForAgent } from "../../agent/media-model-catalog-prompt.js";
+import { resolveImageRequestWithPreference } from "../../agent/media-preference-merge.js";
 import { buildApp } from "../../app.js";
 import { loadServerEnv } from "../../config/env.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
@@ -20,6 +21,7 @@ import { createJobService } from "../../features/jobs/job-service.js";
 import "../../features/jobs/executors/image-generation.js";
 import { emptyWorkflowContent } from "../../features/canvas/workflow-canvas-service.js";
 import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
+import { buildUpscaleGenerateParams } from "../../features/jobs/upscale-request.js";
 import { registerImageModelRoutes } from "../../http/image-models.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
 import { createLocalClient } from "../../local-client.js";
@@ -157,6 +159,7 @@ describe("registerAllProviders OpenAI connections", () => {
       "chatgpt-image-latest",
     ];
     const openaiReferences = [
+      "nano-banana-3",
       "nano-banana-2.1",
       "nano-banana-pro",
       "nano-banana",
@@ -169,6 +172,7 @@ describe("registerAllProviders OpenAI connections", () => {
       "chatgpt-image-latest",
     ];
     const gemini = [
+      "nano-banana-3",
       "nano-banana-2.1",
       "gemini-3.1-flash-image-preview",
       "gemini-3-pro-image-preview",
@@ -461,6 +465,22 @@ describe("registerAllProviders OpenAI connections", () => {
             model: model.id,
             region_edit: { operation: "repaint", binding },
           });
+          if (model.model === "nano-banana-3") {
+            expect(highResolution.statusCode, highResolution.body).toBe(201);
+            expect(imageToolModelBindingFor(model, "upscale")).toEqual(binding);
+            expect(model.imageCapabilities?.resolutions).toContain("8k");
+            expect(
+              buildUpscaleGenerateParams(
+                { model: model.id, prompt: "Upscale", resolution: "8k" },
+                {
+                  width: 16,
+                  height: 16,
+                  dataUrl: "data:image/png;base64,AAAA",
+                },
+                model.imageCapabilities,
+              ),
+            ).toMatchObject({ resolution: "4k" });
+          }
         } else {
           expect(submission.statusCode, `${model.id}: ${submission.body}`).toBe(
             400,
@@ -984,9 +1004,14 @@ describe("registerAllProviders OpenAI connections", () => {
   it.each([
     ["gemini-nano-banana-2.1", "1k"],
     ["nano-banana-pro", "2k"],
+    ["gemini-nano-banana-3", "1k"],
   ] as const)(
     "publishes %s resolution tiers for both protocols and preserves canonical requests",
     async (native, geminiDefault) => {
+      const nano3 = native === "gemini-nano-banana-3";
+      const resolutions = nano3
+        ? ["1k", "2k", "4k", "8k", "auto"]
+        : ["1k", "2k", "4k", "auto"];
       const alias = "vendor-nano";
       const connection = {
         providerId: "relay",
@@ -1045,14 +1070,19 @@ describe("registerAllProviders OpenAI connections", () => {
             protocol,
             ...(wireModel === alias ? { capabilityModel: native } : {}),
             imageCapabilities: {
-              resolutions: ["1k", "2k", "4k", "auto"],
+              resolutions,
               ...(protocol === "openai-image" || geminiDefault === "1k"
                 ? { defaultResolution }
                 : {}),
               requestFields: expect.arrayContaining([sizeField]),
             },
           });
-          for (const resolution of [undefined, "auto", "2k"]) {
+          for (const resolution of [
+            undefined,
+            "auto",
+            "2k",
+            ...(nano3 ? ["8k"] : []),
+          ]) {
             const input = {
               model: id,
               prompt: "A cat",
@@ -1063,6 +1093,7 @@ describe("registerAllProviders OpenAI connections", () => {
               model: id,
               resolution: resolution ?? defaultResolution,
             });
+            if (nano3) expect(prepared.params).not.toHaveProperty("quality");
             expect(
               fromImageJobPayload(toImageJobPayload(prepared)).params,
             ).toEqual(prepared.params);
@@ -1076,8 +1107,28 @@ describe("registerAllProviders OpenAI connections", () => {
           getAvailableImageModels(),
         ).split("\n");
         expect(
-          catalog.filter((line) => line.includes("resolutions=1k/2k/4k/auto")),
+          catalog.filter((line) =>
+            line.includes(`resolutions=${resolutions.join("/")}`),
+          ),
         ).toHaveLength(3);
+        if (nano3) {
+          for (const [model, expected] of [
+            ["relay/images:vendor-nano", "8k"],
+            ["relay/images:nano-banana-2", "auto"],
+          ] as const) {
+            const request = resolveImageRequestWithPreference(
+              { prompt: "A cat" },
+              {
+                mode: "manual",
+                models: [model],
+                params: { resolution: "8k" },
+              },
+            );
+            expect(
+              prepareCanonicalImageRequest(request).params.resolution,
+            ).toBe(expected);
+          }
+        }
       } finally {
         await app.close();
       }

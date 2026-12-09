@@ -70,10 +70,24 @@ export interface AsyncImagePrediction {
   error?: string | null;
 }
 
+export interface AsyncLayerDecompositionPrediction {
+  id: string;
+  status: AsyncImagePrediction["status"];
+  layers?: RawDecomposedLayer[];
+  error?: string | null;
+}
+
 export interface ImageProvider {
   decomposeLayers?(
     params: LayerDecompositionProviderParams,
   ): Promise<RawDecomposedLayer[]>;
+  createLayerDecompositionPrediction?(
+    params: LayerDecompositionProviderParams,
+  ): Promise<AsyncLayerDecompositionPrediction>;
+  getLayerDecompositionPrediction?(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncLayerDecompositionPrediction>;
   readonly name: string;
   readonly models: readonly ModelInfo[];
   cancelPrediction?(

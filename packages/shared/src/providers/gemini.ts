@@ -12,6 +12,13 @@ export function isGeminiNanoBanana21(model: string) {
   );
 }
 
+export function isGeminiNanoBanana3(model: string): boolean {
+  const native = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
+  return /(?:^|[/_-])(?:gemini-)?nano[-_ ]banana[-_ ]3(?=$|-preview$|-latest$|-\d{4}-\d{2}-\d{2}$)/i.test(
+    native,
+  );
+}
+
 export function getGeminiImageCapabilities(model: string): {
   ratios: Record<string, string>;
   resolutions: string[];
@@ -25,7 +32,8 @@ export function getGeminiImageCapabilities(model: string): {
   const flash25 = native.includes("2.5-flash-image");
   const flash31 = native.includes("3.1-flash-image");
   const nanoBanana21 = isGeminiNanoBanana21(model);
-  const extendedRatios = flash31 || nanoBanana21;
+  const nanoBanana3 = isGeminiNanoBanana3(model);
+  const extendedRatios = flash31 || nanoBanana21 || nanoBanana3;
   const ratios = {
     ...Object.fromEntries(
       Object.entries(IMAGE_RATIOS).filter(([key]) => key !== "ultratall"),
@@ -36,6 +44,16 @@ export function getGeminiImageCapabilities(model: string): {
       ? { "1:4": "1:4", "4:1": "4:1", "1:8": "1:8", "8:1": "8:1" }
       : {}),
   } as Record<string, string>;
+  if (nanoBanana3)
+    return {
+      ratios,
+      resolutions: ["1k", "2k", "4k", "8k", "auto"],
+      defaultResolution: "1k",
+      maxInputImages: 14,
+      supportsImageSize: true,
+      thinkingLevels: ["minimal", "medium", "high"],
+      defaultThinkingLevel: "medium",
+    };
   return {
     ratios,
     resolutions: nanoBanana21
@@ -130,11 +148,39 @@ const GEMINI_25_IMAGE: Record<string, readonly [number, number]> = {
   "16:9": [1344, 768],
   "21:9": [1536, 672],
 };
+const GEMINI_NANO_BANANA_3_SIZES: Record<
+  string,
+  readonly [string, string, string, string]
+> = {
+  "1:1": ["1024x1024", "2048x2048", "4096x4096", "8192x8192"],
+  "1:4": ["512x2048", "1024x4096", "2048x8192", "4096x16384"],
+  "1:8": ["352x2816", "704x5632", "1408x11264", "2816x22528"],
+  "2:3": ["832x1248", "1664x2496", "3328x4992", "6656x9984"],
+  "3:2": ["1248x832", "2496x1664", "4992x3328", "9984x6656"],
+  "3:4": ["864x1152", "1752x2336", "3504x4672", "7008x9344"],
+  "4:1": ["2048x512", "4096x1024", "8192x2048", "16384x4096"],
+  "4:3": ["1152x864", "2336x1752", "4672x3504", "9344x7008"],
+  "4:5": ["895x1120", "1817x2272", "3634x4544", "7268x9088"],
+  "5:4": ["1120x895", "2272x1817", "4544x3634", "9088x7268"],
+  "8:1": ["2816x352", "5632x704", "11264x1408", "22528x2816"],
+  "9:16": ["756x1344", "1530x2720", "3060x5440", "6120x10880"],
+  "16:9": ["1344x756", "2720x1530", "5440x3060", "10880x6120"],
+  "21:9": ["1493x640", "3061x1312", "6122x2624", "12244x5248"],
+};
+
 export function calculateGeminiImageSize(
   input: ImageGenerationOptions &
     ImageOutputOptions & { model?: string | undefined },
 ) {
   const options = resolveGeminiImageOptions(input);
+  if (isGeminiNanoBanana3(input.model ?? "")) {
+    const index = ["1k", "2k", "4k", "8k"].indexOf(options.resolution);
+    const size =
+      GEMINI_NANO_BANANA_3_SIZES[options.aspectRatio]?.[Math.max(0, index)] ??
+      "1024x1024";
+    const [width, height] = size.split("x");
+    return { width: Number(width), height: Number(height) };
+  }
   const table = input.model?.includes("2.5-flash-image")
     ? GEMINI_25_IMAGE
     : GEMINI_IMAGE_1K;
@@ -146,6 +192,8 @@ export function calculateGeminiImageSize(
         ? 2
         : options.resolution === "4k"
           ? 4
-          : 1;
+          : options.resolution === "8k"
+            ? 8
+            : 1;
   return { width: width * factor, height: height * factor };
 }

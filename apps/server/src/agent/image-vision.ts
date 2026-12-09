@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import type { LocalClient } from "../database/user.js";
 import { getAgentConfigurable } from "./agent-config.js";
+import { AGENT_IMAGE_PIXEL_LIMIT } from "./image-limits.js";
 import { convertImageReferences } from "./image-reference.js";
 import {
   type CatalogImage,
@@ -13,6 +14,8 @@ import {
   loadImageScope,
   readCatalogImage,
 } from "./tools/image-catalog.js";
+
+const MAX_VIEW_IMAGE_BYTES = 100 * 1024 * 1024;
 
 type Preview = {
   imageRef: string;
@@ -193,10 +196,10 @@ export function createImageVision(deps: {
               scope.workspaceId,
               deps.localStorageRoot,
             );
-            if (buffer.length > 30 * 1024 * 1024)
-              throw new Error("Image exceeds the 30 MB viewing limit.");
+            if (buffer.length > MAX_VIEW_IMAGE_BYTES)
+              throw new Error("Image exceeds the 100 MB viewing limit.");
             const { data, info } = await sharp(buffer, {
-              limitInputPixels: 64 * 1024 * 1024,
+              limitInputPixels: AGENT_IMAGE_PIXEL_LIMIT,
             })
               .rotate()
               .resize({
@@ -386,7 +389,9 @@ export function createImageVision(deps: {
 }
 
 function imageInfo(buffer: Buffer) {
-  return sharp(buffer, { limitInputPixels: 64 * 1024 * 1024 }).metadata();
+  return sharp(buffer, {
+    limitInputPixels: AGENT_IMAGE_PIXEL_LIMIT,
+  }).metadata();
 }
 
 function imageMime(format: string | undefined) {

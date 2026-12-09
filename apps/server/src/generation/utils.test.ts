@@ -59,7 +59,7 @@ describe("downloadImageBuffer", () => {
     );
   });
 
-  it("aborts hosted image downloads that exceed 30 seconds", async () => {
+  it("aborts hosted image downloads that exceed 120 seconds", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(
       (_url: string, init?: RequestInit) =>
@@ -78,9 +78,11 @@ describe("downloadImageBuffer", () => {
       "image download failed",
     );
     const rejection = expect(download).rejects.toThrow(
-      "image download timed out after 30 seconds",
+      "image download timed out after 120 seconds",
     );
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     await rejection;
   });
 

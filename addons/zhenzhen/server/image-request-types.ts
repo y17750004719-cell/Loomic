@@ -1,12 +1,14 @@
 export interface ZhenzhenImageRequest {
   model: string;
-  prompt: string;
+  prompt?: string;
   n: number;
   images?: string[];
   mask_url?: string;
   size?: string;
+  aspect_ratio?: string;
   resolution?: string;
   quality?: string;
+  seed?: number;
   output_format?: "png" | "jpeg" | "webp" | "gif" | "svg";
   svg?: {
     model?: string;
@@ -20,5 +22,10 @@ export interface ZhenzhenImageRequest {
   output_compression?: number;
   complexity?: "low" | "medium" | "high";
   moderation?: "low" | "auto";
-  metadata?: { resolution: string };
+  metadata?: {
+    resolution?: string;
+    aspect_ratio?: string;
+    num_layers?: number;
+    layers?: string[];
+  };
 }

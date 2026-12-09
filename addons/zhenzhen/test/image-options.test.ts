@@ -6,6 +6,66 @@ import {
 } from "../image-options.js";
 
 describe("ZHENZHEN image contracts", () => {
+  it.each([
+    ["3", undefined],
+    ["3-lowprice", "aspect-ratio-auto"],
+  ])(
+    "publishes the Nano Banana %s capability and preview table",
+    (variant, auto) => {
+      const model = `ZHENZHEN/z-image:zhenzhen-image-nb-${variant}`;
+      const { imageCapabilities } = getZhenzhenImageCapabilities(model);
+      expect(imageCapabilities).toMatchObject({
+        resolutions: ["1k", "2k", "4k", "8k"],
+        defaultResolution: "1k",
+        aspectRatios: [
+          "1:1",
+          "1:4",
+          "1:8",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:1",
+          "4:3",
+          "4:5",
+          "5:4",
+          "8:1",
+          "9:16",
+          "16:9",
+          "21:9",
+        ],
+        inputModes: ["text-to-image", "image-to-image"],
+        maxInputImages: 14,
+        maxOutputs: 1,
+        outputFormats: [],
+        qualities: [],
+      });
+      expect(imageCapabilities.providerAspectRatio).toBe(auto);
+      expect(resolveZhenzhenImageOptions({ model })).toMatchObject({
+        resolution: "1k",
+        aspectRatio: "1:1",
+      });
+      expect(calculateZhenzhenImageSize({ model, aspectRatio: "4:5" })).toEqual(
+        {
+          width: 895,
+          height: 1120,
+        },
+      );
+      for (const [resolution, width, height] of [
+        ["1k", 352, 2816],
+        ["2k", 704, 5632],
+        ["4k", 1408, 11264],
+        ["8k", 2816, 22528],
+      ] as const) {
+        expect(
+          calculateZhenzhenImageSize({ model, resolution, aspectRatio: "1:8" }),
+        ).toEqual({ width, height });
+        expect(
+          calculateZhenzhenImageSize({ model, resolution, aspectRatio: "8:1" }),
+        ).toEqual({ width: height, height: width });
+      }
+    },
+  );
+
   it("uses its documented model catalog instead of inferring capabilities from image 2.6", () => {
     expect(
       getZhenzhenImageCapabilities(
@@ -47,6 +107,8 @@ describe("ZHENZHEN image contracts", () => {
         `zhenzhen-image-nb-${variant}`,
       );
       expect(imageCapabilities.aspectRatios).toBeDefined();
+      expect(imageCapabilities.aspectRatios).not.toContain("1:8");
+      expect(imageCapabilities.resolutions).not.toContain("8k");
       expect(imageCapabilities.inputModes).toContain("image-to-image");
       expect(imageCapabilities.maxInputImages).toBeGreaterThanOrEqual(2);
     },
@@ -80,6 +142,9 @@ describe("ZHENZHEN image contracts", () => {
     expect(
       calculateZhenzhenImageSize({ aspectRatio: "1:1", resolution: "4k" }),
     ).toEqual({ width: 2880, height: 2880 });
+    expect(
+      calculateZhenzhenImageSize({ aspectRatio: "1:1", resolution: "8k" }),
+    ).toEqual({ width: 8192, height: 8192 });
     expect(
       calculateZhenzhenImageSize({
         resolution: "auto",

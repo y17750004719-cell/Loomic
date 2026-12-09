@@ -62,8 +62,13 @@ async function openImage(url: URL, signal: AbortSignal) {
   });
 }
 
-export async function downloadLayerImage(value: string): Promise<Buffer> {
-  const signal = AbortSignal.timeout(30_000);
+export async function downloadLayerImage(
+  value: string,
+  jobSignal?: AbortSignal,
+): Promise<Buffer> {
+  const timeout = AbortSignal.timeout(30_000);
+  const signal = jobSignal ? AbortSignal.any([jobSignal, timeout]) : timeout;
+  signal.throwIfAborted();
   let url = new URL(value);
   for (let redirects = 0; redirects < 4; redirects++) {
     const response = await openImage(url, signal);

@@ -184,7 +184,101 @@ describe("OpenAIImageProvider", () => {
     },
   );
 
+  it("sends Nano Banana 3 generation and edit fields through an Images alias", async () => {
+    const model = "comfyui/images:vendor-nano";
+    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
+      fetch: fetchMock,
+      modelMap: { [model]: "vendor-nano" },
+      models: [
+        {
+          id: model,
+          capabilityModel: "gemini-nano-banana-3",
+          protocol: "openai-image",
+          displayName: model,
+          description: "",
+        },
+      ],
+    });
+    expect(provider.models[0]?.imageCapabilities).toMatchObject({
+      providerAspectRatio: "aspect-ratio-auto",
+      maxInputImages: 14,
+      qualities: [],
+    });
+    fetchMock.mockImplementation(async () =>
+      Response.json({ data: [{ url: "https://cdn.test/output.png" }] }),
+    );
+    const params = { model, prompt: "A landscape", aspectRatio: "1:8" };
+    expect(
+      await provider.generate({ ...params, resolution: "8k" }),
+    ).toMatchObject({
+      width: 2816,
+      height: 22528,
+    });
+    await provider.generate({ ...params, aspectRatioMode: "provider" });
+    expect(
+      fetchMock.mock.calls
+        .slice(0, 2)
+        .map(([url, init]) => [String(url), JSON.parse(String(init?.body))]),
+    ).toEqual([
+      [
+        "https://relay.test/v1/images/generations",
+        {
+          model: "vendor-nano",
+          prompt: params.prompt,
+          n: 1,
+          aspect_ratio: "1:8",
+          image_size: "8K",
+        },
+      ],
+      [
+        "https://relay.test/v1/images/generations",
+        {
+          model: "vendor-nano",
+          prompt: params.prompt,
+          n: 1,
+          aspect_ratio: "auto",
+        },
+      ],
+    ]);
+
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    const inputImages = Array.from({ length: 14 }, () => image);
+    await provider.generate({ ...params, resolution: "8k", inputImages });
+    const [url, init] = fetchMock.mock.calls[2] ?? [];
+    expect(String(url)).toBe("https://relay.test/v1/images/edits");
+    const form = await new Request(String(url), init).formData();
+    expect(form.getAll("image[]")).toHaveLength(14);
+    expect(form.get("image_size")).toBe("8K");
+    expect(form.get("aspect_ratio")).toBe("1:8");
+    expect([...new Set(form.keys())].sort()).toEqual([
+      "aspect_ratio",
+      "image[]",
+      "image_size",
+      "model",
+      "n",
+      "prompt",
+    ]);
+    await expect(
+      provider.generate({ ...params, quality: "high" }),
+    ).rejects.toMatchObject({
+      code: "unsupported_option",
+    });
+    await expect(
+      provider.generate({ ...params, inputImages: [...inputImages, image] }),
+    ).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
+    ["nano-banana-3", "responses"],
+    ["nano-banana-3", "chat-completions"],
     ["gpt-image-2.6-flare", "responses"],
     ["nano-banana-2.1", "chat-completions"],
   ])("rejects reference images for %s on %s", async (model, protocol) => {

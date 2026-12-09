@@ -159,7 +159,8 @@ export async function downloadImageBuffer(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30_000);
+  const timeoutMs = 120_000;
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(sourceUrl, {
       signal: signal
@@ -176,7 +177,7 @@ export async function downloadImageBuffer(
     signal?.throwIfAborted();
     if (controller.signal.aborted) {
       throw new Error(
-        `${failureContext}: image download timed out after 30 seconds.`,
+        `${failureContext}: image download timed out after ${timeoutMs / 1000} seconds.`,
       );
     }
     throw error;
