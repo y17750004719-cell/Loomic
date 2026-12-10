@@ -24,7 +24,7 @@ const ALLOWED_MIME_TYPES = new Set<string>([
 ]);
 
 function hasSvgRoot(buffer: Buffer): boolean {
-  const prefix = buffer.toString("utf8", 0, 512);
+  const prefix = buffer.toString("utf8", 0, 4096);
   return /^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<svg(?=[\s>/])/.test(
     prefix,
   );
@@ -32,13 +32,14 @@ function hasSvgRoot(buffer: Buffer): boolean {
 
 export async function detectImageMimeType(
   buffer: Buffer,
+  rasterMimeTypes: readonly string[] = ALLOWED_IMAGE_TYPES,
 ): Promise<string | null> {
   try {
     const { fileTypeFromBuffer } = await import("file-type");
     const detected = await fileTypeFromBuffer(buffer);
     if (
       detected &&
-      ALLOWED_IMAGE_TYPES.some(
+      rasterMimeTypes.some(
         (mime) => mime !== "image/svg+xml" && mime === detected.mime,
       )
     )

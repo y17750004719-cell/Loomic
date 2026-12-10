@@ -4,6 +4,11 @@ import { z } from "zod";
 import { GenerationError } from "../utils.js";
 
 export interface LayerDecompositionProviderParams {
+  numLayers?: number | undefined;
+  layers?: readonly string[] | undefined;
+  resolution?: string | undefined;
+  aspectRatio?: string | undefined;
+  seed?: number | undefined;
   model: string;
   image: string;
   prompt?: string | undefined;

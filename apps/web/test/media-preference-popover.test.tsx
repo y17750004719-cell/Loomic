@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import { ZhenzhenVideoSettings } from "@loomic/addon-zhenzhen/web/video-settings";
+import { getOpenAIImageCapabilities } from "@loomic/shared";
 import {
   act,
   cleanup,
@@ -15,10 +16,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CapabilityImageSettings } from "../src/components/canvas/capability-image-settings";
 import { ImageModelPreferencePopover } from "../src/components/image-model-preference";
 import { useImageModelPreference } from "../src/hooks/use-image-model-preference";
 import type { ImageModelInfo } from "../src/lib/server-api";
-import { OpenAIImageSettings } from "../src/providers/openai/image-settings";
 
 const catalogs = vi.hoisted(() => ({
   fetchImageModels: vi.fn(),
@@ -116,6 +117,39 @@ async function selectModel(
 }
 
 describe("media preference popover", () => {
+  it("persists auto resolution when 2.6 preferences switch from PNG to GIF", async () => {
+    const user = userEvent.setup();
+    const native = "gpt-image-2.6-flare";
+    const model = {
+      ...imageA,
+      id: `relay:${native}`,
+      model: native,
+      imageCapabilities: getOpenAIImageCapabilities(native).imageCapabilities,
+    };
+    catalogs.fetchImageModels.mockResolvedValue({ models: [model] });
+    localStorage.setItem(
+      imageKey,
+      JSON.stringify({
+        mode: "manual",
+        models: [model.id],
+        params: { resolution: "2k", outputFormat: "png" },
+      }),
+    );
+    render(<Fixture />);
+    await user.click(screen.getByRole("button", { name: "设置偏好" }));
+    expect(
+      await screen.findByRole("button", { name: "清晰度 2K" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "GIF" }));
+    expect(screen.getByRole("button", { name: "清晰度 自动" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      JSON.parse(localStorage.getItem(imageKey) ?? "{}").params,
+    ).toMatchObject({ outputFormat: "gif", resolution: "auto" });
+  });
+
   it("opens the model search within settings and Escape returns to its trigger", async () => {
     const user = userEvent.setup();
     localStorage.setItem(
@@ -402,7 +436,7 @@ describe("media preference popover", () => {
     const onChange = vi.fn();
     render(
       <>
-        <OpenAIImageSettings
+        <CapabilityImageSettings
           model={openai}
           value={{ outputFormat: "jpg", outputCompression: 43 }}
           onChange={onChange}

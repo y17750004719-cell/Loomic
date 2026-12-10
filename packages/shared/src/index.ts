@@ -3,6 +3,7 @@ export * from "./contracts.js";
 export * from "./context.js";
 export * from "./session-stats.js";
 export * from "./image-generation.js";
+export * from "./image-capability-normalize.js";
 export * from "./image-request.js";
 export * from "./image-aspect-ratio.js";
 export * from "./media-preferences.js";

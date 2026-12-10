@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { ZhenzhenImageSettings } from "@loomic/addon-zhenzhen/web/image-settings";
+import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
+import {
+  SEEDREAM_5_5_CUSTOM_SIZE_BOUNDS,
+  getOpenAIImageCapabilities,
+} from "@loomic/shared";
 import {
   cleanup,
   fireEvent,
@@ -9,15 +13,16 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CapabilityImageSettings } from "../src/components/canvas/capability-image-settings";
 import { ModelsList } from "../src/components/models-list";
 import {
   type ImageSettingsValue,
   calculateImageSizeForModel,
   getImageParameterChoices,
   normalizeImageOutputOptionsForModel,
+  normalizeWorkflowImageSettings,
   resolveImageOptionsForModel,
 } from "../src/providers/image-options";
-import { OpenAIImageSettings } from "../src/providers/openai/image-settings";
 
 afterEach(cleanup);
 
@@ -32,6 +37,8 @@ describe("custom provider rules in settings", () => {
     optionsProvider: "openai",
     supportsOutputFormat: true,
     supportsGifAnimation: true,
+    imageCapabilities: getOpenAIImageCapabilities("gpt-image-2.6-flare")
+      .imageCapabilities,
   };
   it("uses reference model capabilities throughout settings without replacing the alias", () => {
     expect(getImageParameterChoices(alias.id, alias).qualities).toContain(
@@ -113,6 +120,7 @@ describe("custom provider rules in settings", () => {
         backgrounds: ["auto", "opaque", "transparent"] as const,
         supportsOutputCompression: false,
         supportsCustomSize: true,
+        customSize: SEEDREAM_5_5_CUSTOM_SIZE_BOUNDS,
       },
     } as const;
     expect(getImageParameterChoices(model.id, model)).toMatchObject({
@@ -134,16 +142,16 @@ describe("custom provider rules in settings", () => {
     ).not.toHaveProperty("size");
     const onChange = vi.fn();
     render(
-      <OpenAIImageSettings
+      <CapabilityImageSettings
         model={model}
         value={{ outputFormat: "jpg" }}
         surface="canvas"
         onChange={onChange}
       />,
     );
-    expect(screen.getByLabelText("OpenAI 请求尺寸")).toBeInTheDocument();
+    expect(screen.getByLabelText("请求尺寸")).toBeInTheDocument();
     expect(screen.getByText("背景")).toBeInTheDocument();
-    expect(screen.queryByLabelText("OpenAI 内容审核")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("内容审核")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("输出压缩")).not.toBeInTheDocument();
   });
 
@@ -236,14 +244,14 @@ describe("custom provider rules in settings", () => {
   it("offers explicit OpenAI sizes and moderation in the existing form", () => {
     const onChange = vi.fn();
     render(
-      <OpenAIImageSettings model={alias} value={{}} onChange={onChange} />,
+      <CapabilityImageSettings model={alias} value={{}} onChange={onChange} />,
     );
-    fireEvent.change(screen.getByLabelText("OpenAI 请求尺寸"), {
+    fireEvent.change(screen.getByLabelText("请求尺寸"), {
       target: { value: "1536x864" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ size: "1536x864" });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "OpenAI 内容审核" })).getByRole(
+      within(screen.getByRole("group", { name: "内容审核" })).getByRole(
         "button",
         { name: "较宽松" },
       ),
@@ -254,21 +262,25 @@ describe("custom provider rules in settings", () => {
   it("keeps SVG model and reasoning settings in the shared output options", () => {
     const onChange = vi.fn();
     const { rerender } = render(
-      <OpenAIImageSettings
+      <CapabilityImageSettings
         model={alias}
         value={{ outputFormat: "svg" }}
         onChange={onChange}
       />,
     );
-    fireEvent.change(screen.getByLabelText("SVG 模型"), {
-      target: { value: "gpt-5.4-mini" },
+    const input = screen.getByLabelText("SVG 模型");
+    fireEvent.change(input, {
+      target: { value: "  gpt-5.4-mini " },
     });
+    expect(input).toHaveValue("  gpt-5.4-mini ");
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.blur(input);
     expect(onChange).toHaveBeenLastCalledWith({
       outputFormat: "svg",
       svg: { model: "gpt-5.4-mini" },
     });
     rerender(
-      <OpenAIImageSettings
+      <CapabilityImageSettings
         model={alias}
         value={{ outputFormat: "svg", svg: { model: "gpt-5.4-mini" } }}
         onChange={onChange}
@@ -280,6 +292,28 @@ describe("custom provider rules in settings", () => {
     expect(onChange).toHaveBeenLastCalledWith({
       outputFormat: "svg",
       svg: { model: "gpt-5.4-mini", reasoning: { effort: "high" } },
+    });
+  });
+  it("allows replacing the GIF duration without restoring the previous value mid-edit", () => {
+    const onChange = vi.fn();
+    render(
+      <CapabilityImageSettings
+        model={alias}
+        value={{ outputFormat: "gif", frameDurationMs: 200 }}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("spinbutton", { name: "GIF 每帧时长" });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input).toHaveValue(null);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "400" } });
+    expect(input).toHaveValue(400);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(onChange).toHaveBeenLastCalledWith({
+      outputFormat: "gif",
+      frameDurationMs: 400,
     });
   });
   it("shows the manually selected category in the configured model list", () => {
@@ -310,10 +344,11 @@ it.each(["openai", "zhenzhen"] as const)(
       displayName: native,
       description: "",
       optionsProvider: provider,
-      supportsOutputFormat: true,
+      imageCapabilities: (provider === "openai"
+        ? getOpenAIImageCapabilities(native)
+        : getZhenzhenImageCapabilities(native)
+      ).imageCapabilities,
     };
-    const Settings =
-      provider === "openai" ? OpenAIImageSettings : ZhenzhenImageSettings;
     const update = vi.fn();
     function Harness() {
       const [value, setValue] = useState<ImageSettingsValue>({
@@ -326,7 +361,7 @@ it.each(["openai", "zhenzhen"] as const)(
         "image-to-image",
       );
       return (
-        <Settings
+        <CapabilityImageSettings
           model={model}
           value={normalized}
           {...(provider === "openai"
@@ -340,9 +375,7 @@ it.each(["openai", "zhenzhen"] as const)(
       );
     }
     render(<Harness />);
-    const size = screen.getByLabelText(
-      provider === "openai" ? "OpenAI 请求尺寸" : "ZHENZHEN 指定尺寸",
-    );
+    const size = screen.getByLabelText("请求尺寸");
     expect(size).toHaveValue("1024x1024");
     fireEvent.change(size, { target: { value: "" } });
     expect(update.mock.lastCall?.[0]).not.toHaveProperty("providerOptions");
@@ -353,7 +386,7 @@ it.each(["openai", "zhenzhen"] as const)(
     );
     fireEvent.change(size, { target: { value: "3:2" } });
     expect(update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ aspectRatio: "3:2", size: undefined }),
+      expect.objectContaining({ aspectRatio: "3:2" }),
     );
     fireEvent.change(size, { target: { value: "1536x1024" } });
     expect(update).toHaveBeenLastCalledWith(
@@ -370,5 +403,152 @@ it.each(["openai", "zhenzhen"] as const)(
       fireEvent.click(fidelity.getByRole("button", { name: "默认" }));
       expect(update.mock.lastCall?.[0].inputFidelity).toBeUndefined();
     }
+  },
+);
+
+it("renders Replicate advanced image options from the catalog alone", () => {
+  const native = "openai/gpt-image-1.5";
+  const model = {
+    id: native,
+    provider: "replicate",
+    displayName: native,
+    description: "",
+    imageCapabilities: {
+      outputFormats: ["png", "jpg", "webp"],
+      qualities: ["low", "medium", "high"],
+      resolutions: [],
+      inputModes: ["text-to-image", "image-to-image"],
+      maxOutputs: 1,
+      backgrounds: ["auto", "opaque", "transparent"],
+      supportsOutputCompression: true,
+      moderationLevels: ["auto", "low"],
+      inputFidelities: ["low", "high"],
+    },
+  } satisfies import("../src/lib/server-api").ImageModelInfo;
+  const onChange = vi.fn();
+  render(
+    <CapabilityImageSettings
+      mode="image-to-image"
+      model={model}
+      value={{ outputFormat: "jpg", outputCompression: 80 }}
+      onChange={onChange}
+    />,
+  );
+  expect(screen.getByLabelText("输出压缩")).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "内容审核" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("group", { name: "参考图保真度" }),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "背景" })).getByRole("button", {
+      name: "透明",
+    }),
+  );
+  expect(onChange).toHaveBeenLastCalledWith({
+    outputFormat: "png",
+    background: "transparent",
+  });
+});
+
+it.each(["openai", "zhenzhen"] as const)(
+  "uses the %s 2.6 contract for GIF, SVG, and model or mode switches",
+  (provider) => {
+    const native =
+      provider === "openai"
+        ? "gpt-image-2.6-flare"
+        : "zhenzhen-image-g-v2.6-flare";
+    const imageCapabilities =
+      provider === "openai"
+        ? getOpenAIImageCapabilities(native).imageCapabilities
+        : getZhenzhenImageCapabilities(native).imageCapabilities;
+    const model = {
+      id: native,
+      provider,
+      displayName: native,
+      description: "",
+      imageCapabilities,
+    };
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <CapabilityImageSettings
+        model={model}
+        value={{ outputFormat: "gif" }}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByLabelText("GIF 帧数")).toHaveAttribute(
+      "max",
+      String(imageCapabilities.gif?.frameCountRange[1]),
+    );
+    expect(screen.getByLabelText("GIF 每帧时长")).toHaveAttribute(
+      "step",
+      String(imageCapabilities.gif?.frameDurationStepMs ?? 1),
+    );
+    expect(
+      screen.queryByRole("group", { name: "背景" }),
+    ).not.toBeInTheDocument();
+    if (provider === "zhenzhen")
+      expect(
+        screen.queryByRole("group", { name: "复杂度" }),
+      ).not.toBeInTheDocument();
+    else
+      expect(screen.getByRole("group", { name: "复杂度" })).toBeInTheDocument();
+    const svg = normalizeWorkflowImageSettings(
+      model.id,
+      model,
+      { outputFormat: "svg" },
+      "text-to-image",
+    );
+    rerender(
+      <CapabilityImageSettings model={model} value={svg} onChange={onChange} />,
+    );
+    expect(screen.getByLabelText("请求尺寸")).toBeInTheDocument();
+    expect(screen.getByLabelText("SVG 推理强度")).toBeInTheDocument();
+    if (provider === "zhenzhen") {
+      expect(screen.getByText("gpt-5.4-mini")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("textbox", { name: "SVG 模型" }),
+      ).not.toBeInTheDocument();
+      expect(
+        normalizeWorkflowImageSettings(model.id, model, svg, "image-to-image"),
+      ).toMatchObject({ outputFormat: "png" });
+    } else {
+      expect(
+        screen.getByRole("textbox", { name: "SVG 模型" }),
+      ).toBeInTheDocument();
+      expect(
+        normalizeWorkflowImageSettings(model.id, model, svg, "image-to-image")
+          .outputFormat,
+      ).toBe("svg");
+    }
+    const stale = {
+      ...svg,
+      outputFormat: "gif",
+      frameCount: 9,
+      frameDurationMs: 200,
+      size: "1536x1024",
+      background: "transparent",
+      resolution: "8k",
+      aspectRatio: "8:1",
+      aspectRatioMode: "provider",
+    } as const;
+    expect(
+      normalizeWorkflowImageSettings(model.id, model, stale, "image-to-image"),
+    ).toMatchObject({ outputFormat: "png", background: "transparent" });
+    const legacy = {
+      ...model,
+      id: "legacy:model",
+      imageCapabilities: {
+        outputFormats: ["png"],
+        aspectRatios: ["1:1", "2:3"],
+        resolutions: ["1k"],
+        qualities: [],
+        inputModes: ["text-to-image"],
+        maxOutputs: 1,
+      },
+    } as const;
+    expect(
+      normalizeWorkflowImageSettings(legacy.id, legacy, stale, "text-to-image"),
+    ).toEqual({ resolution: "1k", aspectRatio: "1:1", outputFormat: "png" });
   },
 );

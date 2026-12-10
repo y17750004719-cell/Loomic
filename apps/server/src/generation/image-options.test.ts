@@ -1,6 +1,26 @@
 import { calculateImageSize } from "@loomic/shared";
 import { describe, expect, it } from "vitest";
-import { imageOptionsSchema } from "./image-options.js";
+import {
+  imageOptionsSchema,
+  imageOutputOptionsSchema,
+} from "./image-options.js";
+
+it.each([undefined, "png", "webp", "svg", "jpg", "gif"] as const)(
+  "validates transparent background with format %s",
+  (outputFormat) => {
+    const result = imageOutputOptionsSchema.safeParse({
+      background: "transparent",
+      outputFormat,
+    });
+    expect(result.success).toBe(
+      outputFormat === undefined ||
+        outputFormat === "png" ||
+        outputFormat === "webp",
+    );
+    if (!result.success)
+      expect(result.error.issues[0]?.path).toEqual(["background"]);
+  },
+);
 
 describe("independent image size and quality", () => {
   it.each([undefined, "png", "jpg", "webp", "gif"] as const)(

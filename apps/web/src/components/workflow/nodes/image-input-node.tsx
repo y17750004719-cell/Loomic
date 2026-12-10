@@ -5,6 +5,7 @@ import { ArrowUpFromLine } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import type { WorkflowNode } from "../types";
+import { workflowInputMimeType } from "../utils/canvas-images";
 import { useWorkflowCanvas } from "../workflow-context";
 import {
   WorkflowNodeFrame,
@@ -98,6 +99,7 @@ export function ImageInputNode({
             <WorkflowPreviewImage
               key={data.assetId}
               assetId={data.assetId}
+              mimeType={workflowInputMimeType(data)}
               adaptive
               alt={data.fileName ?? "已上传图片"}
               className="h-full w-full object-contain"

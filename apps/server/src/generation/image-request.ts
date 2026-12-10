@@ -10,6 +10,7 @@ import type {
 } from "@loomic/shared";
 import { z } from "zod";
 import { getImageAddon } from "../addons/registry.js";
+import { assertCapabilities } from "./image-capabilities.js";
 import {
   imageGenerationFields,
   imageOptionsSchema,
@@ -76,14 +77,8 @@ export function parseImageRequestOptions(
     model: model?.capabilityModel ?? model?.model ?? input.model,
   };
   if (model?.optionsProvider === "gemini") {
-    if (input.outputFormat && input.outputFormat !== "png")
-      throw new Error(
-        "This Gemini generateContent route does not support selecting this output format.",
-      );
-    return {
-      ...resolveGeminiImageOptions(ruleInput),
-      ...(input.outputFormat ? { outputFormat: input.outputFormat } : {}),
-    };
+    assertCapabilities(model.imageCapabilities, input);
+    return resolveGeminiImageOptions(ruleInput);
   }
   if (
     model?.optionsProvider === "openai" ||

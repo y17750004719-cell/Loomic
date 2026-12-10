@@ -265,12 +265,14 @@ const REPLICATE_IMAGE_CAPABILITIES: Record<string, ImageModelCapabilities> =
       const textOnly = TEXT_ONLY_MODELS.has(model.id);
       const singleInput = SINGLE_IMAGE_INPUT_MODELS.has(model.id);
       const openAi = INPUT_IMAGES_MODELS.has(model.id);
+      const resolutions = Object.keys(RESOLUTION_MAP[model.id] ?? {});
       return [
         model.id,
         {
           outputFormats: Object.keys(MODEL_OUTPUT_FORMATS[model.id] ?? {}),
           qualities: openAi ? (["auto", "low", "medium", "high"] as const) : [],
-          resolutions: Object.keys(RESOLUTION_MAP[model.id] ?? {}),
+          resolutions,
+          defaultResolution: resolutions.includes("2k") ? "2k" : resolutions[0],
           aspectRatios: MODEL_ASPECT_RATIOS[model.id],
           ...(REPLICATE_PROVIDER_RATIO_MODELS.has(model.id)
             ? { providerAspectRatio: "omit" as const }

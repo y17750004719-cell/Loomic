@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
   ZHENZHEN_NB3_LAYER_MODEL,
   getZhenzhenImageCapabilities,
   resolveZhenzhenImageOptions,
@@ -18,7 +19,12 @@ describe("ZHENZHEN layer decomposition", () => {
     const fetchFixture = vi.fn<typeof fetch>();
     const provider = new ZhenzhenImageProvider("fixture", {
       name: "ZHENZHEN/z-image",
-      models: [{ id, model, displayName: model, description: "" }],
+      models: [model, ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL].map((native) => ({
+        id: `ZHENZHEN/z-image:${native}`,
+        model: native,
+        displayName: native,
+        description: "",
+      })),
       fetch: fetchFixture,
     });
     return { provider, fetchFixture };
@@ -109,6 +115,83 @@ describe("ZHENZHEN layer decomposition", () => {
       provider.createLayerDecompositionPrediction({
         model: "zhenzhen-image-nb-3",
         image: background,
+      }),
+    ).rejects.toMatchObject({ code: "unsupported_option" });
+    expect(fetchFixture).not.toHaveBeenCalled();
+  });
+
+  it("sends all advanced fields and omits num_layers for descriptions alone", async () => {
+    const { provider, fetchFixture } = fixture();
+    const layers = ["图".repeat(500), "人物", "道具"];
+    const padded = layers.map((layer) => `  ${layer}\t `);
+    const note = "图".repeat(10_000);
+    fetchFixture
+      .mockResolvedValueOnce(Response.json({ id: "standard" }))
+      .mockResolvedValueOnce(Response.json({ id: "lowprice" }));
+    await provider.createLayerDecompositionPrediction({
+      model: id,
+      image: background,
+      prompt: note,
+      numLayers: 3,
+      layers: padded,
+      resolution: "4k",
+      aspectRatio: "21:9",
+      seed: 0,
+    });
+    const base = { images: [background], n: 1 };
+    expect(JSON.parse(String(fetchFixture.mock.calls[0]?.[1]?.body))).toEqual({
+      ...base,
+      model,
+      prompt: note,
+      seed: 0,
+      metadata: {
+        layers,
+        num_layers: 3,
+        resolution: "4K",
+        aspect_ratio: "21:9",
+      },
+    });
+    await provider.createLayerDecompositionPrediction({
+      model: ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
+      image: background,
+      layers: padded,
+    });
+    expect(JSON.parse(String(fetchFixture.mock.calls[1]?.[1]?.body))).toEqual({
+      ...base,
+      model: ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
+      metadata: { layers, resolution: "2K", aspect_ratio: "auto" },
+    });
+  });
+
+  it.each([
+    { resolution: "8k" },
+    { aspectRatio: "9:21" },
+    { numLayers: 2 },
+    { numLayers: 3.5 },
+    { layers: ["甲", "乙"] },
+    { layers: [" \t", "乙", "丙"] },
+    { layers: [` ${"图".repeat(501)} `, "乙", "丙"] },
+    { numLayers: 4, layers: ["甲", "乙", "丙"] },
+    { seed: 0.5 },
+  ])("rejects invalid layer options %j before fetching", async (options) => {
+    const { provider, fetchFixture } = fixture();
+    await expect(
+      provider.createLayerDecompositionPrediction({
+        model: id,
+        image: background,
+        ...options,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(fetchFixture).not.toHaveBeenCalled();
+  });
+
+  it("rejects even seed zero on the low-price model before fetching", async () => {
+    const { provider, fetchFixture } = fixture();
+    await expect(
+      provider.createLayerDecompositionPrediction({
+        model: ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
+        image: background,
+        seed: 0,
       }),
     ).rejects.toMatchObject({ code: "unsupported_option" });
     expect(fetchFixture).not.toHaveBeenCalled();

@@ -13,6 +13,7 @@ import {
   type LayerFrameItem,
   isLayerFrameCompositeFresh,
   layerCompositeRequestSchema,
+  layerDecompositionOptionsSchema,
 } from "./layer-frame.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
@@ -239,8 +240,9 @@ export const workflowCanvasNodeSchema = z.object({
           ]),
           expand: expandPaddingSchema.optional(),
           resolution: expandResolutionSchema.optional(),
+          decomposeOptions: layerDecompositionOptionsSchema.optional(),
           requestId: z.string().uuid().optional(),
-          note: z.string().trim().max(2000).optional(),
+          note: z.string().trim().max(10_000).optional(),
           sourceNodeId: identifierSchema,
           imageAssetId: z.string().uuid(),
           maskAssetId: z.string().uuid().optional(),
@@ -250,6 +252,11 @@ export const workflowCanvasNodeSchema = z.object({
             .optional(),
         })
         .passthrough()
+        .refine(
+          ({ kind, note }) =>
+            kind === "decompose" || (note?.length ?? 0) <= 2000,
+          { path: ["note"], message: "说明最多 2000 字符。" },
+        )
         .optional(),
       error: z.string().optional(),
       currentOutputId: identifierSchema.optional(),

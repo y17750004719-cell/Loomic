@@ -1,7 +1,13 @@
+import type { Part } from "@google/genai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
 import { GoogleImageProvider } from "./google-image.js";
+
+const referencePng =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGM4AQAAygDJmcpdfgAAAABJRU5ErkJggg==";
+const markedPng =
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAAAAAAeQfPuAAAAD0lEQVR4nGM4gQYYBokAAKDIcIGJzF8gAAAAAElFTkSuQmCC";
 
 describe("GoogleImageProvider", () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -58,8 +64,8 @@ describe("GoogleImageProvider", () => {
           {
             width: 2560,
             height: 640,
-            original: "data:image/png;base64,Y2xlYW4=",
-            marked: "data:image/png;base64,bWFya2Vk",
+            original: `data:image/png;base64,${referencePng}`,
+            marked: `data:image/png;base64,${markedPng}`,
             selection: Buffer.alloc(4),
           },
           caps,
@@ -73,8 +79,8 @@ describe("GoogleImageProvider", () => {
       expect(body.generationConfig.imageConfig.imageSize).toBe(imageSize);
       expect(body.contents[0].parts).toEqual([
         { text: "Remove the circle" },
-        { inlineData: { data: "Y2xlYW4=", mimeType: "image/png" } },
-        { inlineData: { data: "bWFya2Vk", mimeType: "image/png" } },
+        { inlineData: { data: referencePng, mimeType: "image/png" } },
+        { inlineData: { data: markedPng, mimeType: "image/png" } },
       ]);
     },
   );
@@ -115,8 +121,17 @@ describe("GoogleImageProvider", () => {
           "aspectRatio",
           "imageSize",
           "thinkingLevel",
+          "background",
+          "task",
         ],
-        outputFormats: ["png"],
+        outputFormats: ["png", "svg"],
+        backgrounds: ["auto", "opaque", "transparent"],
+        transparentBackground: true,
+        svg: {
+          modes: ["text-to-image", "image-to-image"],
+          reasoningEfforts: [],
+        },
+        nativeUpscale: true,
         maxInputImages: 14,
       });
       fetchMock.mockResolvedValue(
@@ -134,7 +149,7 @@ describe("GoogleImageProvider", () => {
       );
       const parts = Array.from({ length: 14 }, (_, index) => ({
         inlineData: {
-          data: Buffer.from(`image-${index}`).toString("base64"),
+          data: index === 0 ? referencePng : markedPng,
           mimeType: "image/png",
         },
       }));
@@ -182,6 +197,343 @@ describe("GoogleImageProvider", () => {
       expect(fetchMock).toHaveBeenCalledOnce();
     },
   );
+
+  const relay = "relay/image-gemini";
+  const model = `${relay}:vendor-nano`;
+  const relayProvider = (capabilityModel = "nano-banana-3", name = relay) =>
+    new GoogleImageProvider("fixture", {
+      name,
+      baseUrl: "https://relay.test",
+      modelMap: { [model]: "vendor-nano" },
+      models: [
+        { id: model, capabilityModel, displayName: model, description: "" },
+      ],
+    });
+  const png = { inlineData: { data: "aW1hZ2U=", mimeType: "image/png" } };
+  const svgSource =
+    '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
+  const svg = {
+    inlineData: {
+      data: Buffer.from(svgSource).toString("base64"),
+      mimeType: "image/svg+xml",
+    },
+  };
+  const reply = (...parts: Part[]) =>
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ candidates: [{ content: { parts } }] }),
+    );
+  const requestBody = () =>
+    JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+
+  it.each([
+    "gemini-nano-banana-3-2k",
+    "gemini-nano-banana-3-4k",
+    "gemini-nano-banana-3-8k",
+  ])(
+    "publishes and uses the full Nano Banana 3 Gemini profile for %s",
+    async (native) => {
+      const id = `${relay}:${native}`;
+      const provider = new GoogleImageProvider("fixture", {
+        name: relay,
+        baseUrl: "https://relay.test",
+        modelMap: { [id]: native },
+        models: [{ id, protocol: "gemini", displayName: id, description: "" }],
+      });
+      const caps = provider.models[0]?.imageCapabilities;
+      expect(caps).toMatchObject({
+        resolutions: ["1k", "2k", "4k", "8k", "auto"],
+        thinkingLevels: ["minimal", "medium", "high"],
+        defaultThinkingLevel: "medium",
+        backgrounds: ["auto", "opaque", "transparent"],
+        transparentBackground: true,
+        outputFormats: ["png", "svg"],
+        svg: { modes: ["text-to-image", "image-to-image"] },
+        nativeUpscale: true,
+        maxInputImages: 14,
+      });
+      expect(caps?.aspectRatios).toHaveLength(14);
+      reply(png);
+      await provider.generate({
+        model: id,
+        prompt: "An icon",
+        aspectRatio: "1:8",
+        resolution: "8k",
+        thinkingLevel: "high",
+        background: "transparent",
+      });
+      expect(String(fetchMock.mock.lastCall?.[0])).toBe(
+        `https://relay.test/v1beta/models/${native}:generateContent`,
+      );
+      expect(requestBody().generationConfig).toEqual({
+        responseModalities: ["IMAGE"],
+        imageConfig: {
+          aspectRatio: "1:8",
+          imageSize: "8K",
+          background: "TRANSPARENT",
+        },
+        thinkingConfig: { thinkingLevel: "HIGH" },
+      });
+    },
+  );
+
+  it.each(["auto", "opaque", "transparent"] as const)(
+    "deep-merges background=%s into the serialized Gemini imageConfig",
+    async (background) => {
+      reply({ ...png, thought: true }, svg, png);
+      const result = await relayProvider().generate({
+        model,
+        prompt: "A landscape",
+        aspectRatio: "16:9",
+        resolution: "2k",
+        thinkingLevel: "high",
+        background,
+      });
+      expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
+      expect(requestBody().generationConfig).toEqual({
+        responseModalities: ["IMAGE"],
+        imageConfig: {
+          aspectRatio: "16:9",
+          imageSize: "2K",
+          background: background.toUpperCase(),
+        },
+        thinkingConfig: { thinkingLevel: "HIGH" },
+      });
+    },
+  );
+
+  it.each(["opaque", "auto"] as const)(
+    "selects the SVG after the raster preview and omits %s background",
+    async (background) => {
+      reply({ ...svg, thought: true }, png, svg);
+      const result = await relayProvider().generate({
+        model,
+        prompt: "A landscape",
+        outputFormat: "svg",
+        background,
+        aspectRatio: "3:2",
+        resolution: "2k",
+      });
+      expect(result.url).toBe(
+        `data:image/svg+xml;base64,${svg.inlineData.data}`,
+      );
+      expect(requestBody().generationConfig).toEqual({
+        responseModalities: ["TEXT", "IMAGE"],
+        imageConfig: {
+          aspectRatio: "3:2",
+          imageSize: "2K",
+          task: "SVG_LAYERING",
+        },
+        thinkingConfig: { thinkingLevel: "MEDIUM" },
+      });
+    },
+  );
+
+  it("cleans fenced SVG text and omits the SDK image size for auto", async () => {
+    reply(png, {
+      text: '```xml\n<?xml version="1.0"?>\n<svg><script/><rect width="2"/></svg>\n```',
+    });
+    const result = await relayProvider().generate({
+      model,
+      prompt: "A rectangle",
+      outputFormat: "svg",
+      resolution: "auto",
+      aspectRatioMode: "provider",
+    });
+    expect(
+      Buffer.from(result.url.split(",")[1] ?? "", "base64").toString(),
+    ).toBe('<svg xmlns="http://www.w3.org/2000/svg"><rect width="2"/></svg>');
+    expect(requestBody().generationConfig.imageConfig).toEqual({
+      task: "SVG_LAYERING",
+    });
+  });
+
+  it.each(
+    [
+      [png],
+      [png, { ...svg, thought: true }],
+      [png, { text: "SVG example: <svg><rect/></svg>" }],
+    ].map((parts) => ({ parts })),
+  )("rejects SVG responses without a usable SVG part", async ({ parts }) => {
+    reply(...parts);
+    await expect(
+      relayProvider().generate({
+        model,
+        prompt: "An icon",
+        outputFormat: "svg",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_output" });
+  });
+
+  it("rejects SVG combined with transparent background before requesting", async () => {
+    await expect(
+      relayProvider().generate({
+        model,
+        prompt: "An icon",
+        outputFormat: "svg",
+        background: "transparent",
+      }),
+    ).rejects.toMatchObject({ code: "unsupported_option" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends a pure-image UPSCALE request and cleans MIME parameters", async () => {
+    reply({
+      inlineData: { data: referencePng, mimeType: "IMAGE/PNG; charset=utf-8" },
+    });
+    const result = await relayProvider().generate({
+      model,
+      prompt: "Upscale",
+      task: "upscale",
+      aspectRatio: "16:9",
+      thinkingLevel: "high",
+      resolution: "4k",
+      inputImages: [`data:image/png;charset=utf-8;base64,${referencePng}`],
+    });
+    expect(result).toMatchObject({
+      mimeType: "image/png",
+      url: `data:image/png;base64,${referencePng}`,
+    });
+    expect(requestBody()).toEqual({
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { inlineData: { data: referencePng, mimeType: "image/png" } },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ["IMAGE"],
+        imageConfig: { imageSize: "4K", task: "UPSCALE" },
+      },
+    });
+  });
+
+  it.each([
+    ["text/xml", Buffer.from("<svg/>").toString("base64")],
+    ["application/octet-stream", referencePng],
+    [
+      "image/png",
+      Buffer.from('<?xml version="1.0"?><svg/>').toString("base64"),
+    ],
+    ["image/jpeg", referencePng],
+  ])(
+    "rejects unsupported or mismatched reference MIME %s before requesting",
+    async (mime, data) => {
+      await expect(
+        relayProvider().generate({
+          model,
+          prompt: "Edit",
+          inputImages: [`data:${mime};base64,${data}`],
+        }),
+      ).rejects.toMatchObject({ code: "unsupported_input" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("forwards cancellation to the reference download before Gemini is called", async () => {
+    const controller = new AbortController();
+    const reason = new Error("cancel reference");
+    fetchMock.mockImplementationOnce((_url, init) => {
+      expect(init?.signal).toBe(controller.signal);
+      return new Promise((_resolve, reject) => {
+        controller.signal.addEventListener(
+          "abort",
+          () => reject(controller.signal.reason),
+          { once: true },
+        );
+        controller.abort(reason);
+      });
+    });
+    await expect(
+      relayProvider().generate({
+        model,
+        prompt: "Edit",
+        inputImages: ["https://assets.test/reference.png"],
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("validates native UPSCALE count and refuses parameterized SVG reference images", async () => {
+    const provider = relayProvider();
+    for (const count of [0, 15]) {
+      await expect(
+        provider.generate({
+          model,
+          prompt: "Upscale",
+          task: "upscale",
+          resolution: "4k",
+          inputImages: Array.from(
+            { length: count },
+            () => "data:image/png;base64,aW1hZ2U=",
+          ),
+        }),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    fetchMock.mockResolvedValueOnce(
+      new Response("<svg/>", {
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8" },
+      }),
+    );
+    await expect(
+      provider.generate({
+        model,
+        prompt: "Edit",
+        inputImages: ["https://assets.test/reference"],
+      }),
+    ).rejects.toMatchObject({ code: "unsupported_input" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the serialized fetch and retains the caller's abort reason", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("fixture cancellation", "AbortError");
+    fetchMock.mockImplementationOnce(async (_url, init) => {
+      const signal = init?.signal;
+      expect(signal).toBeDefined();
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+        controller.abort(reason);
+      });
+    });
+    await expect(
+      relayProvider().generate({
+        model,
+        prompt: "A landscape",
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(fetchMock.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it.each([
+    ["gemini-2.5-flash-image", relay],
+    ["gemini-3.1-flash-image-preview", relay],
+    ["gemini-nano-banana-2.1", relay],
+    ["nano-banana-3", "google"],
+  ])("keeps extensions disabled on %s via %s", async (native, name) => {
+    const provider = relayProvider(native, name);
+    expect(provider.models[0]?.imageCapabilities).toMatchObject({
+      outputFormats: ["png"],
+    });
+    expect(
+      provider.models[0]?.imageCapabilities?.nativeUpscale,
+    ).toBeUndefined();
+    for (const options of [
+      { background: "transparent" },
+      { outputFormat: "svg" },
+      { task: "upscale" },
+    ] as const) {
+      await expect(
+        provider.generate({ model, prompt: "An icon", ...options }),
+      ).rejects.toMatchObject({ code: "unsupported_option" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it("publishes native Gemini image capabilities for configured models", () => {
     const provider = new GoogleImageProvider("key", {

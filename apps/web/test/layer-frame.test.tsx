@@ -1,11 +1,13 @@
 import { useImageAction } from "@/components/workflow/hooks/use-image-action";
 import type { WorkflowGraph } from "@/components/workflow/hooks/use-workflow-graph";
 import { useWorkflowRecovery } from "@/components/workflow/hooks/use-workflow-recovery";
+import { LayerDecompositionPanel } from "@/components/workflow/layer-frame/layer-decomposition-panel";
 import { containsCenter } from "@/components/workflow/layer-frame/layer-frame-geometry";
 import { LayerFrameNode } from "@/components/workflow/layer-frame/layer-frame-node";
 import { useLayerDecomposition } from "@/components/workflow/layer-frame/use-layer-decomposition";
 import { useLayerFrameComposite } from "@/components/workflow/layer-frame/use-layer-frame-composite";
 import { useLayerFrameDnd } from "@/components/workflow/layer-frame/use-layer-frame-dnd";
+import { ImageRegionEditor } from "@/components/workflow/nodes/image-region-editor";
 import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
@@ -14,8 +16,9 @@ import type { WorkflowNode } from "@/components/workflow/types";
 import { SelectedGenerationComposer } from "@/components/workflow/utils/node-registry";
 import { useSelectionTools } from "@/components/workflow/utils/selection-tools";
 import { WorkflowCanvasContext } from "@/components/workflow/workflow-context";
-import { compositeLayerFrameApi } from "@/lib/server-api";
+import { type ImageModelInfo, compositeLayerFrameApi } from "@/lib/server-api";
 import {
+  type LayerDecompositionOptions,
   computeLayerCompositionSignature,
   getOpenAIImageCapabilities,
 } from "@loomic/shared";
@@ -30,6 +33,39 @@ import {
 import { ReactFlowProvider } from "@xyflow/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
+
+it.each([
+  [0, 20],
+  [20, 0],
+])(
+  "rejects a loaded SVG with dimensions %s × %s",
+  (naturalWidth, naturalHeight) => {
+    const onSave = vi.fn();
+    const view = render(
+      <ImageRegionEditor
+        assetId="vector.svg"
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+    try {
+      const image = view.getByAltText("裁剪预览");
+      Object.defineProperties(image, {
+        naturalWidth: { value: naturalWidth },
+        naturalHeight: { value: naturalHeight },
+      });
+      fireEvent.load(image);
+      expect(view.getByRole("alert").textContent).toContain("原图尺寸无效");
+      const save = view.getByRole("button", { name: "保存裁剪" });
+      expect(save).toHaveProperty("disabled", true);
+      fireEvent.click(save);
+      expect(onSave).not.toHaveBeenCalled();
+      expect(view.queryByRole("spinbutton")).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  },
+);
 
 vi.mock("@/lib/server-api", async (original) => ({
   ...(await original<typeof import("@/lib/server-api")>()),
@@ -797,6 +833,7 @@ it.each([
   ["preview", "拆图层", "close"],
   ["preview", "拆图层", "settings"],
   ["preview", "拆图层", "unbound"],
+  ["preview", "拆图层", "disabled-binding"],
   ["preview", "全隐藏"],
   ["frame", "下载"],
   ["frame", "裁剪"],
@@ -896,7 +933,7 @@ it.each([
               decompose: {
                 type: "model",
                 connectionId: "relay/layers",
-                modelId: "seedream",
+                modelId: mode === "disabled-binding" ? "missing" : "seedream",
               },
             },
       availableImages: [],
@@ -908,12 +945,14 @@ it.each([
           providerId: "relay",
           connectionId: "layers",
           model: "seedream",
+          protocol: "openai-image",
           imageCapabilities: {
             inputModes: ["image-to-image"],
             resolutions: [],
             outputFormats: ["png"],
             qualities: [],
             maxOutputs: 1,
+            layerDecomposition: "parameter",
           },
         },
       ],
@@ -951,7 +990,7 @@ it.each([
       if (target === "generator")
         expect(view.getByPlaceholderText("今天我们要创作什么")).toBeTruthy();
       fireEvent.click(control);
-      if (mode === "unbound") {
+      if (mode === "unbound" || mode === "disabled-binding") {
         expect(view.getByRole("dialog", { name: "自定义工具栏" })).toBeTruthy();
         expect(view.queryByRole("region", { name: "拆图层执行栏" })).toBeNull();
         expect(ensureFresh).not.toHaveBeenCalled();
@@ -1022,6 +1061,10 @@ it.each([
           boundary.querySelector("[data-workflow-local-editor]"),
         ).not.toBeNull();
         expect(within(panel).getByText("Seedream 5.5")).toBeTruthy();
+        expect(
+          within(panel).queryByRole("button", { name: /进阶选项/ }),
+        ).toBeNull();
+        expect(field).toHaveProperty("maxLength", 2000);
         expect(runLayerDecomposition).not.toHaveBeenCalled();
         if (mode === "image-error") {
           fireEvent.error(image);
@@ -1085,6 +1128,7 @@ it.each([
             "fresh-image",
             expect.any(String),
             mode === "default" || mode === "empty-enter" ? undefined : note,
+            undefined,
           );
         }
         expect(view.queryByRole("region", { name: "拆图层执行栏" })).toBeNull();
@@ -1102,9 +1146,140 @@ it.each([
   },
 );
 
-it.each([undefined, "只拆出人物和背景"])(
-  "retries the failed decomposition with its original note %s",
-  async (note) => {
+it("edits advanced controls at the rigid anchor and resets them on model change", () => {
+  const model = {
+    id: "standard",
+    displayName: "真真 Nano Banana 3",
+    provider: "ZHENZHEN/z-image",
+    description: "",
+    imageCapabilities: {
+      outputFormats: ["png"],
+      qualities: [],
+      resolutions: ["1k", "2k", "4k"],
+      inputModes: [],
+      maxOutputs: 1,
+      layerDecompositionOptions: {
+        maxPromptLength: 10_000,
+        numLayersRange: [3, 6],
+        defaultNumLayers: 4,
+        supportsNamedLayers: true,
+        maxLayerDescriptionLength: 500,
+        resolutions: ["1k", "2k", "4k"],
+        defaultResolution: "2k",
+        aspectRatios: ["auto", "1:1", "21:9"],
+        defaultAspectRatio: "auto",
+        supportsSeed: true,
+      },
+    },
+  } satisfies ImageModelInfo;
+  const props = {
+    assetId: "fixture",
+    left: -160,
+    top: 1200,
+    width: 80,
+    height: 40,
+    settingsOpen: false,
+    onSettings: vi.fn(),
+    onClose: vi.fn(),
+    onSubmit: vi.fn(),
+  };
+  const view = render(<LayerDecompositionPanel {...props} model={model} />);
+  const panel = view.getByRole("region", { name: "拆图层执行栏" });
+  expect(panel.style.left).toBe("-120px");
+  expect(panel.style.top).toBe("1248px");
+  expect(panel.classList.contains("z-20")).toBe(true);
+  expect(panel.classList.contains("-translate-x-1/2")).toBe(true);
+  const note = view.getByRole("textbox", { name: "拆分说明（选填）" });
+  expect(note).toHaveProperty("maxLength", 10_000);
+  expect(view.queryByLabelText("图层数")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: /进阶选项.*4层.*2K/ }));
+  expect(
+    view.getByRole("button", { name: "2K" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  fireEvent.click(view.getByRole("button", { name: "4K" }));
+  const count = view.getByLabelText("图层数");
+  expect(
+    Array.from((count as HTMLSelectElement).options, (option) => option.value),
+  ).toEqual(["3", "4", "5", "6"]);
+  fireEvent.click(view.getByRole("checkbox", { name: "逐层描述（选填）" }));
+  const descriptionFields = () =>
+    within(panel).getAllByRole("textbox", { name: /^(第 1 层：|前景层 )/ });
+  expect(descriptionFields()).toHaveLength(4);
+  fireEvent.change(count, { target: { value: "6" } });
+  expect(descriptionFields()).toHaveLength(6);
+  fireEvent.change(count, { target: { value: "3" } });
+  const descriptions = descriptionFields();
+  const layers = ["背景", "人物", "道具"];
+  expect(descriptions).toHaveLength(3);
+  expect(descriptions[0]).toBe(
+    view.getByRole("textbox", { name: "第 1 层：背景（补全底图）" }),
+  );
+  const submit = view.getByRole("button", { name: "拆图层" });
+  expect(submit).toHaveProperty("disabled", true);
+  descriptions.forEach((description, index) => {
+    expect(description).toHaveProperty("maxLength", 500);
+    fireEvent.change(description, { target: { value: layers[index] } });
+  });
+  fireEvent.change(view.getByLabelText("比例"), { target: { value: "21:9" } });
+  fireEvent.change(view.getByRole("spinbutton", { name: "随机种子（选填）" }), {
+    target: { value: "0" },
+  });
+  fireEvent.change(note, { target: { value: "图".repeat(2001) } });
+  fireEvent.click(submit);
+  expect(props.onSubmit).toHaveBeenCalledExactlyOnceWith("图".repeat(2001), {
+    numLayers: 3,
+    layers,
+    resolution: "4k",
+    aspectRatio: "21:9",
+    seed: 0,
+  });
+  const lowprice: ImageModelInfo = {
+    ...model,
+    id: "lowprice",
+    imageCapabilities: {
+      ...model.imageCapabilities,
+      layerDecompositionOptions: {
+        ...model.imageCapabilities.layerDecompositionOptions,
+        supportsSeed: false,
+      },
+    },
+  };
+  view.rerender(<LayerDecompositionPanel {...props} model={lowprice} />);
+  fireEvent.click(view.getByRole("button", { name: /进阶选项.*4层.*2K/ }));
+  expect(view.queryByRole("spinbutton")).toBeNull();
+  expect(view.getByLabelText("图层数")).toHaveProperty("value", "4");
+  expect(view.getByRole("checkbox")).toHaveProperty("checked", false);
+  view.rerender(
+    <LayerDecompositionPanel
+      {...props}
+      model={{
+        ...model,
+        id: "seedream",
+        imageCapabilities: getOpenAIImageCapabilities("doubao-seedream-5-5")
+          .imageCapabilities,
+      }}
+    />,
+  );
+  expect(view.queryByRole("button", { name: /进阶选项/ })).toBeNull();
+  expect(note).toHaveProperty("value", "图".repeat(2000));
+});
+
+it.each<{ note?: string; options?: LayerDecompositionOptions }>([
+  {},
+  { note: "只拆出人物和背景" },
+  {
+    note: "只拆出人物和背景",
+    options: {
+      numLayers: 3,
+      layers: ["背景", "人物", "道具"],
+      resolution: "4k",
+      aspectRatio: "21:9",
+      seed: 0,
+    },
+  },
+])(
+  "retries a failed decomposition with its original note and options %j",
+  async ({ note, options }) => {
     const uuid = "4927d2e5-639e-421a-8cee-76d90305e373";
     const frame = sampleFrame();
     const nodesRef = { current: [frame] };
@@ -1145,11 +1320,21 @@ it.each([undefined, "只拆出人物和背景"])(
         };
       });
       await act(() =>
-        hook.result.current.runLayerDecomposition("source", uuid, "1:1", note),
+        hook.result.current.runLayerDecomposition(
+          "source",
+          uuid,
+          "1:1",
+          note,
+          options,
+        ),
       );
       expect(fetch).toHaveBeenCalledOnce();
       expect(frame.data.status).toBe("failed");
       expect(frame.data.imageAction?.note).toBe(note);
+      if (options)
+        expect(frame.data.imageAction?.decomposeOptions).toEqual(options);
+      else
+        expect(frame.data.imageAction).not.toHaveProperty("decomposeOptions");
       const view = render(
         <ReactFlowProvider>
           <WorkflowCanvasContext.Provider
@@ -1191,6 +1376,8 @@ it.each([undefined, "只拆出人物和背景"])(
       expect(requests[1]).toMatchObject({ nodeId: frame.id });
       if (note) expect(requests[1]).toHaveProperty("note", note);
       else expect(requests[1]).not.toHaveProperty("note");
+      if (options) expect(requests[1]).toHaveProperty("options", options);
+      else expect(requests[1]).not.toHaveProperty("options");
     } finally {
       vi.unstubAllGlobals();
     }

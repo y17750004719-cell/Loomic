@@ -35,9 +35,6 @@ export function formatImageModelCatalogForAgent(
         description,
         imageCapabilities: c,
         optionsProvider,
-        supportsOutputFormat,
-        supportsGifAnimation,
-        supportsSvgOutput,
       }) =>
         line(id, [
           displayName !== id && displayName,
@@ -48,21 +45,11 @@ export function formatImageModelCatalogForAgent(
           list("resolutions", c?.resolutions),
           list("qualities", c?.qualities),
           list("thinking", c?.thinkingLevels),
-          supportsOutputFormat !== false &&
-            list(
-              "formats",
-              c?.outputFormats.filter(
-                (format) =>
-                  (format !== "gif" || supportsGifAnimation) &&
-                  (format !== "svg" || supportsSvgOutput),
-              ),
-            ),
-          supportsGifAnimation &&
-            c?.gif &&
+          list("formats", c?.outputFormats),
+          c?.gif &&
             `GIF ${c.gif.modes.join("/")}, frames=${c.gif.frameCountRange.join("-")}, ms>=${c.gif.minFrameDurationMs}${c.gif.frameDurationStepMs ? ` step=${c.gif.frameDurationStepMs}` : ""}`,
-          supportsSvgOutput &&
-            c?.svg &&
-            `SVG ${c.svg.modes.join("/")}, effort=${c.svg.reasoningEfforts.join("/")}${c.svg.modelRequired ? `, model=${c.svg.model}` : ""}`,
+          c?.svg &&
+            `SVG ${c.svg.modes.join("/")}${c.svg.reasoningEfforts.length ? `, effort=${c.svg.reasoningEfforts.join("/")}` : ""}${c.svg.modelRequired ? `, model=${c.svg.model}` : ""}`,
           list("backgrounds", c?.backgrounds),
           list("moderation", c?.moderationLevels),
           list("complexity", c?.complexityLevels),

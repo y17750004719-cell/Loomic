@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  fromImageJobPayload,
+  prepareCanonicalImageRequest,
+  toImageJobPayload,
+} from "../image-request-service.js";
 import type { ImageGenerateParams, ImageResolution } from "../types.js";
 import { GoogleImageProvider } from "./google-image.js";
 import { GoogleVertexImageProvider } from "./google-vertex-image.js";
+import { registerImageProvider } from "./registry.js";
 import { ReplicateImageProvider } from "./replicate-image.js";
 import { VolcesImageProvider } from "./volces-image.js";
 
@@ -321,20 +327,27 @@ it.each<[string, Partial<ImageGenerateParams>]>([
   },
 );
 
-it("maps Replicate JPEG to the native enum and retains GPT edit options", async () => {
+it("passes queued Replicate GPT edit options through to the native prediction", async () => {
   fetchMock.mockResolvedValue(
     Response.json({ id: "prediction-1", status: "starting" }),
   );
-  await new ReplicateImageProvider("key").createPrediction({
+  const provider = new ReplicateImageProvider("key");
+  registerImageProvider(provider);
+  const prepared = prepareCanonicalImageRequest({
     model: "openai/gpt-image-1.5",
     prompt: "Edit",
-    outputFormat: "jpg",
+    output_format: "jpg",
     background: "opaque",
     moderation: "low",
-    outputCompression: 0,
-    inputFidelity: "high",
-    inputImages: ["https://cdn.test/ref.png"],
+    output_compression: 0,
+    input_fidelity: "high",
+    input_images: [
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGM4AQAAygDJmcpdfgAAAABJRU5ErkJggg==",
+    ],
   });
+  await provider.createPrediction(
+    fromImageJobPayload(toImageJobPayload(prepared)).params,
+  );
   expect(
     JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).input,
   ).toMatchObject({

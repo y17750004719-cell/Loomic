@@ -109,7 +109,20 @@ export function ImageGeneratorControls({
             Object.keys(choices.ratios).length
               ? "自动"
               : (getImageOutputSummary(currentModel, outputOptions, quality) ??
-                `${choices.qualities.length ? `${QUALITIES.find((option) => option.value === quality)?.label ?? quality} · ` : ""}${resolution === "auto" ? "auto" : `${Object.keys(choices.ratios).length ? `${ratio === "custom" ? customRatio : ratio} · ` : ""}${resolution.toUpperCase()}`}`)}
+                [
+                  choices.qualities.length
+                    ? (QUALITIES.find((option) => option.value === quality)
+                        ?.label ?? quality)
+                    : "",
+                  resolution !== "auto" && Object.keys(choices.ratios).length
+                    ? ratio === "custom"
+                      ? customRatio
+                      : ratio
+                    : "",
+                  resolution === "auto" ? "auto" : resolution.toUpperCase(),
+                ]
+                  .filter(Boolean)
+                  .join(" · "))}
           </ImageGeneratorDropdownLabel>
         </Popover.Trigger>
         <Popover.Portal container={portalContainer}>

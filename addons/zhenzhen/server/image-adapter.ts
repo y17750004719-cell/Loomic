@@ -1,5 +1,6 @@
 import { ZHENZHEN_CONFIG } from "../config.js";
 import {
+  ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
   ZHENZHEN_NB3_LAYER_MODEL,
   getZhenzhenImageCapabilities,
   getZhenzhenNb3Variant,
@@ -262,53 +263,65 @@ export class ZhenzhenImageProvider {
         params.frameDurationMs !== undefined ||
         params.svg,
     );
-    if (hasOutputOptions && !capabilities.supportsOutputFormat) {
+    const caps = capabilities.imageCapabilities;
+    if (hasOutputOptions && !caps.outputFormats.length) {
       throw new GenerationError(
         this.name,
         "unsupported_option",
         `Output options are not supported by ${model}.`,
       );
     }
-    if (params.complexity && !capabilities.supportsComplexity) {
+    if (
+      params.complexity &&
+      !caps.complexityLevels?.includes(params.complexity)
+    ) {
       throw new GenerationError(
         this.name,
         "unsupported_option",
         `ZHENZHEN does not support complexity for ${model}.`,
       );
     }
+    const gif = caps.gif;
+    const mode = params.inputImages?.length
+      ? "image-to-image"
+      : "text-to-image";
     if (
       params.frameDurationMs !== undefined &&
-      params.frameDurationMs % 10 !== 0
+      gif?.frameDurationStepMs &&
+      params.frameDurationMs % gif.frameDurationStepMs !== 0
     )
       throw new GenerationError(
         this.name,
         "invalid_input",
-        "ZHENZHEN GIF frame duration must use 10ms increments.",
+        `ZHENZHEN GIF frame duration must use ${gif.frameDurationStepMs}ms increments.`,
       );
-    if (params.outputFormat === "gif" && params.complexity !== undefined)
+    if (
+      params.outputFormat === "gif" &&
+      gif?.excludeComplexity &&
+      params.complexity !== undefined
+    )
       throw new GenerationError(
         this.name,
         "unsupported_option",
         "ZHENZHEN complexity is available for static images only.",
       );
     if (params.outputFormat === "svg") {
-      if (!capabilities.supportsSvgOutput || params.inputImages?.length)
+      const svg = caps.svg;
+      if (!svg?.modes.includes(mode))
         throw new GenerationError(
           this.name,
           "unsupported_format",
           "ZHENZHEN SVG output requires a GPT Image 2.6 model and text input.",
         );
-      if (params.svg?.model !== "gpt-5.4-mini")
+      if (svg.modelRequired && params.svg?.model !== svg.model)
         throw new GenerationError(
           this.name,
           "unsupported_option",
-          'ZHENZHEN SVG output requires svg.model="gpt-5.4-mini".',
+          `ZHENZHEN SVG output requires svg.model="${svg.model}".`,
         );
-      const efforts =
-        capabilities.imageCapabilities.svg?.reasoningEfforts ?? [];
       if (
-        params.svg.reasoning?.effort &&
-        !efforts.includes(params.svg.reasoning.effort)
+        params.svg?.reasoning?.effort &&
+        !svg.reasoningEfforts.includes(params.svg.reasoning.effort)
       )
         throw new GenerationError(
           this.name,
@@ -317,7 +330,7 @@ export class ZhenzhenImageProvider {
         );
     }
     if (params.outputFormat === "gif") {
-      if (!capabilities.supportsGifAnimation || params.inputImages?.length) {
+      if (!gif?.modes.includes(mode)) {
         throw new GenerationError(
           this.name,
           "unsupported_format",
@@ -325,7 +338,7 @@ export class ZhenzhenImageProvider {
         );
       }
       if (
-        model.toLowerCase().includes("lowprice") &&
+        gif.requiresAutoSize &&
         (params.size !== undefined ||
           resolveZhenzhenImageOptions(params).resolution !== "auto")
       ) {
@@ -454,18 +467,61 @@ export class ZhenzhenImageProvider {
     params: LayerDecompositionProviderParams,
   ): Promise<AsyncLayerDecompositionPrediction> {
     const model = this.nativeModel(params.model);
-    if (model.toLowerCase() !== ZHENZHEN_NB3_LAYER_MODEL)
+    const { layerDecompositionOptions: options } =
+      getZhenzhenImageCapabilities(model).imageCapabilities;
+    if (
+      !options ||
+      (model.toLowerCase() !== ZHENZHEN_NB3_LAYER_MODEL &&
+        model.toLowerCase() !== ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL)
+    )
       throw new GenerationError(
         this.name,
         "unsupported_option",
         `Unsupported ZHENZHEN layer model: ${model}.`,
       );
+    const { numLayers, seed } = params;
+    const layers = params.layers?.map((layer) => layer.trim());
     const prompt = params.prompt?.trim();
-    if (prompt && [...prompt].length > 10000)
+    const resolution = params.resolution ?? options.defaultResolution ?? "2k";
+    const aspectRatio =
+      params.aspectRatio ?? options.defaultAspectRatio ?? "auto";
+    const [min, max] = options.numLayersRange ?? [3, 6];
+    const invalid = (message: string) =>
+      new GenerationError(this.name, "invalid_input", message);
+    const validLayerCount = (count: number) =>
+      Number.isInteger(count) && count >= min && count <= max;
+    if (prompt && prompt.length > (options.maxPromptLength ?? 10_000))
+      throw invalid("ZHENZHEN layer prompt must not exceed 10000 characters.");
+    if (numLayers !== undefined && !validLayerCount(numLayers))
+      throw invalid("ZHENZHEN layer count must be an integer from 3 to 6.");
+    if (
+      layers !== undefined &&
+      (!validLayerCount(layers.length) ||
+        layers.some((layer) => !layer || layer.length > 500))
+    )
+      throw invalid(
+        "ZHENZHEN requires 3 to 6 non-empty layer descriptions of at most 500 characters each.",
+      );
+    if (numLayers !== undefined && layers && numLayers !== layers.length)
+      throw invalid(
+        "ZHENZHEN layer count must match the number of descriptions.",
+      );
+    if (!options.resolutions?.includes(resolution))
+      throw invalid("ZHENZHEN layer resolution must be 1k, 2k or 4k.");
+    if (!options.aspectRatios?.includes(aspectRatio))
+      throw invalid("Unsupported ZHENZHEN layer aspect ratio.");
+    if (seed !== undefined && !options.supportsSeed)
       throw new GenerationError(
         this.name,
-        "invalid_input",
-        "ZHENZHEN layer prompt must not exceed 10000 characters.",
+        "unsupported_option",
+        "This ZHENZHEN layer model does not support seed.",
+      );
+    if (
+      seed !== undefined &&
+      (!Number.isInteger(seed) || seed < 0 || seed > 2_147_483_647)
+    )
+      throw invalid(
+        "ZHENZHEN layer seed must be an integer from 0 to 2147483647.",
       );
     if (
       typeof params.image !== "string" ||
@@ -488,8 +544,18 @@ export class ZhenzhenImageProvider {
       model,
       images: [url],
       n: 1,
-      metadata: { num_layers: 4, resolution: "2K", aspect_ratio: "auto" },
+      metadata: {
+        resolution: resolution.toUpperCase(),
+        aspect_ratio: aspectRatio,
+        ...(layers
+          ? {
+              layers,
+              ...(numLayers !== undefined ? { num_layers: numLayers } : {}),
+            }
+          : { num_layers: numLayers ?? options.defaultNumLayers ?? 4 }),
+      },
       ...(prompt ? { prompt } : {}),
+      ...(seed !== undefined ? { seed } : {}),
     });
   }
 

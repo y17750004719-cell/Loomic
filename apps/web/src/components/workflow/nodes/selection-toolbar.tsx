@@ -5,6 +5,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { imageDownloadFilename } from "@/lib/image-download-filename";
 import { assetDownloadUrl } from "@/lib/local-media-url";
 import {
   Download,
@@ -30,6 +31,7 @@ export function SelectionToolbar({
   x,
   top,
   assetId,
+  mimeType = "image/png",
   video,
   preference,
   outputs,
@@ -48,6 +50,7 @@ export function SelectionToolbar({
   x: number;
   top: number;
   assetId: string;
+  mimeType?: string | undefined;
   video: boolean;
   preference: SelectionToolPreference;
   outputs?: WorkflowOutput[] | undefined;
@@ -70,9 +73,11 @@ export function SelectionToolbar({
       : preference.pinned;
   const moreTools = allSelectionTools.filter((id) => !pinned.includes(id));
   const download = assetDownloadUrl(assetId);
+  const filename = imageDownloadFilename("image", mimeType);
   const collisionBoundary = useComposerBoundary();
   const isToolDisabled = (id: SelectionTool) =>
     blocked ||
+    (mimeType === "image/svg+xml" && id !== "download" && id !== "crop") ||
     (id === "crop"
       ? busy
       : id !== "download" && (busy || disabledActions?.has(id) === true));
@@ -183,7 +188,7 @@ export function SelectionToolbar({
                   aria-label={toolLabel}
                   title={toolLabel}
                   href={download}
-                  download="image.png"
+                  download={filename}
                 >
                   {content}
                 </a>
@@ -242,7 +247,7 @@ export function SelectionToolbar({
                       render={
                         <a
                           href={download}
-                          download="image.png"
+                          download={filename}
                           aria-label="下载图片"
                           aria-disabled={blocked}
                           tabIndex={blocked ? -1 : undefined}

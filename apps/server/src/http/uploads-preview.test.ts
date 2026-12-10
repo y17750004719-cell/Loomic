@@ -5,7 +5,18 @@ import Fastify from "fastify";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
 import { UploadServiceError } from "../features/uploads/upload-service.js";
+import { detectImageMimeType } from "../lib/file-validation.js";
 import { registerUploadRoutes } from "./uploads.js";
+
+it("identifies SVG after a BOM, XML declaration and long comment", async () => {
+  const prefix = `\uFEFF<?xml version="1.0"?>\n<!--${"comment".repeat(300)}-->\n`;
+  await expect(
+    detectImageMimeType(Buffer.from(`${prefix}<svg/>`)),
+  ).resolves.toBe("image/svg+xml");
+  await expect(
+    detectImageMimeType(Buffer.from(`${prefix}<html><svg/></html>`)),
+  ).resolves.toBeNull();
+});
 
 it("authorizes previews even on cache hits and keeps original downloads intact", async () => {
   const buffer = await sharp({
@@ -176,6 +187,18 @@ it("authorizes previews even on cache hits and keeps original downloads intact",
     expect(svg.headers["content-type"]).toContain("image/svg+xml");
     expect(svg.headers["content-security-policy"]).toContain(
       "default-src 'none'",
+    );
+    const svgFile = await app.inject({ url: "/api/uploads/svg/file", headers });
+    expect(svgFile.rawPayload.equals(svg.rawPayload)).toBe(true);
+    expect(svgFile.headers["content-security-policy"]).toContain(
+      "img-src data:",
+    );
+    const svgDownload = await app.inject({
+      url: "/api/uploads/svg/file?download=1",
+      headers,
+    });
+    expect(svgDownload.headers["content-disposition"]).toBe(
+      'attachment; filename="image.svg"',
     );
     const videoUrl = "/api/uploads/video/file";
     const headVideo = await app.inject({

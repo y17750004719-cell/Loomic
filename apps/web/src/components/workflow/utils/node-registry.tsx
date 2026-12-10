@@ -50,6 +50,7 @@ import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
 import { SelectionToolbar } from "../nodes/selection-toolbar";
 import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
+import { workflowInputMimeType } from "./canvas-images";
 import type { ImageAction } from "./image-action";
 import { resolveNodeCompareSource } from "./image-compare";
 import { getWorkflowNodeBlockingState } from "./node-blocking";
@@ -454,11 +455,16 @@ function GenerationComposerOverlay({
       ? {
           assetId: node.data.assetId,
           label: node.data.fileName ?? node.data.label,
+          mimeType: workflowInputMimeType(node.data),
         }
       : node.type === "image-preview"
         ? resolveIncomingImages(node.id)[0]
         : generation && output?.mimeType.startsWith("image/")
-          ? { assetId: output.assetId, label: "生成结果" }
+          ? {
+              assetId: output.assetId,
+              label: "生成结果",
+              mimeType: output.mimeType,
+            }
           : undefined;
   const findPreviewFrame = () => {
     if (node.type !== "image-preview") return;
@@ -537,13 +543,14 @@ function GenerationComposerOverlay({
     y: bottom + 8,
   };
   const decomposeBinding = actions?.decompose;
-  const decomposeModel =
+  const decomposeModelInfo =
     decomposeBinding?.type === "model"
-      ? (imageModels?.find(
+      ? imageModels?.find(
           (item) =>
             item.id ===
-            `${decomposeBinding.connectionId}:${decomposeBinding.modelId}`,
-        )?.displayName ?? decomposeBinding.modelId)
+              `${decomposeBinding.connectionId}:${decomposeBinding.modelId}` &&
+            imageToolModelBindingFor(item, "decompose"),
+        )
       : undefined;
   const AddonNode = addonNodeTypes[node.type];
   return createPortal(
@@ -586,6 +593,7 @@ function GenerationComposerOverlay({
           x={position.x}
           top={toolbarTop}
           assetId={toolbarAssetId ?? ""}
+          mimeType={image?.mimeType}
           onCompareOriginal={
             compareSource
               ? () =>
@@ -646,10 +654,7 @@ function GenerationComposerOverlay({
               activeImageActions.has(action)
             )
               return;
-            if (
-              action === "decompose" &&
-              actions?.decompose?.type !== "model"
-            ) {
+            if (action === "decompose" && !decomposeModelInfo) {
               openSettings(action, trigger);
               return;
             }
@@ -775,17 +780,18 @@ function GenerationComposerOverlay({
           top={top}
           width={size.width * viewport.zoom}
           height={size.height * viewport.zoom}
-          modelName={decomposeModel}
+          model={decomposeModelInfo}
           settingsOpen={settings?.open === true}
           onSettings={(trigger) => openSettings("decompose", trigger)}
           onClose={() => setDecompositionAssetId(undefined)}
-          onSubmit={(note) => {
+          onSubmit={(note, options) => {
             setDecompositionAssetId(undefined);
             void runLayerDecomposition?.(
               node.id,
               decompositionAssetId,
               `${size.width}:${size.height}`,
               note || undefined,
+              options,
             ).catch((error) =>
               setActionError(sanitizeErrorMessage(error, "拆图层失败。")),
             );

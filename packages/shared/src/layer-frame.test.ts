@@ -9,7 +9,9 @@ import {
   type LayerFrameItem,
   computeLayerCompositionSignature,
   isLayerFrameCompositeFresh,
+  layerDecompositionOptionsSchema,
   layerDecompositionRequestSchema,
+  validateLayerDecompositionRequestForCapabilities,
 } from "./layer-frame.js";
 import { getOpenAIImageCapabilities } from "./providers/openai-image.js";
 
@@ -23,7 +25,7 @@ it("accepts an omitted note and trims before validating the decomposition note l
     nodeId: "frame",
     binding: { connectionId: "relay/layers", modelId: "layers" },
   };
-  const note = "拆".repeat(2000);
+  const note = "拆".repeat(10_000);
   expect(layerDecompositionRequestSchema.parse(request).note).toBe("");
   expect(
     layerDecompositionRequestSchema.parse({ ...request, note: ` ${note} ` })
@@ -32,6 +34,75 @@ it("accepts an omitted note and trims before validating the decomposition note l
   expect(
     layerDecompositionRequestSchema.safeParse({ ...request, note: `${note}层` })
       .success,
+  ).toBe(false);
+});
+
+it.each(["doubao-seedream-5-5", "seedream-v5.5/layer-decomposition"])(
+  "keeps the 2000-character limit and rejects options for %s",
+  (model) => {
+    const { imageCapabilities } = getOpenAIImageCapabilities(model);
+    const validate = validateLayerDecompositionRequestForCapabilities;
+    expect(
+      validate({ note: "拆".repeat(2000) }, imageCapabilities),
+    ).toBeUndefined();
+    expect(validate({ note: "拆".repeat(2001) }, imageCapabilities)).toContain(
+      "2000",
+    );
+    expect(validate({ note: "", options: {} }, imageCapabilities)).toContain(
+      "不支持",
+    );
+  },
+);
+
+it("validates advanced options against the bound model's limits", () => {
+  const caps = {
+    layerDecompositionOptions: {
+      maxPromptLength: 10_000,
+      numLayersRange: [3, 6] as const,
+      supportsNamedLayers: true,
+      maxLayerDescriptionLength: 300,
+      resolutions: ["1k", "2k", "4k"],
+      aspectRatios: ["auto", "21:9"],
+      supportsSeed: false,
+    },
+  };
+  const options = layerDecompositionOptionsSchema.parse({
+    numLayers: 3,
+    layers: [" 背景 ", "人物", "道具"],
+    resolution: "4k",
+    aspectRatio: "21:9",
+  });
+  expect(options.layers?.[0]).toBe("背景");
+  const validate = validateLayerDecompositionRequestForCapabilities;
+  expect(
+    validate({ note: "拆".repeat(10_000), options }, caps),
+  ).toBeUndefined();
+  expect(
+    validate({ note: "", options: { ...options, seed: 0 } }, caps),
+  ).toContain("种子");
+  expect(validate({ note: "", options: { resolution: "8k" } }, caps)).toContain(
+    "清晰度",
+  );
+  expect(
+    validate({ note: "", options: { aspectRatio: "5:2" } }, caps),
+  ).toContain("比例");
+  expect(
+    validate({ note: "", options: { layers: ["甲", "乙"] } }, caps),
+  ).toContain("3 到 6");
+  expect(
+    validate(
+      { note: "", options: { layers: ["拆".repeat(301), "乙", "丙"] } },
+      caps,
+    ),
+  ).toContain("300");
+  expect(
+    layerDecompositionOptionsSchema.safeParse({ ...options, numLayers: 4 })
+      .success,
+  ).toBe(false);
+  expect(
+    layerDecompositionOptionsSchema.safeParse({
+      layers: ["拆".repeat(501), "乙", "丙"],
+    }).success,
   ).toBe(false);
 });
 

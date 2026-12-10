@@ -8,6 +8,7 @@ import {
 } from "../image-options.js";
 import type {
   ImageGenerateParams,
+  ImageModelCapabilities,
   ImageOutputOptions,
 } from "../image-types.js";
 
@@ -20,18 +21,24 @@ export function getZhenzhenImageDimensions(params: ImageGenerateParams) {
 export function validateZhenzhenImageOutputOptions(
   options: ImageOutputOptions,
   context: z.RefinementCtx,
+  gif: ImageModelCapabilities["gif"],
 ) {
   if (
     options.outputFormat === "gif" &&
     options.frameDurationMs !== undefined &&
-    options.frameDurationMs % 10 !== 0
+    gif?.frameDurationStepMs &&
+    options.frameDurationMs % gif.frameDurationStepMs !== 0
   )
     context.addIssue({
       code: "custom",
       path: ["frameDurationMs"],
-      message: "ZHENZHEN GIF frame duration must use 10ms increments.",
+      message: `ZHENZHEN GIF frame duration must use ${gif.frameDurationStepMs}ms increments.`,
     });
-  if (options.outputFormat === "gif" && options.complexity !== undefined)
+  if (
+    options.outputFormat === "gif" &&
+    gif?.excludeComplexity &&
+    options.complexity !== undefined
+  )
     context.addIssue({
       code: "custom",
       path: ["complexity"],
@@ -127,10 +134,14 @@ export const zhenzhenImageRequestSchema = z
   .strict()
   .superRefine((input, context) => {
     validateImageProviderOptions(input, context);
-    validateZhenzhenImageOutputOptions(input, context);
+    const capabilities = getZhenzhenImageCapabilities(input.model);
+    validateZhenzhenImageOutputOptions(
+      input,
+      context,
+      capabilities.imageCapabilities.gif,
+    );
     try {
       const options = resolveZhenzhenImageOptions(input);
-      const capabilities = getZhenzhenImageCapabilities(input.model);
       const outputCount = input.n ?? 1;
       if (outputCount > capabilities.imageCapabilities.maxOutputs)
         context.addIssue({
@@ -157,13 +168,17 @@ export const zhenzhenImageRequestSchema = z
           `${input.outputFormat} output is not supported for ${input.model}.`,
         );
       if (input.outputFormat === "svg") {
-        if (!capabilities.supportsSvgOutput || input.inputImages?.length)
+        const svg = capabilities.imageCapabilities.svg;
+        const mode = input.inputImages?.length
+          ? "image-to-image"
+          : "text-to-image";
+        if (!svg?.modes.includes(mode))
           throw new Error(
             "ZHENZHEN SVG output requires a GPT Image 2.6 model and text input.",
           );
-        if (input.svg?.model !== "gpt-5.4-mini")
+        if (svg.modelRequired && input.svg?.model !== svg.model)
           throw new Error(
-            'ZHENZHEN SVG output requires svg.model="gpt-5.4-mini".',
+            `ZHENZHEN SVG output requires svg.model="${svg.model}".`,
           );
       }
       const nativeSize = input.size;

@@ -13,7 +13,7 @@ export function getNanoBananaCapabilities(
   model: string,
 ): ImageModelCapabilities | undefined {
   const native = model.trim().toLowerCase().split(/[/:]/).at(-1)?.trim() ?? "";
-  if (isGeminiNanoBanana3(native))
+  if (isGeminiNanoBanana3(model))
     return {
       outputFormats: [],
       qualities: [],
@@ -23,7 +23,7 @@ export function getNanoBananaCapabilities(
       inputModes: ["text-to-image", "image-to-image"],
       maxInputImages: 14,
       maxOutputs: 1,
-      aspectRatios: Object.values(getGeminiImageCapabilities(native).ratios),
+      aspectRatios: Object.values(getGeminiImageCapabilities(model).ratios),
     };
   if (!isNanoBananaModelName(native)) return undefined;
   const supportsImageSize =

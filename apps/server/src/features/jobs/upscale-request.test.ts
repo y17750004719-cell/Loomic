@@ -50,8 +50,27 @@ it.each([
     expect(result).not.toHaveProperty("outputFormat");
     expect(result).not.toHaveProperty("size");
     expect(result).not.toHaveProperty("inputFidelity");
+    expect(result).not.toHaveProperty("task");
   },
 );
+
+it("adds the internal upscale task only with native support and keeps the 4K cap", () => {
+  const caps = { ...capability, resolutions: ["8k", "4k", "2k"] };
+  const request = { ...params, resolution: "8k" };
+  expect(
+    buildUpscaleGenerateParams(request, input, {
+      ...caps,
+      nativeUpscale: true,
+    }),
+  ).toMatchObject({ task: "upscale", resolution: "4k" });
+  const generic = buildUpscaleGenerateParams(
+    { ...request, task: "upscale" },
+    input,
+    caps,
+  );
+  expect(generic.resolution).toBe("4k");
+  expect(generic).not.toHaveProperty("task");
+});
 
 it("chooses the largest exact size among the closest ratios and preserves high fidelity when supported", () => {
   expect(

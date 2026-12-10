@@ -14,7 +14,7 @@ export function isGeminiNanoBanana21(model: string) {
 
 export function isGeminiNanoBanana3(model: string): boolean {
   const native = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
-  return /(?:^|[/_-])(?:gemini-)?nano[-_ ]banana[-_ ]3(?=$|-preview$|-latest$|-\d{4}-\d{2}-\d{2}$)/i.test(
+  return /(?:^|\/)(?:gemini-)?nano[-_ ]banana[-_ ]3(?:$|-(?:preview|latest|\d{4}-\d{2}-\d{2}|\d{8})(?:[-_](?:1k|2k|4k|8k))?$|[-_](?:1k|2k|4k|8k)(?:-(?:preview|latest|\d{4}-\d{2}-\d{2}|\d{8}))?$)/.test(
     native,
   );
 }
@@ -24,6 +24,9 @@ export function getGeminiImageCapabilities(model: string): {
   resolutions: string[];
   maxInputImages: number;
   supportsImageSize: boolean;
+  supportsTransparentBackground?: true;
+  supportsSvgLayering?: true;
+  supportsNativeUpscale?: true;
   defaultResolution?: string | undefined;
   thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
   defaultThinkingLevel?: ImageThinkingLevel | undefined;
@@ -51,6 +54,9 @@ export function getGeminiImageCapabilities(model: string): {
       defaultResolution: "1k",
       maxInputImages: 14,
       supportsImageSize: true,
+      supportsTransparentBackground: true,
+      supportsSvgLayering: true,
+      supportsNativeUpscale: true,
       thinkingLevels: ["minimal", "medium", "high"],
       defaultThinkingLevel: "medium",
     };
@@ -63,6 +69,7 @@ export function getGeminiImageCapabilities(model: string): {
         : flash31
           ? ["0.5k", "1k", "2k", "4k", "auto"]
           : ["1k", "2k", "4k", "auto"],
+    defaultResolution: flash25 || nanoBanana21 ? "1k" : "2k",
     maxInputImages: 14,
     supportsImageSize: !flash25,
     ...(flash31
@@ -72,7 +79,6 @@ export function getGeminiImageCapabilities(model: string): {
         }
       : nanoBanana21
         ? {
-            defaultResolution: "1k",
             thinkingLevels: ["minimal", "medium", "high"] as const,
             defaultThinkingLevel: "medium" as const,
           }
@@ -82,11 +88,41 @@ export function getGeminiImageCapabilities(model: string): {
 
 export function resolveGeminiImageOptions(
   input: ImageGenerationOptions &
-    ImageOutputOptions & { model?: string | undefined },
+    ImageOutputOptions & {
+      model?: string | undefined;
+      task?: "upscale" | undefined;
+    },
 ) {
   const caps = getGeminiImageCapabilities(input.model ?? "");
   if (input.quality !== undefined)
     throw new Error("Gemini images do not support quality.");
+  if (
+    input.outputFormat !== undefined &&
+    input.outputFormat !== "png" &&
+    !(input.outputFormat === "svg" && caps.supportsSvgLayering)
+  )
+    throw new Error(
+      "This Gemini model does not support the requested output format.",
+    );
+  if (
+    input.background !== undefined &&
+    (!caps.supportsTransparentBackground ||
+      !["auto", "opaque", "transparent"].includes(input.background))
+  )
+    throw new Error(
+      "This Gemini model does not support the requested background.",
+    );
+  if (input.background === "transparent" && input.outputFormat === "svg")
+    throw new Error("Transparent backgrounds require PNG or WebP output.");
+  if (
+    input.task !== undefined &&
+    (input.task !== "upscale" || !caps.supportsNativeUpscale)
+  )
+    throw new Error("This Gemini model does not support the requested task.");
+  if (input.task === "upscale" && input.outputFormat === "svg")
+    throw new Error("Gemini native upscale requires raster output.");
+  if (input.task === "upscale" && input.background !== undefined)
+    throw new Error("Gemini native upscale does not support a background.");
   const resolution =
     input.resolution ??
     caps.defaultResolution ??
@@ -114,6 +150,11 @@ export function resolveGeminiImageOptions(
     aspectRatio,
     resolution,
     ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(input.outputFormat !== undefined
+      ? { outputFormat: input.outputFormat }
+      : {}),
+    ...(input.background !== undefined ? { background: input.background } : {}),
+    ...(input.task !== undefined ? { task: input.task } : {}),
   };
 }
 

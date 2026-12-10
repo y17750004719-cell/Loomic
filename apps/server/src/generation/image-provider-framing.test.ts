@@ -200,7 +200,7 @@ it("omits empty Gemini framing and keeps generateContent MIME handling separate 
     prompt: "private prompt",
     aspectRatioMode: "provider" as const,
     resolution: "auto" as const,
-    inputImages: [`data:image/avif;base64,${data}`],
+    inputImages: [canvasReference],
   };
   const provider = new GoogleImageProvider("private-credential");
   await provider.generate(params);
@@ -210,7 +210,7 @@ it("omits empty Gemini framing and keeps generateContent MIME handling separate 
   const body = JSON.parse(String(init?.body));
   expect(body.generationConfig).not.toHaveProperty("imageConfig");
   expect(body.contents[0].parts[1]).toEqual({
-    inlineData: { data, mimeType: "image/avif" },
+    inlineData: { data, mimeType: "image/png" },
   });
   expect(logs).toHaveBeenCalledExactlyOnceWith("gemini_image_request", {
     provider: "google",
@@ -224,7 +224,14 @@ it("omits empty Gemini framing and keeps generateContent MIME handling separate 
   await expect(
     provider.generate({
       ...params,
+      inputImages: [`data:image/avif;base64,${data}`],
+    }),
+  ).rejects.toMatchObject({ code: "unsupported_input" });
+  await expect(
+    provider.generate({
+      ...params,
       model: "google-official/gemini-3-pro-image-preview",
+      inputImages: [`data:image/avif;base64,${data}`],
     }),
   ).rejects.toThrow(
     "Gemini Interactions does not support input image MIME type image/avif",
@@ -657,7 +664,8 @@ it.each([
   { options: { size: "512x512" }, message: /combined.*fixed/ },
   {
     options: { outputFormat: "gif" as const, resolution: "1k" as const },
-    message: /Lowprice GIF requires resolution=auto/,
+    message: /This model requires automatic size for GIF output/,
+    adapterMessage: /Lowprice GIF requires resolution=auto/,
   },
   {
     options: { outputFormat: "svg" as const },
@@ -665,7 +673,7 @@ it.each([
   },
 ])(
   "rejects invalid ZHENZHEN Auto options $options before fetch",
-  async ({ options, message }) => {
+  async ({ options, message, adapterMessage }) => {
     const native = "zhenzhen-image-g-v2.6-lowprice";
     const model = `ZHENZHEN/z-image:${native}`;
     const fetchMock = vi.fn<typeof fetch>();
@@ -684,7 +692,9 @@ it.each([
       ...options,
     };
     expect(() => prepareCanonicalImageRequest(input)).toThrow(message);
-    await expect(provider.createPrediction(input)).rejects.toThrow(message);
+    await expect(provider.createPrediction(input)).rejects.toThrow(
+      adapterMessage ?? message,
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   },
 );

@@ -37,10 +37,10 @@ export function ImageRegionEditor({
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
 
-  function point(event: PointerEvent<HTMLDivElement>): Point {
+  function point(event: PointerEvent<HTMLDivElement>): Point | null {
     const box = event.currentTarget.getBoundingClientRect();
     const img = image.current;
-    if (!img) return { x: 0, y: 0 };
+    if (!img || box.width <= 0 || box.height <= 0) return null;
     return {
       x: Math.round(
         Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) *
@@ -56,6 +56,7 @@ export function ImageRegionEditor({
     const origin = start.current;
     if (!origin) return;
     const end = point(event);
+    if (!end) return;
     setCrop({
       x: Math.min(origin.x, end.x),
       y: Math.min(origin.y, end.y),
@@ -92,8 +93,9 @@ export function ImageRegionEditor({
             className="relative w-fit touch-none select-none cursor-crosshair"
             onPointerDown={(event) => {
               if (!ready || busy || start.current || event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
               start.current = point(event);
+              if (!start.current) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
               move(event);
             }}
             onPointerMove={move}
@@ -114,13 +116,17 @@ export function ImageRegionEditor({
               className="pointer-events-none block max-h-[55vh] max-w-full"
               onError={() => setError("原图加载失败。")}
               onLoad={(event) => {
+                const { naturalWidth: width, naturalHeight: height } =
+                  event.currentTarget;
+                if (width <= 0 || height <= 0) {
+                  setReady(false);
+                  setCrop(undefined);
+                  setError("原图尺寸无效，无法裁剪。");
+                  return;
+                }
                 setReady(true);
-                setCrop({
-                  x: 0,
-                  y: 0,
-                  width: event.currentTarget.naturalWidth,
-                  height: event.currentTarget.naturalHeight,
-                });
+                setError("");
+                setCrop({ x: 0, y: 0, width, height });
               }}
             />
             {crop && img && ready && (

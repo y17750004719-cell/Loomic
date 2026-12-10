@@ -1,67 +1,23 @@
-import type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
+import type {
+  ImageBackground,
+  ImageComplexity,
+  ImageModelCapabilities,
+  ImageOutputFormat,
+  ImageSvgOptions,
+  ImageThinkingLevel,
+} from "@loomic/addon-sdk/image-capabilities";
 
-export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif" | "svg";
-export type ImageBackground = "auto" | "opaque" | "transparent";
-export type ImageComplexity = "low" | "medium" | "high";
-export type ImageGenerationMode = "text-to-image" | "image-to-image";
-export type ImageThinkingLevel = "minimal" | "medium" | "high";
-export type ImageSvgReasoningEffort =
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max";
-
-export interface ImageSvgOptions {
-  model?: string | undefined;
-  reasoning?: { effort?: ImageSvgReasoningEffort | undefined } | undefined;
-}
-
-export interface ImageModelCapabilities {
-  outputFormats: readonly ImageOutputFormat[];
-  qualities: readonly string[];
-  resolutions: readonly string[];
-  defaultResolution?: string | undefined;
-  /** Native request-body fields supported by this model on its selected protocol. */
-  requestFields?: readonly string[] | undefined;
-  supportsEditMask?: boolean | undefined;
-  layerDecomposition?: "parameter" | "dedicated-model" | undefined;
-  customSize?: ImageCustomSizeBounds | undefined;
-  /** Provider-native aspect ratios accepted without converting to pixels. */
-  aspectRatios?: readonly string[] | undefined;
-  providerAspectRatio?:
-    | "size-auto"
-    | "size-auto-with-resolution"
-    | "aspect-ratio-auto"
-    | "omit";
-  inputModes: readonly ImageGenerationMode[];
-  maxInputImages?: number | undefined;
-  maxOutputs: number;
-  thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
-  defaultThinkingLevel?: ImageThinkingLevel | undefined;
-  supportsCustomSize?: boolean | undefined;
-  supportsExactSize?: boolean | undefined;
-  exactSizes?: readonly string[] | undefined;
-  backgrounds?: readonly ImageBackground[] | undefined;
-  supportsOutputCompression?: boolean | undefined;
-  moderationLevels?: readonly ("auto" | "low")[] | undefined;
-  complexityLevels?: readonly ImageComplexity[] | undefined;
-  inputFidelities?: readonly ("high" | "low")[] | undefined;
-  svg?: {
-    modes: readonly ImageGenerationMode[];
-    model?: string | undefined;
-    modelRequired?: boolean | undefined;
-    reasoningEfforts: readonly ImageSvgReasoningEffort[];
-  };
-  gif?: {
-    modes: readonly ImageGenerationMode[];
-    frameCountRange: readonly [number, number];
-    minFrameDurationMs: number;
-    frameDurationStepMs?: number | undefined;
-  };
-}
+export type {
+  ImageOutputFormat,
+  ImageBackground,
+  ImageComplexity,
+  ImageGenerationMode,
+  ImageThinkingLevel,
+  ImageSvgReasoningEffort,
+  ImageSvgOptions,
+  LayerDecompositionCapabilities,
+  ImageModelCapabilities,
+} from "@loomic/addon-sdk/image-capabilities";
 
 export type ImageOutputOptions = {
   outputFormat?: ImageOutputFormat | undefined;
@@ -124,6 +80,11 @@ export interface LayerDecompositionProviderParams {
   model: string;
   image: string;
   prompt?: string | undefined;
+  numLayers?: number | undefined;
+  layers?: readonly string[] | undefined;
+  resolution?: string | undefined;
+  aspectRatio?: string | undefined;
+  seed?: number | undefined;
 }
 
 export interface RawDecomposedLayer {

@@ -73,18 +73,26 @@ describe("image size contract", () => {
     });
   });
 
-  it("keeps size independent of all four qualities and provides defaults", () => {
+  it("keeps size independent of quality and provides defaults", () => {
     expect(resolveImageOptions({})).toMatchObject({
       ratio: "square",
       resolution: "2k",
       quality: "high",
     });
-    for (const quality of ["auto", "low", "medium", "high"] as const) {
+    for (const quality of [
+      "auto",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ] as const) {
       const options = resolveImageOptions({
         aspectRatio: "16:9",
         resolution: "1k",
         quality,
       });
+      expect(options.quality).toBe(quality);
       expect(calculateImageSize(options.ratio, options.resolution)).toEqual({
         width: 1280,
         height: 720,

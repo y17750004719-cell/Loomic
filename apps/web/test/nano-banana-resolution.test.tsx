@@ -9,11 +9,18 @@ import {
   getImageParameterChoices,
   normalizeWorkflowImageSettings,
 } from "@/providers/image-options";
+import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
 import {
   getGeminiImageCapabilities,
   getOpenAIImageCapabilities,
 } from "@loomic/shared";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -275,3 +282,38 @@ it.each([nano21, pro, nano3])(
     ).not.toHaveProperty("resolution");
   },
 );
+
+it("shows the declared quality choices for Zhenzhen 2.5 low-price without a format picker", () => {
+  const native = "zhenzhen-image-g-v2.5-lowprice";
+  const model = {
+    id: `ZHENZHEN/z-image:${native}`,
+    model: native,
+    displayName: native,
+    provider: "zhenzhen",
+    description: "",
+    imageCapabilities: getZhenzhenImageCapabilities(native).imageCapabilities,
+  };
+  render(<CanvasSettings model={model} />);
+  expect(
+    within(screen.getByRole("group", { name: "质量" })).getByRole("button", {
+      name: "最高",
+    }),
+  ).toBeEnabled();
+  expect(
+    screen.queryByRole("group", { name: "输出格式" }),
+  ).not.toBeInTheDocument();
+});
+
+it.each([
+  "gemini-2.5-flash-image",
+  "gemini-3.1-flash-image",
+  "gemini-3-pro-image",
+  "nano-banana-2.1",
+])("hides the single PNG format selector for %s", (native) => {
+  const { gemini } = catalogModels(native, native);
+  expect(getImageParameterChoices(gemini.id, gemini).formats).toEqual(["png"]);
+  render(<CanvasSettings model={gemini} />);
+  expect(
+    screen.queryByRole("group", { name: "输出格式" }),
+  ).not.toBeInTheDocument();
+});

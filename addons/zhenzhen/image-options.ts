@@ -3,6 +3,7 @@ import type {
   ImageGenerationOptions,
   ImageModelCapabilities,
   ImageOutputOptions,
+  LayerDecompositionCapabilities,
 } from "./image-types.js";
 
 export interface ZhenzhenImageOptions {
@@ -52,6 +53,26 @@ export const ZHENZHEN_NB3_ASPECT_RATIOS: readonly string[] =
 const ZHENZHEN_NB3_RESOLUTIONS = ["1k", "2k", "4k", "8k"];
 export const ZHENZHEN_NB3_LAYER_MODEL =
   "zhenzhen-image-nb-3-layer-decomposition";
+export const ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL =
+  "zhenzhen-image-nb-3-layer-decomposition-lowprice";
+
+function isZhenzhenLayerModel(id: string | undefined) {
+  return (
+    id === ZHENZHEN_NB3_LAYER_MODEL || id === ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL
+  );
+}
+
+const layerOptions = {
+  maxPromptLength: 10_000,
+  numLayersRange: [3, 6],
+  defaultNumLayers: 4,
+  supportsNamedLayers: true,
+  maxLayerDescriptionLength: 500,
+  resolutions: ["1k", "2k", "4k"],
+  defaultResolution: "2k",
+  aspectRatios: ["auto", ...ZHENZHEN_NB3_ASPECT_RATIOS],
+  defaultAspectRatio: "auto",
+} satisfies LayerDecompositionCapabilities;
 
 export function getZhenzhenNb3Variant(model: string) {
   const id = model.split(":").at(-1)?.trim().toLowerCase();
@@ -106,12 +127,9 @@ export function resolveZhenzhenImageOptions(input: ZhenzhenImageInput) {
   const resolution = fixedStillSize
     ? "1k"
     : (input.resolution ??
-      imageCapabilities.defaultResolution ??
       (input.outputFormat === "gif"
         ? "auto"
-        : resolutions.includes("2k")
-          ? "2k"
-          : "1k"));
+        : (imageCapabilities.defaultResolution ?? resolutions[0] ?? "1k")));
   const quality = /^zhenzhen-image-nb-/i.test(nativeModel)
     ? input.quality
     : (input.quality ?? "high");
@@ -119,10 +137,7 @@ export function resolveZhenzhenImageOptions(input: ZhenzhenImageInput) {
     throw new Error(
       "ZHENZHEN resolution must be 0.5k, 1k, 2k, 4k, 8k or auto.",
     );
-  if (
-    nativeModel === ZHENZHEN_NB3_LAYER_MODEL &&
-    !resolutions.includes(resolution)
-  )
+  if (isZhenzhenLayerModel(nativeModel) && !resolutions.includes(resolution))
     throw new Error(
       `ZHENZHEN model supports resolutions: ${resolutions.join(", ")}.`,
     );
@@ -188,8 +203,7 @@ export function calculateZhenzhenImageSize(input: ZhenzhenImageInput) {
   const resolutionIndex = ZHENZHEN_NB3_RESOLUTIONS.indexOf(options.resolution);
   const preset =
     getZhenzhenNb3Variant(input.model ?? "") ||
-    input.model?.split(":").at(-1)?.trim().toLowerCase() ===
-      ZHENZHEN_NB3_LAYER_MODEL
+    isZhenzhenLayerModel(input.model?.split(":").at(-1)?.trim().toLowerCase())
       ? ZHENZHEN_NB3_SIZES[options.aspectRatio]?.[resolutionIndex]
       : !nativeSize
         ? ZHENZHEN_PIXEL_PRESETS[options.ratio]?.[resolutionIndex]
@@ -242,17 +256,25 @@ export const ZHENZHEN_IMAGE_QUALITIES = [
 export function getZhenzhenImageCapabilities(model: string) {
   const id = model.split(":").at(-1)?.trim().toLowerCase() ?? "";
   const nb3Variant = getZhenzhenNb3Variant(id);
-  const isLayerModel = id === ZHENZHEN_NB3_LAYER_MODEL;
+  const isLayerModel = isZhenzhenLayerModel(id);
   if (nb3Variant || isLayerModel) {
     const maxInputImages = isLayerModel ? 1 : 14;
     const resolutions = isLayerModel
-      ? ZHENZHEN_NB3_RESOLUTIONS.slice(0, 3)
+      ? layerOptions.resolutions
       : ZHENZHEN_NB3_RESOLUTIONS;
     const imageCapabilities: ImageModelCapabilities = {
       ...(nb3Variant === "lowprice" || isLayerModel
         ? { providerAspectRatio: "aspect-ratio-auto" }
         : {}),
-      ...(isLayerModel ? { layerDecomposition: "dedicated-model" } : {}),
+      ...(isLayerModel
+        ? {
+            layerDecomposition: "dedicated-model",
+            layerDecompositionOptions: {
+              ...layerOptions,
+              supportsSeed: id === ZHENZHEN_NB3_LAYER_MODEL,
+            },
+          }
+        : {}),
       outputFormats: isLayerModel ? ["png"] : [],
       qualities: [],
       resolutions,
@@ -309,6 +331,7 @@ export function getZhenzhenImageCapabilities(model: string) {
       ? []
       : ["auto", "low", "medium", "high", "xhigh", "max"],
     resolutions,
+    defaultResolution: resolutions.includes("2k") ? "2k" : "1k",
     inputModes:
       maxInputImages > 1
         ? ["text-to-image", "image-to-image"]
@@ -318,12 +341,8 @@ export function getZhenzhenImageCapabilities(model: string) {
     ...(supportsExactSize
       ? {
           supportsExactSize: true,
-          ...(isOfficial
-            ? {
-                supportsCustomSize: true,
-                customSize: ZHENZHEN_CUSTOM_SIZE_BOUNDS,
-              }
-            : {}),
+          customSize: ZHENZHEN_CUSTOM_SIZE_BOUNDS,
+          ...(isOfficial ? { supportsCustomSize: true } : {}),
         }
       : {}),
     ...(supportsOutputFormat
@@ -332,6 +351,7 @@ export function getZhenzhenImageCapabilities(model: string) {
           backgrounds: ["auto", "opaque", "transparent"],
           supportsOutputCompression: true,
           moderationLevels: ["auto", "low"],
+          defaultModeration: "low",
         }
       : {}),
     ...(isNanoBanana || isLowprice
@@ -382,6 +402,10 @@ export function getZhenzhenImageCapabilities(model: string) {
             frameCountRange: [2, 16] as const,
             minFrameDurationMs: 20,
             frameDurationStepMs: 10,
+            defaultFrameCount: 9,
+            defaultFrameDurationMs: 200,
+            excludeComplexity: true,
+            ...(isLowprice ? { requiresAutoSize: true } : {}),
           },
         }
       : {}),

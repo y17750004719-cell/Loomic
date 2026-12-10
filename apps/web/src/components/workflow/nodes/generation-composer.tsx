@@ -10,18 +10,18 @@ import { supportedResolutions } from "@/lib/media-display-dimensions";
 import { getVideoAddon, mediaAddons } from "@/providers/addons";
 import {
   type ImageSettingsValue,
+  type WorkflowImageSettings,
   calculateImageSizeForModel,
   getImageParameterChoices,
-  normalizeImageOutputOptionsForModel,
   normalizeWorkflowImageSettings,
   readWorkflowImageSettings,
 } from "@/providers/image-options";
-import { isLayerDecompositionOnlyModel } from "@loomic/shared";
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
+  isLayerDecompositionOnlyModel,
 } from "@loomic/shared";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ImageReference, WorkflowNodeData } from "../types";
 import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
 import { resolveOrderedNodeReferences } from "../utils/reference-order";
@@ -118,85 +118,44 @@ export function GenerationComposer({
   const [showParamsPopover, setShowParamsPopover] = useState(false);
   const [videoOptionsValid, setVideoOptionsValid] = useState(true);
   const patch = (value: Partial<WorkflowNodeData>) => updateNodeData(id, value);
-  const resolutionChoices = getImageParameterChoices(
-    model,
-    imageModel,
-    imageMode,
-  ).resolutions;
+  const choices = getImageParameterChoices(model, imageModel, imageMode);
+  const [customRatioDraft, setCustomRatioDraft] = useState<string>();
+  const normalized = isVideo
+    ? {}
+    : normalizeWorkflowImageSettings(model, imageModel, data, imageMode);
   const resolution = isVideo
     ? (data.resolution ?? "720p")
-    : data.resolution && resolutionChoices.includes(data.resolution)
-      ? data.resolution
-      : imageCapabilities?.defaultResolution &&
-          resolutionChoices.includes(imageCapabilities.defaultResolution)
-        ? imageCapabilities.defaultResolution
-        : resolutionChoices.includes("2k")
-          ? "2k"
-          : (resolutionChoices[0] ?? "2k");
-  const choices = getImageParameterChoices(
-    model,
-    imageModel,
-    imageMode,
-    isVideo ? undefined : resolution,
-  );
-  const ratioOptions = Object.values(choices.ratios);
-  const aspectRatio = ratioOptions.length
-    ? (data.aspectRatio ??
-      (ratioOptions.includes("1:1") ? "1:1" : ratioOptions[0]))
-    : undefined;
+    : (normalized.resolution ?? "");
+  const aspectRatio = customRatioDraft ?? normalized.aspectRatio;
   const ratio =
-    aspectRatio === IMAGE_ASPECT_RATIO_AUTO ||
-    (aspectRatio && ratioOptions.includes(aspectRatio))
+    customRatioDraft === undefined &&
+    (aspectRatio === IMAGE_ASPECT_RATIO_AUTO ||
+      (aspectRatio && Object.values(choices.ratios).includes(aspectRatio)))
       ? aspectRatio
       : "custom";
   const customRatio =
     ratio === IMAGE_ASPECT_RATIO_AUTO ? "1:1" : (aspectRatio ?? "1:1");
-  const outputOptions: ImageSettingsValue = {
-    aspectRatio: ratioOptions.length ? data.aspectRatio : undefined,
-    resolution,
-    size: ratio === IMAGE_ASPECT_RATIO_AUTO ? undefined : data.size,
-    inputFidelity: data.inputFidelity,
-    quality: data.quality,
-    outputFormat: data.outputFormat,
-    background: data.background,
-    outputCompression: data.outputCompression,
-    complexity: data.complexity,
-    moderation: data.moderation,
-    frameCount: data.frameCount,
-    frameDurationMs: data.frameDurationMs,
-    svg: data.svg,
-  };
-  const normalizedOutputOptions = normalizeImageOutputOptionsForModel(
-    imageModel,
-    outputOptions,
-    imageMode,
-  );
-  const patchImageSettings = (value: ImageSettingsValue) =>
-    patch({
-      ...readWorkflowImageSettings({}),
-      thinkingLevel: data.thinkingLevel,
-      ...normalizeImageOutputOptionsForModel(imageModel, value, imageMode),
-    });
-  const quality = choices.qualities.length
-    ? (normalizedOutputOptions.quality ?? data.quality ?? "high")
-    : "";
-  const thinkingLevel =
-    imageCapabilities?.thinkingLevels?.find(
-      (level) => level === data.thinkingLevel,
-    ) ??
-    imageCapabilities?.defaultThinkingLevel ??
-    imageCapabilities?.thinkingLevels?.[0] ??
-    "medium";
+  const patchImageSettings = (value: WorkflowImageSettings) =>
+    patch(
+      readWorkflowImageSettings(
+        normalizeWorkflowImageSettings(model, imageModel, value, imageMode),
+      ),
+    );
+  const previousImageMode = useRef(imageMode);
+  useEffect(() => {
+    if (isVideo || !imageModel || previousImageMode.current === imageMode)
+      return;
+    previousImageMode.current = imageMode;
+    updateNodeData(
+      id,
+      readWorkflowImageSettings(
+        normalizeWorkflowImageSettings(model, imageModel, data, imageMode),
+      ),
+    );
+  }, [data, id, imageMode, imageModel, isVideo, model, updateNodeData]);
   const maxInputImages = imageCapabilities?.maxInputImages ?? 14;
   const canUseImageInputs =
     imageCapabilities?.inputModes.includes("image-to-image") ?? true;
-  const svgTextOnly =
-    data.outputFormat === "svg" &&
-    !getImageParameterChoices(
-      model,
-      imageModel,
-      "image-to-image",
-    ).formats.includes("svg");
   let dimensions: { width: number; height: number } | undefined;
   let sizeError: string | null = null;
   if (!isVideo) {
@@ -205,8 +164,8 @@ export function GenerationComposer({
         dimensions = calculateImageSizeForModel(
           {
             model,
-            ...normalizedOutputOptions,
-            resolution,
+            ...normalized,
+            aspectRatio,
           },
           imageModel,
         );
@@ -218,12 +177,11 @@ export function GenerationComposer({
       !imageCapabilities?.providerAspectRatio
     )
       sizeError = UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO;
-    if (data.outputFormat === "svg" && !choices.formats.includes("svg"))
-      sizeError = "此模型当前模式不支持 SVG；请移除参考图或切换输出格式。";
   }
   const changeImageModel = (nextModel: string) => {
     const info = imageModels.find((item) => item.id === nextModel);
     if (nextModel === model) return;
+    setCustomRatioDraft(undefined);
     const saved = data.imageSettingsByModel ?? {};
     const next = Object.hasOwn(saved, nextModel) ? saved[nextModel] : undefined;
     const history = Object.fromEntries(
@@ -302,7 +260,6 @@ export function GenerationComposer({
               disabled={
                 blocked ||
                 !canUseImageInputs ||
-                svgTextOnly ||
                 incoming.length >= maxInputImages
               }
             />
@@ -432,10 +389,10 @@ export function GenerationComposer({
           ratio={ratio}
           customRatio={customRatio}
           resolution={resolution}
-          quality={quality}
-          thinkingLevel={thinkingLevel}
-          outputFormat={data.outputFormat}
-          outputOptions={normalizedOutputOptions}
+          quality={normalized.quality ?? ""}
+          thinkingLevel={normalized.thinkingLevel ?? "medium"}
+          outputFormat={normalized.outputFormat}
+          outputOptions={normalized}
           imageMode={imageMode}
           dimensions={dimensions}
           sizeError={sizeError}
@@ -445,36 +402,54 @@ export function GenerationComposer({
           currentModel={imageModel}
           choices={choices}
           uploading={uploading || pendingConnection}
-          handleAspectRatioChange={(nextRatio, nextResolution = resolution) =>
-            patch({
-              aspectRatio: nextRatio,
+          handleAspectRatioChange={(
+            aspectRatio,
+            nextResolution = resolution,
+          ) => {
+            setCustomRatioDraft(undefined);
+            patchImageSettings({
+              ...normalized,
+              aspectRatio,
+              aspectRatioMode: undefined,
               resolution: nextResolution,
               size: undefined,
-            })
-          }
-          handleCustomRatioChange={(aspectRatio) =>
-            patch({
+            });
+          }}
+          handleCustomRatioChange={(aspectRatio) => {
+            setCustomRatioDraft(aspectRatio);
+            patchImageSettings({
+              ...normalized,
               aspectRatio,
+              aspectRatioMode: undefined,
               size: undefined,
-            })
-          }
+            });
+          }}
           handleResolutionChange={(resolution) =>
-            patch({
-              resolution,
-              size: undefined,
-            })
+            patchImageSettings({ ...normalized, resolution, size: undefined })
           }
-          handleQualityChange={(quality) => patch({ quality })}
+          handleQualityChange={(quality) =>
+            patchImageSettings({ ...normalized, quality })
+          }
           handleThinkingLevelChange={(thinkingLevel) =>
-            patch({ thinkingLevel })
+            patchImageSettings({ ...normalized, thinkingLevel })
           }
           handleOutputFormatChange={(outputFormat) =>
             patchImageSettings({
-              ...normalizedOutputOptions,
+              ...normalized,
               outputFormat: outputFormat as ImageSettingsValue["outputFormat"],
+              ...(outputFormat === "gif" ? { size: undefined } : {}),
+              ...(outputFormat === "gif" && choices.resolutions.includes("auto")
+                ? { resolution: "auto" }
+                : {}),
             })
           }
-          handleOutputOptionsChange={patchImageSettings}
+          handleOutputOptionsChange={(value) => {
+            setCustomRatioDraft(undefined);
+            patchImageSettings({
+              ...value,
+              thinkingLevel: normalized.thinkingLevel,
+            });
+          }}
           handleModelChange={changeImageModel}
           handleGenerate={() => runNode(id)}
         />

@@ -101,10 +101,6 @@ export function getImageAddon(model: unknown) {
 export function getVideoAddon(model: unknown) {
   return mediaAddons.find((a) => a.ownsVideo(model));
 }
-export function getOptionsAddon(provider: string | undefined) {
-  return mediaAddons.find((a) => a.manifest.id === provider);
-}
-
 export const imageActionAdapters = providerAddons.flatMap((addon) =>
   "imageActions" in addon ? [addon.imageActions] : [],
 );

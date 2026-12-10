@@ -8,6 +8,7 @@ import {
   historyKey,
   replayHistory,
 } from "@/components/workflow/utils/history";
+import { resolveNodeReferenceImage } from "@/components/workflow/utils/reference-order";
 import {
   mergeWorkflowRemote,
   reconcileWorkflowNodes,
@@ -55,6 +56,36 @@ const agent = (): WorkflowNode => ({
 });
 
 describe("workflow editing while generation completes", () => {
+  it("uses the same 256px thumbnail for SVG inputs and generated references", () => {
+    const assetId = "vector/image";
+    const mimeType = "image/svg+xml";
+    const generated = { ...output("svg"), assetId, mimeType };
+    const input: WorkflowNode = {
+      ...node("input"),
+      type: "image-input",
+      data: { label: "SVG", assetId, fileName: "vector.svg" },
+    };
+    const generator = {
+      ...node("generator"),
+      data: {
+        label: "SVG",
+        outputs: [generated],
+        currentOutputId: generated.id,
+      },
+    };
+    for (const source of [input, generator]) {
+      const [item] = getWorkflowImageItems([source]);
+      expect(item?.thumbnailUrl).toMatch(
+        /\/api\/uploads\/vector%2Fimage\/preview\?size=256$/,
+      );
+      expect(resolveNodeReferenceImage(source)).toMatchObject({
+        assetId,
+        mimeType,
+        imageUrl: item?.thumbnailUrl,
+      });
+    }
+  });
+
   it("uses persisted image MIME, then extension, before its legacy fallback", () => {
     const image = (data: Partial<WorkflowNode["data"]>): WorkflowNode => ({
       id: "input",

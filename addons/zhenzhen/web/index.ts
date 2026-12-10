@@ -7,11 +7,6 @@ import {
   isZhenzhenImageModel,
   resolveZhenzhenImageOptions,
 } from "../image-options.js";
-import {
-  getZhenzhenImageOutputSummary,
-  normalizeZhenzhenImageOutputOptions,
-} from "./image-options.js";
-import { ZhenzhenImageSettings } from "./image-settings.js";
 import { ZhenzhenSettingsForm } from "./settings-form.js";
 import {
   ownsVideo,
@@ -43,9 +38,6 @@ export const zhenzhenWebPlugin = {
   calculateImageSize: calculateZhenzhenImageSize,
   getImageCapabilities: getZhenzhenImageCapabilities,
   imageRatios: ZHENZHEN_IMAGE_RATIOS,
-  imageOutputSummary: getZhenzhenImageOutputSummary,
-  normalizeImageOutputOptions: normalizeZhenzhenImageOutputOptions,
-  ImageSettings: ZhenzhenImageSettings,
 };
 
 export { zhenzhenWebPlugin as providerPlugin };

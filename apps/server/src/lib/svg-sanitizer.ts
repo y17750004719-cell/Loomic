@@ -2,7 +2,7 @@ import { DOMParser, type Element, XMLSerializer } from "@xmldom/xmldom";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
-const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_NODES = 20_000;
 const MAX_DEPTH = 128;
 const MAX_ATTRIBUTE_LENGTH = 65_536;
@@ -12,6 +12,7 @@ const ELEMENTS = new Set([
   "defs",
   "path",
   "rect",
+  "image",
   "circle",
   "ellipse",
   "line",
@@ -50,6 +51,9 @@ const ATTRIBUTES = new Set([
   "r",
   "rx",
   "ry",
+  "fx",
+  "fy",
+  "fr",
   "x1",
   "y1",
   "x2",
@@ -69,6 +73,8 @@ const ATTRIBUTES = new Set([
   "stroke-dashoffset",
   "stroke-miterlimit",
   "opacity",
+  "clip-path",
+  "mask",
   "color",
   "display",
   "visibility",
@@ -77,6 +83,9 @@ const ATTRIBUTES = new Set([
   "font-style",
   "font-weight",
   "text-anchor",
+  "letter-spacing",
+  "word-spacing",
+  "text-decoration",
   "dominant-baseline",
   "textlength",
   "lengthadjust",
@@ -103,6 +112,8 @@ const ATTRIBUTES = new Set([
 ]);
 const LOCAL_URL = /^url\(\s*(['"]?)#[\w:.-]+\1\s*\)$/i;
 const LOCAL_FRAGMENT = /^#[\w:.-]+$/;
+const RASTER_DATA_URI =
+  /^data:image\/(?:png|jpeg|webp);base64,[\t\r\n ]*[A-Za-z0-9+/][A-Za-z0-9+/=\t\r\n ]*$/i;
 
 function hasUnsafeControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index++) {
@@ -114,16 +125,19 @@ function hasUnsafeControlCharacters(value: string): boolean {
 }
 
 export function sanitizeSvg(input: Buffer | string): Buffer {
+  if (Buffer.isBuffer(input) && input.length > MAX_BYTES)
+    throw new Error("Invalid or oversized SVG document.");
   const source = typeof input === "string" ? input : input.toString("utf8");
   const byteLength = Buffer.byteLength(source);
   if (!byteLength || byteLength > MAX_BYTES || /<!DOCTYPE\b/i.test(source))
     throw new Error("Invalid or oversized SVG document.");
 
+  // Parsing as SVG gives a bare root the SVG namespace.
   const document = new DOMParser({
     onError(_level, message) {
       throw new Error(`Invalid SVG document: ${message}`);
     },
-  }).parseFromString(source, "image/svg+xml");
+  }).parseFromString(source.replace(/^\uFEFF/, ""), "image/svg+xml");
   const root = document.documentElement;
   if (
     !root ||
@@ -160,27 +174,24 @@ export function sanitizeSvg(input: Buffer | string): Buffer {
         (name === "xmlns:xlink" && value === XLINK_NS) ||
         (name === "xml:space" &&
           attribute.namespaceURI === "http://www.w3.org/XML/1998/namespace");
-      const localReference =
-        (name === "href" || name === "xlink:href") &&
-        LOCAL_FRAGMENT.test(value);
+      const reference = name === "href" || name === "xlink:href";
       const safeValue =
-        rawValue.length <= MAX_ATTRIBUTE_LENGTH &&
         !hasUnsafeControlCharacters(rawValue) &&
-        !/javascript:|data:|https?:|file:|blob:|@import|expression\s*\(/i.test(
-          value,
-        ) &&
-        (!/url\s*\(/i.test(value) || LOCAL_URL.test(value));
+        (reference
+          ? element.localName === "image"
+            ? RASTER_DATA_URI.test(value)
+            : LOCAL_FRAGMENT.test(value)
+          : rawValue.length <= MAX_ATTRIBUTE_LENGTH &&
+            !/javascript:|data:|https?:|file:|blob:|@import|expression\s*\(/i.test(
+              value,
+            ) &&
+            (!/url\s*\(/i.test(value) || LOCAL_URL.test(value)));
       const safeName = ATTRIBUTES.has(name);
       const safeNamespace =
         !attribute.namespaceURI ||
         namespaceAllowed ||
         (name === "xlink:href" && attribute.namespaceURI === XLINK_NS);
-      if (
-        !safeName ||
-        !safeNamespace ||
-        (!namespaceAllowed && !localReference && !safeValue) ||
-        ((name === "href" || name === "xlink:href") && !localReference)
-      )
+      if (!safeName || !safeNamespace || (!namespaceAllowed && !safeValue))
         element.removeAttributeNode(attribute);
     }
 
@@ -194,11 +205,12 @@ export function sanitizeSvg(input: Buffer | string): Buffer {
         element.removeChild(child);
       } else if (child.nodeType === 1) {
         stack.push({ element: child as Element, depth: depth + 1 });
-      } else if (
-        child.nodeType === 3 &&
-        (child.nodeValue?.length ?? 0) > 100_000
-      ) {
-        throw new Error("SVG text exceeds the supported limit.");
+      } else if (child.nodeType === 3 || child.nodeType === 4) {
+        const text = child.nodeValue ?? "";
+        if (text.length > 100_000)
+          throw new Error("SVG text exceeds the supported limit.");
+        if (child.nodeType === 4)
+          element.replaceChild(document.createTextNode(text), child);
       }
     }
   }

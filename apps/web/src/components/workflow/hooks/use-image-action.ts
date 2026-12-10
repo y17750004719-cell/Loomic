@@ -108,6 +108,9 @@ export function useImageAction(
                   binding,
                   note: action.note ?? "",
                   requestId: idempotencyKey,
+                  ...(pending.decomposeOptions
+                    ? { options: pending.decomposeOptions }
+                    : {}),
                 })
               ).job.id
             : binding && action.kind === "upscale"

@@ -151,6 +151,45 @@ describe("official model rules", () => {
       ).toBe("auto");
     },
   );
+  it("resolves advanced Gemini model options only for Nano Banana 3", () => {
+    const model = "nano-banana-3";
+    expect(getGeminiImageCapabilities(model)).toMatchObject({
+      supportsTransparentBackground: true,
+      supportsSvgLayering: true,
+      supportsNativeUpscale: true,
+    });
+    for (const options of [
+      { background: "auto" },
+      { background: "opaque", outputFormat: "svg" },
+      { background: "transparent", outputFormat: "png" },
+      { task: "upscale" },
+    ] as const) {
+      expect(resolveGeminiImageOptions({ model, ...options })).toMatchObject(
+        options,
+      );
+      expect(() =>
+        resolveGeminiImageOptions({
+          model: "gemini-nano-banana-2.1",
+          ...options,
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      resolveGeminiImageOptions({
+        model,
+        outputFormat: "svg",
+        background: "transparent",
+      }),
+    ).toThrow();
+    expect(() =>
+      resolveGeminiImageOptions({ model, outputFormat: "webp" }),
+    ).toThrow();
+    for (const background of ["auto", "opaque", "transparent"] as const)
+      expect(() =>
+        resolveGeminiImageOptions({ model, task: "upscale", background }),
+      ).toThrow("upscale does not support a background");
+  });
+
   it("uses Nano Banana 2.1 Gemini capabilities and defaults", () => {
     const model = "gemini-nano-banana-2.1";
     expect(getGeminiImageCapabilities(model)).toMatchObject({

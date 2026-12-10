@@ -11,6 +11,7 @@ import { fileTypeFromBuffer } from "file-type";
 import OpenAI, { toFile } from "openai";
 
 import { structuredLogger } from "../../utils/structured-logger.js";
+import { assertCapabilities } from "../image-capabilities.js";
 import { imageOutputOptionsSchema } from "../image-options.js";
 import type {
   GeneratedImage,
@@ -205,33 +206,17 @@ export class OpenAIImageProvider implements ImageProvider {
         "unsupported_option",
         UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
       );
-    const hasOutputOptions = Boolean(
-      params.outputFormat ||
-        (params.n !== undefined &&
-          !(capabilities.supportsAspectRatio && params.n === 1)) ||
-        params.background ||
-        params.outputCompression !== undefined ||
-        params.complexity ||
-        params.moderation ||
-        params.frameCount !== undefined ||
-        params.frameDurationMs !== undefined ||
-        params.svg,
-    );
-    if (hasOutputOptions && !capabilities.supportsOutputFormat) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        `Image output options are not enabled for ${model}.`,
-      );
-    }
-    if (params.outputFormat === "gif" && !capabilities.supportsGifAnimation) {
+    const caps = entry?.imageCapabilities ?? capabilities.imageCapabilities;
+    if (params.task !== undefined)
+      assertCapabilities(caps, { task: params.task });
+    if (params.outputFormat === "gif" && !caps.gif) {
       throw new GenerationError(
         this.name,
         "unsupported_format",
         `GIF animation is not enabled for ${model}.`,
       );
     }
-    if (params.outputFormat === "svg" && !capabilities.supportsSvgOutput) {
+    if (params.outputFormat === "svg" && !caps.svg) {
       throw new GenerationError(
         this.name,
         "unsupported_format",
@@ -288,7 +273,10 @@ export class OpenAIImageProvider implements ImageProvider {
         "unsupported_format",
         `${params.outputFormat} output is not supported for ${model}.`,
       );
-    if (params.outputFormat === "gif" && params.inputImages?.length) {
+    const mode = params.inputImages?.length
+      ? "image-to-image"
+      : "text-to-image";
+    if (params.outputFormat === "gif" && !caps.gif?.modes.includes(mode)) {
       throw new GenerationError(
         this.name,
         "unsupported_format",
@@ -315,7 +303,10 @@ export class OpenAIImageProvider implements ImageProvider {
         "unsupported_option",
         "SVG and GIF output require n=1.",
       );
-    if (params.complexity && !capabilities.supportsComplexity) {
+    if (
+      params.complexity &&
+      !caps.complexityLevels?.includes(params.complexity)
+    ) {
       throw new GenerationError(
         this.name,
         "unsupported_option",
@@ -323,10 +314,7 @@ export class OpenAIImageProvider implements ImageProvider {
       );
     }
     if (params.outputFormat === "svg") {
-      const mode = params.inputImages?.length
-        ? "image-to-image"
-        : "text-to-image";
-      const svg = capabilities.imageCapabilities.svg;
+      const svg = caps.svg;
       if (!svg?.modes.includes(mode))
         throw new GenerationError(
           this.name,
@@ -672,33 +660,30 @@ function getOpenAIImageRequestOptions(
   params: ImageGenerateParams,
   model: string,
 ): Partial<OpenAIImagesGenerationsRequest> {
-  const capabilities = getOpenAIImageCapabilities(model);
-  if (!capabilities.supportsOutputFormat) return {};
+  const caps = getOpenAIImageCapabilities(model).imageCapabilities;
   const format =
     params.outputFormat ??
-    (params.background === "transparent" &&
-    capabilities.imageCapabilities.outputFormats.includes("png")
+    (params.background === "transparent" && caps.outputFormats.includes("png")
       ? "png"
       : undefined);
   const outputFormat = format === "jpg" ? "jpeg" : format;
   return {
-    ...(params.n !== undefined ? { n: params.n } : {}),
-    ...(outputFormat && capabilities.imageCapabilities.outputFormats.length
+    ...(params.n !== undefined && caps.outputFormats.length
+      ? { n: params.n }
+      : {}),
+    ...(outputFormat && caps.outputFormats.length
       ? { output_format: outputFormat }
       : {}),
-    ...(params.background &&
-    capabilities.imageCapabilities.backgrounds?.includes(params.background)
+    ...(params.background && caps.backgrounds?.includes(params.background)
       ? { background: params.background }
       : {}),
-    ...(params.outputCompression !== undefined &&
-    capabilities.imageCapabilities.supportsOutputCompression
+    ...(params.outputCompression !== undefined && caps.supportsOutputCompression
       ? { output_compression: params.outputCompression }
       : {}),
-    ...(params.complexity && capabilities.supportsComplexity
+    ...(params.complexity && caps.complexityLevels?.includes(params.complexity)
       ? { complexity: params.complexity }
       : {}),
-    ...(params.moderation &&
-    capabilities.imageCapabilities.moderationLevels?.includes(params.moderation)
+    ...(params.moderation && caps.moderationLevels?.includes(params.moderation)
       ? { moderation: params.moderation }
       : {}),
     ...(format === "gif" && params.frameCount !== undefined

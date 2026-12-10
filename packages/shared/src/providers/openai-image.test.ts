@@ -18,6 +18,22 @@ describe("Nano Banana 3 image contracts", () => {
     "models/nano-banana-3-preview",
     "nano-banana-3-latest",
     "nano-banana-3-2026-12-10",
+    "nano-banana-3-20261210",
+    "relay/images:models/nano-banana-3-20261210_4k",
+    "nano-banana-3_8k-20261210",
+    "gemini-nano-banana-3-1k",
+    "gemini-nano-banana-3-2k",
+    "gemini-nano-banana-3-4k",
+    "gemini-nano-banana-3-8k",
+    "comfyui/conn-ae58d28a:gemini-nano-banana-3-8k",
+    "nano-banana-3-2k",
+    "nano-banana-3-preview-4k",
+    "nano-banana-3-4k-preview",
+    "nano-banana-3_1k",
+    "nano-banana-3-latest_2k",
+    "nano-banana-3_2k-latest",
+    "nano-banana-3-2026-12-10_4k",
+    "nano-banana-3_8k-2026-12-10",
   ])("recognizes %s on both relay formats", (model) => {
     expect(isGeminiNanoBanana3(model)).toBe(true);
     const gemini = getGeminiImageCapabilities(model);
@@ -62,6 +78,12 @@ describe("Nano Banana 3 image contracts", () => {
     "nano-banana-3.1",
     "nano-banana-30",
     "nano-banana-3-preview-extra",
+    "nano-banana-3-2k-4k",
+    "nano-banana-3-16k",
+    "nano-banana-3-preview-2k-latest",
+    "nano-banana-3-2k-preview_4k",
+    "not-nano-banana-3",
+    "models/not_nano-banana-3-20261210",
   ])("keeps %s outside the Nano Banana 3 profile", (model) => {
     expect(isGeminiNanoBanana3(model)).toBe(false);
     expect(getGeminiImageCapabilities(model).resolutions).not.toContain("8k");

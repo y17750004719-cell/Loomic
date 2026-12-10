@@ -1,4 +1,4 @@
-import { assetPreviewUrl } from "@/lib/local-media-url";
+import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
 import {
   type ComponentProps,
   useContext,
@@ -44,6 +44,7 @@ function observeVisibility(
 
 export function WorkflowPreviewImage({
   assetId,
+  mimeType,
   size = 768,
   adaptive,
   imageWidth,
@@ -52,6 +53,7 @@ export function WorkflowPreviewImage({
   ...props
 }: Omit<ComponentProps<"img">, "src" | "ref" | "alt"> & {
   assetId: string;
+  mimeType?: string | undefined;
   alt: string;
   size?: 256 | 768;
   adaptive?: boolean;
@@ -65,9 +67,16 @@ export function WorkflowPreviewImage({
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    if (!adaptive || !quality)
+    const svg = mimeType === "image/svg+xml";
+    if (svg || !adaptive || !quality)
       return observeVisibility(element, (visible) =>
-        setSrc(visible ? assetPreviewUrl(assetId, size) : undefined),
+        setSrc(
+          visible
+            ? svg
+              ? localMediaUrl("", assetId)
+              : assetPreviewUrl(assetId, size)
+            : undefined,
+        ),
       );
 
     const url = (tier: PreviewQuality) => assetPreviewUrl(assetId, tier);
@@ -184,7 +193,7 @@ export function WorkflowPreviewImage({
       unobserve?.();
       loaded.current = undefined;
     };
-  }, [adaptive, assetId, imageHeight, imageWidth, quality, size]);
+  }, [adaptive, assetId, imageHeight, imageWidth, mimeType, quality, size]);
 
   return (
     <img

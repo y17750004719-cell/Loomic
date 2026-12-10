@@ -220,8 +220,8 @@ export function ImageActionSettings({
           </label>
           {action === "decompose" && !compatibleModels.length && (
             <p className="text-xs text-muted-foreground">
-              请接入支持 OpenAI Images 协议的官方 Seedream 5.5
-              或中转拆图层专用模型。
+              请接入支持 OpenAI Images 协议的官方 Seedream
+              5.5、中转拆图层专用模型 或真真 Nano Banana 3 拆图层模型。
             </p>
           )}
           {renderSave({

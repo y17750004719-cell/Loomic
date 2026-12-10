@@ -1,4 +1,8 @@
-import type { ImageOutputOptions } from "@loomic/shared";
+import {
+  type ImageOutputOptions,
+  supportsImageOutputCompression,
+  supportsTransparentImageFormat,
+} from "@loomic/shared";
 import type { z } from "zod";
 export function validateImageProviderOptions(
   options: ImageOutputOptions,
@@ -8,17 +12,17 @@ export function validateImageProviderOptions(
     context.addIssue({ code: "custom", path: [field], message });
   if (
     options.outputCompression !== undefined &&
-    options.outputFormat !== "jpg" &&
-    options.outputFormat !== "webp"
+    !supportsImageOutputCompression(options.outputFormat)
   )
     issue("outputCompression", "Output compression requires JPEG or WebP.");
   if (
     options.background === "transparent" &&
-    options.outputFormat !== undefined &&
-    options.outputFormat !== "png" &&
-    options.outputFormat !== "webp"
+    !supportsTransparentImageFormat(options.outputFormat)
   )
-    issue("background", "Transparent backgrounds require PNG or WebP output.");
+    issue(
+      "background",
+      "Transparent backgrounds require PNG or WebP output when a format is specified.",
+    );
   if (
     options.outputFormat !== "gif" &&
     (options.frameCount !== undefined || options.frameDurationMs !== undefined)

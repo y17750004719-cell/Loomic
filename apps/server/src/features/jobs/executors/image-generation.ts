@@ -1,5 +1,11 @@
-import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
-import { layerDecompositionRequestSchema } from "@loomic/shared";
+import {
+  fitRegionSizeToBounds,
+  pickNearestAspectRatio,
+} from "@loomic/addon-sdk/image-size";
+import {
+  layerDecompositionRequestSchema,
+  validateLayerDecompositionRequestForCapabilities,
+} from "@loomic/shared";
 import { storedImageToolRequestSchema } from "@loomic/shared";
 import sharp from "sharp";
 import { regionEditInstruction } from "../../../agent/erase-instruction.js";
@@ -213,7 +219,7 @@ registerExecutor(
       const input = layerDecompositionRequestSchema.parse(
         payload.layer_decomposition,
       );
-      const { model, provider } = eraseProvider(
+      const { model, provider, modelInfo } = eraseProvider(
         ctx.env,
         input.binding,
         "decompose",
@@ -236,6 +242,20 @@ registerExecutor(
           "invalid_input",
           "拆图层任务归属无效或已开始执行。",
         );
+      const invalid = validateLayerDecompositionRequestForCapabilities(
+        input,
+        modelInfo.imageCapabilities,
+      );
+      if (invalid) throw new ImageJobError("invalid_input", invalid);
+      const preparation = input.options?.resolution
+        ? { targetResolution: input.options.resolution }
+        : undefined;
+      const aspectRatio = input.options?.aspectRatio;
+      const providerParams = {
+        model,
+        prompt: input.note,
+        ...input.options,
+      };
       const assets = layerFrameAssets(admin, ctx.env, {
         userId: jobRow.created_by,
         workspaceId: jobRow.workspace_id,
@@ -304,6 +324,7 @@ registerExecutor(
             const prepared = await prepareLayerDecompositionInput(
               assets,
               input.imageAssetId,
+              preparation,
             );
             dimensions = prepared;
             ctx.signal?.throwIfAborted();
@@ -313,11 +334,7 @@ registerExecutor(
               // Persist the paid task ID even if local cancellation arrives during submission.
               const prediction = await createLayerDecompositionPrediction.call(
                 provider,
-                {
-                  model,
-                  image: prepared.dataUrl,
-                  prompt: input.note,
-                },
+                { ...providerParams, image: prepared.dataUrl },
               );
               predictionId = prediction.id;
             } catch (error) {
@@ -355,7 +372,7 @@ registerExecutor(
           return await finalizeLayerDecompositionJob(
             assets,
             input.imageAssetId,
-            dimensions,
+            aspectRatio ? { ...dimensions, aspectRatio } : dimensions,
             layers,
             ctx.signal,
           );
@@ -376,13 +393,13 @@ registerExecutor(
             await beginSubmission();
             return invokeProvider(ctx.signal, () =>
               decomposeLayers.call(provider, {
-                model,
+                ...providerParams,
                 image,
-                prompt: input.note,
               }),
             );
           },
           ctx.signal,
+          aspectRatio ? { ...preparation, aspectRatio } : preparation,
         );
       } finally {
         clearInterval(heartbeat);
@@ -555,8 +572,8 @@ registerExecutor(
           ];
           params.outputFormat = "png";
           params.background = "transparent";
-          const customSize =
-            editProvider?.modelInfo.imageCapabilities?.customSize;
+          const caps = editProvider?.modelInfo.imageCapabilities;
+          const customSize = caps?.customSize;
           if (customSize) {
             const fitted = fitRegionSizeToBounds(
               info.width,
@@ -564,12 +581,16 @@ registerExecutor(
               customSize,
             );
             if (fitted) params.size = `${fitted.width}x${fitted.height}`;
-            else if (
-              editProvider?.modelInfo.imageCapabilities?.resolutions.includes(
-                "auto",
-              )
-            )
+            else if (caps.resolutions.includes("auto"))
               params.resolution = "auto";
+          } else if (caps?.providerAspectRatio) {
+            params.aspectRatioMode = "provider";
+          } else if (caps?.aspectRatios?.length) {
+            params.aspectRatio = pickNearestAspectRatio(
+              info.width,
+              info.height,
+              caps.aspectRatios,
+            );
           }
           params.prompt =
             "Remove the background entirely and keep only the main subject from the reference image. Preserve the subject’s shape, colors, details, and edges. Use a transparent background without any added elements.";

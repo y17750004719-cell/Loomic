@@ -1,3 +1,4 @@
+import type { LayerDecompositionOptions } from "@loomic/shared";
 import { useCallback } from "react";
 import type { WorkflowCanvasContextValue } from "../types";
 
@@ -10,10 +11,17 @@ export function useLayerDecomposition(
       imageAssetId: string,
       aspectRatio: string,
       note?: string,
+      options?: LayerDecompositionOptions,
     ) => {
       if (!runImageAction) throw new Error("拆图层工具暂不可用。");
       await runImageAction(
-        { kind: "decompose", sourceNodeId, imageAssetId, note },
+        {
+          kind: "decompose",
+          sourceNodeId,
+          imageAssetId,
+          note,
+          ...(options ? { decomposeOptions: options } : {}),
+        },
         undefined,
         { targetAspectRatio: aspectRatio },
       );
