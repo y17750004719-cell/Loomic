@@ -30,6 +30,23 @@ const user: AuthenticatedUser = {
 };
 
 describe("upload service", () => {
+  it("rejects SVG uploads over 10 MiB before parsing or accessing storage", async () => {
+    const createUserClient = vi.fn();
+    const service = createUploadService({ createUserClient });
+    await expect(
+      service.uploadFile(user, {
+        bucket: "project-assets",
+        fileName: "oversized.svg",
+        fileBuffer: Buffer.alloc(10 * 1024 * 1024 + 1),
+        mimeType: "image/svg+xml",
+        workspaceId: "workspace-1",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("exceeds maximum of 10485760 bytes"),
+    });
+    expect(createUserClient).not.toHaveBeenCalled();
+  });
   it("requires a canvas to belong to the supplied project before upload", async () => {
     const upload = vi.fn();
     const query = {
@@ -156,14 +173,16 @@ it("rejects a registered asset when only its size changes inside the write lock"
   try {
     await mkdir(join(root, bucket));
     await writeFile(target, content);
-    await expect(writeClaimedAsset(database, bucket, objectPath, content))
-      .resolves.toBe(content.length);
+    await expect(
+      writeClaimedAsset(database, bucket, objectPath, content),
+    ).resolves.toBe(content.length);
     const existing = await stat(target);
     vi.mocked(statSync).mockReturnValueOnce(
       Object.assign(existing, { size: existing.size + 1 }),
     );
-    await expect(writeClaimedAsset(database, bucket, objectPath, content))
-      .rejects.toThrow("already registered with different content");
+    await expect(
+      writeClaimedAsset(database, bucket, objectPath, content),
+    ).rejects.toThrow("already registered with different content");
     expect(await readFile(target)).toEqual(content);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -178,11 +197,9 @@ it("binds file identity and range metadata to the opened descriptor across repla
   const query = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
-    single: vi
-      .fn()
-      .mockResolvedValue({
-        data: { bucket, object_path, mime_type: "video/mp4" },
-      }),
+    single: vi.fn().mockResolvedValue({
+      data: { bucket, object_path, mime_type: "video/mp4" },
+    }),
   };
   const service = createUploadService({
     localStorageRoot: root,

@@ -469,17 +469,31 @@ describe("registerAllProviders OpenAI connections", () => {
             expect(highResolution.statusCode, highResolution.body).toBe(201);
             expect(imageToolModelBindingFor(model, "upscale")).toEqual(binding);
             expect(model.imageCapabilities?.resolutions).toContain("8k");
-            expect(
-              buildUpscaleGenerateParams(
-                { model: model.id, prompt: "Upscale", resolution: "8k" },
-                {
-                  width: 16,
-                  height: 16,
-                  dataUrl: "data:image/png;base64,AAAA",
-                },
-                model.imageCapabilities,
-              ),
-            ).toMatchObject({ resolution: "4k" });
+            const upscale = buildUpscaleGenerateParams(
+              { model: model.id, prompt: "Upscale", resolution: "8k" },
+              {
+                width: 16,
+                height: 16,
+                dataUrl: "data:image/png;base64,AAAA",
+              },
+              model.imageCapabilities,
+            );
+            expect(upscale).toMatchObject({ resolution: "4k" });
+            if (model.protocol === "gemini") {
+              expect(model.imageCapabilities).toMatchObject({
+                outputFormats: ["png", "svg"],
+                nativeUpscale: true,
+                transparentBackground: true,
+              });
+              expect(imageToolModelBindingFor(model, "cutout")).toEqual(
+                binding,
+              );
+              expect(upscale.task).toBe("upscale");
+            } else {
+              expect(model.imageCapabilities?.nativeUpscale).toBeUndefined();
+              expect(imageToolModelBindingFor(model, "cutout")).toBeUndefined();
+              expect(upscale).not.toHaveProperty("task");
+            }
           }
         } else {
           expect(submission.statusCode, `${model.id}: ${submission.body}`).toBe(

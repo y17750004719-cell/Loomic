@@ -168,7 +168,7 @@ describe("normalizing decomposed images", () => {
     });
   });
 
-  it("uses oriented source dimensions to finalize recovered aligned layers", async () => {
+  it("uses the returned canvas dimensions for smaller recovered aligned layers", async () => {
     const source = await sharp(await png(12, 16, "#336699ff"))
       .withMetadata({ orientation: 6 })
       .png()
@@ -203,15 +203,61 @@ describe("normalizing decomposed images", () => {
       ],
     );
     expect(result).toMatchObject({
-      ...dimensions,
+      canvasWidth: 8,
+      canvasHeight: 6,
       layers: [
-        { name: "背景层", x: 0, y: 0, width: 16, height: 12, zIndex: 0 },
-        { name: "图层 1", x: 6, y: 2, width: 4, height: 6, zIndex: 1 },
+        { name: "背景层", x: 0, y: 0, width: 8, height: 6, zIndex: 0 },
+        { name: "图层 1", x: 3, y: 1, width: 2, height: 3, zIndex: 1 },
       ],
     });
     expect(assets.write).toHaveBeenCalledTimes(3);
     expect(written.has(result.composite_asset_id)).toBe(true);
   });
+
+  it.each([
+    {
+      aspectRatio: "1:1",
+      layerWidth: 100,
+      layerHeight: 100,
+      width: 100,
+      height: 100,
+    },
+    {
+      aspectRatio: "auto",
+      layerWidth: 2048,
+      layerHeight: 1024,
+      width: 2048,
+      height: 1024,
+    },
+    {
+      aspectRatio: "auto",
+      layerWidth: 5120,
+      layerHeight: 640,
+      width: 4096,
+      height: 512,
+    },
+  ])(
+    "aligns an unboxed $layerWidth x $layerHeight result with $aspectRatio framing",
+    async ({ aspectRatio, layerWidth, layerHeight, width, height }) => {
+      const buffer = await png(layerWidth, layerHeight, "red");
+      const write = vi.fn(async (_buffer: Buffer) => assetId);
+      const result = await finalizeLayerDecompositionJob(
+        { read: async () => buffer, write },
+        assetId,
+        { canvasWidth: 101, canvasHeight: 100, aspectRatio },
+        [{ ...raw, b64Json: buffer.toString("base64") }],
+      );
+      expect(result).toMatchObject({
+        canvasWidth: width,
+        canvasHeight: height,
+        layers: [{ x: 0, y: 0, width, height }],
+      });
+      expect(await sharp(write.mock.lastCall?.[0]).metadata()).toMatchObject({
+        width,
+        height,
+      });
+    },
+  );
   it.each([
     {
       alpha: "ff",

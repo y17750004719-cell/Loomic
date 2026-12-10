@@ -1,8 +1,11 @@
 import {
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
+  getImageOutputFormats,
   imageModelSupportsAspectRatio,
   isLayerDecompositionOnlyModel,
   normalizeCanonicalAspectRatio,
+  supportsImageOutputCompression,
+  supportsTransparentImageFormat,
 } from "@loomic/shared";
 import type { ImageModelCapabilities, ImageSvgOptions } from "@loomic/shared";
 import type { ImageGenerateParams } from "./types.js";
@@ -23,6 +26,8 @@ export function assertCapabilities(
     unsupportedImageOption("该模型仅支持拆图层。");
   if (input.editMask && caps?.supportsEditMask !== true)
     unsupportedImageOption("This model does not support edit masks.");
+  if (input.task === "upscale" && caps?.nativeUpscale !== true)
+    unsupportedImageOption("This model does not support native upscale.");
   if (
     input.aspectRatioMode &&
     (!caps?.providerAspectRatio || !imageModelSupportsAspectRatio(caps))
@@ -33,6 +38,7 @@ export function assertCapabilities(
   if (
     input.aspectRatio !== undefined &&
     input.size === undefined &&
+    !caps.supportsCustomSize &&
     caps.aspectRatios &&
     !caps.aspectRatios.includes(
       normalizeCanonicalAspectRatio(input.aspectRatio),
@@ -72,14 +78,15 @@ export function assertCapabilities(
     );
   if (
     input.outputFormat !== undefined &&
-    !caps.outputFormats.includes(input.outputFormat)
+    !getImageOutputFormats(caps, mode).includes(input.outputFormat)
   )
     unsupportedImageOption(
       `This model does not support outputFormat "${input.outputFormat}".`,
     );
   if (
     input.complexity !== undefined &&
-    !caps.complexityLevels?.includes(input.complexity)
+    (!caps.complexityLevels?.includes(input.complexity) ||
+      (input.outputFormat === "gif" && caps.gif?.excludeComplexity))
   )
     unsupportedImageOption(
       `This model does not support complexity "${input.complexity}".`,
@@ -115,14 +122,18 @@ export function assertCapabilities(
     unsupportedImageOption("This model does not support reference images.");
   if (
     input.background !== undefined &&
-    !caps.backgrounds?.includes(input.background)
+    (!caps.backgrounds?.includes(input.background) ||
+      input.outputFormat === "gif" ||
+      (input.background === "transparent" &&
+        !supportsTransparentImageFormat(input.outputFormat)))
   )
     unsupportedImageOption(
       `This model does not support background "${input.background}".`,
     );
   if (
     input.outputCompression !== undefined &&
-    caps.supportsOutputCompression !== true
+    (!caps.supportsOutputCompression ||
+      !supportsImageOutputCompression(input.outputFormat))
   )
     unsupportedImageOption("This model does not support outputCompression.");
   if (
@@ -133,8 +144,17 @@ export function assertCapabilities(
       `This model does not support moderation "${input.moderation}".`,
     );
   const gif = caps.gif;
+  if (
+    input.outputFormat === "gif" &&
+    gif?.requiresAutoSize &&
+    (input.size !== undefined ||
+      (input.resolution !== undefined && input.resolution !== "auto"))
+  )
+    unsupportedImageOption(
+      "This model requires automatic size for GIF output.",
+    );
   if (input.frameCount !== undefined) {
-    if (!gif?.modes.includes(mode))
+    if (input.outputFormat !== "gif" || !gif?.modes.includes(mode))
       unsupportedImageOption(
         "This model does not support animated GIF output.",
       );
@@ -147,7 +167,7 @@ export function assertCapabilities(
       );
   }
   if (input.frameDurationMs !== undefined) {
-    if (!gif?.modes.includes(mode))
+    if (input.outputFormat !== "gif" || !gif?.modes.includes(mode))
       unsupportedImageOption("This model does not support GIF frame duration.");
     if (
       input.frameDurationMs < gif.minFrameDurationMs ||
@@ -160,10 +180,18 @@ export function assertCapabilities(
   }
   if (input.svg !== undefined || input.outputFormat === "svg") {
     const svg = input.svg as ImageSvgOptions | undefined;
-    if (!caps.svg?.modes.includes(mode))
+    if (input.outputFormat !== "svg" || !caps.svg?.modes.includes(mode))
       unsupportedImageOption("This model does not support SVG output.");
     if (caps.svg.modelRequired && svg?.model !== caps.svg.model)
       unsupportedImageOption(`SVG output requires model ${caps.svg.model}.`);
+    if (
+      svg?.model &&
+      !caps.svg.allowCustomModel &&
+      svg.model !== caps.svg.model
+    )
+      unsupportedImageOption(
+        "This model does not support a custom SVG author model.",
+      );
     if (
       svg?.reasoning?.effort &&
       !caps.svg.reasoningEfforts.includes(svg.reasoning.effort)

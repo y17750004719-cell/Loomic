@@ -8,6 +8,7 @@ import { tool } from "langchain";
 import { z } from "zod";
 
 import type { LocalClient } from "../../database/user.js";
+import { assertCapabilities } from "../../generation/image-capabilities.js";
 import { generateImage } from "../../generation/image-generation.js";
 import { prepareCanonicalImageRequest } from "../../generation/image-request-service.js";
 import {
@@ -31,18 +32,8 @@ const DEFAULT_MODEL = "change2pro/image-openai:gpt-image-2";
  * Build the zod schema dynamically from the models available in the registry.
  * Only includes models that support image editing (inputImages capability).
  */
-function buildImageEditSchema(models: AvailableModel[]) {
-  // Filter to models that support editing (have inputImages capability)
-  const editModels = models.filter((m) => {
-    const desc = m.description.toLowerCase();
-    return desc.includes("editing") || desc.includes("edit");
-  });
-
-  const modelIds =
-    editModels.length > 0
-      ? editModels.map((m) => m.id)
-      : models.map((m) => m.id); // Fallback to all models if no explicit edit models
-
+function buildImageEditSchema(editModels: AvailableModel[]) {
+  const modelIds = editModels.map((model) => model.id);
   const defaultModel = modelIds.includes(DEFAULT_MODEL)
     ? DEFAULT_MODEL
     : (modelIds[0] ?? DEFAULT_MODEL);
@@ -101,26 +92,18 @@ function buildImageEditSchema(models: AvailableModel[]) {
     })
     .strict()
     .superRefine((input, context) => {
-      validateImageRequestOptions(input, context);
-      if (
-        input.outputFormat === "gif" &&
-        !editModels.some(
-          (model) =>
-            model.id === input.model && model.supportsGifAnimation === true,
-        ) &&
-        !(
-          editModels.length === 0 &&
-          models.some(
-            (model) =>
-              model.id === input.model && model.supportsGifAnimation === true,
-          )
-        )
-      ) {
+      try {
+        const model = editModels.find(({ id }) => id === input.model);
+        if (!model)
+          throw new Error("No editing-capable image model is available.");
+        const { sourceAssetId, instruction, title, ...optionInput } = input;
+        const options = { ...optionInput, inputImages: ["placeholder"] };
+        assertCapabilities(model.imageCapabilities, options);
+        validateImageRequestOptions(options, context);
+      } catch (error) {
         context.addIssue({
           code: "custom",
-          path: ["outputFormat"],
-          message:
-            "Animated GIF output requires a model with GIF animation support.",
+          message: error instanceof Error ? error.message : String(error),
         });
       }
     });
@@ -380,14 +363,13 @@ export function createImageEditTool(deps?: {
   submitImageJob?: SubmitImageJobFn;
   availableModels?: AvailableModel[];
 }) {
-  const models = (deps?.availableModels ?? getAvailableImageModels()).filter(
-    (model) => !isLayerDecompositionOnlyModel(model.imageCapabilities),
+  const editModels = (
+    deps?.availableModels ?? getAvailableImageModels()
+  ).filter(
+    ({ imageCapabilities }) =>
+      !isLayerDecompositionOnlyModel(imageCapabilities) &&
+      imageCapabilities?.inputModes.includes("image-to-image"),
   );
-
-  const editModels = models.filter((m) => {
-    const desc = m.description.toLowerCase();
-    return desc.includes("editing") || desc.includes("edit");
-  });
 
   const modelSummary =
     editModels.length > 0
@@ -421,7 +403,7 @@ export function createImageEditTool(deps?: {
     {
       name: "edit_image",
       description: `Edit an existing image using AI. This tool modifies a source image based on your instruction while preserving context and creating a version chain. Use this when the user asks to modify, change, or edit an existing image on the canvas. Available models: ${modelSummary}. Returns the edited image URL and version info.`,
-      schema: buildImageEditSchema(models),
+      schema: buildImageEditSchema(editModels),
     },
   );
 }

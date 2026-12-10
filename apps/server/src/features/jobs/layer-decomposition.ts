@@ -194,6 +194,7 @@ export async function readLayerDecompositionCanvasMetadata(
 export async function prepareLayerDecompositionInput(
   assets: LayerFrameAssetIO,
   sourceId: string,
+  options?: { targetResolution?: string | undefined },
 ) {
   const { source, hasAlpha, canvasWidth, canvasHeight } =
     await readLayerDecompositionSource(assets, sourceId);
@@ -202,7 +203,11 @@ export async function prepareLayerDecompositionInput(
     (await source.clone().extractChannel("alpha").raw().toBuffer()).some(
       (alpha) => alpha < 255,
     );
-  const resized = source.resize(2048, 2048, {
+  const maxEdge =
+    options?.targetResolution?.toLowerCase() === "4k"
+      ? MAX_LAYER_FRAME_EDGE
+      : 2048;
+  const resized = source.resize(maxEdge, maxEdge, {
     fit: "inside",
     withoutEnlargement: true,
   });
@@ -235,20 +240,48 @@ export async function finalizeLayerDecompositionJob(
     canvasHeight,
     modelInputWidth = canvasWidth,
     modelInputHeight = canvasHeight,
+    aspectRatio,
   }: {
     canvasWidth: number;
     canvasHeight: number;
     modelInputWidth?: number;
     modelInputHeight?: number;
+    aspectRatio?: string | undefined;
   },
   raw: RawDecomposedLayer[],
   signal?: AbortSignal,
 ) {
   const start = Date.now();
   const layers: LayerFrameItem[] = [];
+  const firstLayer = raw[0];
+  let firstBuffer: Buffer | undefined;
+  if (firstLayer && raw.every((layer) => !layer.boundingBox)) {
+    firstBuffer = await readLayer(firstLayer, signal);
+    if (!(await detectImageMimeType(firstBuffer)))
+      throw new Error("模型返回了非图片图层。");
+    const {
+      autoOrient: { width, height },
+    } = await sharp(firstBuffer, {
+      limitInputPixels: LAYER_IMAGE_PIXEL_LIMIT,
+    }).metadata();
+    const differs =
+      Math.abs(width / canvasWidth - 1) > 0.02 ||
+      Math.abs(height / canvasHeight - 1) > 0.02 ||
+      Math.abs(width / height / (canvasWidth / canvasHeight) - 1) > 0.02;
+    if ((aspectRatio && aspectRatio !== "auto") || differs) {
+      // Unboxed layers share the provider's canvas, including its aspect ratio.
+      const scale = Math.min(
+        1,
+        MAX_LAYER_FRAME_EDGE / Math.max(width, height),
+        Math.sqrt(LAYER_IMAGE_PIXEL_LIMIT / (width * height)),
+      );
+      canvasWidth = Math.max(1, Math.round(width * scale));
+      canvasHeight = Math.max(1, Math.round(height * scale));
+    }
+  }
   for (let offset = 0; offset < raw.length; offset += 4) {
     const batch = await Promise.all(
-      raw.slice(offset, offset + 4).map(async (layer) => {
+      raw.slice(offset, offset + 4).map(async (layer, index) => {
         const absolute = layer.boundingBox?.absolute;
         const mappedLayer: RawDecomposedLayer =
           absolute && !layer.boundingBox?.normalized
@@ -265,7 +298,8 @@ export async function finalizeLayerDecompositionJob(
               }
             : layer;
         const normalized = await normalizeDecomposedLayer(
-          await readLayer(layer, signal),
+          (offset === 0 && index === 0 ? firstBuffer : undefined) ??
+            (await readLayer(layer, signal)),
           mappedLayer,
           canvasWidth,
           canvasHeight,
@@ -322,8 +356,18 @@ export async function executeLayerDecompositionJob(
   sourceId: string,
   decompose: (image: string) => Promise<RawDecomposedLayer[]>,
   signal?: AbortSignal,
+  options?: {
+    targetResolution?: string | undefined;
+    aspectRatio?: string | undefined;
+  },
 ) {
-  const input = await prepareLayerDecompositionInput(assets, sourceId);
+  const input = await prepareLayerDecompositionInput(assets, sourceId, options);
   const layers = await decompose(input.dataUrl);
-  return finalizeLayerDecompositionJob(assets, sourceId, input, layers, signal);
+  return finalizeLayerDecompositionJob(
+    assets,
+    sourceId,
+    { ...input, aspectRatio: options?.aspectRatio },
+    layers,
+    signal,
+  );
 }

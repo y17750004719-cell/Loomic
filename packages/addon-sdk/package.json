@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./image-capabilities": "./src/image-capabilities.ts",
     "./image-size": "./src/image-size.ts",
     "./image-expand": "./src/image-expand.ts"
   },

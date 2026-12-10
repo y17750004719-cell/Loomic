@@ -3,6 +3,7 @@ import type { imageActionAdapters } from "@/providers/addons";
 import type { WorkflowImageSettings } from "@/providers/image-options";
 import type {
   ImageOutputOptions,
+  LayerDecompositionOptions,
   LayerFrameItem,
   WorkflowActions,
   WorkflowCanvasDetail,
@@ -83,6 +84,7 @@ export type ImageReference = {
   key: string;
   assetId: string;
   imageUrl?: string;
+  mimeType?: string | undefined;
   label: string;
   edgeId?: string;
   sourceNodeId?: string;
@@ -123,6 +125,7 @@ export type WorkflowCanvasContextValue = {
     imageAssetId: string,
     aspectRatio: string,
     note?: string,
+    options?: LayerDecompositionOptions,
   ) => Promise<void>;
   runImageAction?: (
     action: NonNullable<WorkflowNodeData["imageAction"]>,

@@ -9,8 +9,10 @@ import {
   type ImageGenerationPreference,
   type VideoGenerationPreference,
   canonicalImageRequestSchema,
+  getImageOutputFormats,
   imageModelSupportsAspectRatio,
   imagePreferenceParamsSchema,
+  normalizeImageOutputOptions,
   resolveImageAspectRatioSubmission,
 } from "@loomic/shared";
 import { getVideoAddon } from "../addons/registry.js";
@@ -180,38 +182,30 @@ export function resolveImageRequestWithMetadata<
       return false;
     }
   };
-  const format =
-    saved.outputFormat !== undefined &&
-    info?.supportsOutputFormat !== false &&
-    (saved.outputFormat !== "svg" || info?.supportsSvgOutput === true) &&
-    (saved.outputFormat !== "gif" ||
-      (info?.supportsGifAnimation === true &&
-        (!info.imageCapabilities ||
-          info.imageCapabilities.gif?.modes.includes(
-            input.inputImages?.length ? "image-to-image" : "text-to-image",
-          )))) &&
-    compatible({
-      outputFormat: saved.outputFormat,
-      ...(saved.outputFormat === "svg" ? { svg: saved.svg } : {}),
-    })
+  const mode = input.inputImages?.length ? "image-to-image" : "text-to-image";
+  const outputFormat =
+    saved.outputFormat &&
+    getImageOutputFormats(capabilities, mode).includes(saved.outputFormat)
       ? saved.outputFormat
       : undefined;
-  const valid = Object.fromEntries(
-    Object.entries(saved).filter(([key, value]) => {
-      if (key === "outputFormat") return format !== undefined;
-      if (
-        (key === "frameCount" || key === "frameDurationMs") &&
-        format !== "gif"
-      )
-        return false;
-      if (key === "svg" && format !== "svg") return false;
-      if (key === "outputCompression" && format !== "jpg" && format !== "webp")
-        return false;
-      if (key === "background" && value === "transparent" && format === "jpg")
-        return false;
-      return compatible({ [key]: value });
-    }),
-  ) as NonNullable<ImageGenerationPreference["params"]>;
+  const output = normalizeImageOutputOptions(
+    capabilities,
+    { ...saved, outputFormat },
+    mode,
+  );
+  const { thinkingLevel } = saved;
+  const resolution =
+    output.outputFormat === "gif" && capabilities?.gif?.requiresAutoSize
+      ? "auto"
+      : saved.resolution;
+  const candidate = {
+    ...output,
+    ...(resolution && compatible({ resolution }) ? { resolution } : {}),
+    ...(thinkingLevel && compatible({ thinkingLevel })
+      ? { thinkingLevel }
+      : {}),
+  };
+  const valid = compatible(candidate) ? candidate : {};
   const aspectRatio = resolveImageAspectRatioSubmission({
     selected:
       allowsAspectRatio ||

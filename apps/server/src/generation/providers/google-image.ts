@@ -2,11 +2,14 @@ import { GoogleGenAI, type HttpOptions, ThinkingLevel } from "@google/genai";
 import {
   calculateGeminiImageSize,
   getGeminiImageCapabilities,
+  isGeminiNanoBanana3,
   isGeminiNanoBanana21,
   resolveGeminiImageOptions,
 } from "@loomic/shared";
 import { z } from "zod";
 
+import { detectImageMimeType } from "../../lib/file-validation.js";
+import { sanitizeSvg } from "../../lib/svg-sanitizer.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { assertCapabilities } from "../image-capabilities.js";
 
@@ -22,6 +25,9 @@ import { GenerationError, fetchAsBase64 } from "../utils.js";
 
 const PROVIDER_NAME = "google";
 const NANO_BANANA_PRO = "gemini-3-pro-image";
+const SVG_MIME = "image/svg+xml";
+const IMAGE_SIGNATURE_BYTES = 4096;
+const IMAGE_MODES = ["text-to-image", "image-to-image"] as const;
 const ICON_GOOGLE =
   "https://tjzk.replicate.delivery/models_organizations_avatar/27e1e3fe-f766-4748-83b3-777bc282d8dd/1342004.png";
 
@@ -49,6 +55,13 @@ const INTERACTIONS_IMAGE_MIME_TYPES = [
   "image/heif",
   "image/heic",
 ] as const;
+const GENERATE_CONTENT_IMAGE_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+];
 
 // GenAI 1.x returns raw JSON but types the retired `outputs` response.
 const interactionStepsSchema = z.object({
@@ -137,22 +150,33 @@ export class GoogleImageProvider implements ImageProvider {
         model.model ??
         model.id;
       const capabilities = getGeminiImageCapabilities(nativeModel);
+      const advanced =
+        this.name !== PROVIDER_NAME && isGeminiNanoBanana3(nativeModel);
       return {
         ...model,
         optionsProvider: "gemini",
         imageCapabilities: {
-          outputFormats: ["png"] as const,
+          outputFormats: advanced ? ["png", "svg"] : ["png"],
+          ...(advanced
+            ? {
+                backgrounds: ["auto", "opaque", "transparent"] as const,
+                transparentBackground: true,
+                svg: { modes: IMAGE_MODES, reasoningEfforts: [] },
+                nativeUpscale: true,
+              }
+            : {}),
           qualities: [],
           resolutions: capabilities.resolutions,
           ...(capabilities.defaultResolution
             ? { defaultResolution: capabilities.defaultResolution }
             : {}),
-          inputModes: ["text-to-image", "image-to-image"] as const,
+          inputModes: IMAGE_MODES,
           requestFields: [
             ...(model.protocol === "gemini" ? ["contents"] : []),
             "aspectRatio",
             ...(capabilities.supportsImageSize ? ["imageSize"] : []),
             ...(capabilities.thinkingLevels ? ["thinkingLevel"] : []),
+            ...(advanced ? ["background", "task"] : []),
           ],
           ...(this.getApiModel(model.id)
             ? { providerAspectRatio: "omit" as const }
@@ -179,7 +203,27 @@ export class GoogleImageProvider implements ImageProvider {
     const caps = this.models.find(
       (item) => item.id === params.model,
     )?.imageCapabilities;
+    if (
+      params.task === "upscale" &&
+      caps?.nativeUpscale &&
+      (!params.inputImages?.length ||
+        params.inputImages.length > (caps.maxInputImages ?? 0))
+    )
+      throw new GenerationError(
+        this.name,
+        "invalid_input",
+        `Gemini upscale requires 1 to ${caps.maxInputImages} input images.`,
+      );
     assertCapabilities(caps, params);
+    if (
+      !caps &&
+      (params.background !== undefined || params.outputFormat === "svg")
+    )
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "This Gemini route does not support background or SVG output.",
+      );
     const model =
       this.models.find((item) => item.id === params.model)?.capabilityModel ??
       this.modelMap[params.model] ??
@@ -212,6 +256,8 @@ export class GoogleImageProvider implements ImageProvider {
       this.models.find((item) => item.id === params.model)?.capabilityModel ??
       apiModel;
     const options = resolveGeminiImageOptions({ ...params, model: ruleModel });
+    const upscale = options.task === "upscale";
+    const svg = options.outputFormat === "svg";
     const aspectRatio = options.aspectRatio;
     const imageSize =
       options.resolution === "auto" ||
@@ -224,8 +270,17 @@ export class GoogleImageProvider implements ImageProvider {
     const isPro = apiModel === NANO_BANANA_PRO;
     const useInteractions =
       this.name === PROVIDER_NAME && (isGeminiNanoBanana21(ruleModel) || isPro);
+    if (!useInteractions) params.signal?.throwIfAborted();
     const images = await Promise.all(
-      (params.inputImages ?? []).map((url) => fetchAsBase64(this.name, url)),
+      (params.inputImages ?? []).map((url) =>
+        fetchAsBase64(
+          this.name,
+          useInteractions
+            ? url
+            : url.replace(/^(data:[^;,]+)(?:;[^;,]+)+(?=;base64,)/i, "$1"),
+          params.signal,
+        ),
+      ),
     );
     const interactionInput = useInteractions
       ? [
@@ -255,9 +310,10 @@ export class GoogleImageProvider implements ImageProvider {
       apiModel,
       apiMode: useInteractions ? "interactions" : "generateContent",
       aspectRatioMode: params.aspectRatioMode ?? null,
-      hasAspectRatio: !params.aspectRatioMode,
+      hasAspectRatio: !params.aspectRatioMode && !upscale,
       imageSize: imageSize ?? null,
       inputImageCount: images.length,
+      ...(upscale ? { task: "UPSCALE" } : svg ? { task: "SVG_LAYERING" } : {}),
     });
     let inlineData: { data?: string; mimeType?: string } | undefined;
     try {
@@ -294,30 +350,70 @@ export class GoogleImageProvider implements ImageProvider {
             }
           : undefined;
       } else {
+        params.signal?.throwIfAborted();
+        const parts = await Promise.all(
+          images.map(async ({ mimeType, data }) => {
+            const normalized = normalizeMimeType(mimeType);
+            const prefix = Buffer.from(
+              data.slice(0, Math.ceil(IMAGE_SIGNATURE_BYTES / 3) * 4),
+              "base64",
+            ).subarray(0, IMAGE_SIGNATURE_BYTES);
+            if (
+              !GENERATE_CONTENT_IMAGE_MIME_TYPES.includes(normalized) ||
+              (await detectImageMimeType(
+                prefix,
+                GENERATE_CONTENT_IMAGE_MIME_TYPES,
+              )) !== normalized
+            )
+              throw new GenerationError(
+                this.name,
+                "unsupported_input",
+                "Gemini generateContent requires a supported raster image with a matching MIME type.",
+              );
+            return { inlineData: { mimeType: normalized, data } };
+          }),
+        );
+        params.signal?.throwIfAborted();
+        const sendAspectRatio = !upscale && !params.aspectRatioMode;
+        const imageConfigExtensions = {
+          ...(upscale
+            ? { task: "UPSCALE" }
+            : svg
+              ? { task: "SVG_LAYERING" }
+              : {}),
+          ...(!svg && options.background
+            ? { background: options.background.toUpperCase() }
+            : {}),
+        };
         const response = await this.client.models.generateContent({
           model: apiModel,
           contents: [
             {
               role: "user",
-              parts: [
-                { text: params.prompt },
-                ...images.map(({ mimeType, data }) => ({
-                  inlineData: { mimeType, data },
-                })),
-              ],
+              parts: upscale ? parts : [{ text: params.prompt }, ...parts],
             },
           ],
           config: {
-            responseModalities: ["IMAGE"],
-            ...(!params.aspectRatioMode || imageSize
+            responseModalities: svg ? ["TEXT", "IMAGE"] : ["IMAGE"],
+            ...(params.signal ? { abortSignal: params.signal } : {}),
+            ...(Object.keys(imageConfigExtensions).length
+              ? {
+                  httpOptions: {
+                    extraBody: {
+                      generationConfig: { imageConfig: imageConfigExtensions },
+                    },
+                  },
+                }
+              : {}),
+            ...(sendAspectRatio || imageSize
               ? {
                   imageConfig: {
-                    ...(!params.aspectRatioMode ? { aspectRatio } : {}),
+                    ...(sendAspectRatio ? { aspectRatio } : {}),
                     ...(imageSize ? { imageSize } : {}),
                   },
                 }
               : {}),
-            ...(options.thinkingLevel
+            ...(!upscale && options.thinkingLevel
               ? {
                   thinkingConfig: {
                     thinkingLevel:
@@ -331,6 +427,7 @@ export class GoogleImageProvider implements ImageProvider {
               : {}),
           },
         });
+        params.signal?.throwIfAborted();
 
         // Check for safety blocks.
         const candidate = response.candidates?.[0];
@@ -353,12 +450,35 @@ export class GoogleImageProvider implements ImageProvider {
           );
         }
 
-        const imagePart = candidate?.content?.parts?.find(
-          (part) => part.inlineData?.data,
+        const outputParts = candidate?.content?.parts?.filter(
+          (part) => !part.thought,
         );
-        inlineData = imagePart?.inlineData;
+        inlineData = outputParts?.find((part) => {
+          if (!part.inlineData?.data) return false;
+          const mime = normalizeMimeType(
+            part.inlineData.mimeType ?? "image/png",
+          );
+          return svg
+            ? mime === SVG_MIME
+            : mime !== SVG_MIME && mime.startsWith("image/");
+        })?.inlineData;
+        if (svg) {
+          let data = inlineData?.data;
+          for (const part of outputParts ?? []) {
+            if (data) break;
+            data = svgTextAsBase64(part.text);
+          }
+          if (!data)
+            throw new GenerationError(
+              this.name,
+              "invalid_output",
+              "Gemini SVG_LAYERING 未返回 image/svg+xml 内容。",
+            );
+          inlineData = { data, mimeType: SVG_MIME };
+        }
       }
     } catch (err) {
+      if (!useInteractions) params.signal?.throwIfAborted();
       if (err instanceof GenerationError) throw err;
       throw new GenerationError(
         this.name,
@@ -375,7 +495,7 @@ export class GoogleImageProvider implements ImageProvider {
       );
     }
 
-    const mimeType = inlineData.mimeType ?? "image/png";
+    const mimeType = normalizeMimeType(inlineData.mimeType ?? "image/png");
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
     const { width, height } = calculateGeminiImageSize({
       ...params,
@@ -383,6 +503,26 @@ export class GoogleImageProvider implements ImageProvider {
     });
 
     return { url: dataUri, mimeType, width, height };
+  }
+}
+
+function normalizeMimeType(mimeType: string): string {
+  return mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+function svgTextAsBase64(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const source = text
+    .trim()
+    .replace(/^```(?:svg|xml)?\s*\n([\s\S]*?)\n```$/i, "$1")
+    .trimStart()
+    .replace(/^<\?xml\s[^?]*\?>/, "")
+    .trim();
+  if (!/^<svg(?=[\s>])[\s\S]*<\/svg>$/.test(source)) return undefined;
+  try {
+    return sanitizeSvg(source).toString("base64");
+  } catch {
+    return undefined;
   }
 }
 

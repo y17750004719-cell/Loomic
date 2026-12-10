@@ -1,7 +1,8 @@
 export function imageDownloadFilename(
   name: string | undefined,
-  mimeType: string,
+  contentType: string,
 ) {
+  const mimeType = contentType.split(";", 1)[0]?.trim().toLowerCase();
   const extension =
     mimeType === "image/gif"
       ? "gif"
@@ -9,7 +10,9 @@ export function imageDownloadFilename(
         ? "webp"
         : mimeType === "image/jpeg"
           ? "jpg"
-          : "png";
-  const stem = (name ?? "image").replace(/\.(?:png|jpe?g|webp|gif)$/i, "");
+          : mimeType === "image/svg+xml"
+            ? "svg"
+            : "png";
+  const stem = (name ?? "image").replace(/\.(?:png|jpe?g|webp|gif|svg)$/i, "");
   return `${stem || "image"}.${extension}`;
 }

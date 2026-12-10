@@ -66,12 +66,14 @@ export function buildUpscaleGenerateParams(
     outputFormat,
     background,
     inputFidelity,
+    task,
     ...rest
   } = params;
   const result: ImageGenerateParams = {
     ...rest,
     inputImages: [image.dataUrl],
     prompt: DEFAULT_UPSCALE_PROMPT,
+    ...(capabilities.nativeUpscale === true ? { task: "upscale" } : {}),
     ...(capabilities.inputFidelities?.includes("high")
       ? { inputFidelity: "high" }
       : {}),

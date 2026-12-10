@@ -8,6 +8,7 @@ import {
   type ImageSettingsValue,
   getImageParameterChoices,
   normalizeWorkflowImageSettings,
+  readWorkflowImageSettings,
 } from "../../providers/image-options";
 import { ImageGenerationSettingsForm } from "../canvas/image-generation-settings-form";
 import { MediaModelSelect } from "./media-model-select";
@@ -31,15 +32,15 @@ export function ImagePreferenceTab({
     ? normalizeWorkflowImageSettings(model.id, model, {}, "text-to-image")
     : {};
   const resolution = values.resolution ?? defaults.resolution ?? "";
-  const choices = getImageParameterChoices(
-    model?.id ?? "",
-    model,
-    "text-to-image",
-    resolution,
-  );
+  const choices = getImageParameterChoices(model?.id ?? "", model);
   const ratio = values.aspectRatio ?? defaults.aspectRatio ?? "";
   const changeOutput = (value: ImageSettingsValue) => {
-    updateParams(imagePreferenceParamsSchema.parse(value));
+    updateParams(
+      imagePreferenceParamsSchema.parse({
+        ...readWorkflowImageSettings({ ...values, ...value }),
+        svg: value.svg,
+      }),
+    );
   };
   return (
     <MediaModelSelect
@@ -55,6 +56,7 @@ export function ImagePreferenceTab({
     >
       {model && (
         <ImageGenerationSettingsForm
+          key={model.id}
           surface="preference"
           disabled={disabled}
           currentModel={model}
@@ -84,10 +86,8 @@ export function ImagePreferenceTab({
             updateParams({
               outputFormat:
                 imagePreferenceParamsSchema.shape.outputFormat.parse(format),
-              ...(format !== "png" &&
-              format !== "webp" &&
-              values.background === "transparent"
-                ? { background: undefined }
+              ...(format === "gif" && choices.resolutions.includes("auto")
+                ? { resolution: "auto" }
                 : {}),
             })
           }

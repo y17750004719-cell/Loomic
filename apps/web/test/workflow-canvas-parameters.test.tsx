@@ -1,6 +1,9 @@
 import { localMediaUrl } from "@/lib/local-media-url";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
-import { workflowCanvasContentSchema } from "@loomic/shared";
+import {
+  getOpenAIImageCapabilities,
+  workflowCanvasContentSchema,
+} from "@loomic/shared";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +12,112 @@ import { canvas, getApi, show } from "./workflow-canvas.fixtures";
 const api = getApi();
 
 describe("workflow generation parameters", () => {
+  it("saves an exact size from auto framing and clears it when switching 2.6 to GIF", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const generator = detail.content.nodes[0];
+    if (!generator) throw new Error("Image generator missing");
+    const native = "gpt-image-2.6-flare";
+    const model = {
+      id: `relay:${native}`,
+      model: native,
+      provider: "relay",
+      optionsProvider: "openai",
+      displayName: native,
+      description: "",
+      imageCapabilities: getOpenAIImageCapabilities(native).imageCapabilities,
+    };
+    Object.assign(generator.data, {
+      model: model.id,
+      aspectRatio: "auto",
+      aspectRatioMode: "provider",
+      resolution: "2k",
+      outputFormat: "png",
+    });
+    show(detail, [], { imageModels: [model] });
+    const open = screen.getByRole("button", { name: "图像设置" });
+    await user.click(open);
+    let settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    const size = settings.getByRole("textbox", { name: "请求尺寸" });
+    fireEvent.change(size, { target: { value: "1536x1024" } });
+    fireEvent.blur(size);
+    expect(size).toHaveValue("1536x1024");
+    await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+    const save = screen.getByRole("button", { name: "保存画布" });
+    await user.click(save);
+    await waitFor(() =>
+      expect(
+        api.saveWorkflowCanvas.mock.lastCall?.[2].nodes[0].data,
+      ).toMatchObject({ size: "1536x1024" }),
+    );
+    await user.click(open);
+    settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    await user.click(settings.getByRole("button", { name: "GIF" }));
+    expect(
+      settings.getByRole("button", { name: "清晰度 自动" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+    await user.click(save);
+    await waitFor(() => {
+      const saved = api.saveWorkflowCanvas.mock.lastCall?.[2].nodes[0].data;
+      expect(saved).toMatchObject({ outputFormat: "gif", resolution: "auto" });
+      expect(saved?.size).toBeUndefined();
+    });
+  });
+
+  it("submits Replicate advanced options from the canvas catalog without a resolution", async () => {
+    const user = userEvent.setup();
+    const detail = canvas();
+    const native = "openai/gpt-image-1.5";
+    const model = {
+      id: native,
+      displayName: native,
+      description: "",
+      provider: "replicate",
+      imageCapabilities: {
+        outputFormats: ["png", "jpg", "webp"] as const,
+        qualities: ["low", "medium", "high"],
+        resolutions: [],
+        aspectRatios: ["1:1", "3:2", "2:3"],
+        inputModes: ["text-to-image", "image-to-image"] as const,
+        maxOutputs: 1,
+        backgrounds: ["auto", "opaque", "transparent"] as const,
+        supportsOutputCompression: true,
+        moderationLevels: ["auto", "low"] as const,
+        inputFidelities: ["low", "high"] as const,
+      },
+    };
+    const generator = detail.content.nodes[0];
+    if (!generator) throw new Error("Image generator missing");
+    generator.data.model = native;
+    api.createImageGenerationJob.mockRejectedValueOnce(new Error("offline"));
+    show(detail, [], { imageModels: [model] });
+    const trigger = screen.getByRole("button", { name: "图像设置" });
+    expect(trigger.textContent).toBe("高 · 1:1");
+    await user.click(trigger);
+    const settings = within(screen.getByRole("dialog", { name: "图像设置" }));
+    await user.click(settings.getByRole("button", { name: "JPEG" }));
+    await user.click(settings.getByRole("button", { name: "不透明" }));
+    await user.click(settings.getByRole("button", { name: "较宽松" }));
+    fireEvent.change(settings.getByLabelText("输出压缩"), {
+      target: { value: "43" },
+    });
+    await user.click(settings.getByRole("button", { name: "关闭图像设置" }));
+    await user.click(screen.getByRole("button", { name: "生成图片" }));
+    await waitFor(() =>
+      expect(api.createImageGenerationJob).toHaveBeenCalledOnce(),
+    );
+    const payload = api.createImageGenerationJob.mock.calls[0]?.[1];
+    expect(payload).toMatchObject({
+      model: native,
+      output_format: "jpg",
+      background: "opaque",
+      moderation: "low",
+      output_compression: 43,
+    });
+    expect(payload?.resolution).toBeUndefined();
+  });
+
   it("uses Seedream's ten-reference limit and submits no unsupported quality option", async () => {
     const user = userEvent.setup();
     const detail = canvas();
@@ -269,7 +378,13 @@ describe("workflow generation parameters", () => {
           displayName: "Image B",
           description: "",
           provider: "test",
-          supportsOutputFormat: true,
+          imageCapabilities: {
+            outputFormats: ["png", "webp"],
+            qualities: ["low", "medium", "high"],
+            resolutions: ["1k", "2k", "4k"],
+            inputModes: ["text-to-image"],
+            maxOutputs: 1,
+          },
         },
       ],
     });
@@ -332,9 +447,11 @@ describe("workflow generation parameters", () => {
     ["auto", []],
     ["auto", ["wide"]],
     ["auto", ["wide", "square"]],
+    ["2:3", ["square"], "svg"],
+    ["2:3", ["square"], "gif"],
   ] as const)(
-    "runs canvas ratio %s with ordinary references %j",
-    async (ratio, references) => {
+    "runs canvas ratio %s with ordinary references %j and stored format %s",
+    async (ratio, references, staleFormat?) => {
       const user = userEvent.setup();
       const sources = {
         square:
@@ -348,6 +465,14 @@ describe("workflow generation parameters", () => {
       if (!node) throw new Error("Image generator missing");
       node.data.model = "gemini-auto";
       node.data.resolution = "2k";
+      if (staleFormat) {
+        node.data.outputFormat = staleFormat;
+        if (staleFormat === "svg") node.data.svg = { model: "renderer" };
+        else {
+          node.data.frameCount = 9;
+          node.data.frameDurationMs = 200;
+        }
+      }
       const imageModels = [
         {
           id: "gemini-auto",
@@ -356,7 +481,18 @@ describe("workflow generation parameters", () => {
           provider: "test",
           imageCapabilities: {
             providerAspectRatio: "omit" as const,
-            outputFormats: [],
+            outputFormats: ["png", "svg", "gif"] as const,
+            svg: {
+              modes: ["text-to-image"] as const,
+              model: "renderer",
+              modelRequired: true,
+              reasoningEfforts: [],
+            },
+            gif: {
+              modes: ["text-to-image"] as const,
+              frameCountRange: [2, 16] as const,
+              minFrameDurationMs: 20,
+            },
             resolutions: ["1k", "2k"],
             qualities: [],
             inputModes: ["text-to-image", "image-to-image"] as const,
@@ -410,6 +546,17 @@ describe("workflow generation parameters", () => {
             within(composer).getByRole("button", { name: "生成图片" }),
           ).toBeEnabled(),
         );
+      }
+      if (staleFormat) {
+        fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
+        await waitFor(() =>
+          expect(screen.getByText("已保存")).toBeInTheDocument(),
+        );
+        const saved =
+          api.saveWorkflowCanvas.mock.calls.at(-1)?.[2].nodes[0].data;
+        expect(saved).toMatchObject({ outputFormat: "png" });
+        for (const key of ["svg", "frameCount", "frameDurationMs"])
+          expect(JSON.parse(JSON.stringify(saved))).not.toHaveProperty(key);
       }
       const trigger = within(composer).getByRole("button", {
         name: "图像设置",
@@ -473,6 +620,11 @@ describe("workflow generation parameters", () => {
         );
       } else expect(payload).not.toHaveProperty("input_images");
       expect(payload).toHaveProperty("resolution", "2k");
+      if (staleFormat) {
+        expect(payload.output_format).toBe("png");
+        for (const key of ["svg", "frame_count", "frame_duration_ms"])
+          expect(JSON.parse(JSON.stringify(payload))).not.toHaveProperty(key);
+      }
       if (ratio === "auto") {
         expect(payload).toHaveProperty("aspect_ratio_mode", "provider");
         expect(payload).not.toHaveProperty("aspect_ratio");
@@ -625,7 +777,8 @@ describe("workflow generation parameters", () => {
       provider: "first",
       description: "",
       optionsProvider: "openai",
-      supportsOutputFormat: true,
+      imageCapabilities:
+        getOpenAIImageCapabilities("gpt-image-1").imageCapabilities,
     };
     const gptTwo = {
       ...gpt,
@@ -714,7 +867,7 @@ describe("workflow generation parameters", () => {
       model: gpt.id,
       outputFormat: "webp",
       quality: "medium",
-      aspectRatio: "16:9",
+      aspectRatio: "3:2",
     });
   });
 

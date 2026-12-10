@@ -2,7 +2,7 @@ import type { CanvasImageItem } from "@/lib/canvas-transform";
 import { assetPreviewUrl, localMediaUrl } from "@/lib/local-media-url";
 import { computeLayerCompositionSignature } from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
-import type { WorkflowNode } from "../types";
+import type { WorkflowNode, WorkflowNodeData } from "../types";
 
 const mimeTypeByExtension: Record<string, string> = {
   avif: "image/avif",
@@ -14,15 +14,24 @@ const mimeTypeByExtension: Record<string, string> = {
   webp: "image/webp",
 };
 
+export function workflowInputMimeType(data: WorkflowNodeData) {
+  const extension = data.fileName?.includes(".")
+    ? data.fileName.split(".").at(-1)?.toLowerCase()
+    : undefined;
+  return (
+    data.mimeType ??
+    data.outputs?.find((output) => output.assetId === data.assetId)?.mimeType ??
+    (extension && Object.hasOwn(mimeTypeByExtension, extension)
+      ? mimeTypeByExtension[extension]
+      : undefined)
+  );
+}
+
 export function getWorkflowImageItems(
   nodes: WorkflowNode[],
 ): CanvasImageItem[] {
   const items: CanvasImageItem[] = [];
   for (const node of nodes) {
-    const fileName = node.data.fileName;
-    const extension = fileName?.includes(".")
-      ? fileName.split(".").at(-1)?.toLowerCase()
-      : undefined;
     const outputs =
       (node.type === "image-input" ||
         (node.type === "layer-frame" &&
@@ -32,15 +41,7 @@ export function getWorkflowImageItems(
             {
               id: node.id,
               assetId: node.data.assetId,
-              mimeType:
-                node.data.mimeType ??
-                node.data.outputs?.find(
-                  (output) => output.assetId === node.data.assetId,
-                )?.mimeType ??
-                (extension && Object.hasOwn(mimeTypeByExtension, extension)
-                  ? mimeTypeByExtension[extension]
-                  : undefined) ??
-                "image/png",
+              mimeType: workflowInputMimeType(node.data) ?? "image/png",
             },
           ]
         : node.data.outputs

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   LOCAL_USER_ID,
   LOCAL_WORKSPACE_ID,
+  type LayerDecompositionOptions,
   layerDecompositionJobResultSchema,
 } from "@loomic/shared";
 import sharp from "sharp";
@@ -24,6 +25,7 @@ import "../features/jobs/executors/image-generation.js";
 it("queues, recovers and composites a decomposed frame with idempotent asset writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "loomic-layer-routes-"));
   const modelId = "seedream-v5.5/layer-decomposition";
+  const nb3 = "zhenzhen-image-nb-3-layer-decomposition";
   const env = loadServerEnv(
     {
       dataRoot: root,
@@ -37,6 +39,16 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
           protocol: "openai-image",
           capabilities: ["image"],
           models: [modelId, "seedream-v5.5", "doubao-seedream-5-5"],
+        },
+        {
+          enabled: true,
+          apiKey: "fixture",
+          providerId: "ZHENZHEN",
+          connectionId: "z-image",
+          baseUrl: "https://fixture.test/v1",
+          protocol: "openai-image",
+          capabilities: ["image"],
+          models: [nb3, `${nb3}-lowprice`],
         },
       ],
     },
@@ -70,9 +82,10 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
         .models.map(({ model }: { model: string }) => model),
     ).toEqual(["seedream-v5.5", "doubao-seedream-5-5"]);
     expect(
-      (await app.inject("/api/image-models?imageTools=true")).json().models[0]
-        .model,
-    ).toBe(modelId);
+      (await app.inject("/api/image-models?imageTools=true"))
+        .json()
+        .models.map(({ model }: { model: string }) => model),
+    ).toEqual(expect.arrayContaining([modelId, nb3, `${nb3}-lowprice`]));
 
     const project = (
       await app.inject({
@@ -116,45 +129,60 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
       note: "  只拆人物和背景  ",
     };
     const url = `/api/workflow-canvases/${canvasId}`;
-    const saved = await app.inject({
-      method: "PUT",
-      url,
-      payload: {
-        content: {
-          ...emptyWorkflowContent,
-          nodes: [
-            {
-              id: "source",
-              position: { x: 0, y: 0 },
-              type: "image-input",
-              data: { assetId: imageAssetId },
-            },
-            {
-              id: "frame",
-              position: { x: 100, y: 0 },
-              type: "layer-frame",
-              data: {
-                status: "queued",
-                imageAction: {
-                  kind: "decompose",
-                  sourceNodeId: "source",
-                  imageAssetId,
-                  requestId: request.requestId,
-                  note: "  只拆人物和背景  ",
+    type Input = typeof request & { options?: LayerDecompositionOptions };
+    const savePending = (input: Input) =>
+      app.inject({
+        method: "PUT",
+        url,
+        payload: {
+          content: {
+            ...emptyWorkflowContent,
+            nodes: [
+              {
+                id: "source",
+                position: { x: 0, y: 0 },
+                type: "image-input",
+                data: { assetId: imageAssetId },
+              },
+              {
+                id: "frame",
+                position: { x: 100, y: 0 },
+                type: "layer-frame",
+                data: {
+                  status: "queued",
+                  imageAction: {
+                    kind: "decompose",
+                    sourceNodeId: "source",
+                    imageAssetId,
+                    requestId: input.requestId,
+                    note: input.note,
+                    ...(input.options
+                      ? { decomposeOptions: input.options }
+                      : {}),
+                  },
                 },
               },
-            },
-          ],
+            ],
+          },
         },
-      },
-    });
-    expect(saved.statusCode, saved.body).toBe(200);
-    const submit = (payload: typeof request) =>
+      });
+    const submit = (payload: Input) =>
       app.inject({
         method: "POST",
         url: "/api/jobs/layer-decomposition",
         payload,
       });
+    const seedreamWithOptions = { ...request, options: { numLayers: 3 } };
+    expect((await savePending(seedreamWithOptions)).statusCode).toBe(200);
+    const unsupported = await submit(seedreamWithOptions);
+    expect(unsupported.statusCode, unsupported.body).toBe(400);
+    expect(unsupported.json().error.message).toContain("不支持拆图层进阶");
+    const longSeedream = { ...request, note: "拆".repeat(2001) };
+    expect((await savePending(longSeedream)).statusCode).toBe(200);
+    const tooLong = await submit(longSeedream);
+    expect(tooLong.statusCode, tooLong.body).toBe(400);
+    expect(tooLong.json().error.message).toContain("2000");
+    expect((await savePending(request)).statusCode).toBe(200);
     const changedNote = await submit({ ...request, note: "只保留人物" });
     expect(changedNote.statusCode, changedNote.body).toBe(409);
     const submitted = await submit(request);
@@ -285,6 +313,58 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
       (await composite([{ ...first, assetId: crypto.randomUUID() }]))
         .statusCode,
     ).toBe(403);
+
+    const advanced: Input = {
+      ...request,
+      binding: { connectionId: "ZHENZHEN/z-image", modelId: nb3 },
+      requestId: crypto.randomUUID(),
+      note: "拆".repeat(10_000),
+      options: {
+        numLayers: 3,
+        layers: ["背景", "人物", "道具"],
+        resolution: "4k",
+        aspectRatio: "21:9",
+        seed: 0,
+      },
+    };
+    const bindAdvanced = (binding: Input["binding"]) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/workspace/settings",
+        payload: { imageActions: { decompose: { type: "model", ...binding } } },
+      });
+    const bound = await bindAdvanced(advanced.binding);
+    expect(bound.statusCode, bound.body).toBe(200);
+    expect((await savePending(advanced)).statusCode).toBe(200);
+    const different = {
+      ...advanced,
+      options: { ...advanced.options, seed: 1 },
+    };
+    expect((await submit(different)).statusCode).toBe(409);
+    const advancedJob = await submit(advanced);
+    expect(advancedJob.statusCode, advancedJob.body).toBe(201);
+    const queued = advancedJob.json().job;
+    expect(queued.payload.layer_decomposition).toEqual(advanced);
+    expect((await submit(advanced)).json().job.id).toBe(queued.id);
+    expect((await submit(different)).statusCode).toBe(409);
+    expect(
+      (await app.inject(`${url}?recoverJobs=true`)).json().canvas.content
+        .nodes[1].data,
+    ).toMatchObject({
+      jobId: queued.id,
+      imageAction: { decomposeOptions: advanced.options },
+    });
+
+    const lowprice = {
+      ...advanced,
+      binding: { ...advanced.binding, modelId: `${nb3}-lowprice` },
+      requestId: crypto.randomUUID(),
+    };
+    expect((await bindAdvanced(lowprice.binding)).statusCode).toBe(200);
+    expect((await savePending(lowprice)).statusCode).toBe(200);
+    const seedRejected = await submit(lowprice);
+    expect(seedRejected.statusCode, seedRejected.body).toBe(400);
+    expect(seedRejected.json().error.message).toContain("不支持随机种子");
   } finally {
     vi.unstubAllGlobals();
     await app.close();

@@ -151,12 +151,12 @@ describe("GenerationModelsSection", () => {
   });
 
   it.each([
-    { flag: true, details: false, expected: "Supported" },
-    { flag: false, details: false, expected: "Not supported" },
-    { flag: undefined, details: true, expected: "Supported" },
+    { flag: true, details: false },
+    { flag: false, details: true },
+    { flag: undefined, details: true },
   ])(
-    "shows SVG/GIF declarations with flags=$flag and details=$details",
-    async ({ flag, details, expected }) => {
+    "uses capabilities to show SVG/GIF details with legacy flags=$flag and details=$details",
+    async ({ flag, details }) => {
       fetchImageModels.mockResolvedValue({
         models: [
           {
@@ -195,13 +195,13 @@ describe("GenerationModelsSection", () => {
       render(<GenerationModelsSection />);
       await screen.findByRole("heading", { name: "Special Image" });
 
-      expect(
-        screen.getByText("SVG", { selector: "dt" }).parentElement,
-      ).toHaveTextContent(expected);
-      expect(
-        screen.getByText("Animated GIF", { selector: "dt" }).parentElement,
-      ).toHaveTextContent(expected);
       if (details) {
+        expect(
+          screen.getByText("SVG", { selector: "dt" }).parentElement,
+        ).toHaveTextContent("Supported");
+        expect(
+          screen.getByText("Animated GIF", { selector: "dt" }).parentElement,
+        ).toHaveTextContent("Supported");
         expect(screen.getByText("SVG modes").parentElement).toHaveTextContent(
           "Text-to-image",
         );
@@ -221,6 +221,12 @@ describe("GenerationModelsSection", () => {
           screen.getByText(/2–16 frames, from 20 ms in 10 ms steps/),
         ).toBeInTheDocument();
       } else {
+        expect(
+          screen.queryByText("SVG", { selector: "dt" }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByText("Animated GIF", { selector: "dt" }),
+        ).not.toBeInTheDocument();
         expect(
           screen.getByText(
             "No detailed capabilities have been declared for this model.",

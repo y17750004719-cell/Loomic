@@ -51,6 +51,7 @@ export interface ImageGenerateParams
   model: string;
   inputImages?: string[];
   aspectRatioMode?: "provider" | undefined;
+  task?: "upscale" | undefined;
   metadata?: Record<string, unknown>;
   editMask?: Buffer;
   signal?: AbortSignal;

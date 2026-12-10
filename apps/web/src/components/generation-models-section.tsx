@@ -373,11 +373,11 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
               label: "Formats",
               value: declaredList(capabilities?.outputFormats),
             },
-            ...(model.supportsOutputFormat !== undefined
+            ...(capabilities !== undefined
               ? [
                   {
                     label: "Output format selection",
-                    value: supportLabel(model.supportsOutputFormat),
+                    value: supportLabel(capabilities.outputFormats.length > 1),
                   },
                 ]
               : []),
@@ -445,11 +445,11 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
                   },
                 ]
               : []),
-            ...(capabilities?.svg || model.supportsSvgOutput !== undefined
+            ...(capabilities?.svg && capabilities.outputFormats.includes("svg")
               ? [
                   {
                     label: "SVG",
-                    value: supportLabel(model.supportsSvgOutput ?? true),
+                    value: supportLabel(true),
                   },
                 ]
               : []),
@@ -476,13 +476,13 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
                   },
                 ]
               : []),
-            ...(capabilities?.gif || model.supportsGifAnimation !== undefined
+            ...(capabilities?.gif && capabilities.outputFormats.includes("gif")
               ? [
                   {
                     label: "Animated GIF",
                     value: (
                       <span className="flex flex-wrap items-center gap-2">
-                        {supportLabel(model.supportsGifAnimation ?? true)}
+                        {supportLabel(true)}
                         {capabilities?.gif && (
                           <span>
                             {capabilities.gif.frameCountRange.join("–")} frames,

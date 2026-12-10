@@ -75,6 +75,15 @@ export function createUploadService(options: {
   const localBaseUrl = options.localBaseUrl ?? "http://localhost:3001";
   return {
     async uploadFile(user, sourceInput) {
+      try {
+        validateFileSize(sourceInput.fileBuffer.length);
+      } catch (error) {
+        throw new UploadServiceError(
+          "upload_failed",
+          error instanceof Error ? error.message : "Invalid upload file.",
+          400,
+        );
+      }
       let input = sourceInput;
       if (input.mimeType === "image/svg+xml") {
         try {
@@ -116,7 +125,7 @@ export function createUploadService(options: {
       }
 
       try {
-        validateFileSize(input.fileBuffer.length);
+        if (input !== sourceInput) validateFileSize(input.fileBuffer.length);
         await validateFileType(input.fileBuffer, input.mimeType);
       } catch (error) {
         throw new UploadServiceError(

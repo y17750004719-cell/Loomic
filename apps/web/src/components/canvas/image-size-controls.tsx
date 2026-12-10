@@ -45,18 +45,12 @@ export function ImageSizeControls({
   | "handleAspectRatioChange"
   | "handleCustomRatioChange"
 > & { surface?: "canvas" | "preference"; disabled?: boolean }) {
-  const usesAspectRatio =
-    surface === "preference" ||
-    currentModel?.optionsProvider === "zhenzhen" ||
-    currentModel?.optionsProvider === "gemini" ||
-    currentModel?.imageCapabilities?.requestFields?.includes("aspect_ratio") ||
-    (choices.resolutions.length === 1 && choices.resolutions[0] === "auto");
-  const ratioOptions = usesAspectRatio
-    ? Object.values(choices.ratios)
-    : RATIO_PRESETS.filter(([key]) => key in choices.ratios).map(
-        ([key, label]) => choices.ratios[key] ?? label,
-      );
-  const providerFraming = currentModel?.imageCapabilities?.providerAspectRatio;
+  const caps = currentModel?.imageCapabilities;
+  const ratioOptions =
+    caps?.aspectRatios || surface === "preference"
+      ? Object.values(choices.ratios)
+      : RATIO_PRESETS.map(([, ratio]) => ratio);
+  const providerFraming = caps?.providerAspectRatio;
   const autoDisabled = surface === "canvas" && !providerFraming;
   const framing = providerFraming === "size-auto" ? "比例和尺寸" : "比例";
   const automaticSize =
@@ -139,42 +133,46 @@ export function ImageSizeControls({
             )}
         </fieldset>
       )}
-      {surface === "canvas" && ratioOptions.length > 0 && (
-        <details
-          className="mt-3 text-xs text-muted-foreground"
-          open={ratio === "custom" || undefined}
-        >
-          <summary
-            className={
-              disabled
-                ? "cursor-not-allowed"
-                : "w-fit cursor-pointer rounded py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-            }
-            aria-disabled={disabled || undefined}
-            tabIndex={disabled ? -1 : undefined}
-            onClick={(event) => {
-              if (disabled) event.preventDefault();
-            }}
-            onKeyDown={(event) => {
-              if (disabled && (event.key === "Enter" || event.key === " "))
-                event.preventDefault();
-            }}
+      {surface === "canvas" &&
+        ratioOptions.length > 0 &&
+        (!caps?.aspectRatios || caps.supportsCustomSize) && (
+          <details
+            className="mt-3 text-xs text-muted-foreground"
+            open={ratio === "custom" || undefined}
           >
-            自定义比例
-          </summary>
-          <div className="mt-2 flex gap-2">
-            <Input
-              disabled={disabled}
-              aria-label="自定义宽高比"
-              aria-invalid={!!sizeError}
-              value={customRatio}
-              onChange={(event) => handleCustomRatioChange(event.target.value)}
-              placeholder="16:9 或 1.78"
-              className="h-8 min-w-0 flex-1 text-xs"
-            />
-          </div>
-        </details>
-      )}
+            <summary
+              className={
+                disabled
+                  ? "cursor-not-allowed"
+                  : "w-fit cursor-pointer rounded py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              }
+              aria-disabled={disabled || undefined}
+              tabIndex={disabled ? -1 : undefined}
+              onClick={(event) => {
+                if (disabled) event.preventDefault();
+              }}
+              onKeyDown={(event) => {
+                if (disabled && (event.key === "Enter" || event.key === " "))
+                  event.preventDefault();
+              }}
+            >
+              自定义比例
+            </summary>
+            <div className="mt-2 flex gap-2">
+              <Input
+                disabled={disabled}
+                aria-label="自定义宽高比"
+                aria-invalid={!!sizeError}
+                value={customRatio}
+                onChange={(event) =>
+                  handleCustomRatioChange(event.target.value)
+                }
+                placeholder="16:9 或 1.78"
+                className="h-8 min-w-0 flex-1 text-xs"
+              />
+            </div>
+          </details>
+        )}
     </>
   );
 }

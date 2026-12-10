@@ -4,65 +4,37 @@ import {
   type VideoPreferenceParams,
   imagePreferenceParamsSchema,
   normalizeImageAspectRatioSelection,
+  normalizeImageOutputOptions,
   videoPreferenceParamsSchema,
 } from "@loomic/shared";
 import { getVideoAddon } from "../providers/addons";
-import {
-  getImageParameterChoices,
-  normalizeImageOutputOptionsForModel,
-} from "../providers/image-options";
+import { getImageParameterChoices } from "../providers/image-options";
 import type { ImageModelInfo, VideoModelInfo } from "./server-api";
 
 export function sanitizeImagePreferenceForModel(
   params: ImagePreferenceParams,
   model: ImageModelInfo,
 ): ImagePreferenceParams {
-  const native = normalizeImageOutputOptionsForModel(model, params);
-  const choices = getImageParameterChoices(
-    model.id,
-    model,
-    "text-to-image",
-    params.resolution,
-  );
+  const choices = getImageParameterChoices(model.id, model);
   const caps = model.imageCapabilities;
+  const output = normalizeImageOutputOptions(caps, params, "text-to-image");
   return imagePreferenceParamsSchema.parse({
+    ...output,
     aspectRatio: normalizeImageAspectRatioSelection(
       params.aspectRatio,
       Object.values(choices.ratios),
     ),
     resolution:
-      params.resolution && choices.resolutions.includes(params.resolution)
-        ? params.resolution
-        : undefined,
-    quality:
-      params.quality && choices.qualities.includes(params.quality)
-        ? params.quality
-        : undefined,
+      output.outputFormat === "gif" && caps?.gif?.requiresAutoSize
+        ? "auto"
+        : params.resolution && choices.resolutions.includes(params.resolution)
+          ? params.resolution
+          : undefined,
     thinkingLevel:
       params.thinkingLevel &&
       caps?.thinkingLevels?.includes(params.thinkingLevel)
         ? params.thinkingLevel
         : undefined,
-    outputFormat:
-      params.outputFormat && choices.formats.includes(params.outputFormat)
-        ? params.outputFormat
-        : undefined,
-    background: caps?.backgrounds?.includes(native.background ?? "auto")
-      ? native.background
-      : undefined,
-    outputCompression: caps?.supportsOutputCompression
-      ? native.outputCompression
-      : undefined,
-    complexity: caps?.complexityLevels?.includes(native.complexity ?? "high")
-      ? native.complexity
-      : undefined,
-    moderation: caps?.moderationLevels?.includes(native.moderation ?? "auto")
-      ? native.moderation
-      : undefined,
-    frameCount: params.outputFormat === "gif" ? native.frameCount : undefined,
-    frameDurationMs:
-      params.outputFormat === "gif" ? native.frameDurationMs : undefined,
-    svg: params.outputFormat === "svg" ? native.svg : undefined,
   });
 }
 

@@ -1,3 +1,4 @@
+import { getOpenAIImageCapabilities } from "@loomic/shared";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -107,7 +108,9 @@ describe("generateImage resolution", () => {
           id: "gpt-image-2.6-sunburst",
           displayName: "GPT Image 2.6 Sunburst",
           description: "GIF capable",
-          supportsGifAnimation: true,
+          imageCapabilities: getOpenAIImageCapabilities(
+            "gpt-image-2.6-sunburst",
+          ).imageCapabilities,
         },
       ],
       generate: async () => ({
@@ -181,7 +184,7 @@ describe("generateImage resolution", () => {
     },
     { complexity: "low" },
   ] as const)(
-    "rejects unsupported OpenAI-only options before calling a provider: %j",
+    "rejects options the listed model does not declare before calling a provider: %j",
     async (options) => {
       const generate = vi.fn();
       registerImageProvider({
@@ -191,7 +194,13 @@ describe("generateImage resolution", () => {
             id: "test-model",
             displayName: "Test",
             description: "",
-            optionsProvider: "openai",
+            imageCapabilities: {
+              outputFormats: ["png"],
+              qualities: [],
+              resolutions: ["1k"],
+              inputModes: ["text-to-image"],
+              maxOutputs: 1,
+            },
           },
         ],
         generate,

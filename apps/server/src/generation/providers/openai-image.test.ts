@@ -273,7 +273,60 @@ describe("OpenAIImageProvider", () => {
     ).rejects.toMatchObject({
       code: "invalid_input",
     });
+    for (const [options, code] of [
+      [{ background: "transparent" }, "unsupported_option"],
+      [{ outputFormat: "svg" }, "unsupported_format"],
+      [{ task: "upscale" }, "unsupported_option"],
+    ] as const)
+      await expect(
+        provider.generate({ ...params, ...options }),
+      ).rejects.toMatchObject({ code });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    "gemini-nano-banana-3-2k",
+    "gemini-nano-banana-3-4k",
+    "gemini-nano-banana-3-8k",
+  ])("sends the full Nano Banana 3 Images request for %s", async (native) => {
+    const model = `comfyui/images:${native}`;
+    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
+      fetch: fetchMock,
+      modelMap: { [model]: native },
+      models: [
+        {
+          id: model,
+          protocol: "openai-image",
+          displayName: model,
+          description: "",
+        },
+      ],
+    });
+    expect(provider.models[0]?.imageCapabilities).toMatchObject({
+      resolutions: ["1k", "2k", "4k", "8k", "auto"],
+      requestFields: ["aspect_ratio", "image_size", "image[]"],
+      qualities: [],
+      maxInputImages: 14,
+    });
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ data: [{ url: "https://cdn.test/output.png" }] }),
+    );
+    const prompt = "A landscape";
+    await provider.generate({
+      model,
+      prompt,
+      aspectRatio: "1:8",
+      resolution: "1k",
+    });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://relay.test/v1/images/generations");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: native,
+      prompt,
+      n: 1,
+      aspect_ratio: "1:8",
+      image_size: "1K",
+    });
   });
 
   it.each([

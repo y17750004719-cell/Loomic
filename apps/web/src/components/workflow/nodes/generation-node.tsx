@@ -132,6 +132,7 @@ export function GenerationFrame({
             <WorkflowPreviewImage
               key={activeOutput.assetId}
               assetId={activeOutput.assetId}
+              mimeType={activeOutput.mimeType}
               adaptive
               imageWidth={activeOutput.width}
               imageHeight={activeOutput.height}
@@ -159,6 +160,7 @@ export function GenerationFrame({
                   {output.mimeType.startsWith("image/") ? (
                     <WorkflowPreviewImage
                       assetId={output.assetId}
+                      mimeType={output.mimeType}
                       size={256}
                       alt=""
                       className="size-full object-cover"

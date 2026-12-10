@@ -2,10 +2,12 @@ import { assetPreviewUrl } from "@/lib/local-media-url";
 import { computeLayerCompositionSignature } from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import type { ImageReference, WorkflowNode } from "../types";
+import { workflowInputMimeType } from "./canvas-images";
 
-type ImageSource = Pick<ImageReference, "assetId" | "imageUrl" | "label"> & {
-  mimeType?: string | undefined;
-};
+type ImageSource = Pick<
+  ImageReference,
+  "assetId" | "imageUrl" | "label" | "mimeType"
+>;
 
 export function resolveNodeReferenceImage(
   node: WorkflowNode,
@@ -21,6 +23,7 @@ export function resolveNodeReferenceImage(
           assetId,
           imageUrl: assetPreviewUrl(assetId, 256),
           label: fileName ?? label,
+          mimeType: workflowInputMimeType(node.data),
         }
       : undefined;
   }
@@ -32,6 +35,7 @@ export function resolveNodeReferenceImage(
         assetId: output.assetId,
         imageUrl: assetPreviewUrl(output.assetId, 256),
         label: "生成结果",
+        mimeType: output.mimeType,
       }
     : undefined;
 }
@@ -41,7 +45,7 @@ export function resolveIncomingNodeReferences(
   nodes: readonly WorkflowNode[],
   edges: readonly Edge[],
   resolveImage = resolveNodeReferenceImage,
-): (ImageReference & ImageSource)[] {
+): ImageReference[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   return edges.flatMap((edge) => {
     if (edge.target !== nodeId) return [];

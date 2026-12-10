@@ -1,13 +1,11 @@
 import {
   canonicalImageRequestSchema,
+  getDefaultImageQuality,
   imageGenerationPayloadSchema,
   imageModelSupportsAspectRatio,
 } from "@loomic/shared";
 import { z } from "zod";
-import {
-  assertCapabilities,
-  unsupportedImageOption as fail,
-} from "./image-capabilities.js";
+import { assertCapabilities } from "./image-capabilities.js";
 import { assertImageOutputFormatSupported } from "./image-generation.js";
 import { parseImageRequestOptions } from "./image-request.js";
 import {
@@ -119,16 +117,6 @@ export function prepareCanonicalImageRequest(
     );
   }
   const input = canonicalImageRequestSchema.parse(optionSource);
-  if (
-    !modelInfo.imageCapabilities &&
-    modelInfo.optionsProvider === "openai" &&
-    (input.background !== undefined ||
-      input.outputCompression !== undefined ||
-      input.complexity !== undefined)
-  )
-    fail(
-      "This OpenAI image model does not support the requested provider option.",
-    );
   assertCapabilities(modelInfo.imageCapabilities, input);
   let parsedOptions: ReturnType<typeof parseImageRequestOptions>;
   try {
@@ -137,21 +125,16 @@ export function prepareCanonicalImageRequest(
       ...(!input.resolution && modelInfo.imageCapabilities?.resolutions.length
         ? {
             resolution:
-              modelInfo.imageCapabilities.defaultResolution ??
-              (input.outputFormat === "gif"
-                ? modelInfo.imageCapabilities.resolutions.includes("auto")
-                  ? "auto"
-                  : modelInfo.imageCapabilities.resolutions[0]
-                : modelInfo.imageCapabilities.resolutions.includes("2k")
-                  ? "2k"
-                  : modelInfo.imageCapabilities.resolutions[0]),
+              input.outputFormat === "gif" &&
+              modelInfo.imageCapabilities.resolutions.includes("auto")
+                ? "auto"
+                : (modelInfo.imageCapabilities.defaultResolution ??
+                  modelInfo.imageCapabilities.resolutions[0]),
           }
         : {}),
       ...(!input.quality && modelInfo.imageCapabilities?.qualities.length
         ? {
-            quality: modelInfo.imageCapabilities.qualities.includes("high")
-              ? "high"
-              : modelInfo.imageCapabilities.qualities[0],
+            quality: getDefaultImageQuality(modelInfo.imageCapabilities),
           }
         : {}),
       ...(!input.thinkingLevel &&

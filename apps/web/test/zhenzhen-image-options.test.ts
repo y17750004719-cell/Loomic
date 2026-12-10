@@ -1,3 +1,8 @@
+import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
+import {
+  getOpenAIImageCapabilities,
+  isSupportedImageRequestSize,
+} from "@loomic/shared";
 import { describe, expect, it } from "vitest";
 import {
   calculateImageSizeForModel,
@@ -15,8 +20,38 @@ describe("provider-owned image settings", () => {
     description: "ZHENZHEN Sunburst",
     optionsProvider: "zhenzhen",
     supportsOutputFormat: true,
-    supportsGifAnimation: true,
+    imageCapabilities: getZhenzhenImageCapabilities(
+      "zhenzhen-image-g-v2.6-sunburst",
+    ).imageCapabilities,
   };
+
+  it("keeps low-price 2.6 exact sizes within the provider bounds", () => {
+    const native = "zhenzhen-image-g-v2.6-lowprice";
+    const imageCapabilities =
+      getZhenzhenImageCapabilities(native).imageCapabilities;
+    const lowprice = {
+      ...model,
+      id: `ZHENZHEN/z-image:${native}`,
+      model: native,
+      imageCapabilities,
+    };
+    expect(imageCapabilities.supportsExactSize).toBe(true);
+    expect(imageCapabilities.supportsCustomSize).toBeUndefined();
+    for (const size of ["1000x1000", "5000x5000", "3840x3840"]) {
+      expect(isSupportedImageRequestSize(imageCapabilities, size, "png")).toBe(
+        false,
+      );
+      expect(
+        normalizeImageOutputOptionsForModel(lowprice, { size }),
+      ).not.toHaveProperty("size");
+    }
+    expect(
+      isSupportedImageRequestSize(imageCapabilities, "1536x1024", "png"),
+    ).toBe(true);
+    expect(
+      normalizeImageOutputOptionsForModel(lowprice, { size: "1536x1024" }),
+    ).toMatchObject({ size: "1536x1024" });
+  });
 
   it.each(["3", "3-lowprice"])(
     "offers Nano Banana %s sizes and ratios",
@@ -81,12 +116,17 @@ describe("provider-owned image settings", () => {
         size: "1600x1200",
       }),
     ).toEqual({ width: 1600, height: 1200 });
-    expect(() =>
-      resolveImageOptionsForModel({ model: "custom:image", quality: "max" }),
-    ).toThrow();
+    expect(getImageParameterChoices("custom:image").qualities).not.toContain(
+      "max",
+    );
     expect(
       normalizeImageOutputOptionsForModel(
-        { ...model, model: "zhenzhen-image-nb-2" },
+        {
+          ...model,
+          model: "zhenzhen-image-nb-2",
+          imageCapabilities: getZhenzhenImageCapabilities("zhenzhen-image-nb-2")
+            .imageCapabilities,
+        },
         { aspectRatio: "8:1", quality: "max" },
       ),
     ).toEqual({
@@ -106,6 +146,8 @@ describe("provider-owned image settings", () => {
           id: "custom:gpt-image-2.6-flare",
           model: "gpt-image-2.6-flare",
           optionsProvider: "openai",
+          imageCapabilities: getOpenAIImageCapabilities("gpt-image-2.6-flare")
+            .imageCapabilities,
         },
         options,
       ),
@@ -116,7 +158,9 @@ describe("provider-owned image settings", () => {
           ...model,
           model: "zhenzhen-image-nb-2.1",
           supportsOutputFormat: false,
-          supportsGifAnimation: false,
+          imageCapabilities: getZhenzhenImageCapabilities(
+            "zhenzhen-image-nb-2.1",
+          ).imageCapabilities,
         },
         options,
       ),

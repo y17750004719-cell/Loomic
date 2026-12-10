@@ -59,7 +59,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(nodes: string[]) {
+function setup(nodes: string[], mimeType?: string) {
   const controller = createPreviewQualityController();
   const requests: {
     src: string;
@@ -110,6 +110,7 @@ function setup(nodes: string[]) {
         <WorkflowPreviewImage
           key={id}
           assetId={id}
+          mimeType={mimeType}
           alt={id}
           adaptive
           imageWidth={3500}
@@ -131,6 +132,21 @@ function setup(nodes: string[]) {
     src: (id: string) => screen.getByAltText(id).getAttribute("src"),
   };
 }
+
+it("uses the original SVG URL without queuing raster tiers during zoom", async () => {
+  const { controller, requests, setWidth, src } = setup(
+    ["layers"],
+    "image/svg+xml",
+  );
+  expect(src("layers")).toMatch(/\/api\/uploads\/layers\/file$/);
+  await act(async () => {
+    controller.start();
+    setWidth(2500);
+    controller.settle();
+  });
+  expect(requests).toHaveLength(0);
+  expect(src("layers")).toMatch(/\/api\/uploads\/layers\/file$/);
+});
 
 it("keeps the displayed src during motion and when replacement decoding fails", async () => {
   const { controller, requests, setWidth, src } = setup(["left"]);

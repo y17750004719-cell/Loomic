@@ -3,24 +3,26 @@ import {
   IMAGE_RATIOS,
   type ImageGenerationMode,
   type ImageGenerationOptions,
+  type ImageModelCapabilities,
   type ImageOutputOptions,
   calculateGeminiImageSize,
   calculateImageSize,
   calculateOpenAIImageSize,
+  formatImageOutputSummary,
+  getDefaultImageQuality,
   getGeminiImageCapabilities,
+  getImageOutputFormats,
   getOpenAIImageCapabilities,
-  imageModelSupportsAspectRatio,
+  nearestImageAspectRatio,
+  normalizeCanonicalAspectRatio,
   normalizeImageAspectRatioSelection,
+  normalizeImageOutputOptions,
   resolveGeminiImageOptions,
   resolveImageOptions,
   resolveOpenAIImageOptions,
 } from "@loomic/shared";
 import type { ImageModelInfo } from "../lib/server-api";
-import { getImageAddon, getOptionsAddon } from "./addons";
-import {
-  getOpenAIImageOutputSummary,
-  normalizeOpenAIImageOutputOptions,
-} from "./openai/image-options";
+import { getImageAddon } from "./addons";
 
 export type ImageSettingsValue = ImageOutputOptions &
   Pick<ImageGenerationOptions, "quality" | "aspectRatio" | "resolution"> & {
@@ -33,12 +35,7 @@ export function getImageOutputSummary(
   value: ImageSettingsValue,
   quality?: string,
 ): string | undefined {
-  const addon = getOptionsAddon(model?.optionsProvider);
-  if (addon && model?.supportsOutputFormat)
-    return addon.imageOutputSummary(value, quality);
-  return model?.optionsProvider === "openai"
-    ? getOpenAIImageOutputSummary(value)
-    : undefined;
+  return formatImageOutputSummary(model?.imageCapabilities, value, quality);
 }
 
 export function normalizeImageOutputOptionsForModel(
@@ -46,82 +43,40 @@ export function normalizeImageOutputOptionsForModel(
   value: ImageSettingsValue,
   mode: ImageGenerationMode = "text-to-image",
 ): ImageSettingsValue {
-  const normalized = value;
-  let result = normalized;
-  const optionsAddon = getOptionsAddon(model?.optionsProvider);
-  if (model && optionsAddon)
-    result = optionsAddon.normalizeImageOutputOptions(model, normalized);
-  else if (model && isGemini({ model: model.model ?? model.id }, model))
-    result = {};
-  else if (!model?.supportsOutputFormat)
-    result = normalized.quality ? { quality: normalized.quality } : {};
-  else if (model.optionsProvider === "openai")
-    result = normalizeOpenAIImageOutputOptions(model, normalized);
-  else
-    result = {
-      ...normalized,
-      outputFormat:
-        normalized.outputFormat === "gif" && !model.supportsGifAnimation
-          ? "png"
-          : normalized.outputFormat,
-    };
-  const capabilities = model?.imageCapabilities;
-  if (
-    result.outputFormat === "svg" &&
-    capabilities?.svg &&
-    !capabilities.svg.modes.includes(mode)
-  )
-    result = { ...result, outputFormat: "png", svg: undefined };
-  if (model?.optionsProvider === "openai" && result.quality !== undefined) {
-    const qualities =
-      capabilities?.qualities ??
-      getOpenAIImageCapabilities(
-        model.capabilityModel ?? model.model ?? model.id,
-      ).imageCapabilities.qualities;
-    if (!qualities.includes(result.quality))
-      result = {
-        ...result,
-        quality: qualities.includes("high") ? "high" : qualities[0],
-      };
-  }
-  result = {
-    ...result,
-    aspectRatio: normalized.aspectRatio,
-    resolution: normalized.resolution,
-    ...(mode === "text-to-image" ? { inputFidelity: undefined } : {}),
+  return {
+    ...normalizeImageOutputOptions(model?.imageCapabilities, value, mode),
+    ...(value.aspectRatio !== undefined
+      ? { aspectRatio: value.aspectRatio }
+      : {}),
+    ...(value.resolution !== undefined ? { resolution: value.resolution } : {}),
   };
-  return Object.fromEntries(
-    Object.entries(result).filter(([, field]) => field !== undefined),
-  ) as ImageSettingsValue;
 }
 
 export type WorkflowImageSettings = ImageSettingsValue & {
-  aspectRatio?: string | undefined;
-  resolution?: string | undefined;
+  aspectRatioMode?: "provider" | undefined;
   thinkingLevel?: "minimal" | "medium" | "high" | undefined;
 };
 
-export function readWorkflowImageSettings(
-  value: WorkflowImageSettings,
-): WorkflowImageSettings {
-  const {
-    aspectRatio,
-    resolution,
-    thinkingLevel,
-    quality,
-    outputFormat,
-    background,
-    outputCompression,
-    complexity,
-    moderation,
-    frameCount,
-    frameDurationMs,
-    svg,
-    size,
-    inputFidelity,
-  } = value;
+export function readWorkflowImageSettings({
+  aspectRatio,
+  aspectRatioMode,
+  resolution,
+  thinkingLevel,
+  quality,
+  outputFormat,
+  background,
+  outputCompression,
+  complexity,
+  moderation,
+  frameCount,
+  frameDurationMs,
+  svg,
+  size,
+  inputFidelity,
+}: WorkflowImageSettings): WorkflowImageSettings {
   return {
     aspectRatio,
+    aspectRatioMode,
     resolution,
     thinkingLevel,
     quality,
@@ -144,63 +99,68 @@ export function normalizeWorkflowImageSettings(
   value: WorkflowImageSettings,
   mode: ImageGenerationMode,
 ): WorkflowImageSettings {
-  const output = normalizeImageOutputOptionsForModel(
-    info,
-    readWorkflowImageSettings({
-      ...value,
-      thinkingLevel: undefined,
-    }),
-    mode,
-  );
-  const choices = getImageParameterChoices(model, info, mode);
-  const capabilities = info?.imageCapabilities;
-  const defaultResolution = capabilities?.defaultResolution ?? "2k";
-  const requestedResolution = output.resolution ?? value.resolution;
-  const requestedRatio = output.aspectRatio ?? value.aspectRatio;
+  const caps = getImageModelCapabilities(model, info);
+  const output = normalizeImageOutputOptions(caps, value, mode);
+  const defaultResolution =
+    output.outputFormat === "gif" && caps.resolutions.includes("auto")
+      ? "auto"
+      : (caps.defaultResolution ?? caps.resolutions[0]);
   const resolution =
-    requestedResolution && choices.resolutions.includes(requestedResolution)
-      ? requestedResolution
-      : choices.resolutions.includes(defaultResolution)
-        ? defaultResolution
-        : choices.resolutions[0];
-  const allowedRatios = Object.values(choices.ratios);
-  const aspectRatio = !allowedRatios.length
-    ? undefined
-    : requestedRatio === IMAGE_ASPECT_RATIO_AUTO
-      ? normalizeImageAspectRatioSelection(requestedRatio, allowedRatios)
-      : resolveImageOptionsForModel(
-          { model, ...output, aspectRatio: requestedRatio, resolution },
-          info,
-        ).aspectRatio;
-  const quality =
-    choices.qualities.length > 0
-      ? output.quality && choices.qualities.includes(output.quality)
-        ? output.quality
-        : choices.qualities.includes("high")
-          ? "high"
-          : choices.qualities[0]
-      : undefined;
-  const thinkingLevel =
-    capabilities?.thinkingLevels?.find(
-      (level) => level === value.thinkingLevel,
-    ) ??
-    capabilities?.defaultThinkingLevel ??
-    capabilities?.thinkingLevels?.[0];
-  const outputFormat =
-    output.outputFormat && choices.formats.includes(output.outputFormat)
-      ? output.outputFormat
-      : undefined;
+    output.outputFormat === "gif" && caps.gif?.requiresAutoSize
+      ? "auto"
+      : value.resolution && caps.resolutions.includes(value.resolution)
+        ? value.resolution
+        : defaultResolution;
+  const ratios = caps.aspectRatios ?? Object.values(IMAGE_RATIOS);
+  const requestedRatio =
+    value.aspectRatio ??
+    (value.aspectRatioMode === "provider"
+      ? IMAGE_ASPECT_RATIO_AUTO
+      : undefined);
+  const allowCustom = !caps.aspectRatios || caps.supportsCustomSize === true;
+  let aspectRatio: string | undefined;
+  if (ratios.length) {
+    const fallback = ratios.includes("1:1") ? "1:1" : ratios[0];
+    if (
+      requestedRatio === IMAGE_ASPECT_RATIO_AUTO &&
+      (caps.providerAspectRatio ||
+        (!info?.imageCapabilities &&
+          value.aspectRatio === IMAGE_ASPECT_RATIO_AUTO))
+    ) {
+      aspectRatio = requestedRatio;
+    } else {
+      aspectRatio = normalizeImageAspectRatioSelection(requestedRatio, ratios, {
+        allowCustom,
+      });
+      if (!aspectRatio || aspectRatio === IMAGE_ASPECT_RATIO_AUTO) {
+        aspectRatio = fallback;
+        if (requestedRatio && requestedRatio !== IMAGE_ASPECT_RATIO_AUTO) {
+          try {
+            aspectRatio = nearestImageAspectRatio(
+              normalizeCanonicalAspectRatio(requestedRatio),
+              ratios,
+            );
+          } catch {
+            // Stored ratios can predate canonical validation.
+          }
+        }
+      }
+    }
+  }
   return {
     ...output,
+    size: aspectRatio === IMAGE_ASPECT_RATIO_AUTO ? undefined : output.size,
     aspectRatio,
+    aspectRatioMode:
+      aspectRatio === IMAGE_ASPECT_RATIO_AUTO && caps.providerAspectRatio
+        ? value.aspectRatioMode
+        : undefined,
     resolution,
-    quality,
-    thinkingLevel,
-    outputFormat,
-    svg: outputFormat === "svg" ? output.svg : undefined,
-    frameCount: outputFormat === "gif" ? output.frameCount : undefined,
-    frameDurationMs:
-      outputFormat === "gif" ? output.frameDurationMs : undefined,
+    quality: output.quality ?? getDefaultImageQuality(caps),
+    thinkingLevel:
+      caps.thinkingLevels?.find((level) => level === value.thinkingLevel) ??
+      caps.defaultThinkingLevel ??
+      caps.thinkingLevels?.[0],
   };
 }
 
@@ -261,86 +221,49 @@ export function calculateImageSizeForModel(
   );
 }
 
+// Legacy canvas nodes can render before their model catalog arrives.
+function getImageModelCapabilities(
+  model: string,
+  info?: ImageModelInfo,
+): ImageModelCapabilities {
+  if (info?.imageCapabilities) return info.imageCapabilities;
+  const native = info?.capabilityModel ?? info?.model ?? model;
+  const addon = getImageAddon(model);
+  if (addon) return addon.getImageCapabilities(native).imageCapabilities;
+  if (isGemini({ model }, info)) {
+    const { ratios, ...caps } = getGeminiImageCapabilities(native);
+    return {
+      ...caps,
+      aspectRatios: Object.values(ratios),
+      outputFormats: ["png"],
+      qualities: [],
+      inputModes: ["text-to-image", "image-to-image"],
+      maxOutputs: 1,
+    };
+  }
+  return getOpenAIImageCapabilities(native).imageCapabilities;
+}
+
 export function getImageParameterChoices(
   model: string,
   info?: ImageModelInfo,
   mode: ImageGenerationMode = "text-to-image",
-  resolution?: string,
-): {
-  ratios: Record<string, string>;
-  resolutions: readonly string[];
-  formats: readonly string[];
-  qualities: readonly string[];
-} {
-  const ratiosFor = (
-    ratios: Record<string, string>,
-    declared = info?.imageCapabilities,
-  ) => {
-    const allowed = declared?.aspectRatios;
-    if (!imageModelSupportsAspectRatio(declared)) return {};
-    if (!allowed) return ratios;
-    const values = Object.values(ratios);
-    return Object.fromEntries([
-      ...Object.entries(ratios).filter(([, ratio]) => allowed.includes(ratio)),
-      ...allowed
-        .filter((ratio) => !values.includes(ratio))
-        .map((ratio) => [ratio, ratio]),
-    ]);
-  };
-  const addon = getImageAddon(model);
-  if (addon) {
-    const native = addon.getImageCapabilities(model);
-    const capabilities = info?.imageCapabilities ?? native.imageCapabilities;
-    return {
-      ratios: ratiosFor(addon.imageRatios, capabilities),
-      resolutions: info?.imageCapabilities?.resolutions ?? native.resolutions,
-      formats: capabilities.outputFormats.filter(
-        (format) =>
-          (format !== "svg" || capabilities.svg?.modes.includes(mode)) &&
-          (format !== "gif" || capabilities.gif?.modes.includes(mode)),
-      ),
-      qualities: capabilities.qualities,
-    };
-  }
-  const native = info?.capabilityModel ?? info?.model ?? model;
-  if (isGemini({ model }, info)) {
-    const caps = getGeminiImageCapabilities(native);
-    return {
-      ...caps,
-      ratios: ratiosFor(caps.ratios),
-      formats: [],
-      qualities: [],
-    };
-  }
-  const caps = getOpenAIImageCapabilities(native);
-  const capabilities = info?.imageCapabilities ?? caps.imageCapabilities;
-  const formats =
-    info?.imageCapabilities?.outputFormats ??
-    (caps.imageCapabilities.outputFormats.length
-      ? caps.imageCapabilities.outputFormats
-      : info?.supportsOutputFormat
-        ? ["png", "jpg", "webp"]
-        : []);
+) {
+  const caps = getImageModelCapabilities(model, info);
+  const ratios = caps.aspectRatios
+    ? Object.fromEntries(
+        caps.aspectRatios.map((ratio) => [
+          Object.entries(IMAGE_RATIOS).find(
+            ([, value]) => value === ratio,
+          )?.[0] ?? ratio,
+          ratio,
+        ]),
+      )
+    : { ...IMAGE_RATIOS };
   return {
-    ratios: ratiosFor(
-      capabilities.requestFields?.includes("aspect_ratio")
-        ? (IMAGE_RATIOS as Record<string, string>)
-        : caps.supportsOutputFormat && !caps.supportsCustomSize
-          ? { square: "1:1", portrait: "2:3", landscape: "3:2" }
-          : (IMAGE_RATIOS as Record<string, string>),
-    ),
-    resolutions: capabilities.resolutions,
-    formats: formats.filter(
-      (format) =>
-        (format !== "svg" || capabilities.svg?.modes.includes(mode)) &&
-        (format !== "gif" || capabilities.gif?.modes.includes(mode)),
-    ),
-    qualities: info?.imageCapabilities
-      ? capabilities.qualities
-      : info?.supportsOutputFormat
-        ? caps.supportsOutputFormat || caps.supportsAspectRatio
-          ? caps.qualities
-          : ["auto", "low", "medium", "high"]
-        : capabilities.qualities,
+    ratios,
+    resolutions: caps.resolutions,
+    formats: getImageOutputFormats(caps, mode),
+    qualities: caps.qualities,
   };
 }

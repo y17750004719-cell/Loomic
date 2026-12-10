@@ -67,6 +67,7 @@ export function ImagePreviewNode({
           <WorkflowPreviewImage
             key={image.assetId}
             assetId={image.assetId}
+            mimeType={image.mimeType}
             adaptive
             alt={image.label}
             className="h-full w-full object-contain"

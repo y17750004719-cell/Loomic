@@ -93,7 +93,8 @@ export function assertImageOutputFormatSupported(
     (candidate) => candidate.id === params.model,
   );
   const outputCount = params.n ?? 1;
-  const maxOutputs = model?.imageCapabilities?.maxOutputs ?? 1;
+  const caps = model?.imageCapabilities;
+  const maxOutputs = caps?.maxOutputs ?? 1;
   if (
     !Number.isInteger(outputCount) ||
     outputCount < 1 ||
@@ -113,14 +114,20 @@ export function assertImageOutputFormatSupported(
       "unsupported_option",
       "SVG and GIF output require n=1.",
     );
-  if (params.outputFormat === "gif" && !model?.supportsGifAnimation) {
+  if (
+    params.outputFormat === "gif" &&
+    !(caps?.gif && caps.outputFormats.includes("gif"))
+  ) {
     throw new GenerationError(
       provider.name,
       "unsupported_format",
       `GIF animation is not enabled for ${params.model}.`,
     );
   }
-  if (params.outputFormat === "svg" && !model?.supportsSvgOutput) {
+  if (
+    params.outputFormat === "svg" &&
+    !(caps?.svg && caps.outputFormats.includes("svg"))
+  ) {
     throw new GenerationError(
       provider.name,
       "unsupported_format",

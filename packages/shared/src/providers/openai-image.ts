@@ -46,10 +46,11 @@ export function getOpenAIImageCapabilities(model: string) {
     getSeedreamLayerDecompositionCapabilities(model);
   const nativeModel =
     model.trim().toLowerCase().split(/[/:]/).at(-1)?.trim() ?? "";
-  const nanoCapabilities = getNanoBananaCapabilities(nativeModel);
+  const nanoCapabilities = getNanoBananaCapabilities(model);
   const nanoBanana = nanoCapabilities !== undefined;
   const seedreamCapabilities = getSeedreamImageCapabilities(nativeModel);
   const isSeedream = seedreamCapabilities !== undefined;
+  // Custom OpenAI-compatible relays may expose Zhenzhen model aliases.
   const supportsGifAnimation =
     /^(?:gpt-image-2\.6-(?:sunburst|flare)|zhenzhen-image-g-v2\.6-(?:sunburst|flare|lowprice))(?:-\d{4}-\d{2}-\d{2})?$/.test(
       nativeModel,
@@ -102,6 +103,7 @@ export function getOpenAIImageCapabilities(model: string) {
         : [],
       qualities: gptImage ? qualities : [],
       resolutions,
+      defaultResolution: resolutions.includes("2k") ? "2k" : resolutions[0],
       inputModes: gptImage ? ["text-to-image", "image-to-image"] : [],
       maxInputImages: gptImage ? 16 : 1,
       ...(/^(?:gpt-image-1(?:-mini|\.5)?|gpt-image-2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/.test(
@@ -136,6 +138,7 @@ export function getOpenAIImageCapabilities(model: string) {
         ? {
             svg: {
               modes: ["text-to-image", "image-to-image"] as const,
+              allowCustomModel: true,
               reasoningEfforts: [
                 "none",
                 "minimal",
@@ -154,6 +157,8 @@ export function getOpenAIImageCapabilities(model: string) {
               modes: ["text-to-image"] as const,
               frameCountRange: [2, 16] as const,
               minFrameDurationMs: 20,
+              defaultFrameCount: 9,
+              defaultFrameDurationMs: 200,
             },
           }
         : {}),

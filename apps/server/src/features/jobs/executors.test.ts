@@ -107,7 +107,10 @@ vi.mock("./layer-decomposition.js", { spy: true });
 
 import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
-import { getOpenAIImageCapabilities } from "@loomic/shared";
+import {
+  type ImageModelCapabilities,
+  getOpenAIImageCapabilities,
+} from "@loomic/shared";
 import {
   getAvailableImageModels,
   getAvailableVideoModels,
@@ -259,7 +262,23 @@ describe("layer decomposition job executor", () => {
         resolutions: ["2k"],
         maxOutputs: 1,
         inputModes: [],
-        layerDecomposition: "dedicated-model" as const,
+        layerDecomposition:
+          modelId === "doubao-seedream-5-5"
+            ? ("parameter" as const)
+            : ("dedicated-model" as const),
+        ...(isAsync
+          ? {
+              layerDecompositionOptions: {
+                maxPromptLength: 10_000,
+                numLayersRange: [3, 6] as const,
+                supportsNamedLayers: true,
+                maxLayerDescriptionLength: 500,
+                resolutions: ["1k", "2k", "4k"],
+                aspectRatios: ["auto", "21:9"],
+                supportsSeed: !modelId.endsWith("-lowprice"),
+              },
+            }
+          : {}),
       },
     };
     const create = vi
@@ -355,15 +374,81 @@ describe("layer decomposition job executor", () => {
     );
   });
 
+  it("validates and forwards advanced options on a new prediction", async () => {
+    const { executor, model, payload, create, env } = fixture();
+    const options = {
+      numLayers: 3,
+      layers: ["背景", "人物", "道具"],
+      resolution: "4k",
+      aspectRatio: "21:9",
+      seed: 0,
+    };
+    const advanced = {
+      ...payload,
+      layer_decomposition: { ...payload.layer_decomposition, options },
+    };
+    await expect(
+      executor(jobId, {}, context(adminClient(advanced), env)),
+    ).resolves.toEqual(result);
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      assetId,
+      {
+        targetResolution: "4k",
+      },
+    );
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      model,
+      image: "data:image/png;base64,AAAA",
+      prompt: note,
+      ...options,
+    });
+    expect(finalize).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      assetId,
+      expect.objectContaining({ aspectRatio: "21:9" }),
+      rawLayers,
+      undefined,
+    );
+  });
+
+  it("rejects an unsupported saved seed before preparing or paying", async () => {
+    const { executor, payload, create, env } = fixture(
+      "zhenzhen-image-nb-3-layer-decomposition-lowprice",
+    );
+    const invalid = {
+      ...payload,
+      layer_decomposition: {
+        ...payload.layer_decomposition,
+        options: { seed: 0 },
+      },
+    };
+    await expect(
+      executor(jobId, {}, context(adminClient(invalid), env)),
+    ).rejects.toMatchObject({
+      code: "invalid_input",
+      message: "当前模型不支持随机种子。",
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("resumes a saved ID using original canvas metadata without preparing a new submission", async () => {
     const { executor, payload, create, get, env } = fixture();
+    const advanced = {
+      ...payload,
+      layer_decomposition: {
+        ...payload.layer_decomposition,
+        options: { resolution: "4k", seed: 0 },
+      },
+    };
     const signal = new AbortController().signal;
     await expect(
       executor(
         jobId,
         {},
         context(
-          adminClient(payload, {
+          adminClient(advanced, {
             attempt_count: 2,
             vendor_prediction_id: "saved",
             generation_started_at: new Date().toISOString(),
@@ -546,41 +631,43 @@ describe("layer decomposition job executor", () => {
     }
   });
 
-  it("uses the existing synchronous call for Seedream 5.5", async () => {
-    const modelId = "seedream-v5.5/layer-decomposition";
-    const { executor, model, payload, decompose, env } = fixture(
-      modelId,
-      false,
-    );
-    vi.mocked(executeLayerDecompositionJob).mockImplementationOnce(
-      async (_assets, _sourceId, run) => {
-        expect(await run("data:image/png;base64,AAAA")).toEqual(rawLayers);
-        return result;
-      },
-    );
-    await expect(
-      executor(jobId, {}, context(adminClient(payload), env)),
-    ).resolves.toEqual(result);
-    expect(decompose).toHaveBeenCalledExactlyOnceWith({
-      model,
-      image: "data:image/png;base64,AAAA",
-      prompt: note,
-    });
-    const retry = fixture(modelId, false);
-    await expect(
-      retry.executor(
-        jobId,
-        {},
-        context(
-          adminClient(retry.payload, {
-            attempt_count: 2,
-          }),
-          retry.env,
+  it.each(["seedream-v5.5/layer-decomposition", "doubao-seedream-5-5"])(
+    "uses the existing synchronous call for %s",
+    async (modelId) => {
+      const { executor, model, payload, decompose, env } = fixture(
+        modelId,
+        false,
+      );
+      vi.mocked(executeLayerDecompositionJob).mockImplementationOnce(
+        async (_assets, _sourceId, run) => {
+          expect(await run("data:image/png;base64,AAAA")).toEqual(rawLayers);
+          return result;
+        },
+      );
+      await expect(
+        executor(jobId, {}, context(adminClient(payload), env)),
+      ).resolves.toEqual(result);
+      expect(decompose).toHaveBeenCalledExactlyOnceWith({
+        model,
+        image: "data:image/png;base64,AAAA",
+        prompt: note,
+      });
+      const retry = fixture(modelId, false);
+      await expect(
+        retry.executor(
+          jobId,
+          {},
+          context(
+            adminClient(retry.payload, {
+              attempt_count: 2,
+            }),
+            retry.env,
+          ),
         ),
-      ),
-    ).rejects.toMatchObject({ code: "invalid_input" });
-    expect(retry.decompose).not.toHaveBeenCalled();
-  });
+      ).rejects.toMatchObject({ code: "invalid_input" });
+      expect(retry.decompose).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("generation job executors", () => {
@@ -603,9 +690,27 @@ describe("generation job executors", () => {
       height: 600,
       expectedResolution: undefined,
     },
+    {
+      model: "nano-banana-3",
+      width: 1600,
+      height: 900,
+      providerAspectRatio: "omit" as const,
+    },
+    {
+      model: "nano-banana-3",
+      width: 1600,
+      height: 900,
+      providerAspectRatio: undefined,
+    },
   ])(
-    "uses $model cutout dimensions $width x $height and falls back when needed",
-    async ({ model, width, height, expectedResolution }) => {
+    "uses $model cutout dimensions $width x $height and provider framing $providerAspectRatio",
+    async ({
+      model,
+      width,
+      height,
+      expectedResolution,
+      providerAspectRatio,
+    }) => {
       const previous = [
         mocks.imageMetadataWidth,
         mocks.imageMetadataHeight,
@@ -614,17 +719,32 @@ describe("generation job executors", () => {
       mocks.imageMetadataHeight = height;
       try {
         const connectionId = "fixture/image";
+        const gemini = model === "nano-banana-3";
+        const protocol = gemini ? "gemini" : "openai-image";
+        const imageCapabilities: ImageModelCapabilities = gemini
+          ? {
+              inputModes: ["text-to-image", "image-to-image"],
+              maxInputImages: 14,
+              maxOutputs: 1,
+              outputFormats: ["png", "svg"],
+              backgrounds: ["auto", "opaque", "transparent"],
+              transparentBackground: true,
+              qualities: [],
+              resolutions: ["1k", "2k", "4k", "8k", "auto"],
+              aspectRatios: ["1:1", "16:9", "9:16"],
+              ...(providerAspectRatio ? { providerAspectRatio } : {}),
+            }
+          : getOpenAIImageCapabilities(model).imageCapabilities;
         const modelInfo = {
           id: `${connectionId}:${model}`,
           provider: connectionId,
           providerId: "fixture",
           connectionId: "image",
-          protocol: "openai-image",
+          protocol,
           model,
           displayName: model,
           description: model,
-          imageCapabilities:
-            getOpenAIImageCapabilities(model).imageCapabilities,
+          imageCapabilities,
         };
         const customSize = modelInfo.imageCapabilities.customSize;
         const generate = vi.fn((params: ImageGenerateParams) =>
@@ -665,7 +785,7 @@ describe("generation job executors", () => {
                   enabled: true,
                   models: [model],
                   providerId: "fixture",
-                  protocol: "openai-image",
+                  protocol,
                 },
               ],
             },
@@ -677,7 +797,16 @@ describe("generation job executors", () => {
           background: "transparent",
           inputImages: [expect.stringMatching(/^data:image\/png;base64,/)],
         });
-        if (model === "gpt-image-1") {
+        if (gemini) {
+          expect(submitted).not.toHaveProperty("size");
+          if (providerAspectRatio) {
+            expect(submitted?.aspectRatioMode).toBe("provider");
+            expect(submitted).not.toHaveProperty("aspectRatio");
+          } else {
+            expect(submitted?.aspectRatio).toBe("16:9");
+            expect(submitted).not.toHaveProperty("aspectRatioMode");
+          }
+        } else if (model === "gpt-image-1") {
           expect(submitted).not.toHaveProperty("size");
           expect(submitted).not.toHaveProperty("resolution");
         } else if (expectedResolution) {

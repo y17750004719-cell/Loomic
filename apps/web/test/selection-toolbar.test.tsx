@@ -1,0 +1,68 @@
+import { SelectionToolbar } from "@/components/workflow/nodes/selection-toolbar";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
+
+const callbacks = {
+  onAction: vi.fn(),
+  onSelectOutput: vi.fn(),
+  onSettings: vi.fn(),
+};
+const position = { x: 100, top: 100, assetId: "layers", video: false };
+
+it("downloads SVG through the pinned link and disables raster actions", () => {
+  render(
+    <SelectionToolbar
+      {...position}
+      {...callbacks}
+      mimeType="image/svg+xml"
+      preference={{
+        pinned: [
+          "cutout",
+          "erase",
+          "repaint",
+          "expand",
+          "upscale",
+          "decompose",
+          "download",
+        ],
+        showNames: false,
+      }}
+    />,
+  );
+  expect(
+    screen.getByRole("link", { name: "下载图片" }).getAttribute("download"),
+  ).toBe("image.svg");
+  for (const name of ["抠图", "擦除", "重绘", "扩图", "高清", "拆图层"]) {
+    const button = screen.getByRole<HTMLButtonElement>("button", { name });
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+  }
+  expect(callbacks.onAction).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["image/svg+xml", "image.svg", "true"],
+  ["image/webp", "image.webp", null],
+])(
+  "uses %s for the overflow download and action state",
+  async (mimeType, filename, disabled) => {
+    render(
+      <SelectionToolbar
+        {...position}
+        {...callbacks}
+        mimeType={mimeType}
+        preference={{ pinned: [], showNames: false }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "更多工具" }));
+    const download = await screen.findByRole("menuitem", { name: "下载图片" });
+    expect(download.getAttribute("download")).toBe(filename);
+    expect(
+      screen
+        .getByRole("menuitem", { name: "高清" })
+        .getAttribute("aria-disabled"),
+    ).toBe(disabled);
+  },
+);

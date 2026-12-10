@@ -1,4 +1,11 @@
-import type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
+import type {
+  ImageBackground,
+  ImageComplexity,
+  ImageModelCapabilities,
+  ImageOutputFormat,
+  ImageSvgOptions,
+  ImageThinkingLevel,
+} from "@loomic/addon-sdk/image-capabilities";
 
 export const IMAGE_RATIOS = {
   square: "1:1",
@@ -15,72 +22,17 @@ export const IMAGE_RATIOS = {
 export type ImageRatio = keyof typeof IMAGE_RATIOS | "custom";
 export type ImageResolution = "1k" | "2k" | "4k" | "8k" | "auto";
 export type ImageQuality = "auto" | "low" | "medium" | "high" | "xhigh" | "max";
-export type ImageOutputFormat = "png" | "jpg" | "webp" | "gif" | "svg";
-export type ImageBackground = "auto" | "opaque" | "transparent";
-export type ImageComplexity = "low" | "medium" | "high";
-export type ImageGenerationMode = "text-to-image" | "image-to-image";
-export type ImageThinkingLevel = "minimal" | "medium" | "high";
-export type ImageSvgReasoningEffort =
-  | "none"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max";
-
-export interface ImageSvgOptions {
-  model?: string | undefined;
-  reasoning?: { effort?: ImageSvgReasoningEffort | undefined } | undefined;
-}
-
-export interface ImageModelCapabilities {
-  outputFormats: readonly ImageOutputFormat[];
-  qualities: readonly string[];
-  resolutions: readonly string[];
-  defaultResolution?: string | undefined;
-  /** Native request-body fields supported by this model on its selected protocol. */
-  requestFields?: readonly string[] | undefined;
-  /** Whether the model's wire protocol accepts an alpha edit mask. */
-  supportsEditMask?: boolean | undefined;
-  transparentBackground?: boolean | undefined;
-  /** Provider-native aspect ratios accepted without converting to pixels. */
-  aspectRatios?: readonly string[] | undefined;
-  /** How this model requests provider-selected framing on its wire protocol. */
-  providerAspectRatio?:
-    | "size-auto"
-    | "size-auto-with-resolution"
-    | "aspect-ratio-auto"
-    | "omit";
-  layerDecomposition?: "parameter" | "dedicated-model" | undefined;
-  inputModes: readonly ImageGenerationMode[];
-  maxInputImages?: number | undefined;
-  maxOutputs: number;
-  thinkingLevels?: readonly ImageThinkingLevel[] | undefined;
-  defaultThinkingLevel?: ImageThinkingLevel | undefined;
-  supportsCustomSize?: boolean | undefined;
-  customSize?: ImageCustomSizeBounds | undefined;
-  supportsExactSize?: boolean | undefined;
-  /** Explicit WxH values accepted by a fixed-size model. */
-  exactSizes?: readonly string[] | undefined;
-  backgrounds?: readonly ImageBackground[] | undefined;
-  supportsOutputCompression?: boolean | undefined;
-  moderationLevels?: readonly ("auto" | "low")[] | undefined;
-  complexityLevels?: readonly ImageComplexity[] | undefined;
-  inputFidelities?: readonly ("high" | "low")[] | undefined;
-  svg?: {
-    modes: readonly ImageGenerationMode[];
-    model?: string | undefined;
-    modelRequired?: boolean | undefined;
-    reasoningEfforts: readonly ImageSvgReasoningEffort[];
-  };
-  gif?: {
-    modes: readonly ImageGenerationMode[];
-    frameCountRange: readonly [number, number];
-    minFrameDurationMs: number;
-    frameDurationStepMs?: number | undefined;
-  };
-}
+export type {
+  ImageOutputFormat,
+  ImageBackground,
+  ImageComplexity,
+  ImageGenerationMode,
+  ImageThinkingLevel,
+  ImageSvgReasoningEffort,
+  ImageSvgOptions,
+  LayerDecompositionCapabilities,
+  ImageModelCapabilities,
+} from "@loomic/addon-sdk/image-capabilities";
 
 export type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
 
@@ -164,7 +116,7 @@ export function resolveImageOptions(
   const quality = options.quality ?? "high";
   if (!["1k", "2k", "4k", "8k", "auto"].includes(resolution))
     throw new Error("Unsupported image resolution.");
-  if (!["auto", "low", "medium", "high"].includes(quality))
+  if (!["auto", "low", "medium", "high", "xhigh", "max"].includes(quality))
     throw new Error("Unsupported image quality.");
   return {
     ratio: ratio as ImageRatio,

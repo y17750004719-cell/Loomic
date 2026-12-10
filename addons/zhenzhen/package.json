@@ -21,8 +21,6 @@
     "./models": "./models.ts",
     "./server/video-provider": "./server/video-provider.ts",
     "./server": "./server/index.ts",
-    "./web/image-options": "./web/image-options.ts",
-    "./web/image-settings": "./web/image-settings.tsx",
     "./web/settings-form": "./web/settings-form.tsx",
     "./web/settings-host": "./web/settings-host.ts",
     "./server/settings": "./server/settings.ts",

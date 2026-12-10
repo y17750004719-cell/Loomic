@@ -65,6 +65,9 @@ export function ImageGenerationSettingsForm({
   | "handleOutputFormatChange"
   | "handleOutputOptionsChange"
 > & { surface?: "canvas" | "preference"; disabled?: boolean }) {
+  const requiresAutoSize =
+    outputFormat === "gif" &&
+    currentModel?.imageCapabilities?.gif?.requiresAutoSize === true;
   return (
     <>
       {choices.resolutions.length > 0 && (
@@ -73,7 +76,7 @@ export function ImageGenerationSettingsForm({
           <ResolutionPicker
             aria-label="清晰度"
             value={resolution}
-            disabled={disabled}
+            disabled={disabled || requiresAutoSize}
             size={choices.resolutions.length >= 5 ? "sm" : "md"}
             options={choices.resolutions.map((value) => {
               const label = value === "auto" ? "自动" : value.toUpperCase();
@@ -88,21 +91,22 @@ export function ImageGenerationSettingsForm({
           />
         </fieldset>
       )}
-      {currentModel?.optionsProvider !== "zhenzhen" &&
-        choices.qualities.length > 0 && (
-          <fieldset>
-            <legend className="mb-2 text-xs font-medium">质量</legend>
-            <SegmentedPlatePicker
-              aria-label="质量"
-              value={quality}
-              disabled={disabled}
-              options={QUALITIES.filter((option) =>
-                choices.qualities.includes(option.value),
-              )}
-              onChange={handleQualityChange}
-            />
-          </fieldset>
-        )}
+      {choices.qualities.length > 0 && (
+        <fieldset className="mb-5">
+          <legend className="mb-2 text-xs font-medium">质量</legend>
+          <SegmentedPlatePicker
+            value={quality}
+            disabled={disabled}
+            options={choices.qualities.map((value) => ({
+              value,
+              label:
+                QUALITIES.find((option) => option.value === value)?.label ??
+                value,
+            }))}
+            onChange={handleQualityChange}
+          />
+        </fieldset>
+      )}
       {!!currentModel?.imageCapabilities?.thinkingLevels?.length && (
         <fieldset className="mb-5">
           <legend className="mb-2 text-xs font-medium">思考等级</legend>
@@ -119,12 +123,11 @@ export function ImageGenerationSettingsForm({
           />
         </fieldset>
       )}
-      {choices.formats.length > 0 && (
+      {choices.formats.length > 1 && (
         <fieldset className="mt-5">
           <legend className="mb-2 text-xs font-medium">输出格式</legend>
           <SegmentedPlatePicker
-            aria-label="输出格式"
-            value={outputFormat ?? "png"}
+            value={outputFormat ?? choices.formats[0] ?? ""}
             disabled={disabled}
             size={choices.formats.length >= 5 ? "sm" : "md"}
             maxSegments={5}
@@ -147,7 +150,6 @@ export function ImageGenerationSettingsForm({
         model={currentModel}
         value={outputOptions}
         mode={imageMode}
-        quality={quality}
         onChange={handleOutputOptionsChange}
       />
       <ImageSizeControls

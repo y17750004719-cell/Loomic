@@ -6,7 +6,11 @@ import {
   prepareCanonicalImageRequest,
   toImageJobPayload,
 } from "./image-request-service.js";
-import { parseImageRequestOptions } from "./image-request.js";
+import {
+  imageRequestFields,
+  parseImageRequestOptions,
+} from "./image-request.js";
+import { GoogleImageProvider } from "./providers/google-image.js";
 import { OpenAIImageProvider } from "./providers/openai-image.js";
 import { clearProviders, registerImageProvider } from "./providers/registry.js";
 import { ReplicateImageProvider } from "./providers/replicate-image.js";
@@ -52,6 +56,68 @@ describe("canonical image request preparation", () => {
       height: 720,
       size: "1280x720",
     });
+  });
+
+  it("round-trips Gemini relay output options through canonical requests and job payloads", () => {
+    const name = "fixture/gemini";
+    const id = `${name}:nano-banana-3`;
+    registerImageProvider(
+      new GoogleImageProvider("fixture", {
+        name,
+        models: [
+          {
+            id,
+            capabilityModel: "nano-banana-3",
+            displayName: id,
+            description: "",
+          },
+        ],
+      }),
+    );
+    for (const options of [
+      { background: "transparent", outputFormat: "png" },
+      { background: "opaque", outputFormat: "svg" },
+    ] as const) {
+      const request = prepareCanonicalImageRequest({
+        model: id,
+        prompt: "Drawing",
+        ...options,
+      });
+      expect(request.params).toMatchObject(options);
+      const payload = toImageJobPayload(request);
+      expect(payload).toMatchObject({
+        background: options.background,
+        output_format: options.outputFormat,
+      });
+      expect(fromImageJobPayload(payload).params).toEqual(request.params);
+    }
+    expect(imageRequestFields).not.toHaveProperty("task");
+    expect(() =>
+      prepareCanonicalImageRequest({
+        model: id,
+        prompt: "Upscale",
+        task: "upscale",
+      }),
+    ).toThrow();
+    expect(() =>
+      prepareCanonicalImageRequest({
+        model: id,
+        prompt: "Drawing",
+        background: "transparent",
+        outputFormat: "svg",
+      }),
+    ).toThrow();
+  });
+
+  it("rejects advanced options on the official Gemini request parser", () => {
+    registerImageProvider(new GoogleImageProvider("fixture"));
+    const model = "google-official/gemini-3.1-flash-image-preview";
+    expect(() =>
+      parseImageRequestOptions({ model, background: "auto" }),
+    ).toThrow("background");
+    expect(() =>
+      parseImageRequestOptions({ model, outputFormat: "svg" }),
+    ).toThrow("outputFormat");
   });
 
   it("keeps the requested resolution in canonical params across provider framing", () => {

@@ -1,11 +1,56 @@
 import { describe, expect, it } from "vitest";
 import {
+  ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
+  ZHENZHEN_NB3_LAYER_MODEL,
   calculateZhenzhenImageSize,
   getZhenzhenImageCapabilities,
   resolveZhenzhenImageOptions,
 } from "../image-options.js";
 
 describe("ZHENZHEN image contracts", () => {
+  it("publishes identical Nano Banana 3 layer controls except for seed", () => {
+    const standard = getZhenzhenImageCapabilities(ZHENZHEN_NB3_LAYER_MODEL);
+    const lowprice = getZhenzhenImageCapabilities(
+      ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL,
+    );
+    const options = standard.imageCapabilities.layerDecompositionOptions;
+    expect(options).toEqual({
+      maxPromptLength: 10_000,
+      numLayersRange: [3, 6],
+      defaultNumLayers: 4,
+      supportsNamedLayers: true,
+      maxLayerDescriptionLength: 500,
+      resolutions: ["1k", "2k", "4k"],
+      defaultResolution: "2k",
+      aspectRatios: [
+        "auto",
+        "1:1",
+        "1:4",
+        "1:8",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:1",
+        "4:3",
+        "4:5",
+        "5:4",
+        "8:1",
+        "9:16",
+        "16:9",
+        "21:9",
+      ],
+      defaultAspectRatio: "auto",
+      supportsSeed: true,
+    });
+    expect(lowprice).toEqual({
+      ...standard,
+      imageCapabilities: {
+        ...standard.imageCapabilities,
+        layerDecompositionOptions: { ...options, supportsSeed: false },
+      },
+    });
+  });
+
   it.each([
     ["3", undefined],
     ["3-lowprice", "aspect-ratio-auto"],
@@ -115,22 +160,25 @@ describe("ZHENZHEN image contracts", () => {
   );
 
   it.each([
-    ["v2.6-flare", true, true],
-    ["v2.6-sunburst", true, true],
-    ["v2.6-lowprice", false, false],
-    ["v2.5-flare", false, true],
-    ["v2.5-sunburst", false, true],
-    ["v2.5-lowprice", false, false],
+    ["v2.6-flare", true, true, true],
+    ["v2.6-sunburst", true, true, true],
+    ["v2.6-lowprice", false, true, false],
+    ["v2.5-flare", false, true, true],
+    ["v2.5-sunburst", false, true, true],
+    ["v2.5-lowprice", false, false, false],
   ])(
     "declares mask and custom size protocol capabilities for GPT Image %s",
-    (variant, supportsEditMask, customSize) => {
+    (variant, supportsEditMask, supportsExactSize, supportsCustomSize) => {
       const { imageCapabilities } = getZhenzhenImageCapabilities(
         `zhenzhen-image-g-${variant}`,
       );
       expect(imageCapabilities.supportsEditMask).toBe(
         supportsEditMask || undefined,
       );
-      if (customSize) expect(imageCapabilities.customSize).toBeDefined();
+      expect(imageCapabilities.supportsCustomSize).toBe(
+        supportsCustomSize || undefined,
+      );
+      if (supportsExactSize) expect(imageCapabilities.customSize).toBeDefined();
       else expect(imageCapabilities.customSize).toBeUndefined();
     },
   );

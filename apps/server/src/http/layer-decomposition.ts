@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   jobResponseSchema,
   layerDecompositionRequestSchema,
+  validateLayerDecompositionRequestForCapabilities,
 } from "@loomic/shared";
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
@@ -89,12 +90,14 @@ export async function registerLayerDecompositionRoutes(
       const bound = settings.imageActions?.decompose;
       if (
         pending?.type !== "layer-frame" ||
+        pending.data.status !== "queued" ||
         pending.data.assetId ||
         action?.kind !== "decompose" ||
         action.requestId !== input.requestId ||
         action.sourceNodeId !== input.sourceNodeId ||
         action.imageAssetId !== input.imageAssetId ||
-        (action.note ?? "").trim() !== (input.note ?? "").trim() ||
+        (action.note ?? "").trim() !== input.note ||
+        !isDeepStrictEqual(action.decomposeOptions, input.options) ||
         !sourceNodes.some((node) =>
           ownsWorkflowImage(node, input.imageAssetId),
         ) ||
@@ -107,7 +110,16 @@ export async function registerLayerDecompositionRoutes(
           "原图、拆图层模型或占位节点已改变，请重试。",
           409,
         );
-      const { model } = eraseProvider(options.env, input.binding, "decompose");
+      const { model, modelInfo } = eraseProvider(
+        options.env,
+        input.binding,
+        "decompose",
+      );
+      const invalid = validateLayerDecompositionRequestForCapabilities(
+        input,
+        modelInfo.imageCapabilities,
+      );
+      if (invalid) throw new JobServiceError("job_create_failed", invalid, 400);
       await layerFrameAssets(client, options.env, {
         workspaceId: workspace.id,
         userId: user.id,
@@ -123,8 +135,18 @@ export async function registerLayerDecompositionRoutes(
       });
       return reply.code(201).send(jobResponseSchema.parse({ job }));
     } catch (error) {
-      if (error instanceof ZodError)
-        return reply.code(400).send({ message: "拆图层参数无效。" });
+      if (error instanceof ZodError) {
+        const issue = error.issues[0];
+        const message =
+          issue?.path[0] === "note" && issue.code === "too_big"
+            ? "拆分说明最多 10000 字符。"
+            : issue?.path[0] === "options"
+              ? issue.code === "custom"
+                ? issue.message
+                : "拆图层进阶参数无效，请检查图层数量、描述、清晰度、比例或随机种子。"
+              : "拆图层参数无效。";
+        return reply.code(400).send({ message });
+      }
       if (
         error instanceof JobServiceError ||
         error instanceof CanvasServiceError
