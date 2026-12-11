@@ -1,25 +1,24 @@
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   IMAGE_RATIOS,
+  type ImageCatalogProtocol,
   type ImageGenerationMode,
   type ImageGenerationOptions,
   type ImageModelCapabilities,
   type ImageOutputOptions,
-  calculateGeminiImageSize,
+  calculateImageModelSize,
   calculateImageSize,
-  calculateOpenAIImageSize,
   formatImageOutputSummary,
   getDefaultImageQuality,
-  getGeminiImageCapabilities,
   getImageOutputFormats,
-  getOpenAIImageCapabilities,
   nearestImageAspectRatio,
   normalizeCanonicalAspectRatio,
   normalizeImageAspectRatioSelection,
   normalizeImageOutputOptions,
-  resolveGeminiImageOptions,
+  resolveImageCapabilitiesForProtocol,
+  resolveImageModelOptions,
+  resolveImageModelProfile,
   resolveImageOptions,
-  resolveOpenAIImageOptions,
 } from "@loomic/shared";
 import type { ImageModelInfo } from "../lib/server-api";
 import { getImageAddon } from "./addons";
@@ -167,17 +166,32 @@ export function normalizeWorkflowImageSettings(
 type ImageParameters = ImageGenerationOptions &
   ImageOutputOptions & { model?: string };
 
-function ruleModel(input: ImageParameters, info?: ImageModelInfo) {
-  return {
+function protocolHintFor(
+  info?: ImageModelInfo,
+): ImageCatalogProtocol | undefined {
+  if (info?.protocol === "gemini" || info?.optionsProvider === "gemini")
+    return "gemini";
+  if (
+    info?.protocol === "openai-image" ||
+    info?.protocol === "responses" ||
+    info?.protocol === "chat-completions" ||
+    info?.optionsProvider === "openai"
+  )
+    return "openai";
+  return undefined;
+}
+
+function catalogInputFor(input: ImageParameters, info?: ImageModelInfo) {
+  const native = {
     ...input,
     model: info?.capabilityModel ?? info?.model ?? input.model,
   };
-}
-
-function isGemini(input: ImageParameters, info?: ImageModelInfo) {
-  return info?.optionsProvider
-    ? info.optionsProvider === "gemini"
-    : /gemini.*image/i.test(input.model ?? "");
+  const protocol =
+    protocolHintFor(info) ??
+    (info
+      ? undefined
+      : resolveImageModelProfile(native.model ?? "")?.defaultProtocol);
+  return { native, protocol };
 }
 
 export function resolveImageOptionsForModel(
@@ -186,15 +200,10 @@ export function resolveImageOptionsForModel(
 ) {
   const addon = getImageAddon(input.model);
   if (addon) return addon.resolveImageOptions(input);
-  const native = ruleModel(input, info);
-  if (isGemini(input, info)) return resolveGeminiImageOptions(native);
-  if (
-    info?.optionsProvider === "openai" ||
-    (!info &&
-      getOpenAIImageCapabilities(native.model ?? "").supportsOutputFormat)
-  )
-    return resolveOpenAIImageOptions(native);
-  return resolveImageOptions(input);
+  const { native, protocol } = catalogInputFor(input, info);
+  return protocol
+    ? resolveImageModelOptions(native, protocol)
+    : resolveImageOptions(input);
 }
 
 export function calculateImageSizeForModel(
@@ -203,16 +212,8 @@ export function calculateImageSizeForModel(
 ) {
   const addon = getImageAddon(input.model);
   if (addon) return addon.calculateImageSize(input);
-  const native = ruleModel(input, info);
-  if (isGemini(input, info)) {
-    return calculateGeminiImageSize(native);
-  }
-  if (
-    info?.optionsProvider === "openai" ||
-    (!info &&
-      getOpenAIImageCapabilities(native.model ?? "").supportsOutputFormat)
-  )
-    return calculateOpenAIImageSize(native);
+  const { native, protocol } = catalogInputFor(input, info);
+  if (protocol) return calculateImageModelSize(native, protocol);
   const options = resolveImageOptions(input);
   return calculateImageSize(
     options.ratio,
@@ -222,7 +223,7 @@ export function calculateImageSizeForModel(
 }
 
 // Legacy canvas nodes can render before their model catalog arrives.
-function getImageModelCapabilities(
+export function getImageModelCapabilities(
   model: string,
   info?: ImageModelInfo,
 ): ImageModelCapabilities {
@@ -230,18 +231,7 @@ function getImageModelCapabilities(
   const native = info?.capabilityModel ?? info?.model ?? model;
   const addon = getImageAddon(model);
   if (addon) return addon.getImageCapabilities(native).imageCapabilities;
-  if (isGemini({ model }, info)) {
-    const { ratios, ...caps } = getGeminiImageCapabilities(native);
-    return {
-      ...caps,
-      aspectRatios: Object.values(ratios),
-      outputFormats: ["png"],
-      qualities: [],
-      inputModes: ["text-to-image", "image-to-image"],
-      maxOutputs: 1,
-    };
-  }
-  return getOpenAIImageCapabilities(native).imageCapabilities;
+  return resolveImageCapabilitiesForProtocol(native, protocolHintFor(info));
 }
 
 export function getImageParameterChoices(

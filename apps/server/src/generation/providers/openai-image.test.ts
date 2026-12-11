@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 
 import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
+import { assertCapabilities } from "../image-capabilities.js";
 import type { ImageGenerateParams } from "../types.js";
 import type { GenerationError } from "../utils.js";
+import { GoogleImageProvider } from "./google-image.js";
 import {
   OpenAIImageProvider,
   normalizeSeedreamInputImage,
@@ -15,6 +17,226 @@ describe("OpenAIImageProvider", () => {
 
   beforeEach(() => {
     fetchMock.mockReset();
+  });
+
+  describe("catalog-backed protocol adapters", () => {
+    it.each([
+      { id: "nano-banana-3" },
+      { id: "vendor-nano", capabilityModel: "nano-banana-3" },
+    ])(
+      "publishes the same Nano Banana 3 core capabilities for $id",
+      (identity) => {
+        const model = {
+          ...identity,
+          displayName: identity.id,
+          description: "",
+        };
+        const openai = new OpenAIImageProvider("fixture", undefined, {
+          models: [{ ...model, protocol: "openai-image" }],
+        }).models[0]?.imageCapabilities;
+        const gemini = new GoogleImageProvider("fixture", {
+          name: "fixture/gemini",
+          models: [{ ...model, protocol: "gemini" }],
+        }).models[0]?.imageCapabilities;
+        if (!openai || !gemini) throw new Error("Missing catalog capabilities");
+        const {
+          defaultResolution: openaiDefault,
+          requestFields: openaiFields,
+          providerAspectRatio: openaiAspectRatio,
+          ...openaiCore
+        } = openai;
+        const {
+          defaultResolution: geminiDefault,
+          requestFields: geminiFields,
+          providerAspectRatio: geminiAspectRatio,
+          ...geminiCore
+        } = gemini;
+        expect(openaiCore).toStrictEqual(geminiCore);
+        expect([openaiDefault, openaiAspectRatio, openaiFields]).toEqual([
+          "auto",
+          "aspect-ratio-auto",
+          [
+            "aspect_ratio",
+            "image_size",
+            "thinking_level",
+            "background",
+            "task",
+            "image[]",
+          ],
+        ]);
+        expect([geminiDefault, geminiAspectRatio, geminiFields]).toEqual([
+          "1k",
+          "omit",
+          [
+            "contents",
+            "aspectRatio",
+            "imageSize",
+            "thinkingLevel",
+            "background",
+            "task",
+          ],
+        ]);
+      },
+    );
+
+    it.each(["responses", "chat-completions"])(
+      "applies the same capability intersection to %s",
+      (protocol) => {
+        const models = [
+          "nano-banana-3",
+          "gpt-image-2.6-flare",
+          "doubao-seedream-5-5",
+        ].map((id) => ({ id, displayName: id, description: "" }));
+        const images = new OpenAIImageProvider("fixture", undefined, {
+          models: models.map((model) => ({
+            ...model,
+            protocol: "openai-image",
+          })),
+        });
+        expect(
+          images.models.map(({ imageCapabilities: caps }) => [
+            caps?.nativeUpscale,
+            caps?.supportsEditMask,
+            caps?.layerDecomposition,
+          ]),
+        ).toEqual([
+          [true, undefined, undefined],
+          [undefined, true, undefined],
+          [undefined, undefined, "parameter"],
+        ]);
+        const provider = new OpenAIImageProvider("fixture", undefined, {
+          models: models.map((model) => ({ ...model, protocol })),
+        });
+        for (const { imageCapabilities: caps } of provider.models) {
+          expect(caps).toMatchObject({
+            inputModes: ["text-to-image"],
+            maxInputImages: 0,
+          });
+          for (const field of [
+            "supportsEditMask",
+            "nativeUpscale",
+            "layerDecomposition",
+            "providerAspectRatio",
+          ])
+            expect(caps).not.toHaveProperty(field);
+        }
+      },
+    );
+
+    it.each([
+      [
+        { task: "upscale", background: "auto" },
+        "Native upscale does not support background.",
+      ],
+      [
+        { task: "upscale", outputFormat: "svg" },
+        "Native upscale requires raster output.",
+      ],
+    ] as const)(
+      "rejects incompatible upscale options %j on both protocols",
+      (input, message) => {
+        const model = {
+          id: "nano-banana-3",
+          displayName: "Nano Banana 3",
+          description: "",
+        };
+        const openai = new OpenAIImageProvider("fixture", undefined, {
+          models: [model],
+        });
+        const gemini = new GoogleImageProvider("fixture", {
+          name: "fixture/gemini",
+          models: [model],
+        });
+        for (const provider of [openai, gemini])
+          expect(() =>
+            provider.validateParams({
+              model: model.id,
+              prompt: "Upscale",
+              inputImages: ["fixture.png"],
+              ...input,
+            }),
+          ).toThrowError(
+            expect.objectContaining({ code: "unsupported_option", message }),
+          );
+      },
+    );
+
+    it("preserves unknown gateway defaults and one-reference edit transport", async () => {
+      const model = "vendor-image";
+      const provider = new OpenAIImageProvider(
+        "fixture",
+        "https://relay.test",
+        { fetch: fetchMock },
+      );
+      const png = await sharp({
+        create: { width: 1, height: 1, channels: 3, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      fetchMock.mockImplementation(async () =>
+        Response.json({ data: [{ url: "https://cdn.test/output.png" }] }),
+      );
+      await provider.generate({ model, prompt: "Create" });
+      await provider.generate({
+        model,
+        prompt: "Edit",
+        inputImages: [`data:image/png;base64,${png.toString("base64")}`],
+      });
+      expect(
+        JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+      ).toMatchObject({ model, quality: "high", n: 1 });
+      const edit = fetchMock.mock.calls.find(([url]) =>
+        String(url).endsWith("/images/edits"),
+      );
+      if (!edit) throw new Error("Missing edit request");
+      const request = new Request(...edit);
+      expect(new URL(request.url).pathname).toBe("/v1/images/edits");
+      expect((await request.formData()).get("quality")).toBe("high");
+    });
+
+    it.each<
+      [
+        { outputFormat?: "gif" | "svg"; n?: number; inputImages?: string[] },
+        string,
+      ]
+    >([
+      [{ outputFormat: "gif", inputImages: ["reference.png"] }, "format"],
+      [{ n: 0 }, "outputCount"],
+      [{ n: 11 }, "outputCount"],
+      [{ inputImages: ["reference.png", "second.png"] }, "inputCount"],
+      [{ inputImages: ["reference.png"] }, "inputCount"],
+      [{ outputFormat: "svg", n: 2 }, "unsupported_option"],
+      [{ outputFormat: "gif", n: 2 }, "unsupported_option"],
+    ])("maps validation failures for %j", (input, code) => {
+      const model = {
+        id: "gpt-image-2.6-flare",
+        displayName: "GPT Image",
+        description: "",
+      };
+      const caps = new OpenAIImageProvider("fixture", undefined, {
+        models: [model],
+      }).models[0]?.imageCapabilities;
+      if (!caps) throw new Error("Missing catalog capabilities");
+      expect(() =>
+        assertCapabilities(
+          {
+            ...caps,
+            inputModes: ["text-to-image"],
+            maxInputImages: 1,
+            maxOutputs: 10,
+          },
+          input,
+          {
+            provider: "fixture",
+            errorCodes: {
+              format: "format",
+              inputCount: "inputCount",
+              outputCount: "outputCount",
+            },
+          },
+        ),
+      ).toThrowError(expect.objectContaining({ provider: "fixture", code }));
+    });
   });
 
   it.each([
@@ -273,18 +495,11 @@ describe("OpenAIImageProvider", () => {
     ).rejects.toMatchObject({
       code: "invalid_input",
     });
-    for (const [options, code] of [
-      [{ background: "transparent" }, "unsupported_option"],
-      [{ outputFormat: "svg" }, "unsupported_format"],
-      [{ task: "upscale" }, "unsupported_option"],
-    ] as const)
-      await expect(
-        provider.generate({ ...params, ...options }),
-      ).rejects.toMatchObject({ code });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it.each([
+    "gemini-nano-banana-3-1k",
     "gemini-nano-banana-3-2k",
     "gemini-nano-banana-3-4k",
     "gemini-nano-banana-3-8k",
@@ -304,7 +519,14 @@ describe("OpenAIImageProvider", () => {
     });
     expect(provider.models[0]?.imageCapabilities).toMatchObject({
       resolutions: ["1k", "2k", "4k", "8k", "auto"],
-      requestFields: ["aspect_ratio", "image_size", "image[]"],
+      requestFields: [
+        "aspect_ratio",
+        "image_size",
+        "thinking_level",
+        "background",
+        "task",
+        "image[]",
+      ],
       qualities: [],
       maxInputImages: 14,
     });
@@ -329,6 +551,188 @@ describe("OpenAIImageProvider", () => {
     });
   });
 
+  it.each(["generations", "edits"])(
+    "serializes Nano 3 transparent and SVG options through images/%s",
+    async (endpoint) => {
+      const model = "gemini-nano-banana-3-8k";
+      const provider = new OpenAIImageProvider(
+        "fixture",
+        "https://relay.test",
+        {
+          fetch: fetchMock,
+        },
+      );
+      const png = await sharp({
+        create: { width: 2, height: 2, channels: 4, background: "transparent" },
+      })
+        .png()
+        .toBuffer();
+      const image = `data:image/png;base64,${png.toString("base64")}`;
+      const svg = Buffer.from(
+        '<?xml version="1.0"?><!-- layered --><svg xmlns="http://www.w3.org/2000/svg"/>',
+      ).toString("base64");
+      const params = {
+        model,
+        prompt: "Draw layers",
+        aspectRatio: "16:9",
+        resolution: "auto",
+        thinkingLevel: "high",
+        ...(endpoint === "edits" ? { inputImages: [image] } : {}),
+      } as const satisfies ImageGenerateParams;
+      fetchMock
+        .mockImplementationOnce(async () =>
+          Response.json({ data: [{ b64_json: png.toString("base64") }] }),
+        )
+        .mockImplementationOnce(async () =>
+          Response.json({ data: [{ b64_json: svg }] }),
+        )
+        .mockImplementationOnce(async () =>
+          Response.json({ data: [{ b64_json: png.toString("base64") }] }),
+        );
+      await expect(
+        provider.generate({ ...params, background: "transparent" }),
+      ).resolves.toMatchObject({ url: image, mimeType: "image/png" });
+      await expect(
+        provider.generate({
+          ...params,
+          outputFormat: "svg",
+          background: "opaque",
+          resolution: "8k",
+        }),
+      ).resolves.toMatchObject({
+        url: `data:image/svg+xml;base64,${svg}`,
+        mimeType: "image/svg+xml",
+      });
+      await expect(
+        provider.generate({ ...params, outputFormat: "svg" }),
+      ).rejects.toMatchObject({ code: "invalid_output" });
+      const bodies = await Promise.all(
+        fetchMock.mock.calls.map(async ([url, init]) => {
+          expect(String(url)).toBe(`https://relay.test/v1/images/${endpoint}`);
+          if (endpoint === "generations") return JSON.parse(String(init?.body));
+          const form = await new Request(String(url), init).formData();
+          expect(form.getAll("image[]")).toHaveLength(1);
+          form.delete("image[]");
+          return Object.fromEntries(form);
+        }),
+      );
+      const base = {
+        model,
+        prompt: params.prompt,
+        n: endpoint === "edits" ? "1" : 1,
+      };
+      expect(bodies).toEqual([
+        {
+          ...base,
+          aspect_ratio: "16:9",
+          thinking_level: "HIGH",
+          background: "transparent",
+          output_format: "png",
+        },
+        {
+          ...base,
+          aspect_ratio: "16:9",
+          thinking_level: "HIGH",
+          image_size: "8K",
+          task: "SVG_LAYERING",
+        },
+        {
+          ...base,
+          aspect_ratio: "16:9",
+          thinking_level: "HIGH",
+          task: "SVG_LAYERING",
+        },
+      ]);
+    },
+  );
+
+  it("limits Nano 3 UPSCALE to edits with 1 to 14 references", async () => {
+    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
+      fetch: fetchMock,
+    });
+    const params = {
+      model: "gemini-nano-banana-3-8k",
+      prompt: "Upscale",
+      aspectRatio: "16:9",
+      outputFormat: "png",
+      resolution: "4k",
+      thinkingLevel: "high",
+      task: "upscale",
+    } as const;
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    const maximum = Array.from({ length: 14 }, () => image);
+    for (const invalid of [
+      params,
+      { ...params, inputImages: [] },
+      { ...params, inputImages: [...maximum, image] },
+    ]) {
+      await expect(provider.generate(invalid)).rejects.toMatchObject({
+        code: "invalid_input",
+        message: "Native upscale requires 1 to 14 input images.",
+      });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockImplementation(async () =>
+      Response.json({ data: [{ url: "https://cdn.test/upscaled.png" }] }),
+    );
+    for (const inputImages of [[image], maximum]) {
+      await provider.generate({ ...params, inputImages });
+      const call = fetchMock.mock.lastCall;
+      if (!call) throw new Error("Missing upscale edit request");
+      const request = new Request(...call);
+      expect(request.url).toBe("https://relay.test/v1/images/edits");
+      const form = await request.formData();
+      expect(form.getAll("image[]")).toHaveLength(inputImages.length);
+      form.delete("image[]");
+      expect(Object.fromEntries(form)).toEqual({
+        model: params.model,
+        prompt: params.prompt,
+        n: "1",
+        image_size: "4K",
+        task: "UPSCALE",
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects SVG references by declared MIME and SVG root before posting an edit", async () => {
+    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
+      fetch: fetchMock,
+    });
+    const nativeFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response("not a recognizable SVG", {
+        headers: { "content-type": "image/svg+xml; charset=utf-8" },
+      }),
+    );
+    vi.stubGlobal("fetch", nativeFetch);
+    try {
+      const svg = Buffer.from("<!-- layer --><svg/>").toString("base64");
+      for (const image of [
+        "data:image/svg+xml;base64,aW1hZ2U=",
+        `data:image/png;base64,${svg}`,
+        "https://cdn.test/reference",
+      ]) {
+        await expect(
+          provider.generate({
+            model: "gemini-nano-banana-3-8k",
+            prompt: "Edit",
+            outputFormat: "svg",
+            inputImages: [image],
+          }),
+        ).rejects.toMatchObject({ code: "unsupported_input" });
+      }
+      expect(nativeFetch).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["nano-banana-3", "responses"],
     ["nano-banana-3", "chat-completions"],
@@ -343,6 +747,10 @@ describe("OpenAIImageProvider", () => {
     expect(caps?.inputModes).toEqual(["text-to-image"]);
     expect(caps?.maxInputImages).toBe(0);
     expect(caps?.supportsEditMask).toBeUndefined();
+    expect(caps).not.toHaveProperty("nativeUpscale");
+    await expect(
+      provider.generate({ model, prompt: "Upscale", task: "upscale" }),
+    ).rejects.toMatchObject({ code: "unsupported_option" });
     const params = {
       model,
       prompt: "Edit",

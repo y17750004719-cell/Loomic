@@ -160,6 +160,7 @@ describe("registerAllProviders OpenAI connections", () => {
     ];
     const openaiReferences = [
       "nano-banana-3",
+      "gemini-nano-banana-3-8k",
       "nano-banana-2.1",
       "nano-banana-pro",
       "nano-banana",
@@ -465,7 +466,10 @@ describe("registerAllProviders OpenAI connections", () => {
             model: model.id,
             region_edit: { operation: "repaint", binding },
           });
-          if (model.model === "nano-banana-3") {
+          if (
+            model.model === "nano-banana-3" ||
+            model.model === "gemini-nano-banana-3-8k"
+          ) {
             expect(highResolution.statusCode, highResolution.body).toBe(201);
             expect(imageToolModelBindingFor(model, "upscale")).toEqual(binding);
             expect(model.imageCapabilities?.resolutions).toContain("8k");
@@ -478,22 +482,16 @@ describe("registerAllProviders OpenAI connections", () => {
               },
               model.imageCapabilities,
             );
-            expect(upscale).toMatchObject({ resolution: "4k" });
-            if (model.protocol === "gemini") {
-              expect(model.imageCapabilities).toMatchObject({
-                outputFormats: ["png", "svg"],
-                nativeUpscale: true,
-                transparentBackground: true,
-              });
-              expect(imageToolModelBindingFor(model, "cutout")).toEqual(
-                binding,
-              );
-              expect(upscale.task).toBe("upscale");
-            } else {
-              expect(model.imageCapabilities?.nativeUpscale).toBeUndefined();
-              expect(imageToolModelBindingFor(model, "cutout")).toBeUndefined();
-              expect(upscale).not.toHaveProperty("task");
-            }
+            expect(upscale).toMatchObject({
+              resolution: "4k",
+              task: "upscale",
+            });
+            expect(model.imageCapabilities).toMatchObject({
+              outputFormats: ["png", "svg"],
+              nativeUpscale: true,
+              transparentBackground: true,
+            });
+            expect(imageToolModelBindingFor(model, "cutout")).toEqual(binding);
           }
         } else {
           expect(submission.statusCode, `${model.id}: ${submission.body}`).toBe(
@@ -1019,10 +1017,13 @@ describe("registerAllProviders OpenAI connections", () => {
     ["gemini-nano-banana-2.1", "1k"],
     ["nano-banana-pro", "2k"],
     ["gemini-nano-banana-3", "1k"],
+    ["gemini-nano-banana-3-8k", "1k"],
   ] as const)(
     "publishes %s resolution tiers for both protocols and preserves canonical requests",
     async (native, geminiDefault) => {
-      const nano3 = native === "gemini-nano-banana-3";
+      const nano3 =
+        native === "gemini-nano-banana-3" ||
+        native === "gemini-nano-banana-3-8k";
       const resolutions = nano3
         ? ["1k", "2k", "4k", "8k", "auto"]
         : ["1k", "2k", "4k", "auto"];
@@ -1091,6 +1092,18 @@ describe("registerAllProviders OpenAI connections", () => {
               requestFields: expect.arrayContaining([sizeField]),
             },
           });
+          if (nano3 && protocol === "openai-image")
+            expect(model).toMatchObject({
+              supportsOutputFormat: true,
+              supportsSvgOutput: true,
+              imageCapabilities: {
+                outputFormats: ["png", "svg"],
+                backgrounds: ["auto", "opaque", "transparent"],
+                nativeUpscale: true,
+                thinkingLevels: ["minimal", "medium", "high"],
+                defaultThinkingLevel: "medium",
+              },
+            });
           for (const resolution of [
             undefined,
             "auto",

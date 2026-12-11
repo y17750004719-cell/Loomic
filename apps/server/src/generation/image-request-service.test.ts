@@ -58,6 +58,40 @@ describe("canonical image request preparation", () => {
     });
   });
 
+  it("keeps official Google option resolution distinct from a Gemini relay without capability metadata", () => {
+    for (const name of ["google", "fixture/gemini"]) {
+      registerImageProvider({
+        name,
+        models: [
+          {
+            id: `${name}:vendor-nano`,
+            capabilityModel: "nano-banana-3",
+            displayName: "Nano 3",
+            description: "",
+            optionsProvider: "gemini",
+          },
+        ],
+        async generate() {
+          throw new Error("Option parsing must not generate an image");
+        },
+      });
+    }
+    expect(() =>
+      parseImageRequestOptions({
+        model: "google:vendor-nano",
+        outputFormat: "svg",
+      }),
+    ).toThrow(
+      "This Gemini model does not support the requested output format.",
+    );
+    expect(
+      parseImageRequestOptions({
+        model: "fixture/gemini:vendor-nano",
+        outputFormat: "svg",
+      }).outputFormat,
+    ).toBe("svg");
+  });
+
   it("round-trips Gemini relay output options through canonical requests and job payloads", () => {
     const name = "fixture/gemini";
     const id = `${name}:nano-banana-3`;
@@ -107,6 +141,62 @@ describe("canonical image request preparation", () => {
         outputFormat: "svg",
       }),
     ).toThrow();
+  });
+
+  it("preserves Nano 3 Images thinking, background, and manual framing through canonical jobs", () => {
+    const native = "gemini-nano-banana-3-8k";
+    const id = "fixture/images:vendor-nano";
+    registerImageProvider(
+      new OpenAIImageProvider("fixture", undefined, {
+        name: "fixture/images",
+        models: [
+          {
+            id,
+            protocol: "openai-image",
+            capabilityModel: native,
+            displayName: id,
+            description: "",
+          },
+        ],
+      }),
+    );
+    const options = {
+      resolution: "auto",
+      aspectRatio: "16:9",
+      thinkingLevel: "high",
+      background: "transparent",
+      outputFormat: "png",
+    } as const;
+    expect(parseImageRequestOptions({ model: id, ...options })).toMatchObject(
+      options,
+    );
+    const request = prepareCanonicalImageRequest({
+      model: id,
+      prompt: "Draw a landscape",
+      ...options,
+    });
+    expect(request.params).toMatchObject(options);
+    const payload = toImageJobPayload(request);
+    expect(payload).toMatchObject({
+      aspect_ratio: "16:9",
+      thinking_level: "high",
+      background: "transparent",
+      output_format: "png",
+    });
+    expect(fromImageJobPayload(payload).params).toEqual(request.params);
+    expect(
+      prepareCanonicalImageRequest({
+        model: id,
+        prompt: "Drawing",
+        outputFormat: "svg",
+      }).params,
+    ).toMatchObject({ outputFormat: "svg", thinkingLevel: "medium" });
+    expect(() =>
+      parseImageRequestOptions({ model: id, ...options, outputFormat: "svg" }),
+    ).toThrow("background");
+    expect(() =>
+      parseImageRequestOptions({ model: id, ...options, aspectRatio: "7:19" }),
+    ).toThrow("aspectRatio");
   });
 
   it("rejects advanced options on the official Gemini request parser", () => {

@@ -6,13 +6,16 @@ import { WorkflowCanvasContext } from "@/components/workflow/workflow-context";
 import { type ImageModelInfo, fetchImageModels } from "@/lib/server-api";
 import {
   calculateImageSizeForModel,
+  getImageModelCapabilities,
   getImageParameterChoices,
   normalizeWorkflowImageSettings,
+  resolveImageOptionsForModel,
 } from "@/providers/image-options";
 import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
 import {
   getGeminiImageCapabilities,
   getOpenAIImageCapabilities,
+  resolveImageCapabilitiesForProtocol,
 } from "@loomic/shared";
 import {
   cleanup,
@@ -216,6 +219,138 @@ it.each([
       normalizeWorkflowImageSettings(legacy.id, legacy, value, "text-to-image")
         .resolution,
     ).toBe(legacy.imageCapabilities.defaultResolution);
+  },
+);
+
+it("recovers Nano 3 SVG, backgrounds, upscale and tiers before capabilities arrive", () => {
+  const model = "relay:gemini-nano-banana-3";
+  const gemini = {
+    id: model,
+    displayName: "Nano 3",
+    description: "",
+    provider: "relay",
+    protocol: "gemini",
+  };
+  for (const info of [gemini, undefined]) {
+    expect(getImageModelCapabilities(model, info)).toMatchObject({
+      outputFormats: ["png", "svg"],
+      backgrounds: ["auto", "opaque", "transparent"],
+      nativeUpscale: true,
+      resolutions: ["1k", "2k", "4k", "8k", "auto"],
+    });
+    expect(getImageParameterChoices(model, info).formats).toEqual([
+      "png",
+      "svg",
+    ]);
+    expect(
+      resolveImageOptionsForModel({ model, aspectRatio: "16:9" }, info),
+    ).toMatchObject({ resolution: "1k" });
+  }
+});
+
+it("renders both Nano 3 alias routes with server defaults and identical 8K dimensions", async () => {
+  const user = userEvent.setup();
+  const capabilityModel = "gemini-nano-banana-3-8k";
+  const alias = "my-nb3-fast";
+  for (const route of [
+    {
+      protocol: "openai-image",
+      optionsProvider: "openai",
+      defaultTier: "自动",
+      defaultResolution: "auto",
+      requestFields: [
+        "aspect_ratio",
+        "image_size",
+        "thinking_level",
+        "background",
+        "task",
+        "image[]",
+      ],
+    },
+    {
+      protocol: "gemini",
+      optionsProvider: "gemini",
+      defaultTier: "1K",
+      defaultResolution: "1k",
+      requestFields: [
+        "contents",
+        "aspectRatio",
+        "imageSize",
+        "thinkingLevel",
+        "background",
+        "task",
+      ],
+    },
+  ] as const) {
+    const { protocol, defaultTier, defaultResolution, requestFields } = route;
+    const provider = `relay/${protocol}`;
+    const model: ImageModelInfo = {
+      id: `${provider}:${alias}`,
+      model: alias,
+      capabilityModel,
+      displayName: alias,
+      description: "",
+      provider,
+      protocol,
+      imageCapabilities: {
+        ...resolveImageCapabilitiesForProtocol(
+          capabilityModel,
+          route.optionsProvider,
+        ),
+        defaultResolution,
+        requestFields,
+      },
+    };
+    expect(getImageModelCapabilities(model.id, model)).toBe(
+      model.imageCapabilities,
+    );
+    const view = render(<CanvasSettings model={model} />);
+    expect(tier(defaultTier)).toHaveAttribute("aria-pressed", "true");
+    for (const value of ["1K", "2K", "4K", "8K", "自动"])
+      expect(tier(value)).toBeEnabled();
+    const thinking = within(screen.getByLabelText("思考等级"));
+    for (const name of ["最低", "中等", "高"])
+      expect(thinking.getByRole("button", { name })).toBeEnabled();
+    const format = within(screen.getByRole("group", { name: "输出格式" }));
+    for (const name of ["PNG", "SVG"])
+      expect(format.getByRole("button", { name })).toBeEnabled();
+    const background = within(screen.getByRole("group", { name: "背景" }));
+    for (const name of ["自动", "透明", "不透明"])
+      expect(background.getByRole("button", { name })).toBeEnabled();
+    expect(
+      screen.queryByRole("group", { name: "质量" }),
+    ).not.toBeInTheDocument();
+    await user.click(tier("8K"));
+    expect(screen.getByLabelText("宽度")).toHaveValue("10880");
+    expect(screen.getByLabelText("高度")).toHaveValue("6120");
+    expect(model.model).toBe(alias);
+    view.unmount();
+  }
+});
+
+it.each([
+  nano3.openai,
+  catalogModels("gemini-nano-banana-3-8k", "Nano 3 8K").openai,
+])(
+  "shows the declared thinking, output formats, and backgrounds for $displayName",
+  (model) => {
+    render(<CanvasSettings model={model} />);
+    const thinking = within(screen.getByLabelText("思考等级"));
+    for (const name of ["最低", "中等", "高"])
+      expect(thinking.getByRole("button", { name })).toBeEnabled();
+    expect(thinking.getByRole("button", { name: "中等" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const format = within(screen.getByRole("group", { name: "输出格式" }));
+    for (const name of ["PNG", "SVG"])
+      expect(format.getByRole("button", { name })).toBeEnabled();
+    const background = within(screen.getByRole("group", { name: "背景" }));
+    for (const name of ["自动", "透明", "不透明"])
+      expect(background.getByRole("button", { name })).toBeEnabled();
+    expect(
+      screen.queryByRole("group", { name: "质量" }),
+    ).not.toBeInTheDocument();
   },
 );
 
