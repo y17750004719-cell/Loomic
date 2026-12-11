@@ -11,8 +11,13 @@ import type { ImageModelCapabilities, ImageSvgOptions } from "@loomic/shared";
 import type { ImageGenerateParams } from "./types.js";
 import { GenerationError } from "./utils.js";
 
-export function unsupportedImageOption(message: string): never {
-  throw new GenerationError("image", "unsupported_option", message);
+export interface AssertCapabilitiesOptions {
+  provider?: string;
+  errorCodes?: {
+    format?: string;
+    inputCount?: string;
+    outputCount?: string;
+  };
 }
 
 export function assertCapabilities(
@@ -21,18 +26,53 @@ export function assertCapabilities(
     ImageGenerateParams,
     "prompt" | "model" | "inputImages" | "svg"
   > & { inputImages?: string[] | undefined; svg?: unknown },
+  { provider = "image", errorCodes }: AssertCapabilitiesOptions = {},
 ) {
+  function unsupportedImageOption(
+    message: string,
+    code = "unsupported_option",
+  ): never {
+    throw new GenerationError(provider, code, message);
+  }
+
   if (isLayerDecompositionOnlyModel(caps))
     unsupportedImageOption("该模型仅支持拆图层。");
   if (input.editMask && caps?.supportsEditMask !== true)
     unsupportedImageOption("This model does not support edit masks.");
-  if (input.task === "upscale" && caps?.nativeUpscale !== true)
-    unsupportedImageOption("This model does not support native upscale.");
+  if (input.task === "upscale") {
+    if (caps?.nativeUpscale !== true)
+      unsupportedImageOption("This model does not support native upscale.");
+    const maxInputImages = caps.maxInputImages ?? 0;
+    const inputCount = input.inputImages?.length ?? 0;
+    if (inputCount < 1 || inputCount > maxInputImages)
+      unsupportedImageOption(
+        `Native upscale requires 1 to ${maxInputImages} input images.`,
+        errorCodes?.inputCount,
+      );
+    if (input.background !== undefined)
+      unsupportedImageOption("Native upscale does not support background.");
+    if (input.outputFormat === "svg")
+      unsupportedImageOption("Native upscale requires raster output.");
+  }
   if (
     input.aspectRatioMode &&
     (!caps?.providerAspectRatio || !imageModelSupportsAspectRatio(caps))
   )
     unsupportedImageOption(UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO);
+  if (
+    caps &&
+    input.n !== undefined &&
+    (!Number.isInteger(input.n) || input.n < 1 || input.n > caps.maxOutputs)
+  )
+    unsupportedImageOption(
+      `This model supports at most ${caps.maxOutputs} output image(s).`,
+      errorCodes?.outputCount,
+    );
+  if (
+    (input.outputFormat === "gif" || input.outputFormat === "svg") &&
+    (input.n ?? 1) !== 1
+  )
+    unsupportedImageOption("SVG and GIF output require n=1.");
   if (!caps) return;
   const mode = input.inputImages?.length ? "image-to-image" : "text-to-image";
   if (
@@ -74,7 +114,7 @@ export function assertCapabilities(
       !caps.inputFidelities?.includes(input.inputFidelity))
   )
     unsupportedImageOption(
-      `This model does not support inputFidelity "${input.inputFidelity}".`,
+      `This model does not support inputFidelity (input_fidelity) "${input.inputFidelity}".`,
     );
   if (
     input.outputFormat !== undefined &&
@@ -82,6 +122,7 @@ export function assertCapabilities(
   )
     unsupportedImageOption(
       `This model does not support outputFormat "${input.outputFormat}".`,
+      errorCodes?.format,
     );
   if (
     input.complexity !== undefined &&
@@ -107,19 +148,21 @@ export function assertCapabilities(
     unsupportedImageOption(
       `This model does not support exact image size "${input.size}".`,
     );
-  if (input.n !== undefined && input.n > caps.maxOutputs)
-    unsupportedImageOption(
-      `This model supports at most ${caps.maxOutputs} output image(s).`,
-    );
   if (
     input.inputImages &&
     input.inputImages.length > (caps.maxInputImages ?? 0)
   )
     unsupportedImageOption(
-      `This model accepts at most ${caps.maxInputImages ?? 0} reference image(s).`,
+      errorCodes?.inputCount && caps.maxInputImages === 0
+        ? "当前协议不支持参考图输入。"
+        : `This model accepts at most ${caps.maxInputImages ?? 0} reference image(s).`,
+      errorCodes?.inputCount,
     );
   if (input.inputImages?.length && !caps.inputModes.includes("image-to-image"))
-    unsupportedImageOption("This model does not support reference images.");
+    unsupportedImageOption(
+      "This model does not support reference images.",
+      errorCodes?.inputCount,
+    );
   if (
     input.background !== undefined &&
     (!caps.backgrounds?.includes(input.background) ||
@@ -157,6 +200,7 @@ export function assertCapabilities(
     if (input.outputFormat !== "gif" || !gif?.modes.includes(mode))
       unsupportedImageOption(
         "This model does not support animated GIF output.",
+        errorCodes?.format,
       );
     if (
       input.frameCount < gif.frameCountRange[0] ||
@@ -168,7 +212,10 @@ export function assertCapabilities(
   }
   if (input.frameDurationMs !== undefined) {
     if (input.outputFormat !== "gif" || !gif?.modes.includes(mode))
-      unsupportedImageOption("This model does not support GIF frame duration.");
+      unsupportedImageOption(
+        "This model does not support GIF frame duration.",
+        errorCodes?.format,
+      );
     if (
       input.frameDurationMs < gif.minFrameDurationMs ||
       (gif.frameDurationStepMs &&
@@ -181,7 +228,10 @@ export function assertCapabilities(
   if (input.svg !== undefined || input.outputFormat === "svg") {
     const svg = input.svg as ImageSvgOptions | undefined;
     if (input.outputFormat !== "svg" || !caps.svg?.modes.includes(mode))
-      unsupportedImageOption("This model does not support SVG output.");
+      unsupportedImageOption(
+        "This model does not support SVG output.",
+        errorCodes?.format,
+      );
     if (caps.svg.modelRequired && svg?.model !== caps.svg.model)
       unsupportedImageOption(`SVG output requires model ${caps.svg.model}.`);
     if (

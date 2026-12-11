@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ImageThinkingLevel } from "../image-generation.js";
 import {
   calculateGeminiImageSize,
   getGeminiImageCapabilities,
@@ -47,14 +48,31 @@ describe("Nano Banana 3 image contracts", () => {
     });
     expect(Object.values(gemini.ratios)).toHaveLength(14);
     expect(getOpenAIImageCapabilities(model)).toMatchObject({
+      supportsOutputFormat: true,
+      supportsSvgOutput: true,
       supportsQuality: false,
       qualities: [],
       imageCapabilities: {
-        outputFormats: [],
+        outputFormats: ["png", "svg"],
+        backgrounds: ["auto", "opaque", "transparent"],
+        transparentBackground: true,
+        svg: {
+          modes: ["text-to-image", "image-to-image"],
+          reasoningEfforts: [],
+        },
+        nativeUpscale: true,
         qualities: [],
         resolutions: gemini.resolutions,
         defaultResolution: "auto",
-        requestFields: ["aspect_ratio", "image_size"],
+        thinkingLevels: ["minimal", "medium", "high"],
+        defaultThinkingLevel: "medium",
+        requestFields: [
+          "aspect_ratio",
+          "image_size",
+          "thinking_level",
+          "background",
+          "task",
+        ],
         aspectRatios: Object.values(gemini.ratios),
         inputModes: ["text-to-image", "image-to-image"],
         maxInputImages: 14,
@@ -65,6 +83,35 @@ describe("Nano Banana 3 image contracts", () => {
     expect(() => resolveOpenAIImageOptions({ model, quality: "high" })).toThrow(
       "quality",
     );
+  });
+
+  it("preserves manually selected framing and explicit thinking with automatic resolution", () => {
+    const model = "gemini-nano-banana-3-8k";
+    expect(resolveOpenAIImageOptions({ model })).not.toHaveProperty(
+      "thinkingLevel",
+    );
+    expect(
+      resolveOpenAIImageOptions({
+        model,
+        resolution: "auto",
+        aspectRatio: "16:9",
+        thinkingLevel: "high",
+      }),
+    ).toMatchObject({
+      resolution: "auto",
+      aspectRatio: "16:9",
+      thinkingLevel: "high",
+    });
+  });
+
+  it.each([
+    [{ task: "upscale", background: "auto" }, "background"],
+    [{ outputFormat: "svg", background: "transparent" }, "transparent"],
+    [{ thinkingLevel: "low" as ImageThinkingLevel }, "thinkingLevel"],
+  ] as const)("rejects incompatible Nano 3 options %j", (options, error) => {
+    expect(() =>
+      resolveOpenAIImageOptions({ model: "nano-banana-3", ...options }),
+    ).toThrow(error);
   });
 
   it.each([
@@ -242,16 +289,21 @@ describe("OpenAI image contracts", () => {
   it.each([
     "nano-banana",
     "nano-banana-pro",
+    "relay/images:nano-banana-2.1",
     "relay/images:nano-banana-2",
     "gemini-3-pro-image-preview",
     "provider/google:gemini-2.5-flash-image",
   ])("declares Nano ratio routing for OpenAI model %s", (model) => {
     const capabilities = getOpenAIImageCapabilities(model);
-    expect(capabilities.supportsAspectRatio).toBe(true);
+    expect(capabilities).toMatchObject({
+      supportsAspectRatio: true,
+      supportsOutputFormat: false,
+      supportsSvgOutput: false,
+    });
     expect(capabilities.imageCapabilities).toMatchObject({
       outputFormats: [],
       qualities: ["auto", "low", "medium", "high"],
-      ...(model === "nano-banana-pro"
+      ...(model === "nano-banana-pro" || model.endsWith("nano-banana-2.1")
         ? {
             resolutions: ["1k", "2k", "4k", "auto"],
             defaultResolution: "auto",
@@ -265,6 +317,8 @@ describe("OpenAI image contracts", () => {
       maxInputImages: 14,
       maxOutputs: 1,
     });
+    expect(capabilities.imageCapabilities.nativeUpscale).toBeUndefined();
+    expect(capabilities.imageCapabilities.thinkingLevels).toBeUndefined();
     expect(capabilities.supportsQuality).toBe(true);
     expect(capabilities.imageCapabilities.aspectRatios?.length).toBeGreaterThan(
       0,

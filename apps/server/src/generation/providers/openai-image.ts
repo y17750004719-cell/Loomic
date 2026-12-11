@@ -1,15 +1,17 @@
 import {
-  type OpenAIImagesGenerationsRequest,
-  UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
-  calculateOpenAIImageSize,
-  getOpenAIImageCapabilities,
+  type ImageModelCapabilities,
+  type OpenAIImageWireSpec,
+  calculateImageModelSize,
   imageModelSupportsAspectRatio,
   isLayerDecompositionOnlyModel,
-  resolveOpenAIImageOptions,
+  resolveImageCapabilitiesForProtocol,
+  resolveImageModelOptions,
+  resolveOpenAIWireSpec,
 } from "@loomic/shared";
 import { fileTypeFromBuffer } from "file-type";
 import OpenAI, { toFile } from "openai";
 
+import { hasSvgRoot } from "../../lib/file-validation.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { assertCapabilities } from "../image-capabilities.js";
 import { imageOutputOptionsSchema } from "../image-options.js";
@@ -24,7 +26,10 @@ import {
   type LayerDecompositionProviderParams,
   requestLayerDecomposition,
 } from "./layer-decomposition.js";
-import { validateOpenAIGifSize } from "./openai-image-options.js";
+import {
+  buildOpenAIRequestFields,
+  validateOpenAIGifSize,
+} from "./openai-image-options.js";
 
 export class OpenAIImageProvider implements ImageProvider {
   readonly name: string;
@@ -51,78 +56,26 @@ export class OpenAIImageProvider implements ImageProvider {
         options?.modelMap?.[model.id] ??
         model.model ??
         model.id;
-      const capabilities = getOpenAIImageCapabilities(capabilityModel);
-      const isImagesProtocol =
-        model.protocol === "openai-image" || model.protocol === undefined;
-      const supportsEditMask =
-        isImagesProtocol &&
-        capabilities.imageCapabilities.supportsEditMask === true;
-      const inputModes = isImagesProtocol
-        ? capabilities.imageCapabilities.inputModes
-        : capabilities.imageCapabilities.inputModes.filter(
-            (mode) => mode !== "image-to-image",
-          );
-      const maxInputImages = isImagesProtocol
-        ? capabilities.imageCapabilities.maxInputImages
-        : 0;
-      const providerAspectRatio =
-        (model.protocol === "openai-image" || model.protocol === undefined) &&
-        (capabilities.imageInputTransport === "generations-json" ||
-          imageModelSupportsAspectRatio(capabilities.imageCapabilities))
-          ? capabilities.supportsAspectRatio
-            ? "aspect-ratio-auto"
-            : capabilities.imageInputTransport === "generations-json"
-              ? "size-auto-with-resolution"
-              : "size-auto"
-          : undefined;
-      const {
-        supportsEditMask: _mask,
-        layerDecomposition,
-        ...baseCapabilities
-      } = capabilities.imageCapabilities;
-      const supportsImageEdit =
-        model.protocol === "openai-image" &&
-        inputModes.includes("image-to-image");
+      const wire: OpenAIImageWireSpec = resolveOpenAIWireSpec(capabilityModel);
+      const imageCapabilities = buildOpenAIProtocolCapabilities(
+        capabilityModel,
+        model.protocol,
+      );
       return {
         ...model,
-        ...(capabilities.supportsOutputFormat
+        ...(wire.optionsProvider
+          ? { optionsProvider: wire.optionsProvider }
+          : {}),
+        ...(imageCapabilities.outputFormats.length
           ? { supportsOutputFormat: true }
           : {}),
-        ...(capabilities.supportsOutputFormat ||
-        capabilities.supportsAspectRatio
-          ? { optionsProvider: "openai" }
-          : {}),
-        ...(capabilities.supportsGifAnimation
+        ...(imageCapabilities.outputFormats.includes("gif")
           ? { supportsGifAnimation: true }
           : {}),
-        ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
-        imageCapabilities: {
-          ...baseCapabilities,
-          ...(model.protocol === "openai-image" && layerDecomposition
-            ? { layerDecomposition }
-            : {}),
-          inputModes,
-          maxInputImages,
-          ...(supportsEditMask ? { supportsEditMask: true } : {}),
-          ...(supportsImageEdit
-            ? {
-                requestFields: [
-                  ...(baseCapabilities.requestFields ?? []),
-                  ...(() => {
-                    const field =
-                      capabilities.imageInputTransport === "generations-json"
-                        ? "image"
-                        : "image[]";
-                    return baseCapabilities.requestFields?.includes(field)
-                      ? []
-                      : [field];
-                  })(),
-                  ...(supportsEditMask ? ["mask"] : []),
-                ],
-              }
-            : {}),
-          ...(providerAspectRatio ? { providerAspectRatio } : {}),
-        },
+        ...(imageCapabilities.outputFormats.includes("svg")
+          ? { supportsSvgOutput: true }
+          : {}),
+        imageCapabilities,
       };
     });
     this.modelMap = options?.modelMap ?? {};
@@ -158,33 +111,41 @@ export class OpenAIImageProvider implements ImageProvider {
     );
   }
 
-  validateParams(initialParams: ImageGenerateParams): void {
+  validateParams(params: ImageGenerateParams): void {
+    this.validateRequest(params);
+  }
+
+  private validateRequest(initialParams: ImageGenerateParams) {
     const params = {
       ...initialParams,
       ...imageOutputOptionsSchema.parse(initialParams),
     };
-    const mappedModel = this.modelMap[params.model];
-    const model = mappedModel ?? params.model;
     const entry = this.models.find(({ id }) => id === params.model);
+    const mappedModel = this.modelMap[params.model];
     const ruleModel =
       entry?.capabilityModel ?? mappedModel ?? entry?.model ?? params.model;
-    const capabilities = getOpenAIImageCapabilities(ruleModel);
-    if (isLayerDecompositionOnlyModel(capabilities.imageCapabilities))
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "该模型仅支持拆图层。",
-      );
-    if (params.editMask) {
-      if (
-        capabilities.imageCapabilities.supportsEditMask !== true ||
-        (entry?.protocol !== undefined && entry.protocol !== "openai-image")
-      )
-        throw new GenerationError(
-          this.name,
-          "unsupported_option",
-          "This OpenAI model does not support edit masks.",
-        );
+    const wire: OpenAIImageWireSpec = resolveOpenAIWireSpec(ruleModel);
+    const { providerAspectRatio: declaredAspectRatio, ...baseCaps } =
+      entry?.imageCapabilities ?? buildOpenAIProtocolCapabilities(ruleModel);
+    const providerAspectRatio = entry ? declaredAspectRatio : undefined;
+    const caps = {
+      ...baseCaps,
+      ...(providerAspectRatio ? { providerAspectRatio } : {}),
+    };
+    const validation = {
+      provider: this.name,
+      errorCodes: {
+        format: "unsupported_format",
+        inputCount: "invalid_input",
+        outputCount: "invalid_input",
+      },
+    };
+    if (!wire.legacyFallbackWireQuality && !caps.inputModes.length) {
+      const baseCaps = resolveImageCapabilitiesForProtocol(ruleModel, "openai");
+      if (isLayerDecompositionOnlyModel(baseCaps))
+        assertCapabilities(baseCaps, params, validation);
+    }
+    if (params.editMask && caps.supportsEditMask) {
       if (params.outputFormat === "gif" || params.outputFormat === "svg")
         throw new GenerationError(
           this.name,
@@ -198,179 +159,48 @@ export class OpenAIImageProvider implements ImageProvider {
           "OpenAI mask editing requires an input image.",
         );
     }
-    const providerAspectRatio = entry?.imageCapabilities?.providerAspectRatio;
-    const inputFidelity = params.inputFidelity;
-    if (params.aspectRatioMode && !providerAspectRatio)
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
-      );
-    const caps = entry?.imageCapabilities ?? capabilities.imageCapabilities;
-    if (params.task !== undefined)
-      assertCapabilities(caps, { task: params.task });
-    if (params.outputFormat === "gif" && !caps.gif) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_format",
-        `GIF animation is not enabled for ${model}.`,
-      );
-    }
-    if (params.outputFormat === "svg" && !caps.svg) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_format",
-        `SVG output is not enabled for ${model}.`,
-      );
-    }
-    if (params.quality !== undefined && !capabilities.supportsQuality) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "此模型不支持 quality 参数。",
-      );
-    }
-    if (
-      params.background !== undefined &&
-      !capabilities.imageCapabilities.backgrounds?.includes(params.background)
-    ) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        `此模型不支持 background=${params.background}。`,
-      );
-    }
-    if (
-      params.outputCompression !== undefined &&
-      capabilities.imageCapabilities.supportsOutputCompression !== true
-    ) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "此模型不支持 outputCompression 参数。",
-      );
-    }
-    if (
-      params.moderation !== undefined &&
-      !capabilities.imageCapabilities.moderationLevels?.includes(
-        params.moderation,
-      )
-    ) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "此模型不支持 moderation 参数。",
-      );
-    }
-    if (
-      params.outputFormat &&
-      !capabilities.imageCapabilities.outputFormats.includes(
-        params.outputFormat,
-      )
-    )
-      throw new GenerationError(
-        this.name,
-        "unsupported_format",
-        `${params.outputFormat} output is not supported for ${model}.`,
-      );
-    const mode = params.inputImages?.length
-      ? "image-to-image"
-      : "text-to-image";
-    if (params.outputFormat === "gif" && !caps.gif?.modes.includes(mode)) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_format",
-        "OpenAI GIF generation currently supports text input only.",
-      );
-    }
-    const outputCount = params.n ?? 1;
-    if (
-      !Number.isInteger(outputCount) ||
-      outputCount < 1 ||
-      outputCount > capabilities.imageCapabilities.maxOutputs
-    )
-      throw new GenerationError(
-        this.name,
-        "invalid_input",
-        `This model supports ${capabilities.imageCapabilities.maxOutputs} output image(s).`,
-      );
-    if (
-      (params.outputFormat === "svg" || params.outputFormat === "gif") &&
-      outputCount !== 1
-    )
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "SVG and GIF output require n=1.",
-      );
-    if (
-      params.complexity &&
-      !caps.complexityLevels?.includes(params.complexity)
-    ) {
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        `Image complexity is not enabled for ${model}.`,
-      );
-    }
-    if (params.outputFormat === "svg") {
-      const svg = caps.svg;
-      if (!svg?.modes.includes(mode))
-        throw new GenerationError(
-          this.name,
-          "unsupported_format",
-          `SVG output does not support ${mode} for ${model}.`,
-        );
-      if (svg.modelRequired && !params.svg?.model)
-        throw new GenerationError(
-          this.name,
-          "unsupported_option",
-          `SVG output requires an author model for ${model}.`,
-        );
-      if (
-        params.svg?.reasoning?.effort &&
-        !svg.reasoningEfforts.includes(params.svg.reasoning.effort)
-      )
-        throw new GenerationError(
-          this.name,
-          "unsupported_option",
-          `SVG reasoning effort is not supported for ${model}.`,
-        );
-    }
-    if (
-      inputFidelity &&
-      (!params.inputImages?.length ||
-        !capabilities.inputFidelities.includes(inputFidelity))
-    )
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        `input_fidelity is not supported for ${ruleModel} in this mode.`,
-      );
-    const maxInputImages =
-      entry?.imageCapabilities?.maxInputImages ??
-      capabilities.imageCapabilities.maxInputImages;
-    if (
-      maxInputImages !== undefined &&
-      (params.inputImages?.length ?? 0) > maxInputImages
-    )
-      throw new GenerationError(
-        this.name,
-        "invalid_input",
-        maxInputImages === 0
-          ? "当前协议不支持参考图输入。"
-          : `此模型最多支持 ${maxInputImages} 张参考图。`,
-      );
+
+    // Uncatalogued gateways historically accept one reference through Images edits.
+    const validationCaps =
+      wire.legacyFallbackWireQuality && caps.maxInputImages !== 0
+        ? { ...caps, inputModes: ["text-to-image", "image-to-image"] as const }
+        : caps;
+    const sizing = {
+      ...params,
+      model: ruleModel,
+      ...(params.aspectRatioMode && providerAspectRatio === "size-auto"
+        ? { resolution: "auto" }
+        : {}),
+    };
     try {
-      const sizing = {
-        ...params,
-        model: ruleModel,
-        ...(params.aspectRatioMode && providerAspectRatio === "size-auto"
-          ? { resolution: "auto" }
-          : {}),
+      // The framing resolver owns the diagnostics for legacy ratio-only routes.
+      const checkFramingFirst =
+        wire.framing === "aspect-ratio" &&
+        (!caps.outputFormats.length || params.size !== undefined);
+      const framing = checkFramingFirst
+        ? calculateImageModelSize(sizing, "openai")
+        : undefined;
+      assertCapabilities(
+        validationCaps,
+        {
+          ...params,
+          ...(wire.framing === "size" && params.size === "auto"
+            ? { size: undefined }
+            : {}),
+        },
+        validation,
+      );
+      const dimensions = framing ?? calculateImageModelSize(sizing, "openai");
+      validateOpenAIGifSize(sizing, this.name, dimensions);
+      return {
+        params,
+        caps,
+        wire,
+        ruleModel,
+        providerAspectRatio,
+        dimensions,
+        model: mappedModel ?? params.model,
       };
-      calculateOpenAIImageSize(sizing);
-      validateOpenAIGifSize(sizing, this.name);
     } catch (error) {
       if (error instanceof GenerationError) throw error;
       throw new GenerationError(
@@ -384,38 +214,33 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   async generate(initialParams: ImageGenerateParams): Promise<GeneratedImage> {
-    const params = {
-      ...initialParams,
-      ...imageOutputOptionsSchema.parse(initialParams),
-    };
-    const mappedModel = this.modelMap[params.model];
-    const model = mappedModel ?? params.model;
-    const entry = this.models.find(({ id }) => id === params.model);
-    const ruleModel =
-      entry?.capabilityModel ?? mappedModel ?? entry?.model ?? params.model;
-    const providerAspectRatio = entry?.imageCapabilities?.providerAspectRatio;
-    this.validateParams(params);
-    const capabilities = getOpenAIImageCapabilities(ruleModel);
-    const options = resolveOpenAIImageOptions({ ...params, model: ruleModel });
-    const { width, height, size } = calculateOpenAIImageSize({
-      ...params,
-      model: ruleModel,
-      ...(params.aspectRatioMode && providerAspectRatio === "size-auto"
-        ? { resolution: "auto" }
-        : {}),
-    });
-    const inputFidelity = params.inputFidelity;
-    const nanoFields = capabilities.imageCapabilities.requestFields;
-    const nanoRequestOptions = {
-      aspect_ratio:
-        params.aspectRatioMode && providerAspectRatio === "aspect-ratio-auto"
-          ? "auto"
-          : options.aspectRatio,
-      ...(nanoFields?.includes("quality") ? { quality: options.quality } : {}),
-      ...(nanoFields?.includes("image_size") && options.resolution !== "auto"
-        ? { image_size: options.resolution.toUpperCase() }
-        : {}),
-    };
+    const {
+      params,
+      caps,
+      wire,
+      ruleModel,
+      providerAspectRatio,
+      dimensions,
+      model,
+    } = this.validateRequest(initialParams);
+    const { width, height, size } = dimensions;
+    const options = resolveImageModelOptions(
+      { ...params, model: ruleModel },
+      "openai",
+    );
+    const upscale =
+      params.task === "upscale" && wire.upscaleMode === "task-upscale";
+    const mimeType = getOutputMimeType(
+      upscale ? undefined : params.outputFormat,
+    );
+    const fields = buildOpenAIRequestFields(
+      params,
+      caps,
+      wire,
+      options,
+      size,
+      providerAspectRatio,
+    );
     if (params.outputFormat === "gif") {
       structuredLogger.info("openai_gif_generation", {
         provider: this.name,
@@ -426,81 +251,21 @@ export class OpenAIImageProvider implements ImageProvider {
     }
 
     try {
-      if (capabilities.imageInputTransport === "generations-json") {
-        structuredLogger.info("openai_image_generation", {
-          provider: this.name,
-          model: params.model,
-          inputImageCount: params.inputImages?.length ?? 0,
-          size,
-        });
-        const generateParams = {
-          model,
-          prompt: params.prompt,
-          ...(params.inputImages?.length
-            ? {
-                image: await Promise.all(
-                  params.inputImages.map((image) =>
-                    normalizeSeedreamInputImage(image, this.name),
-                  ),
-                ),
-              }
-            : {}),
-          ...(size !== "auto" ? { size } : {}),
-          ...getOpenAIImageRequestOptions(params, ruleModel),
-        };
-        const response = await this.client.images.generate(
-          generateParams as unknown as Parameters<
-            typeof this.client.images.generate
-          >[0],
-        );
-        const output = "data" in response ? response.data?.[0] : undefined;
-        const mimeType = getOutputMimeType(
-          params.outputFormat ??
-            (params.background === "transparent" ? "png" : undefined),
-        );
-        if (output?.url) return { url: output.url, mimeType, width, height };
-        if (output?.b64_json) {
-          return {
-            url: `data:${mimeType};base64,${output.b64_json}`,
-            mimeType,
-            width,
-            height,
-          };
-        }
-        throw new GenerationError(
-          this.name,
-          "no_output",
-          "OpenAI returned no image URL or base64 image data",
-        );
-      }
-
-      // Internal routing: use images.edit() when inputImages provided
-      if (params.inputImages?.length) {
+      const payload = { model, prompt: params.prompt, ...fields };
+      if (
+        wire.inputTransport === "edits-multipart" &&
+        params.inputImages?.length
+      ) {
         structuredLogger.info("openai_image_edit_mode", {
           provider: this.name,
         });
-
-        const images = await Promise.all(
-          params.inputImages.map(async (imageUrl, index) => {
-            const buffer = await downloadImageBuffer(
-              imageUrl,
-              `${this.name}: failed to download input image for editing`,
-            );
-            const detected = await fileTypeFromBuffer(buffer);
-            const mime =
-              detected?.mime ??
-              /^data:([^;]+);base64,/.exec(imageUrl)?.[1] ??
-              "application/octet-stream";
-            return toFile(
-              buffer,
-              `input-${index}.${detected?.ext ?? mime.split("/")[1] ?? "bin"}`,
-              { type: mime },
-            );
-          }),
-        );
-
-        const editParams = {
-          image: images,
+        const response = await this.client.images.edit({
+          ...payload,
+          image: await this.prepareEditImages(
+            params.inputImages,
+            params.signal,
+            wire.rejectSvgInput,
+          ),
           ...(params.editMask
             ? {
                 mask: await toFile(params.editMask, "mask.png", {
@@ -508,85 +273,38 @@ export class OpenAIImageProvider implements ImageProvider {
                 }),
               }
             : {}),
-          prompt: params.prompt,
-          model,
-          ...(capabilities.supportsAspectRatio
-            ? nanoRequestOptions
-            : {
-                size: size as "1024x1024",
-                quality: options.quality,
-              }),
-          n: params.n ?? 1,
-          ...getOpenAIImageRequestOptions(params, ruleModel),
-          ...(inputFidelity ? { input_fidelity: inputFidelity } : {}),
-        };
-        const response = await this.client.images.edit(
-          editParams as unknown as Parameters<
-            typeof this.client.images.edit
-          >[0],
-        );
-
-        const output = "data" in response ? response.data?.[0] : undefined;
-        const mimeType = getOutputMimeType(params.outputFormat);
-        if (output?.b64_json) {
-          return {
-            url: `data:${mimeType};base64,${output.b64_json}`,
-            mimeType,
-            width,
-            height,
-          };
-        }
-        if (output?.url) {
-          return { url: output.url, mimeType, width, height };
-        }
-
-        throw new GenerationError(
-          this.name,
-          "no_output",
-          "OpenAI edit API returned no image data",
+        } as unknown as Parameters<typeof this.client.images.edit>[0]);
+        return this.extractOpenAIImageOutput(
+          response,
+          { mimeType, width, height },
+          true,
         );
       }
 
-      // Text-to-image path: use images.generate()
-      const generateParams = {
-        model,
-        prompt: params.prompt,
-        ...(capabilities.supportsAspectRatio
-          ? nanoRequestOptions
-          : {
-              size: size as "1024x1024",
-              quality: options.quality,
-            }),
-        n: params.n ?? 1,
-        ...getOpenAIImageRequestOptions(params, ruleModel),
-      };
-      const response = await this.client.images.generate(
-        generateParams as unknown as Parameters<
-          typeof this.client.images.generate
-        >[0],
-      );
-
-      const output = "data" in response ? response.data?.[0] : undefined;
-      const mimeType = getOutputMimeType(params.outputFormat);
-      if (output?.url) {
-        return { url: output.url, mimeType, width, height };
+      let image: string[] | undefined;
+      if (wire.inputTransport === "generations-json") {
+        structuredLogger.info("openai_image_generation", {
+          provider: this.name,
+          model: params.model,
+          inputImageCount: params.inputImages?.length ?? 0,
+          size,
+        });
+        if (params.inputImages?.length)
+          image = await Promise.all(
+            params.inputImages.map((url) =>
+              normalizeSeedreamInputImage(url, this.name),
+            ),
+          );
       }
-
-      // OpenAI-compatible gateways may return base64 instead of a hosted URL.
-      if (output?.b64_json) {
-        return {
-          url: `data:${mimeType};base64,${output.b64_json}`,
-          mimeType,
-          width,
-          height,
-        };
-      }
-
-      throw new GenerationError(
-        this.name,
-        "no_output",
-        "OpenAI returned no image URL or base64 image data",
-      );
+      const response = await this.client.images.generate({
+        ...payload,
+        ...(image ? { image } : {}),
+      } as unknown as Parameters<typeof this.client.images.generate>[0]);
+      return this.extractOpenAIImageOutput(response, {
+        mimeType,
+        width,
+        height,
+      });
     } catch (error) {
       if (error instanceof GenerationError) throw error;
       throw new GenerationError(
@@ -596,6 +314,118 @@ export class OpenAIImageProvider implements ImageProvider {
       );
     }
   }
+
+  private prepareEditImages(
+    urls: string[],
+    signal?: AbortSignal,
+    rejectSvg?: boolean,
+  ) {
+    const rejectSvgInput = () => {
+      throw new GenerationError(
+        this.name,
+        "unsupported_input",
+        "OpenAI image edits require raster input. SVG input is unsupported.",
+      );
+    };
+    return Promise.all(
+      urls.map(async (url, index) => {
+        const buffer = await downloadImageBuffer(
+          url,
+          `${this.name}: failed to download input image for editing`,
+          signal,
+          rejectSvg
+            ? (mimeType) => {
+                if (
+                  mimeType.split(";", 1)[0]?.trim().toLowerCase() ===
+                  "image/svg+xml"
+                )
+                  rejectSvgInput();
+              }
+            : undefined,
+        );
+        if (rejectSvg && hasSvgRoot(buffer)) rejectSvgInput();
+        const detected = await fileTypeFromBuffer(buffer);
+        const mime =
+          detected?.mime ??
+          /^data:([^;]+);base64,/.exec(url)?.[1] ??
+          "application/octet-stream";
+        return toFile(
+          buffer,
+          `input-${index}.${detected?.ext ?? mime.split("/")[1] ?? "bin"}`,
+          { type: mime },
+        );
+      }),
+    );
+  }
+
+  private extractOpenAIImageOutput(
+    response: unknown,
+    info: Omit<GeneratedImage, "url">,
+    edit = false,
+  ): GeneratedImage {
+    const output = (response as OpenAI.Images.ImagesResponse).data?.[0];
+    if (output?.b64_json && (edit || !output.url))
+      return {
+        ...info,
+        url: toOutputDataUrl(output.b64_json, info.mimeType, this.name),
+      };
+    if (output?.url) return { ...info, url: output.url };
+    throw new GenerationError(
+      this.name,
+      "no_output",
+      edit
+        ? "OpenAI edit API returned no image data"
+        : "OpenAI returned no image URL or base64 image data",
+    );
+  }
+}
+
+function buildOpenAIProtocolCapabilities(
+  ruleModel: string,
+  protocol?: ModelInfo["protocol"],
+): ImageModelCapabilities {
+  const wire = resolveOpenAIWireSpec(ruleModel);
+  const baseCaps = resolveImageCapabilitiesForProtocol(ruleModel, "openai");
+  const {
+    providerAspectRatio: _,
+    supportsEditMask,
+    nativeUpscale,
+    layerDecomposition,
+    ...caps
+  } = baseCaps;
+  if (protocol !== "openai-image" && protocol !== undefined)
+    return {
+      ...caps,
+      inputModes: caps.inputModes.filter((mode) => mode !== "image-to-image"),
+      maxInputImages: 0,
+    };
+  const imageField =
+    wire.inputTransport === "generations-json" ? "image" : "image[]";
+  return {
+    ...caps,
+    ...(supportsEditMask ? { supportsEditMask } : {}),
+    ...(nativeUpscale ? { nativeUpscale } : {}),
+    ...(layerDecomposition && protocol === "openai-image"
+      ? { layerDecomposition }
+      : {}),
+    ...(wire.providerAspectRatio !== "none" &&
+    (wire.inputTransport === "generations-json" ||
+      imageModelSupportsAspectRatio(caps))
+      ? { providerAspectRatio: wire.providerAspectRatio }
+      : {}),
+    ...(protocol === "openai-image" &&
+    caps.inputModes.includes("image-to-image")
+      ? {
+          requestFields: [
+            ...new Set([
+              ...(caps.requestFields ?? []),
+              imageField,
+              ...(supportsEditMask ? ["mask"] : []),
+            ]),
+          ],
+        }
+      : {}),
+  };
 }
 
 function normalizeOpenAIImageBaseURL(baseURL: string): string {
@@ -656,53 +486,18 @@ export async function normalizeSeedreamInputImage(
   return `data:${normalizedMime};base64,${buffer.toString("base64")}`;
 }
 
-function getOpenAIImageRequestOptions(
-  params: ImageGenerateParams,
-  model: string,
-): Partial<OpenAIImagesGenerationsRequest> {
-  const caps = getOpenAIImageCapabilities(model).imageCapabilities;
-  const format =
-    params.outputFormat ??
-    (params.background === "transparent" && caps.outputFormats.includes("png")
-      ? "png"
-      : undefined);
-  const outputFormat = format === "jpg" ? "jpeg" : format;
-  return {
-    ...(params.n !== undefined && caps.outputFormats.length
-      ? { n: params.n }
-      : {}),
-    ...(outputFormat && caps.outputFormats.length
-      ? { output_format: outputFormat }
-      : {}),
-    ...(params.background && caps.backgrounds?.includes(params.background)
-      ? { background: params.background }
-      : {}),
-    ...(params.outputCompression !== undefined && caps.supportsOutputCompression
-      ? { output_compression: params.outputCompression }
-      : {}),
-    ...(params.complexity && caps.complexityLevels?.includes(params.complexity)
-      ? { complexity: params.complexity }
-      : {}),
-    ...(params.moderation && caps.moderationLevels?.includes(params.moderation)
-      ? { moderation: params.moderation }
-      : {}),
-    ...(format === "gif" && params.frameCount !== undefined
-      ? { frame_count: params.frameCount }
-      : {}),
-    ...(format === "gif" && params.frameDurationMs !== undefined
-      ? { frame_duration_ms: params.frameDurationMs }
-      : {}),
-    ...(format === "svg" && params.svg
-      ? {
-          svg: {
-            ...(params.svg.model ? { model: params.svg.model } : {}),
-            ...(params.svg.reasoning?.effort
-              ? { reasoning: { effort: params.svg.reasoning.effort } }
-              : {}),
-          },
-        }
-      : {}),
-  };
+function toOutputDataUrl(
+  data: string,
+  mimeType: string,
+  providerName: string,
+): string {
+  if (mimeType === "image/svg+xml" && !hasSvgRoot(Buffer.from(data, "base64")))
+    throw new GenerationError(
+      providerName,
+      "invalid_output",
+      "OpenAI image API did not return valid SVG output.",
+    );
+  return `data:${mimeType};base64,${data}`;
 }
 
 function getOutputMimeType(

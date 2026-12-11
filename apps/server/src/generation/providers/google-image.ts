@@ -1,10 +1,9 @@
 import { GoogleGenAI, type HttpOptions, ThinkingLevel } from "@google/genai";
 import {
-  calculateGeminiImageSize,
-  getGeminiImageCapabilities,
-  isGeminiNanoBanana3,
-  isGeminiNanoBanana21,
-  resolveGeminiImageOptions,
+  calculateImageModelSize,
+  resolveGeminiWireSpec,
+  resolveImageCapabilitiesForProtocol,
+  resolveImageModelOptions,
 } from "@loomic/shared";
 import { z } from "zod";
 
@@ -27,7 +26,6 @@ const PROVIDER_NAME = "google";
 const NANO_BANANA_PRO = "gemini-3-pro-image";
 const SVG_MIME = "image/svg+xml";
 const IMAGE_SIGNATURE_BYTES = 4096;
-const IMAGE_MODES = ["text-to-image", "image-to-image"] as const;
 const ICON_GOOGLE =
   "https://tjzk.replicate.delivery/models_organizations_avatar/27e1e3fe-f766-4748-83b3-777bc282d8dd/1342004.png";
 
@@ -149,46 +147,26 @@ export class GoogleImageProvider implements ImageProvider {
         this.modelMap[model.id] ??
         model.model ??
         model.id;
-      const capabilities = getGeminiImageCapabilities(nativeModel);
-      const advanced =
-        this.name !== PROVIDER_NAME && isGeminiNanoBanana3(nativeModel);
+      const { providerAspectRatio: _, ...caps } =
+        resolveImageCapabilitiesForProtocol(nativeModel, "gemini", {
+          isOfficialGoogle: this.name === PROVIDER_NAME,
+        });
+      const wire = resolveGeminiWireSpec(nativeModel);
       return {
         ...model,
         optionsProvider: "gemini",
         imageCapabilities: {
-          outputFormats: advanced ? ["png", "svg"] : ["png"],
-          ...(advanced
-            ? {
-                backgrounds: ["auto", "opaque", "transparent"] as const,
-                transparentBackground: true,
-                svg: { modes: IMAGE_MODES, reasoningEfforts: [] },
-                nativeUpscale: true,
-              }
-            : {}),
-          qualities: [],
-          resolutions: capabilities.resolutions,
-          ...(capabilities.defaultResolution
-            ? { defaultResolution: capabilities.defaultResolution }
-            : {}),
-          inputModes: IMAGE_MODES,
+          ...caps,
           requestFields: [
             ...(model.protocol === "gemini" ? ["contents"] : []),
             "aspectRatio",
-            ...(capabilities.supportsImageSize ? ["imageSize"] : []),
-            ...(capabilities.thinkingLevels ? ["thinkingLevel"] : []),
-            ...(advanced ? ["background", "task"] : []),
+            ...(wire.supportsImageSize ? ["imageSize"] : []),
+            ...(caps.thinkingLevels ? ["thinkingLevel"] : []),
+            ...(caps.backgrounds?.length ? ["background"] : []),
+            ...(caps.nativeUpscale || caps.svg ? ["task"] : []),
           ],
           ...(this.getApiModel(model.id)
-            ? { providerAspectRatio: "omit" as const }
-            : {}),
-          aspectRatios: Object.values(capabilities.ratios),
-          maxInputImages: capabilities.maxInputImages,
-          maxOutputs: 1,
-          ...(capabilities.thinkingLevels
-            ? {
-                thinkingLevels: capabilities.thinkingLevels,
-                defaultThinkingLevel: capabilities.defaultThinkingLevel,
-              }
+            ? { providerAspectRatio: wire.providerAspectRatio }
             : {}),
         },
       };
@@ -200,9 +178,8 @@ export class GoogleImageProvider implements ImageProvider {
   }
 
   validateParams(params: ImageGenerateParams): void {
-    const caps = this.models.find(
-      (item) => item.id === params.model,
-    )?.imageCapabilities;
+    const entry = this.models.find((item) => item.id === params.model);
+    const caps = entry?.imageCapabilities;
     if (
       params.task === "upscale" &&
       caps?.nativeUpscale &&
@@ -225,11 +202,14 @@ export class GoogleImageProvider implements ImageProvider {
         "This Gemini route does not support background or SVG output.",
       );
     const model =
-      this.models.find((item) => item.id === params.model)?.capabilityModel ??
+      entry?.capabilityModel ??
       this.modelMap[params.model] ??
+      entry?.model ??
       params.model;
     try {
-      resolveGeminiImageOptions({ ...params, model });
+      resolveImageModelOptions({ ...params, model }, "gemini", {
+        isOfficialGoogle: this.name === PROVIDER_NAME,
+      });
     } catch (error) {
       throw new GenerationError(
         this.name,
@@ -252,24 +232,33 @@ export class GoogleImageProvider implements ImageProvider {
     }
 
     this.validateParams(params);
+    const entry = this.models.find((item) => item.id === params.model);
     const ruleModel =
-      this.models.find((item) => item.id === params.model)?.capabilityModel ??
+      entry?.capabilityModel ??
+      this.modelMap[params.model] ??
+      entry?.model ??
       apiModel;
-    const options = resolveGeminiImageOptions({ ...params, model: ruleModel });
-    const upscale = options.task === "upscale";
-    const svg = options.outputFormat === "svg";
+    const isOfficialGoogle = this.name === PROVIDER_NAME;
+    const wire = resolveGeminiWireSpec(ruleModel);
+    const options = resolveImageModelOptions(
+      { ...params, model: ruleModel },
+      "gemini",
+      { isOfficialGoogle },
+    );
+    const upscale =
+      options.task === "upscale" && wire.upscaleMode === "task-upscale";
+    const svg =
+      options.outputFormat === "svg" && wire.svgMode === "task-svg-layering";
     const aspectRatio = options.aspectRatio;
     const imageSize =
-      options.resolution === "auto" ||
-      !getGeminiImageCapabilities(ruleModel).supportsImageSize
+      options.resolution === "auto" || !wire.supportsImageSize
         ? undefined
-        : options.resolution === "0.5k"
-          ? "512"
-          : options.resolution.toUpperCase();
+        : (wire.imageSizeMap?.[options.resolution] ??
+          options.resolution.toUpperCase());
 
     const isPro = apiModel === NANO_BANANA_PRO;
     const useInteractions =
-      this.name === PROVIDER_NAME && (isGeminiNanoBanana21(ruleModel) || isPro);
+      isOfficialGoogle && Boolean(wire.officialInteractionsApi);
     if (!useInteractions) params.signal?.throwIfAborted();
     const images = await Promise.all(
       (params.inputImages ?? []).map((url) =>
@@ -396,7 +385,9 @@ export class GoogleImageProvider implements ImageProvider {
           config: {
             responseModalities: svg ? ["TEXT", "IMAGE"] : ["IMAGE"],
             ...(params.signal ? { abortSignal: params.signal } : {}),
-            ...(Object.keys(imageConfigExtensions).length
+            ...(!isOfficialGoogle &&
+            wire.extensionsInExtraBody &&
+            Object.keys(imageConfigExtensions).length
               ? {
                   httpOptions: {
                     extraBody: {
@@ -497,10 +488,14 @@ export class GoogleImageProvider implements ImageProvider {
 
     const mimeType = normalizeMimeType(inlineData.mimeType ?? "image/png");
     const dataUri = `data:${mimeType};base64,${inlineData.data}`;
-    const { width, height } = calculateGeminiImageSize({
-      ...params,
-      model: ruleModel,
-    });
+    const { width, height } = calculateImageModelSize(
+      {
+        ...params,
+        model: ruleModel,
+      },
+      "gemini",
+      { isOfficialGoogle },
+    );
 
     return { url: dataUri, mimeType, width, height };
   }

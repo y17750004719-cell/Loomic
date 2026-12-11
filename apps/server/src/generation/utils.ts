@@ -152,14 +152,18 @@ export async function downloadImageBuffer(
   sourceUrl: string,
   failureContext: string,
   signal?: AbortSignal,
+  validateMimeType?: (mimeType: string) => void,
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   if (sourceUrl.startsWith("data:")) {
-    const match = sourceUrl.match(/^data:[^;,]+;base64,([a-z0-9+/]+={0,2})$/i);
-    if (!match?.[1] || match[1].length % 4 === 1) {
+    const match = sourceUrl.match(
+      /^data:([^;,]+);base64,([a-z0-9+/]+={0,2})$/i,
+    );
+    if (!match?.[1] || !match[2] || match[2].length % 4 === 1) {
       throw new Error(`${failureContext}: generated image data is invalid.`);
     }
-    return Buffer.from(match[1], "base64");
+    validateMimeType?.(match[1]);
+    return Buffer.from(match[2], "base64");
   }
 
   const controller = new AbortController();
@@ -176,6 +180,8 @@ export async function downloadImageBuffer(
         `${failureContext}: ${response.status} ${response.statusText}`,
       );
     }
+    const mimeType = response.headers.get("content-type");
+    if (mimeType) validateMimeType?.(mimeType);
     return Buffer.from(await response.arrayBuffer());
   } catch (error) {
     signal?.throwIfAborted();

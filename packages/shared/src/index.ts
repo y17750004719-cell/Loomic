@@ -10,6 +10,7 @@ export * from "./media-preferences.js";
 export * from "./media-generation-details.js";
 export * from "./video-request.js";
 export * from "./openai-images-schema.js";
+export * from "./models/image-catalog/index.js";
 export * from "./providers/openai-image.js";
 export * from "./providers/nano-image.js";
 export * from "./providers/seedream-image.js";

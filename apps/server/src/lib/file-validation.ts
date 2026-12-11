@@ -23,7 +23,7 @@ const ALLOWED_MIME_TYPES = new Set<string>([
   ...ALLOWED_VIDEO_TYPES,
 ]);
 
-function hasSvgRoot(buffer: Buffer): boolean {
+export function hasSvgRoot(buffer: Buffer): boolean {
   const prefix = buffer.toString("utf8", 0, 4096);
   return /^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<svg(?=[\s>/])/.test(
     prefix,

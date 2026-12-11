@@ -1,8 +1,9 @@
 import {
-  calculateOpenAIImageSize,
-  getOpenAIImageCapabilities,
-  resolveGeminiImageOptions,
-  resolveOpenAIImageOptions,
+  type ImageCatalogProtocol,
+  calculateImageModelSize,
+  resolveImageCapabilitiesForProtocol,
+  resolveImageModelOptions,
+  resolveOpenAIWireSpec,
 } from "@loomic/shared";
 import type {
   ImageGenerationOptions,
@@ -23,6 +24,7 @@ type ImageRequest = ImageGenerationOptions &
     model?: string | undefined;
     aspectRatioMode?: "provider" | undefined;
     inputImages?: string[] | undefined;
+    task?: "upscale" | undefined;
   };
 
 // Transport fields describe the tool contract; the selected provider validates values.
@@ -76,48 +78,57 @@ export function parseImageRequestOptions(
     ...input,
     model: model?.capabilityModel ?? model?.model ?? input.model,
   };
-  if (model?.optionsProvider === "gemini") {
-    assertCapabilities(model.imageCapabilities, input);
-    return resolveGeminiImageOptions(ruleInput);
-  }
-  if (
-    model?.optionsProvider === "openai" ||
-    (!model &&
-      getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat)
-  ) {
-    const providerAspectRatio = model?.imageCapabilities?.providerAspectRatio;
-    const sizingInput = {
-      ...ruleInput,
-      ...(aspectRatioMode && providerAspectRatio === "size-auto"
-        ? { resolution: "auto" }
-        : {}),
-      ...(aspectRatioMode ? { aspectRatioMode } : {}),
-    };
-    const { size } = calculateOpenAIImageSize({
-      ...sizingInput,
-    });
-    const { aspectRatio, ratio, ...options } = resolveOpenAIImageOptions({
-      ...ruleInput,
-      ...(aspectRatioMode ? { aspectRatioMode } : {}),
-    });
+  const ruleModel = ruleInput.model ?? "";
+  const openaiCaps =
+    !model || model.optionsProvider === "openai"
+      ? resolveImageCapabilitiesForProtocol(ruleModel, "openai")
+      : undefined;
+  const protocol: ImageCatalogProtocol | undefined =
+    model?.optionsProvider === "gemini" || model?.optionsProvider === "openai"
+      ? model.optionsProvider
+      : !model && openaiCaps?.outputFormats.length
+        ? "openai"
+        : undefined;
+  if (!protocol)
     return {
-      ...options,
-      // An auto size on a native GPT model does not send the inferred ratio.
-      ...((!aspectRatioMode && size !== "auto") ||
-      input.outputFormat === "gif" ||
-      !getOpenAIImageCapabilities(ruleInput.model ?? "").supportsOutputFormat
-        ? { aspectRatio, ratio }
-        : {}),
+      ...imageOptionsSchema.parse(input),
       ...imageOutputOptionsSchema.parse(input),
-      ...(input.size !== undefined ? { size: input.size } : {}),
-      ...(input.inputFidelity !== undefined
-        ? { inputFidelity: input.inputFidelity }
-        : {}),
     };
-  }
+
+  if (model?.imageCapabilities)
+    assertCapabilities(model.imageCapabilities, input);
+  const providerAspectRatio = model?.imageCapabilities?.providerAspectRatio;
+  const size =
+    protocol === "openai"
+      ? calculateImageModelSize(
+          {
+            ...ruleInput,
+            ...(aspectRatioMode && providerAspectRatio === "size-auto"
+              ? { resolution: "auto" }
+              : {}),
+          },
+          protocol,
+        ).size
+      : undefined;
+  const resolved = resolveImageModelOptions(ruleInput, protocol, {
+    isOfficialGoogle: model?.provider === "google",
+  });
+  if (!("ratio" in resolved)) return resolved;
+  const { aspectRatio, ratio, ...options } = resolved;
   return {
-    ...imageOptionsSchema.parse(input),
+    ...options,
+    // An auto size on a native GPT model does not send the inferred ratio.
+    ...((!aspectRatioMode && size !== "auto") ||
+    input.outputFormat === "gif" ||
+    !openaiCaps?.outputFormats.length ||
+    resolveOpenAIWireSpec(ruleModel).framing === "aspect-ratio"
+      ? { aspectRatio, ratio }
+      : {}),
     ...imageOutputOptionsSchema.parse(input),
+    ...(input.size !== undefined ? { size: input.size } : {}),
+    ...(input.inputFidelity !== undefined
+      ? { inputFidelity: input.inputFidelity }
+      : {}),
   };
 }
 
