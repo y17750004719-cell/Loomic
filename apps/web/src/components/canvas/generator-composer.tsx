@@ -119,6 +119,7 @@ export function GeneratorComposer({
   prompt = "",
   onPromptChange,
   onGenerate,
+  placeholder,
   loading,
   uploading = false,
   blocked = false,
@@ -127,11 +128,12 @@ export function GeneratorComposer({
   notice,
   children,
 }: {
-  kind?: "image" | "video";
+  kind?: "image" | "video" | "text";
   position: { x: number; y: number };
   prompt?: string;
   onPromptChange?: (value: string) => void;
   onGenerate?: () => void;
+  placeholder?: string | undefined;
   loading: boolean;
   uploading?: boolean;
   blocked?: boolean;
@@ -163,6 +165,7 @@ export function GeneratorComposer({
           id: "prompt",
           label: "提示词",
           value: prompt,
+          ...(placeholder ? { placeholder } : {}),
           change: onPromptChange,
         },
       ];
@@ -177,7 +180,14 @@ export function GeneratorComposer({
         transform: "translateX(-50%)",
       }}
       className={`nodrag nopan nowheel nokey pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          kind !== "text" ||
+          !(event.metaKey || event.ctrlKey) ||
+          event.key.toLowerCase() !== "z"
+        )
+          event.stopPropagation();
+      }}
       onPointerDown={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >

@@ -15,6 +15,7 @@ import { imageActionsChannel } from "@/lib/server-api";
 
 const api = vi.hoisted(() => ({
   fetchImageModels: vi.fn(),
+  fetchModels: vi.fn(),
   fetchVideoModels: vi.fn(),
   fetchWorkspaceSettings: vi.fn(),
   fetchWorkflowCanvas: vi.fn(),
@@ -65,6 +66,7 @@ beforeEach(() => {
   api.fetchProject.mockResolvedValue({ project: { name: "Project" } });
   api.fetchImageModels.mockResolvedValue({ models: images });
   api.fetchVideoModels.mockResolvedValue({ models: videos });
+  api.fetchModels.mockResolvedValue({ models: [] });
   api.fetchWorkspaceSettings.mockResolvedValue({ settings: { imageActions } });
 });
 
@@ -128,5 +130,28 @@ it("refreshes once on focus and only reads the changed domain on broadcast", asy
   await act(async () => notifyModelDirectoryChanged());
   expect(api.fetchImageModels).toHaveBeenCalledTimes(3);
   expect(api.fetchVideoModels).toHaveBeenCalledTimes(3);
+  expect(api.fetchModels).toHaveBeenCalledTimes(3);
   expect(api.fetchWorkspaceSettings).toHaveBeenCalledTimes(3);
+});
+
+it("applies the latest chat catalog and default while the initial model request is pending", async () => {
+  const stale = { models: [{ id: "stale" }], defaultModel: "stale" };
+  const latest = { models: [{ id: "latest" }], defaultModel: "latest" };
+  let resolveStale: (catalog: typeof stale) => void = () => {};
+  api.fetchModels
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStale = resolve;
+      }),
+    )
+    .mockResolvedValue(latest);
+  render(<WorkflowPage />);
+  await act(async () => notifyModelDirectoryChanged());
+  await act(async () => resolveStale(stale));
+  await screen.findByTestId("canvas-view");
+  expect(api.fetchModels).toHaveBeenNthCalledWith(1, "fixture");
+  expect(view.mock.lastCall?.[0]).toMatchObject({
+    chatModels: latest.models,
+    defaultChatModel: latest.defaultModel,
+  });
 });

@@ -12,6 +12,10 @@ import { createPortal } from "react-dom";
 import type { WorkflowNode } from "../types";
 import { resolveDualSelectionCompare } from "../utils/image-compare";
 import { useWorkflowCanvas } from "../workflow-context";
+import {
+  WORKFLOW_TOOLBAR_GAP,
+  workflowToolbarAnchorTop,
+} from "./workflow-node-label";
 
 export function MultiSelectionCompareBar({
   edges,
@@ -97,8 +101,8 @@ function MultiSelectionCompareButton({
       type="button"
       className="nodrag nopan nowheel pointer-events-auto absolute z-[101] flex h-[42px] w-36 max-w-[calc(100%-16px)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-xl border border-border bg-card/95 px-2 text-foreground text-xs shadow-card backdrop-blur-lg hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       style={{
-        left: `clamp(min(80px, 50%), ${(left + right) / 2}px, max(50%, calc(100% - 80px)))`,
-        top: `clamp(8px, ${top - 42 - 8}px, max(8px, calc(100% - 50px)))`,
+        left: (left + right) / 2,
+        top: workflowToolbarAnchorTop(top, zoom) - 42 - WORKFLOW_TOOLBAR_GAP,
       }}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {

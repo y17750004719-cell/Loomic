@@ -147,16 +147,22 @@ export function duplicateSelection(graph: GraphSnapshot): GraphSnapshot {
       origin: undefined,
       originRunId: undefined,
     };
-    if (node.data.referenceImageOrder) {
-      data.referenceImageOrder = node.data.referenceImageOrder.flatMap(
-        (key) => {
-          if (key === "slot:first" || key === "slot:last") return [key];
-          const newId = key.startsWith("edge:")
-            ? edgeIds.get(key.slice(5))
-            : undefined;
-          return newId ? [`edge:${newId}`] : [];
-        },
-      );
+    for (const field of [
+      "referenceImageOrder",
+      "referenceTextOrder",
+    ] as const) {
+      if (!node.data[field]) continue;
+      data[field] = node.data[field].flatMap((key) => {
+        if (
+          field === "referenceImageOrder" &&
+          (key === "slot:first" || key === "slot:last")
+        )
+          return [key];
+        const newId = key.startsWith("edge:")
+          ? edgeIds.get(key.slice(5))
+          : undefined;
+        return newId ? [`edge:${newId}`] : [];
+      });
     }
     if (readyFrame) {
       data.imageAction = undefined;

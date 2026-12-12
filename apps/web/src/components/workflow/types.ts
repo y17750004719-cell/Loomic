@@ -5,6 +5,7 @@ import type {
   ImageOutputOptions,
   LayerDecompositionOptions,
   LayerFrameItem,
+  ModelInfo,
   WorkflowActions,
   WorkflowCanvasDetail,
   WorkflowCanvasNode,
@@ -40,6 +41,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   firstFrameAssetId?: string | undefined;
   lastFrameAssetId?: string | undefined;
   referenceImageOrder?: string[] | undefined;
+  referenceTextOrder?: string[] | undefined;
   firstFrameUrl?: string | undefined;
   lastFrameUrl?: string | undefined;
   uploading?: boolean | undefined;
@@ -61,6 +63,7 @@ export type WorkflowNodeData = Record<string, unknown> & {
   fileName?: string | undefined;
   mimeType?: string | undefined;
   prompt?: string | undefined;
+  text?: string | undefined;
   model?: string | undefined;
   imageSettingsByModel?: Record<string, WorkflowImageSettings> | undefined;
   aspectRatio?: string | undefined;
@@ -105,6 +108,12 @@ export type WorkflowCanvasContextValue = {
   cancelJob: (jobId: string) => Promise<void>;
   imageModels: ImageModelInfo[];
   videoModels: VideoModelInfo[];
+  chatModels?: ModelInfo[] | undefined;
+  defaultChatModel?: string | undefined;
+  openProviderSettings?: (() => Promise<void>) | undefined;
+  textGeneration?: ReturnType<
+    typeof import("./hooks/use-text-generation").useTextGeneration
+  >;
   overlayBlocked?: boolean;
   previewQuality?: ReturnType<typeof createPreviewQualityController>;
   composerBoundaryRef?: RefObject<HTMLDivElement | null>;
@@ -148,6 +157,9 @@ export type WorkflowCanvasContextValue = {
     type?: string,
   ) => string;
   updateNodeData: (nodeId: string, patch: Partial<WorkflowNodeData>) => void;
+  editingTextNodeId?: string | null;
+  setEditingTextNodeId?: (nodeId: string | null, previousId?: string) => void;
+  updateTextNodeContent?: (nodeId: string, text: string) => void;
   resolveIncomingImages: (nodeId: string) => ImageReference[];
   reorderNodeReferences?: (
     nodeId: string,
@@ -155,6 +167,12 @@ export type WorkflowCanvasContextValue = {
     toKey: string,
   ) => void;
   removeNodeReference?: (nodeId: string, key: string) => void;
+  reorderNodeTextReferences?: (
+    nodeId: string,
+    from: number,
+    to: number,
+  ) => void;
+  removeNodeTextReference?: (nodeId: string, key: string) => void;
   runNode: (nodeId: string) => void;
   selectOutput: (nodeId: string, outputId: string) => void;
   layerFrames?: ReturnType<
@@ -174,6 +192,9 @@ export type WorkflowCanvasProps = {
   projectName: string;
   imageModels: ImageModelInfo[];
   videoModels?: VideoModelInfo[];
+  chatModels?: ModelInfo[] | undefined;
+  defaultChatModel?: string | undefined;
+  openProviderSettings?: WorkflowCanvasContextValue["openProviderSettings"];
   imageActions?: WorkflowActions | undefined;
   refreshImageActions?: WorkflowCanvasContextValue["refreshImageActions"];
   syncRemote?: WorkflowCanvasContextValue["syncRemote"];

@@ -20,6 +20,12 @@ describe("read-only canvas inspection", () => {
                 position: { x: 10, y: 20 },
                 data: { label: "Image", prompt: "Hello", private: "hidden" },
               },
+              {
+                id: "text-1",
+                type: "text",
+                position: { x: 0, y: 0 },
+                data: { label: "Script", text: `${"x".repeat(4_000)}!` },
+              },
             ],
             edges: [],
             viewport: { x: 0, y: 0, zoom: 1 },
@@ -35,7 +41,7 @@ describe("read-only canvas inspection", () => {
       canvasType: "workflow",
       name: "Demo",
       version: 3,
-      nodeCount: 1,
+      nodeCount: 2,
       nodes: [
         {
           id: "image-1",
@@ -43,6 +49,13 @@ describe("read-only canvas inspection", () => {
           position: { x: 10, y: 20 },
           label: "Image",
           prompt: "Hello",
+        },
+        {
+          id: "text-1",
+          type: "text",
+          text: "x".repeat(4_000),
+          textLength: 4_001,
+          truncated: true,
         },
       ],
       edges: [],

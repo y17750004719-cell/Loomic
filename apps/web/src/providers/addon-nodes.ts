@@ -11,6 +11,7 @@ const types = new Set([
   "video-generator",
   "image-preview",
   "layer-frame",
+  "text",
 ]);
 for (const node of discoveredNodes) {
   if (types.has(node.type))

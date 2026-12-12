@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   createImageGenerationJob: vi.fn(),
   createImageRegionEditJob: vi.fn(),
   createVideoGenerationJob: vi.fn(),
+  generateCanvasText: vi.fn(),
   fetchJob: vi.fn(),
   fetchWorkflowCanvas: vi.fn(),
   fetchWorkspaceSettings: vi.fn(),
@@ -250,7 +251,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
                   <Component
                     {...node}
                     {...flow.staleMeasured}
-                    selected={true}
+                    selected={node.type !== "text" || Boolean(node.selected)}
                     type={node.type ?? "image-input"}
                     isConnectable={true}
                     draggable={true}
@@ -383,6 +384,16 @@ export function show(
       {...props}
     />,
   );
+}
+
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((complete, fail) => {
+    resolve = complete;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 beforeEach(() => {

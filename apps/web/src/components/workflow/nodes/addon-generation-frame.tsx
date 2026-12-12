@@ -21,6 +21,7 @@ import { Popover } from "@base-ui/react/popover";
 import type { CanvasGenerationProps, NodeDescriptor } from "@loomic/addon-sdk";
 import type { NodeProps } from "@xyflow/react";
 import { Check } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import type { ReactNode } from "react";
 import { groupedImageHandle } from "../hooks/use-workflow-graph";
 import type { WorkflowNode } from "../types";
@@ -29,23 +30,48 @@ import { useWorkflowCanvas } from "../workflow-context";
 import { GenerationFrame } from "./generation-node";
 import { ReferenceImageMenu } from "./reference-image-menu";
 import { WorkflowPort } from "./workflow-node-frame";
+import { WorkflowNodeLabel } from "./workflow-node-label";
 
 export function AddonGenerationFrame({
   node,
   descriptor,
   content,
+  label,
+  iconSrc,
 }: {
   node: NodeProps<WorkflowNode>;
   descriptor?: NodeDescriptor | undefined;
   content: CanvasGenerationProps<ReactNode>;
+  label: string;
+  iconSrc?: string | undefined;
 }) {
   const { data, type, isConnectable } = node;
   const ports = descriptor?.getPorts?.({ type, data }) ?? descriptor?.ports;
   const imagePorts = ports?.filter((port) => port.kind === "image") ?? [];
+  const otherPorts = ports?.filter((port) => port.kind !== "image") ?? [];
+  const middle = Math.ceil(otherPorts.length / 2);
   return (
     <GenerationFrame
       node={node}
       observeHandleMutations
+      header={
+        <WorkflowNodeLabel
+          icon={
+            iconSrc ? (
+              <img
+                src={iconSrc}
+                alt=""
+                width={14}
+                height={14}
+                aria-hidden="true"
+              />
+            ) : (
+              <Puzzle size={14} aria-hidden="true" />
+            )
+          }
+          label={label}
+        />
+      }
       ports={
         <>
           {imagePorts.length > 0 && (
@@ -67,6 +93,34 @@ export function AddonGenerationFrame({
               hidden
             />
           ))}
+          {otherPorts.length > 0 && (
+            <div className="pointer-events-none absolute inset-y-0 left-0">
+              {otherPorts.map((port, index) => {
+                const offset = imagePorts.length
+                  ? index < middle
+                    ? (index + 1) / (middle + 1) / 2
+                    : 0.5 +
+                      (index - middle + 1) /
+                        (otherPorts.length - middle + 1) /
+                        2
+                  : (index + 1) / (otherPorts.length + 1);
+                return (
+                  <div
+                    key={port.input}
+                    className="absolute left-0"
+                    style={{ top: `${offset * 100}%` }}
+                  >
+                    <WorkflowPort
+                      type="target"
+                      id={port.input}
+                      title={port.input}
+                      connectable={isConnectable}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {content.imageOutput !== undefined && (
             <WorkflowPort
               type="source"

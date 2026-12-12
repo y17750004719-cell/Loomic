@@ -7,12 +7,17 @@ import {
   DEFAULT_RUN_FAILED_MESSAGE,
   type Database,
   canvasVisibleBoundsSchema,
+  composeWorkflowPrompt,
+  connectedWorkflowImages,
+  connectedWorkflowTexts,
   contextStatusSchema,
   createWorkflowCanvasContentSchema,
   errorCodeValues,
   expandPaddingSchema,
   expandResolutionSupport,
   fitRegionSizeToBounds,
+  generateCanvasTextRequestSchema,
+  generateCanvasTextResponseSchema,
   healthResponseSchema,
   imageBlockSchema,
   imageEraseRequestSchema,
@@ -32,6 +37,7 @@ import {
   streamEventSchema,
   workflowActionsSchema,
   workflowCanvasContentSchema,
+  workflowCanvasNodeSchema,
   workspaceSettingsResponseSchema,
   workspaceSettingsUpdateRequestSchema,
 } from "./index.js";
@@ -109,6 +115,32 @@ describe("@loomic/shared contracts", () => {
       viewport: { x: 0, y: 0, zoom: 1 },
     });
     expect(content.nodes[0]?.data.mimeType).toBe("image/jpeg");
+  });
+
+  it("uses the same text length boundary for stored nodes and canvas text requests and responses", () => {
+    for (const [length, accepted] of [
+      [100_000, true],
+      [100_001, false],
+    ] as const) {
+      const text = "x".repeat(length);
+      expect(
+        workflowCanvasNodeSchema.safeParse({
+          id: "text",
+          type: "text",
+          position: { x: 0, y: 0 },
+          data: { text },
+        }).success,
+      ).toBe(accepted);
+      expect(
+        generateCanvasTextRequestSchema.safeParse({
+          currentText: text,
+          upstreamTexts: [{ text }],
+        }).success,
+      ).toBe(accepted);
+      expect(generateCanvasTextResponseSchema.safeParse({ text }).success).toBe(
+        accepted,
+      );
+    }
   });
 
   it("preserves an independent expand binding through workspace normalization", () => {
@@ -394,6 +426,183 @@ describe("@loomic/shared contracts", () => {
       }),
     ).toBe(true);
     expect(isValidWorkflowConnection(nodes, [first], first)).toBe(false);
+  });
+
+  it("validates text handles, fan-out, quotas, and cycles alongside image edges", () => {
+    const nodes = [
+      ...Array.from({ length: 15 }, (_, i) => ({
+        id: `image-${i}`,
+        type: "image-input",
+      })),
+      ...Array.from({ length: 11 }, (_, i) => ({
+        id: `text-${i}`,
+        type: "text",
+      })),
+      { id: "image", type: "image-generator" },
+      { id: "video", type: "video-generator" },
+      { id: "preview", type: "image-preview" },
+      { id: "addon", type: "addon" },
+    ];
+    const textEdge = (
+      source: string,
+      target: string,
+      targetHandle = "image",
+    ) => ({ source, target, sourceHandle: "text", targetHandle });
+    const imageEdge = (
+      source: string,
+      target: string,
+      targetHandle = "image",
+    ) => ({ source, target, sourceHandle: "image", targetHandle });
+    for (const [target, limit] of [
+      ["image", 14],
+      ["video", 2],
+      ["text-10", 8],
+    ] as const) {
+      const handle = target === "text-10" ? "input" : "image";
+      const images = Array.from({ length: limit }, (_, i) =>
+        imageEdge(`image-${i}`, target, handle),
+      );
+      const texts = Array.from({ length: 10 }, (_, i) =>
+        textEdge(`text-${i}`, target, handle),
+      );
+      expect(
+        isValidWorkflowConnection(
+          nodes,
+          images,
+          textEdge("text-0", target, handle),
+        ),
+      ).toBe(true);
+      expect(
+        isValidWorkflowConnection(
+          nodes,
+          texts,
+          imageEdge(`image-${limit - 1}`, target, handle),
+        ),
+      ).toBe(true);
+      expect(
+        isValidWorkflowConnection(
+          nodes,
+          [...images, ...texts],
+          imageEdge(`image-${limit}`, target, handle),
+        ),
+      ).toBe(false);
+      expect(
+        isValidWorkflowConnection(
+          nodes,
+          [...images, ...texts],
+          textEdge("text-0", target, handle),
+        ),
+      ).toBe(false);
+    }
+    expect(
+      isValidWorkflowConnection(
+        nodes,
+        [textEdge("text-0", "image")],
+        textEdge("text-0", "video"),
+      ),
+    ).toBe(true);
+    expect(
+      isValidWorkflowConnection(
+        nodes,
+        Array.from({ length: 10 }, (_, i) => textEdge(`text-${i}`, "image")),
+        textEdge("text-10", "image"),
+      ),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [], textEdge("text-0", "preview")),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(
+        nodes,
+        [],
+        textEdge("text-0", "text-0", "input"),
+      ),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [], imageEdge("text-0", "image")),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(nodes, [], textEdge("image-0", "image")),
+    ).toBe(false);
+    expect(
+      isValidWorkflowConnection(
+        nodes,
+        [
+          textEdge("text-0", "text-1", "input"),
+          textEdge("text-1", "text-2", "input"),
+        ],
+        textEdge("text-2", "text-0", "input"),
+      ),
+    ).toBe(false);
+    for (const kind of ["text", "any", "image"] as const) {
+      const descriptors = [
+        { type: "addon", ports: [{ input: "slot", kind, required: false }] },
+      ];
+      expect(
+        isValidWorkflowConnection(
+          nodes,
+          [],
+          textEdge("text-0", "addon", "slot"),
+          descriptors,
+        ),
+      ).toBe(kind !== "image");
+      expect(
+        isValidWorkflowConnection(
+          nodes,
+          [],
+          imageEdge("image-0", "addon", "slot"),
+          descriptors,
+        ),
+      ).toBe(kind !== "text");
+    }
+  });
+
+  it("round trips Markdown and retained node data, and composes only ordered text", () => {
+    const node = (id: string, type: string, data: object) => ({
+      id,
+      type,
+      data: { label: id, ...data },
+      position: { x: 0, y: 0 },
+    });
+    const content = {
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        node("a", "text", { text: " # Hello ", oldField: 42 }),
+        node("b", "text", { text: " World " }),
+        node("c", "image-generator", {
+          referenceTextOrder: ["edge:2", "edge:1"],
+        }),
+      ],
+      edges: [
+        {
+          id: "1",
+          source: "a",
+          sourceHandle: "text",
+          target: "c",
+          targetHandle: "image",
+        },
+        {
+          id: "2",
+          source: "b",
+          sourceHandle: "text",
+          target: "c",
+          targetHandle: "image",
+        },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const parsed = workflowCanvasContentSchema.parse(content);
+    expect(parsed).toMatchObject(content);
+    const texts = connectedWorkflowTexts(parsed.nodes, parsed.edges, "c");
+    expect(connectedWorkflowImages(parsed.nodes, parsed.edges, "c")).toEqual(
+      {},
+    );
+    expect(composeWorkflowPrompt(texts)).toBe("World\n\n# Hello");
+    expect(composeWorkflowPrompt([...texts, { text: " " }], " own ")).toBe(
+      "World\n\n# Hello\n\nown",
+    );
+    expect(composeWorkflowPrompt([], " ")).toBe("");
   });
 
   it("validates plugin handles from supplied node descriptors", () => {

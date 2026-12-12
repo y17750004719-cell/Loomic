@@ -192,6 +192,25 @@
   overflow: visible;
 }
 
+.workflow-node-external-label {
+  position: absolute;
+  left: 0;
+  /* Preserve the screen-space clearance for the resize hit area. */
+  bottom: calc(100% + max(8px, 8px / var(--workflow-zoom, 1)));
+  max-width: 100%;
+  height: 20px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.workflow-node-external-label > :is(svg, img) {
+  flex-shrink: 0;
+}
+
+.react-flow__node.selected .workflow-node-external-label {
+  color: var(--foreground);
+}
+
 .workflow-node-frame::after {
   position: absolute;
   inset: 0;
@@ -220,6 +239,14 @@
 
 .workflow-node-frame .react-flow__resize-control.top {
   top: calc(-4px / var(--workflow-zoom));
+}
+
+.workflow-node-frame .react-flow__resize-control.line.top,
+.layer-frame .react-flow__resize-control.line.top {
+  top: calc(-4px / var(--workflow-zoom));
+  /* React Flow applies the configured border on both sides of the line. */
+  transform: scaleY(0.5);
+  transform-origin: top;
 }
 
 .workflow-node-frame .react-flow__resize-control.bottom {
@@ -277,6 +304,10 @@
 .workflow-node-frame .react-flow__resize-control.handle:not(.top):not(.bottom),
 .workflow-node-frame .react-flow__resize-control.handle:not(.left):not(.right) {
   display: none;
+}
+
+.workflow-node-frame[data-free-resize="true"] > .workflow-handle {
+  z-index: 3;
 }
 
 .workflow-flow .react-flow__node:focus-visible :is(.workflow-node, .workflow-node-frame),

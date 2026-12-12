@@ -19,13 +19,18 @@ import {
   type ImageModelInfo,
   type VideoModelInfo,
   fetchImageModels,
+  fetchModels,
   fetchProject,
   fetchVideoModels,
   fetchWorkflowCanvas,
   fetchWorkspaceSettings,
   imageActionsChannel,
 } from "@/lib/server-api";
-import type { WorkflowActions, WorkflowCanvasDetail } from "@loomic/shared";
+import type {
+  ModelListResponse,
+  WorkflowActions,
+  WorkflowCanvasDetail,
+} from "@loomic/shared";
 
 function WorkflowPageContent() {
   const searchParams = useSearchParams();
@@ -44,20 +49,24 @@ function WorkflowPageContent() {
   const [projectName, setProjectName] = useState("");
   const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
   const [videoModels, setVideoModels] = useState<VideoModelInfo[]>([]);
+  const [chatDirectory, setChatDirectory] = useState<ModelListResponse>({
+    models: [],
+  });
   const [imageActions, setImageActions] = useState<WorkflowActions>();
   const refreshSequence = useRef(0);
   const modelsRefreshSequence = useRef(0);
   const appliedSettingsSequence = useRef(0);
-  const appliedModelSequences = useRef({ images: 0, videos: 0 });
+  const appliedModelSequences = useRef({ images: 0, videos: 0, chat: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
 
   const refreshModelDirectory = useCallback(async () => {
     const sequence = ++modelsRefreshSequence.current;
-    const [images, videos] = await Promise.allSettled([
+    const [images, videos, chat] = await Promise.allSettled([
       fetchImageModels(true),
       fetchVideoModels(),
+      fetchModels(accessToken),
     ]);
     if (sequence !== modelsRefreshSequence.current) return;
     if (images.status === "fulfilled") {
@@ -68,7 +77,11 @@ function WorkflowPageContent() {
       appliedModelSequences.current.videos = sequence;
       setVideoModels(videos.value.models);
     }
-  }, []);
+    if (chat.status === "fulfilled") {
+      appliedModelSequences.current.chat = sequence;
+      setChatDirectory(chat.value);
+    }
+  }, [accessToken]);
 
   const refreshImageActionSettings = useCallback(async () => {
     if (!accessToken) return;
@@ -123,6 +136,10 @@ function WorkflowPageContent() {
     },
     [router],
   );
+  const openProviderSettings = useCallback(async () => {
+    await beforeLeaveRef.current?.();
+    router.push("/settings?tab=providers");
+  }, [router]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadVersion retries the same canvas after a failed load.
   useEffect(() => {
@@ -146,6 +163,7 @@ function WorkflowPageContent() {
       fetchWorkflowCanvas(accessToken, canvasId),
       fetchImageModels(true).catch(() => ({ models: [] })),
       fetchVideoModels().catch(() => ({ models: [] })),
+      fetchModels(accessToken).catch(() => ({ models: [] })),
       fetchWorkspaceSettings(accessToken),
     ])
       .then(
@@ -153,6 +171,7 @@ function WorkflowPageContent() {
           { canvas: detail },
           { models },
           { models: videos },
+          chat,
           { settings },
         ]) => {
           if (cancelled) return;
@@ -163,6 +182,8 @@ function WorkflowPageContent() {
             setImageModels(models);
           if (modelsSequence > appliedModelSequences.current.videos)
             setVideoModels(videos);
+          if (modelsSequence > appliedModelSequences.current.chat)
+            setChatDirectory(chat);
           if (settingsSequence > appliedSettingsSequence.current)
             setImageActions(settings.imageActions);
           void fetchProject(accessToken, detail.projectId)
@@ -208,9 +229,12 @@ function WorkflowPageContent() {
           projectName={projectName || canvas.name}
           imageModels={imageModels}
           videoModels={videoModels}
+          chatModels={chatDirectory.models}
+          defaultChatModel={chatDirectory.defaultModel}
           imageActions={imageActions}
           refreshImageActions={refreshImageActions}
           openImageTools={openImageTools}
+          openProviderSettings={openProviderSettings}
           beforeLeaveRef={beforeLeaveRef}
           ws={ws}
           initialPrompt={initialPrompt}

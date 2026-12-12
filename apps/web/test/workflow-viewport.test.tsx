@@ -410,21 +410,24 @@ it.each([
     expect(screen.queryByTestId("composer-second")).not.toBeInTheDocument();
 
     const selectedToolbar = toolbar();
-    for (const [x, y, zoom] of [
-      [36, 140, 1],
-      [24, 24, 1.5],
-      [-18, -12, 0.75],
+    for (const [x, y, zoom, expectedTop] of [
+      [36, 140, 1, 62],
+      [24, 24, 1.5, -68],
+      [-18, -12, 0.5, -80],
     ] as const) {
       act(() => probes.store?.setState({ transform: [x, y, zoom] }));
       expect(toolbar()).toBe(selectedToolbar);
-      expect(toolbar()).toHaveStyle({ top: `${y - 50}px`, height: "42px" });
+      expect(toolbar()).toHaveStyle({
+        top: `${expectedTop}px`,
+        height: "42px",
+      });
       expect(
         screen.getByRole("button", { name: "Zoom level" }),
       ).toHaveTextContent(`${zoom * 100}%`);
     }
     act(() => probes.store?.setState({ transform: [36, 140, 1] }));
     expect(toolbar()).toBe(selectedToolbar);
-    expect(toolbar()).toHaveStyle({ top: "90px" });
+    expect(toolbar()).toHaveStyle({ top: "62px" });
     expect(probes.internals).not.toHaveBeenCalled();
 
     const composer = screen.getByTestId("composer-first");

@@ -1,5 +1,9 @@
 import { assetPreviewUrl } from "@/lib/local-media-url";
-import { computeLayerCompositionSignature } from "@loomic/shared";
+import {
+  computeLayerCompositionSignature,
+  connectedWorkflowTexts,
+  isWorkflowTextEdge,
+} from "@loomic/shared";
 import type { Edge } from "@xyflow/react";
 import type { ImageReference, WorkflowNode } from "../types";
 import { workflowInputMimeType } from "./canvas-images";
@@ -48,7 +52,7 @@ export function resolveIncomingNodeReferences(
 ): ImageReference[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   return edges.flatMap((edge) => {
-    if (edge.target !== nodeId) return [];
+    if (edge.target !== nodeId || isWorkflowTextEdge(edge, byId)) return [];
     const source = byId.get(edge.source);
     const image = source && resolveImage(source);
     return image
@@ -62,6 +66,30 @@ export function resolveIncomingNodeReferences(
         ]
       : [];
   });
+}
+
+export type OrderedTextReference = ReturnType<
+  typeof connectedWorkflowTexts
+>[number] & { summary: string };
+
+export function resolveOrderedNodeTextReferences(
+  nodeId: string,
+  nodes: readonly WorkflowNode[],
+  edges: readonly Edge[],
+): OrderedTextReference[] {
+  return connectedWorkflowTexts(nodes, edges, nodeId).map((reference) => ({
+    ...reference,
+    summary: reference.text.trim().slice(0, 120),
+  }));
+}
+
+export function removeTextReferenceFromOrder(
+  order: string[] | undefined,
+  removed: ReadonlySet<string>,
+) {
+  return order?.filter(
+    (key) => !key.startsWith("edge:") || !removed.has(key.slice(5)),
+  );
 }
 
 export function resolveOrderedNodeReferences(

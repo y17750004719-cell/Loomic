@@ -19,14 +19,19 @@ import {
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
+  composeWorkflowPrompt,
   isLayerDecompositionOnlyModel,
 } from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
 import type { ImageReference, WorkflowNodeData } from "../types";
 import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
-import { resolveOrderedNodeReferences } from "../utils/reference-order";
+import {
+  resolveOrderedNodeReferences,
+  resolveOrderedNodeTextReferences,
+} from "../utils/reference-order";
 import { useWorkflowCanvas } from "../workflow-context";
 import { ReferenceImageMenu } from "./reference-image-menu";
+import { TextReferenceStrip } from "./text-reference-strip";
 
 export function GenerationComposer({
   id,
@@ -79,6 +84,16 @@ export function GenerationComposer({
   const incoming = node
     ? resolveOrderedNodeReferences(node, nodesRef.current, edgesRef.current)
     : [];
+  const incomingTexts = resolveOrderedNodeTextReferences(
+    id,
+    nodesRef.current,
+    edgesRef.current,
+  );
+  const textCount = incomingTexts.filter(({ summary }) => summary).length;
+  const canSubmit = Boolean(composeWorkflowPrompt(incomingTexts, data.prompt));
+  const textReferences = incomingTexts.length > 0 && (
+    <TextReferenceStrip id={id} references={incomingTexts} disabled={blocked} />
+  );
   const [preview, setPreview] = useState<ImageReference | null>(null);
   const referenceLimit = isVideo
     ? (videoModel?.limits?.maxInputImages ?? 2)
@@ -232,6 +247,11 @@ export function GenerationComposer({
       kind={isVideo ? "video" : "image"}
       position={position}
       prompt={data.prompt ?? ""}
+      placeholder={
+        textCount
+          ? `已连入 ${textCount} 段上游文本。留空将直接使用上游文本，或继续补充提示词…`
+          : undefined
+      }
       onPromptChange={(prompt) => patch({ prompt })}
       onGenerate={() => {
         if (!isVideo || videoOptionsValid) runNode(id);
@@ -241,9 +261,16 @@ export function GenerationComposer({
       blocked={blocked}
       references={
         isVideo ? (
-          videoAddon && !videoAddon.usesVideoFrames(model) ? null : (
+          videoAddon && !videoAddon.usesVideoFrames(model) ? (
+            textReferences && <div className="px-2 pt-2">{textReferences}</div>
+          ) : (
             <VideoGeneratorFrames
-              references={orderedReferences}
+              references={
+                <>
+                  {textReferences}
+                  {orderedReferences}
+                </>
+              }
               firstFrame={Boolean(data.firstFrameAssetId)}
               lastFrame={Boolean(data.lastFrameAssetId)}
               disabled={blocked || incoming.length >= referenceLimit}
@@ -252,6 +279,7 @@ export function GenerationComposer({
           )
         ) : (
           <>
+            {textReferences}
             {orderedReferences}
             <ReferenceImageMenu
               nodeId={id}
@@ -373,7 +401,7 @@ export function GenerationComposer({
           handleModelChange={changeVideoModel}
           disabled={
             !videoOptionsValid ||
-            (!data.prompt?.trim() &&
+            (!canSubmit &&
               (!videoAddon || videoAddon.requiresVideoPrompt(model))) ||
             loading ||
             blocked ||
@@ -397,7 +425,7 @@ export function GenerationComposer({
           dimensions={dimensions}
           sizeError={sizeError}
           loading={loading}
-          prompt={data.prompt ?? ""}
+          canSubmit={canSubmit}
           models={imageModels}
           currentModel={imageModel}
           choices={choices}

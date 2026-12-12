@@ -432,9 +432,11 @@ it("opens the refreshed original and keeps layer controls independent of canvas 
   if (!stage || !root || !overlay) throw new Error("Missing frame");
   root.setPointerCapture = vi.fn();
   expect(stage.classList.contains("nodrag")).toBe(false);
-  const title = view.getByRole("button", { name: "拆图层结果 1" });
-  expect(title.classList.contains("nodrag")).toBe(false);
   expect(view.queryByRole("button", { name: "One" })).toBeNull();
+  const title = view.getByRole("button", { name: "图层 1" });
+  expect(title.classList.contains("nodrag")).toBe(false);
+  fireEvent.click(title);
+  expect(layerFrames.selectLayer).not.toHaveBeenCalled();
   const original = view.getByRole("button", { name: "查看原图" });
   expect(original.parentElement?.classList.contains("bottom-3")).toBe(true);
   fireEvent.doubleClick(original);
@@ -473,6 +475,11 @@ it("opens the refreshed original and keeps layer controls independent of canvas 
 
   view.rerender(content(frame.id));
   expect(view.queryByRole("button", { name: "查看原图" })).toBeNull();
+  const editingLabel = view.getByRole("button", { name: "图层 1" });
+  expect(editingLabel.classList.contains("nodrag")).toBe(true);
+  expect(editingLabel.classList.contains("nopan")).toBe(true);
+  fireEvent.click(editingLabel);
+  expect(layerFrames.selectLayer).toHaveBeenLastCalledWith(null);
   expect(
     stage.matches(".isolate.z-0.nodrag.overflow-hidden.ring-primary"),
   ).toBe(true);

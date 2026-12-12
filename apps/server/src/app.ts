@@ -77,6 +77,7 @@ import { registerRunRoutes } from "./http/runs.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerMarketplaceRoutes } from "./http/skills-marketplace.js";
 import { registerSkillRoutes } from "./http/skills.js";
+import { registerTextGenerateRoutes } from "./http/text-generate.js";
 import { registerTrashRoutes } from "./http/trash.js";
 import { registerUploadRoutes } from "./http/uploads.js";
 import { registerVideoModelRoutes } from "./http/video-models.js";
@@ -353,6 +354,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     uploadService,
     viewerService,
     ...(jobService ? { jobService } : {}),
+  });
+  registerTextGenerateRoutes(app, {
+    auth,
+    env,
+    createUserClient,
+    viewerService,
+    settingsService,
   });
   void registerLayerFrameRoutes(app, {
     auth,

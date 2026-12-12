@@ -1,6 +1,13 @@
 "use client";
 
-import { Hand, ImageUp, MousePointer2, Sparkles, Video } from "lucide-react";
+import {
+  FileText,
+  Hand,
+  ImageUp,
+  MousePointer2,
+  Sparkles,
+  Video,
+} from "lucide-react";
 
 export type CanvasTool = "hand" | "selection" | "image";
 type ToolGroup =
@@ -34,6 +41,7 @@ export function CanvasToolbar({
   onToolChange,
   onCreateImage,
   onCreateVideo,
+  onCreateText,
   workflowTools,
   chatOpen = false,
   sidebarWidth = 400,
@@ -42,6 +50,7 @@ export function CanvasToolbar({
   onToolChange: (tool: CanvasTool) => void;
   onCreateImage: () => void;
   onCreateVideo: () => void;
+  onCreateText?: () => void;
   workflowTools?: {
     type: string;
     label: string;
@@ -109,6 +118,17 @@ export function CanvasToolbar({
         </button>
       ))}
       <div className="mx-0.5 h-6 w-px bg-border" />
+      {onCreateText && (
+        <button
+          type="button"
+          title="添加文本 (T)"
+          aria-label="添加文本"
+          onClick={onCreateText}
+          className={iconButtonClass}
+        >
+          <FileText className="size-4" />
+        </button>
+      )}
       <button
         type="button"
         title="AI 生成图片"

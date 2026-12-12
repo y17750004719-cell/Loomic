@@ -13,14 +13,19 @@ import {
 import {
   type Connection,
   type Edge,
+  type EdgeChange,
+  type NodeChange,
   type Viewport,
   type XYPosition,
   addEdge,
+  applyEdgeChanges,
+  applyNodeChanges,
   useEdgesState,
   useNodesState,
   useReactFlow,
 } from "@xyflow/react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { textNodeSize } from "../nodes/text-node";
 import type {
   WorkflowNode,
   WorkflowNodeData,
@@ -28,9 +33,11 @@ import type {
 } from "../types";
 import { constrainGenerationDimensions } from "../utils/generation-dimensions";
 import {
+  removeTextReferenceFromOrder,
   resolveIncomingNodeReferences,
   resolveNodeReferenceImage,
   resolveOrderedNodeReferences,
+  resolveOrderedNodeTextReferences,
 } from "../utils/reference-order";
 
 export const groupedImageHandle = "__canvas_image_input__";
@@ -42,9 +49,13 @@ export function connectWorkflowImageReference(
   target: string,
   portId: string,
 ): Edge[] | undefined {
-  const otherEdges = edges.filter(
-    (edge) => edge.target !== target || edge.targetHandle !== portId,
-  );
+  const targetType = nodes.find((node) => node.id === target)?.type;
+  const otherEdges =
+    targetType === "text" || targetType === "image-generator"
+      ? edges
+      : edges.filter(
+          (edge) => edge.target !== target || edge.targetHandle !== portId,
+        );
   const connection = {
     source,
     target,
@@ -71,13 +82,13 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
       })),
     [canvas.content.nodes],
   );
-  const [nodeState, setNodes, onNodesChange] =
+  const [nodeState, setNodes, applyNodeStateChanges] =
     useNodesState<WorkflowNode>(initialNodes);
   const nodes = useMemo(
     () => nodeState.map(constrainGenerationDimensions),
     [nodeState],
   );
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
+  const [edges, setEdges, applyEdgeStateChanges] = useEdgesState<Edge>(
     canvas.content.edges as Edge[],
   );
   const [viewport, setViewport] = useState<Viewport>(canvas.content.viewport);
@@ -117,6 +128,89 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
 
   const resolveIncomingImages = (nodeId: string) =>
     resolveIncomingNodeReferences(nodeId, nodesRef.current, edgesRef.current);
+
+  const onEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      const removed = new Set(
+        changes.flatMap((change) =>
+          change.type === "remove" ? [change.id] : [],
+        ),
+      );
+      if (removed.size) {
+        const targets = new Set(
+          edgesRef.current
+            .filter(({ id }) => removed.has(id))
+            .map(({ target }) => target),
+        );
+        edgesRef.current = applyEdgeChanges(changes, edgesRef.current);
+        for (const { id, data } of nodesRef.current) {
+          if (
+            !targets.has(id) ||
+            !data.referenceTextOrder?.some((key) => removed.has(key.slice(5)))
+          )
+            continue;
+          updateNodeData(id, {
+            referenceTextOrder: removeTextReferenceFromOrder(
+              data.referenceTextOrder,
+              removed,
+            ),
+          });
+        }
+      }
+      applyEdgeStateChanges(changes);
+    },
+    [applyEdgeStateChanges, updateNodeData],
+  );
+
+  const onNodesChange = useCallback(
+    (changes: NodeChange<WorkflowNode>[]) => {
+      const removed = new Set(
+        changes.flatMap((change) =>
+          change.type === "remove" ? [change.id] : [],
+        ),
+      );
+      if (removed.size) {
+        onEdgesChange(
+          edgesRef.current.flatMap(({ id, source, target }) =>
+            removed.has(source) || removed.has(target)
+              ? [{ type: "remove", id }]
+              : [],
+          ),
+        );
+        nodesRef.current = applyNodeChanges(changes, nodesRef.current);
+      }
+      applyNodeStateChanges(changes);
+    },
+    [applyNodeStateChanges, onEdgesChange],
+  );
+
+  const reorderNodeTextReferences = useCallback(
+    (nodeId: string, from: number, to: number) => {
+      const order = resolveOrderedNodeTextReferences(
+        nodeId,
+        nodesRef.current,
+        edgesRef.current,
+      ).map(({ key }) => key);
+      const key = order[from];
+      if (!key || !order[to] || from === to) return;
+      order.splice(from, 1);
+      order.splice(to, 0, key);
+      updateNodeData(nodeId, { referenceTextOrder: order });
+    },
+    [updateNodeData],
+  );
+
+  const removeNodeTextReference = useCallback(
+    (nodeId: string, key: string) => {
+      const reference = resolveOrderedNodeTextReferences(
+        nodeId,
+        nodesRef.current,
+        edgesRef.current,
+      ).find((item) => item.key === key);
+      if (reference) onEdgesChange([{ type: "remove", id: reference.edgeId }]);
+    },
+    [onEdgesChange],
+  );
 
   const reorderNodeReferences = useCallback(
     (nodeId: string, fromKey: string, toKey: string) => {
@@ -266,6 +360,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         target &&
         (target.type === "image-generator" ||
           target.type === "video-generator" ||
+          target.type === "text" ||
           getAddonNode(target.type)?.canvasFrame === "generation")
       ) {
         selectConnectionTarget(target.id);
@@ -321,7 +416,10 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
               ? "图片生成"
               : type === "video-generator"
                 ? "视频生成"
-                : "图片预览",
+                : type === "text"
+                  ? "文本"
+                  : "图片预览",
+        ...(type === "text" ? { text: "", prompt: "" } : {}),
         ...(type === "image-generator" || type === "video-generator"
           ? {
               prompt: "",
@@ -332,11 +430,13 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
           : {}),
       };
       const size =
-        type === "video-generator"
-          ? getVideoDisplayDimensions("16:9")
-          : getImageDisplayDimensions(
-              (atPosition && data.aspectRatio) || "1:1",
-            );
+        type === "text"
+          ? textNodeSize
+          : type === "video-generator"
+            ? getVideoDisplayDimensions("16:9")
+            : getImageDisplayDimensions(
+                (atPosition && data.aspectRatio) || "1:1",
+              );
       let position: XYPosition;
       if (atPosition) {
         position = {
@@ -362,6 +462,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         type,
         position,
         data,
+        ...(type === "text" ? size : {}),
       };
       next.selected = true;
       const updated = [
@@ -410,6 +511,8 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     updateNodeData,
     resolveIncomingImages,
     reorderNodeReferences,
+    reorderNodeTextReferences,
+    removeNodeTextReference,
     removeNodeReference,
     availableImages,
     onConnect,
