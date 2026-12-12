@@ -4,7 +4,7 @@ import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
-import { Download } from "lucide-react";
+import { Download, Image as ImageIcon, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import { workflowVideoSrc } from "../hooks/use-workflow-media";
@@ -15,6 +15,12 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import {
+  WORKFLOW_NODE_LABEL_GAP,
+  WORKFLOW_NODE_LABEL_HEIGHT,
+  WORKFLOW_TOOLBAR_GAP,
+  WorkflowNodeLabel,
+} from "./workflow-node-label";
 import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
@@ -64,11 +70,13 @@ export function GenerationFrame({
   isVideo = false,
   ports,
   observeHandleMutations,
+  header,
 }: {
   node: NodeProps<WorkflowNode>;
   isVideo?: boolean;
   ports: ReactNode;
   observeHandleMutations?: boolean;
+  header?: ReactNode;
 }) {
   const { selectOutput, runNode } = useWorkflowCanvas();
   const { id, data, selected } = node;
@@ -104,6 +112,20 @@ export function GenerationFrame({
       data-generator-kind={isVideo ? "video" : "image"}
       style={size}
       observeHandleMutations={observeHandleMutations}
+      header={
+        header ?? (
+          <WorkflowNodeLabel
+            icon={
+              isVideo ? (
+                <Video size={14} aria-hidden="true" />
+              ) : (
+                <ImageIcon size={14} aria-hidden="true" />
+              )
+            }
+            label={isVideo ? "视频" : "图片"}
+          />
+        )
+      }
     >
       <WorkflowNodeResizer selected={selected} />
       {ports}
@@ -144,7 +166,14 @@ export function GenerationFrame({
       </div>
       {selected && (!isVideoOutput || !isVideo) && (
         <div
-          className={`nodrag nowheel absolute left-3 right-3 flex items-end justify-between gap-2 ${isVideoOutput ? "bottom-full mb-2" : "bottom-3"}`}
+          className={`nodrag nowheel absolute left-3 right-3 flex items-end justify-between gap-2 ${isVideoOutput ? "" : "bottom-3"}`}
+          style={
+            isVideoOutput
+              ? {
+                  bottom: `calc(100% + ${WORKFLOW_NODE_LABEL_HEIGHT}px + max(${WORKFLOW_NODE_LABEL_GAP}px, ${WORKFLOW_NODE_LABEL_GAP}px / var(--workflow-zoom, 1)) + ${WORKFLOW_TOOLBAR_GAP}px / var(--workflow-zoom, 1))`,
+                }
+              : undefined
+          }
         >
           {data.outputs && data.outputs.length > 1 && (
             <div className="flex gap-1 overflow-x-auto rounded-xl bg-card/95 p-1 shadow-card">

@@ -1,12 +1,14 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { uploadFile } from "@/lib/server-api";
+import { isWorkflowTextEdge } from "@loomic/shared";
 import { useCallback } from "react";
 import type {
   WorkflowCanvasContextValue,
   WorkflowCanvasProps,
   WorkflowNode,
 } from "../types";
+import { constrainGenerationDimensions } from "../utils/generation-dimensions";
 import { orderUploadedVideoFrame } from "../utils/reference-order";
 import {
   type WorkflowGraph,
@@ -25,8 +27,13 @@ export function useWorkflowUpload(
     accessToken,
     canvas,
     imageModels,
-  }: Pick<WorkflowCanvasProps, "canvas" | "accessToken" | "imageModels">,
+    videoModels,
+  }: Pick<
+    WorkflowCanvasProps,
+    "canvas" | "accessToken" | "imageModels" | "videoModels"
+  >,
   graph: WorkflowGraph,
+  commit: () => void,
 ) {
   const { nodesRef, edgesRef, updateNodeData, setNodes, setEdges } = graph;
   const uploadImage = useCallback<WorkflowCanvasContextValue["uploadImage"]>(
@@ -47,19 +54,40 @@ export function useWorkflowUpload(
         updateNodeData(nodeId, { error: "图片不能超过 10 MB。" });
         return;
       }
-      const imageInputLimit =
-        imageModels.find((item) => item.id === node.data.model)
-          ?.imageCapabilities?.maxInputImages ?? 14;
-      if (
-        node.type === "image-generator" &&
-        edgesRef.current.filter((edge) => edge.target === nodeId).length >=
-          imageInputLimit
-      ) {
-        updateNodeData(nodeId, {
-          error: `最多可以连接 ${imageInputLimit} 张参考图片。`,
-        });
-        return;
-      }
+      const incomingImageCount = () => {
+        const nodesById = new Map(
+          nodesRef.current.map((item) => [item.id, item]),
+        );
+        return edgesRef.current.filter(
+          (edge) =>
+            edge.target === nodeId && !isWorkflowTextEdge(edge, nodesById),
+        ).length;
+      };
+      const hasImageCapacity = (target: WorkflowNode, imageEdges: number) => {
+        const { data, type } = target;
+        let incoming = imageEdges;
+        let limit: number;
+        if (type === "text") limit = 8;
+        else if (type === "image-generator") {
+          limit =
+            imageModels.find(
+              ({ id }) => id === (data.model ?? imageModels[0]?.id),
+            )?.imageCapabilities?.maxInputImages ?? 14;
+        } else if (type === "video-generator" && typeof slot === "string") {
+          limit =
+            videoModels?.find(
+              ({ id }) => id === (data.model ?? videoModels[0]?.id),
+            )?.limits?.maxInputImages ?? 2;
+          incoming += Number(
+            slot !== "first" && Boolean(data.firstFrameAssetId),
+          );
+          incoming += Number(slot !== "last" && Boolean(data.lastFrameAssetId));
+        } else return true;
+        if (incoming < limit) return true;
+        updateNodeData(nodeId, { error: `最多可以连接 ${limit} 张参考图片。` });
+        return false;
+      };
+      if (!hasImageCapacity(node, incomingImageCount())) return;
       updateNodeData(nodeId, {
         uploading: true,
         error: undefined,
@@ -72,7 +100,9 @@ export function useWorkflowUpload(
           canvas.id,
         );
         const currentNode = nodesRef.current.find((item) => item.id === nodeId);
-        if (!currentNode) return;
+        if (currentNode?.type !== node.type) return;
+        const incoming = incomingImageCount();
+        if (!hasImageCapacity(currentNode, incoming)) return;
         const mimeType =
           normalizeImageMimeType(uploaded.asset.mimeType) ??
           normalizeImageMimeType(file.type);
@@ -94,17 +124,21 @@ export function useWorkflowUpload(
                   lastFrameUrl: undefined,
                 }),
           });
-        } else if (slot || node.type === "image-generator") {
-          const input: WorkflowNode = {
+        } else if (
+          slot ||
+          node.type === "image-generator" ||
+          node.type === "text"
+        ) {
+          if (nodesRef.current.length >= 500) {
+            updateNodeData(nodeId, { error: "画布最多容纳 500 个节点。" });
+            return;
+          }
+          const input = constrainGenerationDimensions({
             id: crypto.randomUUID(),
             type: "image-input",
             position: {
-              x: node.position.x - 340,
-              y:
-                node.position.y +
-                120 *
-                  edgesRef.current.filter((edge) => edge.target === nodeId)
-                    .length,
+              x: currentNode.position.x - 340,
+              y: currentNode.position.y + 120 * incoming,
             },
             data: {
               label: "图片素材",
@@ -112,34 +146,25 @@ export function useWorkflowUpload(
               fileName: file.name,
               ...(mimeType ? { mimeType } : {}),
             },
-          };
+          });
           const nextNodes = [...nodesRef.current, input];
-          const nextEdges = slot
-            ? connectWorkflowImageReference(
-                nextNodes,
-                edgesRef.current,
-                input.id,
-                nodeId,
-                slot.portId,
-              )
-            : [
-                ...edgesRef.current,
-                {
-                  id: crypto.randomUUID(),
-                  source: input.id,
-                  target: nodeId,
-                  sourceHandle: "image",
-                  targetHandle: "image",
-                },
-              ];
+          const nextEdges = connectWorkflowImageReference(
+            nextNodes,
+            edgesRef.current,
+            input.id,
+            nodeId,
+            slot?.portId ?? (node.type === "text" ? "input" : "image"),
+          );
           if (!nextEdges) {
             updateNodeData(nodeId, { error: "图片输入位已更改，请重新选择。" });
             return;
           }
+          commit();
           nodesRef.current = nextNodes;
           edgesRef.current = nextEdges;
           setNodes(nextNodes);
           setEdges(nextEdges);
+          commit();
         } else {
           updateNodeData(nodeId, {
             assetId: uploaded.asset.id,
@@ -170,6 +195,8 @@ export function useWorkflowUpload(
       setNodes,
       setEdges,
       imageModels,
+      videoModels,
+      commit,
     ],
   );
 

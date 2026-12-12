@@ -1,7 +1,7 @@
 import { GenerationOverlay } from "@/components/ui/motif/generation-overlay";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import type { NodeProps } from "@xyflow/react";
-import { ArrowUpFromLine } from "lucide-react";
+import { ArrowUpFromLine, Image as ImageIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import type { WorkflowNode } from "../types";
@@ -12,6 +12,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowNodeLabel } from "./workflow-node-label";
 import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
@@ -79,7 +80,16 @@ export function ImageInputNode({
     </>
   );
   return (
-    <WorkflowNodeFrame data-node-kind="image-input" style={size}>
+    <WorkflowNodeFrame
+      data-node-kind="image-input"
+      style={size}
+      header={
+        <WorkflowNodeLabel
+          icon={<ImageIcon size={14} aria-hidden="true" />}
+          label="图片"
+        />
+      }
+    >
       <WorkflowNodeResizer selected={selected} />
       <div
         className="workflow-generator-preview"

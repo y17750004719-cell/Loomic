@@ -17,6 +17,7 @@ import {
 } from "@/providers/addon-nodes";
 import {
   computeLayerCompositionSignature,
+  connectedWorkflowTexts,
   isLayerDecompositionOnlyModel,
 } from "@loomic/shared";
 import { connectedWorkflowImages } from "@loomic/shared";
@@ -30,12 +31,13 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useReducedMotion } from "framer-motion";
-import { ImageUp, Sparkles, Video, X } from "lucide-react";
+import { FileText, ImageUp, Sparkles, Video, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEdgeBoxSelection } from "./hooks/use-edge-box-selection";
 import { useImageAction } from "./hooks/use-image-action";
 import { useJobPolling } from "./hooks/use-job-polling";
 import { useNodeExecution } from "./hooks/use-node-execution";
+import { useTextGeneration } from "./hooks/use-text-generation";
 import {
   connectWorkflowImageReference,
   useWorkflowGraph,
@@ -82,6 +84,9 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     accessToken,
     imageModels,
     videoModels = [],
+    chatModels,
+    defaultChatModel,
+    openProviderSettings,
     imageActions: actions,
     refreshImageActions,
     openImageTools,
@@ -134,6 +139,8 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     resolveIncomingImages,
     reorderNodeReferences,
     removeNodeReference,
+    reorderNodeTextReferences,
+    removeNodeTextReference,
   } = graph;
   const nodesInitialized = useNodesInitialized();
   const [previewQuality] = useState(createPreviewQualityController);
@@ -157,6 +164,27 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   );
   useEdgeBoxSelection(graph.setEdges);
   const history = useWorkflowHistory(graph);
+  const [editingTextNodeId, setEditingTextNode] = useState<string | null>(null);
+  useEffect(() => {
+    if (
+      editingTextNodeId &&
+      !nodes.some(({ id, type }) => id === editingTextNodeId && type === "text")
+    ) {
+      setEditingTextNode((current) =>
+        current === editingTextNodeId ? null : current,
+      );
+    }
+  }, [editingTextNodeId, nodes]);
+  const updateTextNodeContent = useCallback(
+    (nodeId: string, text: string) => {
+      const node = nodesRef.current.find(({ id }) => id === nodeId);
+      if (node?.type !== "text" || (node.data.text ?? "") === text) return;
+      history.commit();
+      updateNodeData(nodeId, { text });
+      history.commit();
+    },
+    [nodesRef, history.commit, updateNodeData],
+  );
   const toast = useToast(true)?.toast;
   const frameDnd = useLayerFrameDnd(
     graph,
@@ -169,6 +197,22 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     accessToken,
     graph,
     toast ?? graph.setEditError,
+  );
+  const textGeneration = useTextGeneration(
+    accessToken,
+    graph,
+    updateTextNodeContent,
+    ensureFresh,
+  );
+  const { cancel: cancelTextGeneration } = textGeneration;
+  const setEditingTextNodeId = useCallback(
+    (id: string | null, previousId?: string) => {
+      if (id) cancelTextGeneration(id);
+      setEditingTextNode((current) =>
+        previousId === undefined || current === previousId ? id : current,
+      );
+    },
+    [cancelTextGeneration],
   );
   const {
     persistNow,
@@ -193,6 +237,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const { uploadImage, uploadAsset, appendImage } = useWorkflowUpload(
     props,
     graph,
+    history.commit,
   );
   const runImageAction = useImageAction(
     { ...props, syncRemote },
@@ -222,13 +267,26 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       },
       persistNow,
       sanitizeErrorMessage,
-      resolveIncomingValues: (nodeId: string, allowMissing = false) =>
-        connectedWorkflowImages(
+      resolveIncomingValues: (nodeId: string, allowMissing = false) => {
+        const values = connectedWorkflowImages(
           graph.nodesRef.current,
           graph.edgesRef.current,
           nodeId,
           allowMissing,
-        ),
+        );
+        const edgesById = new Map(
+          graph.edgesRef.current.map((edge) => [edge.id, edge]),
+        );
+        for (const reference of connectedWorkflowTexts(
+          graph.nodesRef.current,
+          graph.edgesRef.current,
+          nodeId,
+        )) {
+          const port = edgesById.get(reference.edgeId)?.targetHandle;
+          if (port) values[port] = reference.text;
+        }
+        return values;
+      },
     }),
     [
       accessToken,
@@ -338,7 +396,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
         source: sourceNode.id,
         target: referenceSelection.nodeId,
         sourceHandle: "image",
-        targetHandle: "image",
+        targetHandle:
+          nodesRef.current.find((node) => node.id === referenceSelection.nodeId)
+            ?.type === "text"
+            ? "input"
+            : "image",
       });
     },
     [referenceSelection, nodes, edges, nodesRef, edgesRef, setEdges, onConnect],
@@ -441,6 +503,19 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           ))
       )
         return;
+      if (
+        event.key.toLowerCase() === "t" &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.repeat &&
+        !referenceSelection &&
+        !frameDnd.editingFrameId
+      ) {
+        event.preventDefault();
+        addNode("text");
+        onToolChange("selection");
+        return;
+      }
       const tool =
         event.key.toLowerCase() === "h"
           ? "hand"
@@ -456,7 +531,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     };
     window.addEventListener("keydown", handleToolKey);
     return () => window.removeEventListener("keydown", handleToolKey);
-  }, [onToolChange]);
+  }, [onToolChange, addNode, referenceSelection, frameDnd.editingFrameId]);
   const importImage = useCallback(
     (file: File) => {
       if (!file.type.startsWith("image/")) {
@@ -535,6 +610,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       cancelJob: addonHost.cancelJob,
       imageModels,
       videoModels,
+      chatModels,
+      defaultChatModel,
+      openProviderSettings,
+      textGeneration,
       availableImages,
       startImageSelection,
       uploadImage,
@@ -548,9 +627,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       runLayerDecomposition,
       appendImage,
       updateNodeData,
+      editingTextNodeId,
+      setEditingTextNodeId,
+      updateTextNodeContent,
       resolveIncomingImages,
       reorderNodeReferences,
       removeNodeReference,
+      reorderNodeTextReferences,
+      removeNodeTextReference,
       runNode,
       selectOutput,
       addonHost,
@@ -579,6 +663,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       isValidConnection,
       imageModels,
       videoModels,
+      chatModels,
+      defaultChatModel,
+      openProviderSettings,
+      textGeneration,
       availableImages,
       startImageSelection,
       uploadImage,
@@ -592,9 +680,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       runLayerDecomposition,
       appendImage,
       updateNodeData,
+      editingTextNodeId,
+      setEditingTextNodeId,
+      updateTextNodeContent,
       resolveIncomingImages,
       reorderNodeReferences,
       removeNodeReference,
+      reorderNodeTextReferences,
+      removeNodeTextReference,
       runNode,
       selectOutput,
       chatOpen,
@@ -739,6 +832,12 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
                   icon: <Video className="size-4" />,
                   onSelect: () => createNodeFromMenu("video-generator"),
                 },
+                {
+                  id: "text",
+                  label: "文本",
+                  icon: <FileText className="size-4" />,
+                  onSelect: () => createNodeFromMenu("text"),
+                },
                 ...enabledAddonNodes.map((node) => ({
                   id: node.type,
                   label: node.menuLabel,
@@ -815,6 +914,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             create: () => createToolbarNode(node.type),
           }))}
           onCreateVideo={() => createToolbarNode("video-generator")}
+          onCreateText={() => createToolbarNode("text")}
           chatOpen={chatOpen && breakpoint === "desktop"}
           sidebarWidth={sidebarWidth}
         />

@@ -10,6 +10,7 @@ import {
 import {
   type CSSProperties,
   type ComponentProps,
+  type ReactNode,
   useContext,
   useImperativeHandle,
   useRef,
@@ -22,8 +23,13 @@ export function WorkflowNodeFrame({
   style,
   ref,
   observeHandleMutations,
+  header,
+  children,
   ...props
-}: ComponentProps<"div"> & { observeHandleMutations?: boolean | undefined }) {
+}: ComponentProps<"div"> & {
+  observeHandleMutations?: boolean | undefined;
+  header?: ReactNode;
+}) {
   const zoom = useStore((state) => state.transform[2]);
   const frameRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => frameRef.current as HTMLDivElement, []);
@@ -38,18 +44,31 @@ export function WorkflowNodeFrame({
         className ? `workflow-node-frame ${className}` : "workflow-node-frame"
       }
       style={{ ...style, "--workflow-zoom": zoom } as CSSProperties}
-    />
+    >
+      {header}
+      {children}
+    </div>
   );
 }
 
-export function WorkflowNodeResizer({ selected }: { selected: boolean }) {
+export function WorkflowNodeResizer({
+  selected,
+  keepAspectRatio = true,
+  minWidth = 80,
+  minHeight = 80,
+}: {
+  selected: boolean;
+  keepAspectRatio?: boolean;
+  minWidth?: number;
+  minHeight?: number;
+}) {
   const zoom = useStore((state) => state.transform[2]);
   return (
     <NodeResizer
       isVisible={selected}
-      keepAspectRatio
-      minWidth={80}
-      minHeight={80}
+      keepAspectRatio={keepAspectRatio}
+      minWidth={minWidth}
+      minHeight={minHeight}
       lineStyle={{ borderWidth: 8 / zoom, borderColor: "transparent" }}
       handleStyle={{
         backgroundColor: "transparent",

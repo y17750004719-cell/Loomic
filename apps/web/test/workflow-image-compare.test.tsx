@@ -464,7 +464,7 @@ describe("workflow comparison entry points", () => {
     );
     const entry = screen.getByRole("button", { name: "对比两张图" });
     expect(entry).toHaveStyle({
-      top: "clamp(8px, 50px, max(8px, calc(100% - 50px)))",
+      top: "22px",
     });
     expect(compareOriginal()).not.toBeInTheDocument();
     fireEvent.click(entry);

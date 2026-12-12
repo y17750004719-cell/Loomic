@@ -37,6 +37,11 @@ export async function runInspectCanvas(client: LocalClient, canvasId: string) {
       prompt: node.data.prompt,
       model: node.data.model,
       status: node.data.status,
+      ...(node.type === "text" && {
+        text: (node.data.text ?? "").slice(0, 4_000),
+        textLength: node.data.text?.length ?? 0,
+        truncated: (node.data.text?.length ?? 0) > 4_000,
+      }),
       assetId:
         node.type === "layer-frame" && !isLayerFrameCompositeFresh(node.data)
           ? undefined

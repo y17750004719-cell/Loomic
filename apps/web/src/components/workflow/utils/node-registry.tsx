@@ -20,6 +20,7 @@ import {
   useViewport,
 } from "@xyflow/react";
 import type { NodeProps } from "@xyflow/react";
+import { Puzzle } from "lucide-react";
 import {
   type ComponentType,
   type ReactElement,
@@ -48,7 +49,14 @@ import { ImagePreviewNode } from "../nodes/image-preview-node";
 import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
 import { SelectionToolbar } from "../nodes/selection-toolbar";
 import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
+import { TextGeneratorComposer } from "../nodes/text-generator-composer";
+import { TextNode, textNodeSize } from "../nodes/text-node";
+import { TextSelectionToolbar } from "../nodes/text-selection-toolbar";
 import { WorkflowNodeFrame, WorkflowPort } from "../nodes/workflow-node-frame";
+import {
+  WorkflowNodeLabel,
+  workflowToolbarAnchorTop,
+} from "../nodes/workflow-node-label";
 import { workflowInputMimeType } from "./canvas-images";
 import type { ImageAction } from "./image-action";
 import { resolveNodeCompareSource } from "./image-compare";
@@ -69,6 +77,8 @@ const PortContext = createContext<{
 const GenerationContext = createContext<{
   node: NodeProps;
   descriptor?: NodeDescriptor | undefined;
+  label: string;
+  iconSrc?: string | undefined;
 } | null>(null);
 
 const ComposerPositionContext = createContext<{ x: number; y: number } | null>(
@@ -94,6 +104,8 @@ const canvasUi: CanvasNodeUi<ReactNode, ReactElement> = {
         node={context.node as NodeProps<WorkflowNode>}
         descriptor={context.descriptor}
         content={content}
+        label={context.label}
+        {...(context.iconSrc ? { iconSrc: context.iconSrc } : {})}
       />
     );
   },
@@ -129,10 +141,14 @@ const canvasUi: CanvasNodeUi<ReactNode, ReactElement> = {
 function AddonNodeFrame({
   node,
   descriptor,
+  menuLabel,
+  menuIconSrc,
   children,
 }: {
   node: NodeProps;
   descriptor: NodeDescriptor | undefined;
+  menuLabel: string;
+  menuIconSrc?: string;
   children: ReactNode;
 }) {
   const ports =
@@ -142,6 +158,24 @@ function AddonNodeFrame({
     <WorkflowNodeFrame
       observeHandleMutations
       className="bg-card text-card-foreground shadow-card"
+      header={
+        <WorkflowNodeLabel
+          icon={
+            menuIconSrc ? (
+              <img
+                src={menuIconSrc}
+                alt=""
+                width={14}
+                height={14}
+                aria-hidden="true"
+              />
+            ) : (
+              <Puzzle size={14} aria-hidden="true" />
+            )
+          }
+          label={menuLabel}
+        />
+      }
     >
       <PortContext.Provider
         value={{
@@ -174,14 +208,24 @@ const addonNodeTypes = Object.fromEntries(
       if (node.canvasFrame === "generation") {
         return (
           <GenerationContext.Provider
-            value={{ node: props, descriptor: node.descriptor }}
+            value={{
+              node: props,
+              descriptor: node.descriptor,
+              label: node.menuLabel || node.manifest.displayName,
+              ...(node.menuIconSrc ? { iconSrc: node.menuIconSrc } : {}),
+            }}
           >
             {content}
           </GenerationContext.Provider>
         );
       }
       return node.canvasFrame ? (
-        <AddonNodeFrame node={props} descriptor={node.descriptor}>
+        <AddonNodeFrame
+          node={props}
+          descriptor={node.descriptor}
+          menuLabel={node.menuLabel || node.manifest.displayName}
+          {...(node.menuIconSrc ? { menuIconSrc: node.menuIconSrc } : {})}
+        >
           {content}
         </AddonNodeFrame>
       ) : (
@@ -215,6 +259,7 @@ const knownNodeTypes: NodeTypes = {
   "image-generator": GenerationNode,
   "video-generator": GenerationNode,
   "image-preview": ImagePreviewNode,
+  text: TextNode,
 };
 
 export const nodeTypes: NodeTypes = new Proxy(knownNodeTypes, {
@@ -252,6 +297,17 @@ export function SelectedGenerationComposer({
       return state.nodeLookup.get(selected.id) as InternalNode<WorkflowNode>;
   });
   if (!node || overlayBlocked) return null;
+  if (node.type === "text") {
+    return (
+      <TextNodeOverlay
+        key={node.id}
+        node={node}
+        hidden={
+          hideToolbar || nodeDragging || !!node.dragging || !!node.resizing
+        }
+      />
+    );
+  }
   return (
     <GenerationComposerOverlay
       key={node.id}
@@ -259,6 +315,53 @@ export function SelectedGenerationComposer({
       hideToolbar={hideToolbar}
       dragging={nodeDragging || node.dragging === true}
     />
+  );
+}
+
+function TextNodeOverlay({
+  node,
+  hidden,
+}: { node: InternalNode<WorkflowNode>; hidden: boolean }) {
+  const {
+    composerBoundaryRef,
+    editingTextNodeId,
+    setEditingTextNodeId,
+    updateTextNodeContent,
+    textGeneration,
+  } = useWorkflowCanvas();
+  const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(
+    () => setBoundary(composerBoundaryRef?.current ?? null),
+    [composerBoundaryRef],
+  );
+  const viewport = useViewport();
+  if (!boundary || hidden || editingTextNodeId === node.id) return null;
+  const { x, y } = node.internals.positionAbsolute;
+  const width = node.width ?? node.measured.width ?? textNodeSize.width;
+  const height = node.height ?? node.measured.height ?? textNodeSize.height;
+  const center = viewport.x + (x + width / 2) * viewport.zoom;
+  const top = viewport.y + y * viewport.zoom;
+  return createPortal(
+    <ComposerBoundaryContext.Provider
+      value={composerBoundaryRef ? { boundaryRef: composerBoundaryRef } : null}
+    >
+      <TextSelectionToolbar
+        x={center}
+        top={workflowToolbarAnchorTop(top, viewport.zoom)}
+        text={node.data.text ?? ""}
+        onEdit={() => setEditingTextNodeId?.(node.id)}
+        onClear={() => {
+          textGeneration?.cancel(node.id);
+          updateTextNodeContent?.(node.id, "");
+        }}
+      />
+      <TextGeneratorComposer
+        id={node.id}
+        data={node.data}
+        position={{ x: center, y: top + height * viewport.zoom + 8 }}
+      />
+    </ComposerBoundaryContext.Provider>,
+    boundary,
   );
 }
 
@@ -484,8 +587,7 @@ function GenerationComposerOverlay({
   const { x, y } = node.internals.positionAbsolute;
   const size = generationFrameSize({ ...node.measured, ...node }, isVideo);
   const top = viewport.y + y * viewport.zoom;
-  const toolbarTop =
-    node.type === "layer-frame" ? top - 36 * viewport.zoom - 8 : top;
+  const toolbarTop = workflowToolbarAnchorTop(top, viewport.zoom);
   const bottom = top + size.height * viewport.zoom;
   const inViewport =
     top < (portalTarget?.clientHeight ?? 0) &&
@@ -838,6 +940,7 @@ function GenerationComposerOverlay({
             nodeId={node.id}
             left={viewport.x + x * viewport.zoom}
             top={top}
+            toolbarTop={toolbarTop}
             width={size.width * viewport.zoom}
             height={size.height * viewport.zoom}
             onSettings={(trigger) =>

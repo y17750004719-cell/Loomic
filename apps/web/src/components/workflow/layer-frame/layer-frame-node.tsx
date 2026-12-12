@@ -20,6 +20,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "../nodes/workflow-node-frame";
+import { WorkflowNodeLabel } from "../nodes/workflow-node-label";
 import { WorkflowOriginalImageButton } from "../nodes/workflow-original-image-button";
 import type { WorkflowNode } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
@@ -172,18 +173,18 @@ export function LayerFrameNode({
       onPointerCancel={clear}
       onLostPointerCapture={clear}
     >
-      <button
-        type="button"
-        className={`absolute -top-9 flex h-8 max-w-full items-center gap-2 truncate rounded-md bg-card px-2 text-xs text-foreground ${isEditing ? "nodrag nopan" : ""}`}
-        onClick={() => {
-          if (isEditing) layerFrames?.selectLayer(null);
-        }}
-      >
-        <Layers size={14} /> {data.label}{" "}
-        <span className="text-muted-foreground">
-          {data.layers?.length ?? 0}
-        </span>
-      </button>
+      <WorkflowNodeLabel
+        icon={<Layers size={14} aria-hidden="true" />}
+        label="图层"
+        count={data.layers?.length ?? 0}
+        interactive
+        className={
+          isEditing
+            ? "nodrag nopan cursor-pointer hover:text-foreground"
+            : undefined
+        }
+        onClick={isEditing ? () => layerFrames?.selectLayer(null) : undefined}
+      />
       <WorkflowNodeResizer selected={selected && !isEditing} />
       <div
         className={`layer-frame-stage isolate z-0 absolute inset-0 overflow-hidden rounded-sm bg-muted ${isEditing ? "nodrag nopan ring-2 ring-primary" : "ring-1 ring-border"}`}

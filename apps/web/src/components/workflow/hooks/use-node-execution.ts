@@ -10,13 +10,18 @@ import { normalizeWorkflowImageSettings } from "@/providers/image-options";
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
+  composeWorkflowPrompt,
   imageModelSupportsAspectRatio,
+  isWorkflowTextEdge,
   resolveImageAspectRatioSubmission,
 } from "@loomic/shared";
 import { useCallback, useRef } from "react";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
-import { resolveOrderedNodeReferences } from "../utils/reference-order";
+import {
+  resolveOrderedNodeReferences,
+  resolveOrderedNodeTextReferences,
+} from "../utils/reference-order";
 import type { WorkflowGraph } from "./use-workflow-graph";
 
 export function useNodeExecution(
@@ -30,7 +35,7 @@ export function useNodeExecution(
   const activeRunsRef = useRef(new Set<string>());
   const runNode = useCallback(
     async (nodeId: string) => {
-      const node = nodesRef.current.find((item) => item.id === nodeId);
+      const initialNode = nodesRef.current.find((item) => item.id === nodeId);
       const refreshUpstream = () =>
         Promise.all(
           edgesRef.current
@@ -44,13 +49,18 @@ export function useNodeExecution(
             )
             .map((edge) => ensureFresh?.(edge.source)),
         );
-      const addonNode = node?.type ? getAddonNode(node.type) : undefined;
+      const addonNode = initialNode?.type
+        ? getAddonNode(initialNode.type)
+        : undefined;
       if (addonNode) {
         if (activeRunsRef.current.has(nodeId)) return;
         activeRunsRef.current.add(nodeId);
         try {
           await refreshUpstream();
-          await addonNode.canvasExtension?.runNode?.(addonHost as never, node);
+          await addonNode.canvasExtension?.runNode?.(
+            addonHost as never,
+            initialNode,
+          );
         } catch (error) {
           updateNodeData(nodeId, {
             error: sanitizeErrorMessage(error, "上游图层画板无法合成。"),
@@ -60,58 +70,79 @@ export function useNodeExecution(
         }
         return;
       }
-      const selectedModel =
-        node?.data.model ??
-        (node?.type === "video-generator"
-          ? videoModels[0]?.id
-          : imageModels[0]?.id);
-      const requiresPrompt =
-        node?.type !== "video-generator" ||
-        !selectedModel ||
-        getVideoAddon(selectedModel)?.requiresVideoPrompt(selectedModel) !==
-          false;
       if (
-        !node ||
-        (node.type !== "image-generator" && node.type !== "video-generator") ||
-        (!node.data.prompt?.trim() && requiresPrompt) ||
-        node.data.uploading ||
-        node.data.status === "queued" ||
-        node.data.status === "running" ||
+        !initialNode ||
+        (initialNode.type !== "image-generator" &&
+          initialNode.type !== "video-generator") ||
+        initialNode.data.uploading ||
+        initialNode.data.status === "queued" ||
+        initialNode.data.status === "running" ||
         activeRunsRef.current.has(nodeId) ||
-        node.data.jobId
+        initialNode.data.jobId
       )
         return;
-      const isVideo = node.type === "video-generator";
-      const imageModelId = node.data.model ?? imageModels[0]?.id;
+      const isVideo = initialNode.type === "video-generator";
+      const resolveVideoModel = (model?: string) =>
+        videoModels.find((item) => item.id === (model ?? videoModels[0]?.id));
+      const initialVideoModel = isVideo
+        ? resolveVideoModel(initialNode.data.model)
+        : undefined;
+      const initialVideoAddon = getVideoAddon(initialVideoModel?.id);
+      if (
+        (!initialVideoModel ||
+          initialVideoAddon?.requiresVideoPrompt(initialVideoModel.id) !==
+            false) &&
+        !composeWorkflowPrompt(
+          resolveOrderedNodeTextReferences(
+            nodeId,
+            nodesRef.current,
+            edgesRef.current,
+          ),
+          initialNode.data.prompt,
+        )
+      )
+        return;
       activeRunsRef.current.add(nodeId);
       updateNodeData(nodeId, { status: "queued", error: undefined });
       try {
-        const videoModel = videoModels.find(
-          (item) => item.id === (node.data.model ?? videoModels[0]?.id),
-        );
-        const videoAddon = getVideoAddon(videoModel?.id);
-        const useImages =
-          !isVideo ||
-          !videoAddon ||
-          !videoModel ||
-          videoAddon.usesVideoFrames(videoModel.id);
-        if (useImages) await refreshUpstream();
+        if (
+          !initialVideoModel ||
+          initialVideoAddon?.usesVideoFrames(initialVideoModel.id) !== false
+        )
+          await refreshUpstream();
         await persistNow();
-        const persistedNode = nodesRef.current.find(
-          (item) => item.id === nodeId,
+        const nodes = nodesRef.current;
+        const edges = edgesRef.current;
+        const node = nodes.find((item) => item.id === nodeId);
+        if (node?.type !== initialNode.type) return;
+        const videoModel = isVideo
+          ? resolveVideoModel(node.data.model)
+          : undefined;
+        const videoAddon = getVideoAddon(videoModel?.id);
+        const imageModelId = node.data.model ?? imageModels[0]?.id;
+        const effectivePrompt = composeWorkflowPrompt(
+          resolveOrderedNodeTextReferences(nodeId, nodes, edges),
+          node.data.prompt,
         );
-        if (!persistedNode) return;
+        if (
+          !effectivePrompt &&
+          (!videoModel ||
+            videoAddon?.requiresVideoPrompt(videoModel.id) !== false)
+        )
+          throw new Error("请输入提示词或连接文本参考。");
+        const useImages =
+          !videoModel || videoAddon?.usesVideoFrames(videoModel.id) !== false;
         const references = useImages
-          ? resolveOrderedNodeReferences(
-              persistedNode,
-              nodesRef.current,
-              edgesRef.current,
-            )
+          ? resolveOrderedNodeReferences(node, nodes, edges)
           : [];
+        const nodesById = new Map(nodes.map((source) => [source.id, source]));
         if (
           useImages &&
           references.filter((image) => image.edgeId).length !==
-            edgesRef.current.filter((edge) => edge.target === nodeId).length
+            edges.filter(
+              (edge) =>
+                edge.target === nodeId && !isWorkflowTextEdge(edge, nodesById),
+            ).length
         ) {
           throw new Error(
             "有上游节点尚未提供图片，请先上传素材或运行上游节点。",
@@ -119,9 +150,7 @@ export function useNodeExecution(
         }
         if (isVideo && !videoModel)
           throw new Error("尚未配置可用的视频模型，请先配置视频 Provider。");
-        const imageModel = imageModels.find(
-          (item) => item.id === (node.data.model ?? imageModels[0]?.id),
-        );
+        const imageModel = imageModels.find((item) => item.id === imageModelId);
         const limit = isVideo
           ? (videoModel?.limits?.maxInputImages ?? 2)
           : (imageModel?.imageCapabilities?.maxInputImages ?? 14);
@@ -153,7 +182,7 @@ export function useNodeExecution(
         const common = {
           project_id: canvas.projectId,
           canvas_id: canvas.id,
-          prompt: node.data.prompt?.trim() ?? "",
+          prompt: effectivePrompt,
           ...(inputImages.length ? { input_images: inputImages } : {}),
           node_id: nodeId,
           idempotency_key: crypto.randomUUID(),
@@ -162,7 +191,7 @@ export function useNodeExecution(
           videoAddon && videoModel
             ? videoAddon.prepareVideoRequest({
                 model: videoModel.id,
-                prompt: node.data.prompt?.trim() ?? "",
+                prompt: effectivePrompt,
                 ...(inputImages.length ? { inputImages } : {}),
                 ...(node.data.duration !== undefined
                   ? { duration: node.data.duration }

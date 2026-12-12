@@ -193,6 +193,7 @@ export const workflowCanvasNodeSchema = z.object({
       fileName: z.string().optional(),
       mimeType: z.string().min(1).max(128).optional(),
       prompt: z.string().optional(),
+      text: z.string().max(100_000).optional(),
       model: z.string().optional(),
       ...workflowImageSettings.shape,
       duration: z.number().int().positive().optional(),
@@ -200,6 +201,7 @@ export const workflowCanvasNodeSchema = z.object({
       firstFrameAssetId: identifierSchema.optional(),
       lastFrameAssetId: identifierSchema.optional(),
       referenceImageOrder: z.array(identifierSchema).optional(),
+      referenceTextOrder: z.array(identifierSchema).optional(),
       n: z.number().int().min(1).max(10).optional(),
       imageSettingsByModel: z
         .record(z.string().min(1).max(512), workflowImageSettings)
@@ -273,6 +275,96 @@ export const workflowCanvasEdgeSchema = z.object({
   type: z.string().optional(),
 });
 
+export function isWorkflowTextEdge(
+  edge: Pick<WorkflowCanvasEdge, "source" | "sourceHandle">,
+  nodesById: ReadonlyMap<string, { type?: string | undefined }>,
+): boolean {
+  return (
+    edge.sourceHandle === "text" || nodesById.get(edge.source)?.type === "text"
+  );
+}
+
+export interface WorkflowTextReferenceInput {
+  label?: string;
+  text: string;
+}
+
+export const generateCanvasTextRequestSchema = z
+  .object({
+    model: z.string().min(1).optional(),
+    instruction: z.string().max(20_000).default(""),
+    currentText: z.string().max(100_000).optional(),
+    upstreamTexts: z
+      .array(
+        z
+          .object({
+            label: z.string().max(120).optional(),
+            text: z.string().max(100_000),
+          })
+          .strict(),
+      )
+      .max(10)
+      .optional(),
+    inputImageAssetIds: z.array(z.string().uuid()).max(8).optional(),
+  })
+  .strict();
+
+export const generateCanvasTextResponseSchema = z.object({
+  text: z.string().min(1).max(100_000),
+});
+export type GenerateCanvasTextRequest = z.input<
+  typeof generateCanvasTextRequestSchema
+>;
+
+export function composeWorkflowPrompt(
+  upstreamTexts: readonly WorkflowTextReferenceInput[],
+  ownPrompt?: string,
+): string {
+  const parts = upstreamTexts.map(({ text }) => text.trim()).filter(Boolean);
+  const own = ownPrompt?.trim();
+  if (own) parts.push(own);
+  return parts.join("\n\n");
+}
+
+export function connectedWorkflowTexts(
+  nodes: readonly {
+    id: string;
+    type?: string | undefined;
+    data: Pick<
+      WorkflowCanvasNode["data"],
+      "label" | "text" | "referenceTextOrder"
+    >;
+  }[],
+  edges: readonly Pick<
+    WorkflowCanvasEdge,
+    "id" | "source" | "sourceHandle" | "target"
+  >[],
+  nodeId: string,
+) {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const order = nodesById.get(nodeId)?.data.referenceTextOrder ?? [];
+  const ranks = new Map(order.map((key, index) => [key, index]));
+  return edges
+    .filter(
+      (edge) => edge.target === nodeId && isWorkflowTextEdge(edge, nodesById),
+    )
+    .map((edge) => {
+      const source = nodesById.get(edge.source);
+      return {
+        key: `edge:${edge.id}`,
+        edgeId: edge.id,
+        nodeId: edge.source,
+        label: source?.data.label || "文本",
+        text: source?.data.text ?? "",
+      };
+    })
+    .sort(
+      (a, b) =>
+        (ranks.get(a.key) ?? Number.POSITIVE_INFINITY) -
+        (ranks.get(b.key) ?? Number.POSITIVE_INFINITY),
+    );
+}
+
 export function connectedWorkflowImages(
   nodes: readonly {
     id: string;
@@ -291,6 +383,7 @@ export function connectedWorkflowImages(
   }[],
   edges: readonly {
     source: string;
+    sourceHandle?: string | null | undefined;
     target: string;
     targetHandle?: string | null | undefined;
   }[],
@@ -298,8 +391,10 @@ export function connectedWorkflowImages(
   allowMissing = false,
 ): Record<string, string> {
   const bound: Record<string, string> = {};
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
   for (const edge of edges.filter((e) => e.target === nodeId)) {
-    const source = nodes.find((n) => n.id === edge.source);
+    if (isWorkflowTextEdge(edge, nodesById)) continue;
+    const source = nodesById.get(edge.source);
     const output = source?.data.outputs?.find(
       (o) => o.id === source.data.currentOutputId,
     );
@@ -333,6 +428,7 @@ export function isValidWorkflowConnection(
   }[],
   edges: readonly {
     source: string;
+    sourceHandle?: string | null | undefined;
     target: string;
     targetHandle?: string | null | undefined;
   }[],
@@ -344,8 +440,9 @@ export function isValidWorkflowConnection(
   },
   descriptors: readonly WorkflowConnectionDescriptor[] = [],
 ): boolean {
-  const source = nodes.find((node) => node.id === connection.source);
-  const target = nodes.find((node) => node.id === connection.target);
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const source = nodesById.get(connection.source);
+  const target = nodesById.get(connection.target);
   if (
     !source ||
     !target ||
@@ -357,34 +454,60 @@ export function isValidWorkflowConnection(
   )
     return false;
   const incoming = edges.filter((edge) => edge.target === target.id);
+  const isText = source.type === "text";
   const targetDescriptor = descriptors.find(
     (descriptor) => descriptor.type === target.type,
   );
   const targetPorts =
     targetDescriptor?.getPorts?.(target) ?? targetDescriptor?.ports;
+  const targetPort = targetPorts?.find(
+    (port) => port.input === connection.targetHandle,
+  );
+  const isTextTarget = target.type === "text";
   const targetHasPorts = Boolean(
     targetDescriptor?.getPorts ||
       targetDescriptor?.ports ||
       targetDescriptor?.dynamicInputs ||
       (!targetDescriptor &&
         connection.targetHandle &&
-        connection.targetHandle !== "image"),
+        connection.targetHandle !== "image" &&
+        !isTextTarget),
   );
   const targetHasFixedInputs =
     target.type === "image-preview" ||
     target.type === "image-generator" ||
     target.type === "video-generator";
-  const acceptsTargetHandle = targetDescriptor?.getPorts
-    ? targetPorts?.some((port) => port.input === connection.targetHandle)
-    : targetDescriptor
-      ? targetDescriptor.ports?.some(
-          (port) => port.input === connection.targetHandle,
-        ) ||
-        targetDescriptor.dynamicInputs ||
-        connection.targetHandle === "image"
-      : !targetHasFixedInputs || connection.targetHandle === "image";
+  const acceptsTargetHandle = isTextTarget
+    ? connection.targetHandle === "input"
+    : targetHasFixedInputs
+      ? connection.targetHandle === "image"
+      : targetPort
+        ? targetPort.kind === "any" ||
+          targetPort.kind === (isText ? "text" : "image")
+        : targetDescriptor
+          ? !isText &&
+            !targetDescriptor.getPorts &&
+            (targetDescriptor.dynamicInputs ||
+              connection.targetHandle === "image")
+          : true;
+  const inputLimit = isText
+    ? 10
+    : (targetDescriptor?.maxInputs ??
+      (isTextTarget
+        ? 8
+        : target.type === "image-preview"
+          ? 1
+          : target.type === "video-generator"
+            ? 2
+            : target.type === "image-generator"
+              ? 14
+              : 128));
   if (
-    (connection.sourceHandle && connection.sourceHandle !== "image") ||
+    (isText
+      ? connection.sourceHandle !== "text"
+      : connection.sourceHandle && connection.sourceHandle !== "image") ||
+    (isTextTarget && !acceptsTargetHandle) ||
+    (isText && (target.type === "image-preview" || !connection.targetHandle)) ||
     (connection.targetHandle == null && targetHasPorts) ||
     (connection.targetHandle && !acceptsTargetHandle) ||
     incoming.some((edge) => {
@@ -392,15 +515,8 @@ export function isValidWorkflowConnection(
         ? edge.targetHandle === connection.targetHandle
         : edge.source === source.id;
     }) ||
-    incoming.length >=
-      (targetDescriptor?.maxInputs ??
-        (target.type === "image-preview"
-          ? 1
-          : target.type === "video-generator"
-            ? 2
-            : target.type === "image-generator"
-              ? 14
-              : 128)) ||
+    incoming.filter((edge) => isWorkflowTextEdge(edge, nodesById) === isText)
+      .length >= inputLimit ||
     (() => {
       const descriptor = descriptors.find((item) => item.type === source.type);
       const output = source.data?.outputs?.find(

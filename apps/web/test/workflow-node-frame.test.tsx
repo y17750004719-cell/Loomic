@@ -302,16 +302,19 @@ it.skipIf(!hasRunningHub)(
 );
 
 it.each([
-  "image-input",
-  "image-preview",
-  "image-generator",
-  "video-generator",
-  "layer-frame",
-  "framed-fixture",
-  ...(hasRunningHub ? ["runninghub-workflow"] : []),
+  ["image-input", "图片", ".lucide-image"],
+  ["image-preview", "预览", ".lucide-eye"],
+  ["image-generator", "图片", ".lucide-image"],
+  ["video-generator", "视频", ".lucide-video"],
+  ["text", "文本", ".lucide-text-align-start"],
+  ["layer-frame", "图层0", ".lucide-layers"],
+  ["framed-fixture", "界面插件", ".lucide-puzzle"],
+  ...(hasRunningHub
+    ? [["runninghub-workflow", "RunningHub 工作流", "img"]]
+    : []),
 ])(
-  "syncs %s once per changed layout and uses the authoritative dimensions on the first render",
-  (type) => {
+  "labels %s and syncs it once per changed layout with authoritative dimensions",
+  (type, label, icon) => {
     vi.useFakeTimers({
       toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
     });
@@ -353,6 +356,13 @@ it.each([
         ".workflow-node-frame, .layer-frame",
       );
       assert(frame);
+      const labels = frame.querySelectorAll("[data-node-external-label]");
+      expect(labels).toHaveLength(1);
+      expect(labels[0]?.textContent).toBe(label);
+      expect(labels[0]?.querySelector(icon as string)).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
       if (type !== "framed-fixture")
         expect(frame).toHaveStyle({ width: "400px", height: "225px" });
       expect(frame.style.getPropertyValue("--workflow-zoom")).toBe("0.5");
@@ -393,7 +403,7 @@ vi.mock("@/providers/addon-nodes", async (importOriginal) => {
       ...actual.addonNodes,
       {
         type: "framed-fixture",
-        manifest: { id: "framed-fixture" },
+        manifest: { id: "framed-fixture", displayName: "界面插件" },
         canvasFrame: true,
         descriptor: {
           ports: ["a", "b"].map((input) => ({

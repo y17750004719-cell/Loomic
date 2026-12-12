@@ -1,5 +1,7 @@
 import type { SkillFilesResponse } from "@loomic/shared";
 import {
+  type GenerateCanvasTextRequest,
+  generateCanvasTextResponseSchema,
   type layerCompositeRequestSchema,
   layerCompositeResponseSchema,
   layerDecompositionRequestSchema,
@@ -248,6 +250,21 @@ export async function createVideoGenerationJob(
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify(request),
   });
+}
+
+export async function generateCanvasText(
+  accessToken: string,
+  payload: GenerateCanvasTextRequest,
+  signal: AbortSignal,
+) {
+  return generateCanvasTextResponseSchema.parse(
+    await apiRequest("/api/generate/text", {
+      method: "POST",
+      headers: authJsonHeaders(accessToken),
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  );
 }
 
 export async function uploadThumbnail(

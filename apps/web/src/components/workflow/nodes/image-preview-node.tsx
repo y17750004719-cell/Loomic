@@ -6,6 +6,7 @@ import {
   isLayerFrameCompositeFresh,
 } from "@loomic/shared";
 import type { NodeProps } from "@xyflow/react";
+import { Eye } from "lucide-react";
 import { useState } from "react";
 import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import { ensurePersistedLayerFrame } from "../layer-frame/use-layer-frame-composite";
@@ -16,6 +17,7 @@ import {
   WorkflowNodeResizer,
   WorkflowPort,
 } from "./workflow-node-frame";
+import { WorkflowNodeLabel } from "./workflow-node-label";
 import { WorkflowOriginalImageButton } from "./workflow-original-image-button";
 import { WorkflowPreviewImage } from "./workflow-preview-image";
 
@@ -59,6 +61,12 @@ export function ImagePreviewNode({
       aria-label={data.label}
       data-node-kind="image-preview"
       style={size}
+      header={
+        <WorkflowNodeLabel
+          icon={<Eye size={14} aria-hidden="true" />}
+          label="预览"
+        />
+      }
     >
       <WorkflowNodeResizer selected={selected} />
       <WorkflowPort type="target" id="image" title="接收图片" />

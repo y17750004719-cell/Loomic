@@ -48,7 +48,7 @@ describe("canvas double-click node menu", () => {
       within(opened)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["图片生成", "视频生成"]);
+    ).toEqual(["图片生成", "视频生成", "文本"]);
     fireEvent.click(within(opened).getByRole("menuitem", { name: "图片生成" }));
     const selected = flow.props.nodes?.filter((node) => node.selected);
     expect(selected).toEqual([
@@ -385,7 +385,7 @@ describe("workflow image loop", () => {
         within(menu)
           .getAllByRole("menuitem")
           .map((item) => item.textContent),
-      ).toEqual(["图片生成", "视频生成", "RunningHub 工作流"]);
+      ).toEqual(["图片生成", "视频生成", "文本", "RunningHub 工作流"]);
       const menuItem = within(menu).getByRole("menuitem", {
         name: "RunningHub 工作流",
       });

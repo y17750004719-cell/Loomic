@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -14,7 +14,7 @@ import { isImageUrl } from "./utils";
  * shares the same reference — avoids re-creating the components map on
  * every render, which would force ReactMarkdown to remount its tree.
  */
-const markdownComponents: Components = {
+const markdownComponents = {
   table({ children }) {
     return (
       <div className="max-w-full overflow-x-auto">
@@ -52,16 +52,39 @@ const markdownComponents: Components = {
       />
     );
   },
-};
+} satisfies Components;
 
 /** Stable remarkPlugins array to prevent ReactMarkdown remount */
 const remarkPlugins = [remarkGfm];
+
+const canvasComponents: Components = {
+  table: markdownComponents.table,
+  a({ href, children }) {
+    if (!href) return <span>{children}</span>;
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="nodrag nopan underline underline-offset-2"
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        {children}
+      </a>
+    );
+  },
+  img({ alt }) {
+    return alt ? <span>{alt}</span> : null;
+  },
+};
 
 type MarkdownRendererProps = {
   /** Raw markdown text to render */
   text: string;
   /** Whether to show the streaming cursor after this block */
   showCursor?: boolean;
+  variant?: "chat" | "canvas";
 };
 
 /**
@@ -75,6 +98,7 @@ type MarkdownRendererProps = {
 export const MarkdownRenderer = React.memo(function MarkdownRenderer({
   text,
   showCursor,
+  variant = "chat",
 }: MarkdownRendererProps) {
   // Guard against empty/whitespace-only text producing empty markdown output
   const safeText = text || "";
@@ -83,7 +107,10 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
     <div className="markdown-content min-w-0 max-w-full text-sm leading-[1.6] text-foreground [overflow-wrap:anywhere]">
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
-        components={markdownComponents}
+        components={
+          variant === "canvas" ? canvasComponents : markdownComponents
+        }
+        skipHtml={variant === "canvas"}
       >
         {safeText}
       </ReactMarkdown>

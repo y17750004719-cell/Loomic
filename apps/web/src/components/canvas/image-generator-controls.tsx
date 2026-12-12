@@ -51,7 +51,7 @@ export type ImageGeneratorControlsProps = {
   outputOptions: ImageSettingsValue;
   imageMode: ImageGenerationMode;
   loading: boolean;
-  prompt: string;
+  canSubmit: boolean;
   models: ImageModelInfo[];
   currentModel: ImageModelInfo | undefined;
   choices: ReturnType<typeof getImageParameterChoices>;
@@ -80,7 +80,7 @@ export function ImageGeneratorControls({
   outputOptions,
   imageMode,
   loading,
-  prompt,
+  canSubmit,
   models,
   currentModel,
   choices,
@@ -194,7 +194,7 @@ export function ImageGeneratorControls({
           label="生成图片"
           run={handleGenerate}
           loading={loading}
-          disabled={!prompt.trim() || !!sizeError || uploading}
+          disabled={!canSubmit || !!sizeError || uploading}
         />
       </div>
     </>

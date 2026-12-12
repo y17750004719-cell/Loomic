@@ -27,6 +27,7 @@ import { type ImageAction, actionLabels } from "../utils/image-action";
 import { findBoundImageToolModel } from "../utils/prepared-image-action-source";
 import { useWorkflowCanvas } from "../workflow-context";
 import { pngFile } from "./image-region-editor";
+import { WORKFLOW_TOOLBAR_GAP } from "./workflow-node-label";
 
 type Point = { x: number; y: number };
 const tools = {
@@ -57,6 +58,7 @@ export function ImageEraseEditor({
   nodeId,
   left,
   top,
+  toolbarTop,
   width,
   height,
   onSettings,
@@ -72,6 +74,7 @@ export function ImageEraseEditor({
   nodeId: string;
   left: number;
   top: number;
+  toolbarTop?: number;
   width: number;
   height: number;
   onSettings: (trigger: HTMLElement) => void;
@@ -377,7 +380,14 @@ export function ImageEraseEditor({
     return (
       <div
         className={`${bar} -translate-x-1/2`}
-        style={{ left: center, top }}
+        style={{
+          left: center,
+          ...(toolbarTop === undefined
+            ? { top }
+            : {
+                bottom: `calc(100% - ${toolbarTop - WORKFLOW_TOOLBAR_GAP}px)`,
+              }),
+        }}
         role="toolbar"
         aria-label="抠图工具"
       >
@@ -418,7 +428,10 @@ export function ImageEraseEditor({
         className={`${bar} -translate-x-1/2 whitespace-nowrap`}
         role="toolbar"
         aria-label={`${label}工具`}
-        style={{ left: center, bottom: `calc(100% - ${top - 8}px)` }}
+        style={{
+          left: center,
+          bottom: `calc(100% - ${(toolbarTop ?? top) - WORKFLOW_TOOLBAR_GAP}px)`,
+        }}
       >
         <Button
           size="icon-sm"
