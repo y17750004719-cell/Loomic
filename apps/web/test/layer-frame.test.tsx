@@ -194,7 +194,7 @@ it("offers only supported API models for decomposition", async () => {
   const { ImageActionSettings } = await import(
     "@/components/workflow/nodes/image-action-settings"
   );
-  const model = (id: string, protocol = "openai-image") => ({
+  const model = (id: string) => ({
     id: `relay/images:${id}`,
     model: id,
     displayName: id,
@@ -202,10 +202,19 @@ it("offers only supported API models for decomposition", async () => {
     provider: "relay/images",
     providerId: "relay",
     connectionId: "images",
-    protocol,
+    protocol: "openai-image",
     imageCapabilities: resolveImageCapabilitiesForProtocol(id, "openai"),
   });
   const relay = model("seedream-v5.5/layer-decomposition");
+  const geminiAlias = {
+    ...model("gemini-layer-alias"),
+    protocol: "gemini",
+    capabilityModel: "nano-banana-3",
+    imageCapabilities: resolveImageCapabilitiesForProtocol(
+      "nano-banana-3",
+      "gemini",
+    ),
+  };
   const view = render(
     <ImageActionSettings
       action="decompose"
@@ -215,7 +224,18 @@ it("offers only supported API models for decomposition", async () => {
         relay,
         model("seedream-v5.5"),
         model("doubao-seedream-5-5"),
-        model("seedream-v5-pro/layer-decomposition", "responses"),
+        geminiAlias,
+        {
+          ...model("seedream-v5-pro/layer-decomposition"),
+          protocol: "responses",
+          imageCapabilities: {
+            outputFormats: ["png"],
+            qualities: [],
+            resolutions: [],
+            maxOutputs: 1,
+            inputModes: ["text-to-image"],
+          },
+        },
       ]}
       onSave={vi.fn()}
     />,
@@ -232,6 +252,7 @@ it("offers only supported API models for decomposition", async () => {
     "",
     relay.id,
     "relay/images:doubao-seedream-5-5",
+    geminiAlias.id,
   ]);
 });
 
@@ -889,6 +910,7 @@ it.each([
     const persistNow = vi.fn(() => saved.promise);
     const runLayerDecomposition = vi.fn().mockResolvedValue(undefined);
     const runImageAction = vi.fn().mockResolvedValue(undefined);
+    const refreshImageActions = vi.fn().mockResolvedValue(undefined);
     const click = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
@@ -937,6 +959,7 @@ it.each([
               },
             },
       availableImages: [],
+      refreshImageActions,
       videoModels: [],
       imageModels: [
         {
@@ -1081,6 +1104,7 @@ it.each([
             within(panel).getByRole("button", { name: "更改设置" }),
           );
           const settings = view.getByRole("dialog", { name: "自定义工具栏" });
+          expect(refreshImageActions).toHaveBeenCalledOnce();
           fireEvent.click(
             within(settings).getByRole("button", { name: "完成" }),
           );
@@ -1265,6 +1289,81 @@ it("edits advanced controls at the rigid anchor and resets them on model change"
   expect(view.queryByRole("button", { name: /进阶选项/ })).toBeNull();
   expect(note).toHaveProperty("value", "图".repeat(2000));
 });
+
+it.each(["gemini", "openai-image"] as const)(
+  "submits advanced options for a Nano Banana 3 alias on %s",
+  (protocol) => {
+    const model: ImageModelInfo = {
+      id: "relay/images:vendor-nano",
+      model: "vendor-nano",
+      capabilityModel: "nano-banana-3",
+      displayName: "Relay NB3",
+      provider: "relay/images",
+      description: "",
+      protocol,
+      imageCapabilities: resolveImageCapabilitiesForProtocol(
+        "nano-banana-3",
+        protocol === "gemini" ? "gemini" : "openai",
+      ),
+    };
+    const onSubmit = vi.fn();
+    const mounted = render(
+      <LayerDecompositionPanel
+        model={model}
+        assetId="fixture"
+        left={20}
+        top={40}
+        width={80}
+        height={40}
+        settingsOpen={false}
+        onSettings={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    const view = within(mounted.container);
+    fireEvent.click(view.getByRole("button", { name: /进阶选项.*4层.*2K/ }));
+    expect(view.getByRole("button", { name: "2K" })).toHaveProperty(
+      "ariaPressed",
+      "true",
+    );
+    expect(view.getByRole("button", { name: "1K" })).toBeTruthy();
+    expect(view.getByRole("button", { name: "4K" })).toBeTruthy();
+    expect(view.queryByRole("button", { name: "8K" })).toBeNull();
+    expect(view.queryByRole("spinbutton", { name: /随机种子/ })).toBeNull();
+    const ratio = view.getByLabelText("比例") as HTMLSelectElement;
+    expect(ratio.value).toBe("auto");
+    expect(ratio.options).toHaveLength(15);
+    const count = view.getByLabelText("图层数") as HTMLSelectElement;
+    expect(Array.from(count.options, ({ value }) => value)).toEqual([
+      "3",
+      "4",
+      "5",
+      "6",
+    ]);
+    fireEvent.change(count, { target: { value: "3" } });
+    fireEvent.change(ratio, { target: { value: "3:4" } });
+    fireEvent.click(view.getByRole("button", { name: "4K" }));
+    fireEvent.click(view.getByRole("checkbox", { name: "逐层描述（选填）" }));
+    const descriptions = ["背景", "人物", "道具"];
+    view
+      .getAllByRole("textbox", { name: /^(第 1 层：|前景层 )/ })
+      .forEach((field, index) =>
+        fireEvent.change(field, { target: { value: descriptions[index] } }),
+      );
+    const note = view.getByRole("textbox", { name: "拆分说明（选填）" });
+    expect(note).toHaveProperty("maxLength", 10_000);
+    fireEvent.change(note, { target: { value: "保留影子" } });
+    fireEvent.click(view.getByRole("button", { name: "拆图层" }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith("保留影子", {
+      numLayers: 3,
+      layers: descriptions,
+      aspectRatio: "3:4",
+      resolution: "4k",
+    });
+    mounted.unmount();
+  },
+);
 
 it.each<{ note?: string; options?: LayerDecompositionOptions }>([
   {},

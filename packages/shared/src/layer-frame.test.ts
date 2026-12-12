@@ -153,8 +153,11 @@ describe("layer decomposition models", () => {
     for (const action of ["cutout", "erase", "repaint", "expand"] as const)
       expect(imageToolModelBindingFor(entry, action)).toBeUndefined();
     expect(
+      imageToolModelBindingFor({ ...entry, protocol: "gemini" }, "decompose"),
+    ).toEqual({ connectionId: "p/c", modelId: model });
+    expect(
       imageToolModelBindingFor(
-        { ...entry, protocol: "responses" },
+        { ...entry, imageCapabilities: { inputModes: ["image-to-image"] } },
         "decompose",
       ),
     ).toBeUndefined();

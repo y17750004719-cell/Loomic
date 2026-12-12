@@ -3,6 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ImageToolsSection } from "@/components/image-tools-section";
 import { ImageActionSettings } from "@/components/workflow/nodes/image-action-settings";
+import { notifyModelDirectoryChanged } from "@/lib/model-directory-sync";
 import type { ImageModelInfo } from "@/lib/server-api";
 import type { Definition } from "@loomic/addon-runninghub/workflow";
 import type { WorkflowActionSource, WorkflowActions } from "@loomic/shared";
@@ -127,6 +129,116 @@ describe("ImageActionSettings", () => {
     if (!value) throw new Error(`Missing combobox ${index}`);
     return value;
   }
+
+  it.each(["/api/workspace/settings", "/api/image-models"])(
+    "offers a retry for %s failures and keeps the loaded form on a refresh failure",
+    async (failedPath) => {
+      let failing = true;
+      vi.stubGlobal("fetch", async (input: string) => {
+        const path = new URL(input).pathname;
+        if (failing && path === failedPath)
+          return Response.json({}, { status: 503 });
+        if (path === "/api/image-models")
+          return Response.json({ models: imageModels });
+        if (path === "/api/workspace/settings")
+          return Response.json({ settings: {} });
+        throw new Error(`Unexpected fixture request: ${path}`);
+      });
+      render(<ImageToolsSection token="fixture" action="decompose" />);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.queryByRole("tablist")).toBeNull();
+
+      failing = false;
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await screen.findByRole("tab", { name: "拆图层" });
+      fireEvent.click(screen.getByRole("tab", { name: "高清" }));
+      const tablist = screen.getByRole("tablist");
+
+      failing = true;
+      fireEvent.focus(window);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.getByRole("tablist")).toBe(tablist);
+      expect(screen.getByRole("tab", { name: "高清" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+
+      failing = false;
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(screen.getByRole("tablist")).toBe(tablist);
+    },
+  );
+
+  it("refreshes the tool catalog after directory and focus events", async () => {
+    const relay: ImageModelInfo = {
+      id: "relay/images:decompose",
+      displayName: "Gemini layer fixture",
+      description: "fixture",
+      model: "decompose",
+      protocol: "gemini",
+      provider: "relay",
+      providerId: "relay",
+      connectionId: "images",
+      imageCapabilities: {
+        outputFormats: ["png"],
+        qualities: [],
+        resolutions: [],
+        maxOutputs: 1,
+        inputModes: ["image-to-image"],
+        layerDecomposition: "dedicated-model",
+      },
+    };
+    let models: ImageModelInfo[] = [];
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/image-models") {
+        expect(url.searchParams.get("imageTools")).toBe("true");
+        return Response.json({ models });
+      }
+      if (url.pathname === "/api/workspace/settings")
+        return Response.json({ settings: {} });
+      throw new Error("Unexpected fixture request");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const view = render(
+      <ImageToolsSection token="fixture" action="decompose" />,
+    );
+    const source = await screen.findByRole("combobox", { name: /^来源/ });
+    const modelSource = within(source).getByRole("option", { name: /模型/ });
+    fireEvent.change(source, {
+      target: { value: modelSource.getAttribute("value") },
+    });
+    expect(screen.getByText(/启用支持拆图层的图像模型/)).toBeVisible();
+    expect(screen.queryByText(/Seedream|OpenAI Images|真真/)).toBeNull();
+
+    models = [relay];
+    act(notifyModelDirectoryChanged);
+    expect(
+      await screen.findByRole("option", { name: /Gemini layer fixture/ }),
+    ).toBeVisible();
+
+    models = [];
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("option", { name: /Gemini layer fixture/ }),
+      ).toBeNull();
+    });
+    expect(
+      fetch.mock.calls.filter(([input]) => input.includes("/api/image-models")),
+    ).toHaveLength(3);
+    expect(
+      fetch.mock.calls.filter(([input]) =>
+        input.includes("/api/workspace/settings"),
+      ),
+    ).toHaveLength(2);
+
+    view.unmount();
+    notifyModelDirectoryChanged();
+    fireEvent.focus(window);
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
 
   it.each(["cutout", "erase", "repaint", "expand", "upscale"] as const)(
     "shows all three source choices for %s",

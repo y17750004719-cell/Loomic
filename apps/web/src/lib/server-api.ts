@@ -47,6 +47,7 @@ import type {
 
 import { dedupeRequest } from "./dedupe-request";
 import { getServerBaseUrl } from "./env";
+import { modelDirectoryRevision } from "./model-directory-sync";
 
 // --- Error types ---
 
@@ -299,7 +300,7 @@ export async function updateWorkspaceSettings(
 
 export function fetchModels(accessToken?: string): Promise<ModelListResponse> {
   return dedupeRequest(
-    `agent-models:${accessToken ?? "anonymous"}`,
+    `agent-models:${modelDirectoryRevision()}:${accessToken ?? "anonymous"}`,
     async () => {
       const response = await fetch(`${getServerBaseUrl()}/api/models`, {
         ...(accessToken ? { headers: authHeaders(accessToken) } : {}),
@@ -454,7 +455,7 @@ export async function fetchImageModels(imageTools = false): Promise<{
   models: ImageModelInfo[];
 }> {
   return dedupeRequest(
-    imageTools ? "image-tool-models" : "image-models",
+    `${imageTools ? "image-tool-models" : "image-models"}:${modelDirectoryRevision()}`,
     async () => {
       const response = await fetch(
         `${getServerBaseUrl()}/api/image-models${imageTools ? "?imageTools=true" : ""}`,

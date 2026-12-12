@@ -13,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GenerationModelsSection } from "@/components/generation-models-section";
+import { notifyModelDirectoryChanged } from "@/lib/model-directory-sync";
 
 const { fetchImageModels, fetchVideoModels } = vi.hoisted(() => ({
   fetchImageModels: vi.fn(),
@@ -26,6 +27,28 @@ afterEach(cleanup);
 describe("GenerationModelsSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("reloads the opened catalog after a provider settings change", async () => {
+    fetchImageModels.mockResolvedValue({ models: [] });
+    render(<GenerationModelsSection />);
+    await screen.findByText("No image models are currently available.");
+    fetchImageModels.mockResolvedValue({
+      models: [
+        {
+          id: "provider/added",
+          displayName: "Newly available image",
+          description: "",
+          provider: "Fixture",
+        },
+      ],
+    });
+    act(notifyModelDirectoryChanged);
+    expect(
+      await screen.findByRole("heading", { name: "Newly available image" }),
+    ).toBeInTheDocument();
+    expect(fetchImageModels).toHaveBeenCalledTimes(2);
+    expect(fetchVideoModels).not.toHaveBeenCalled();
   });
 
   it("shows declared image options and marks only actual required inputs", async () => {

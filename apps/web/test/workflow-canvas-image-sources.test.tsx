@@ -50,9 +50,17 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
-async function selectBinding(detail = canvas(), initial: WorkflowActions = {}) {
+async function selectBinding(
+  detail = canvas(),
+  initial: WorkflowActions = {},
+  channel?: typeof BroadcastChannel,
+) {
+  vi.stubGlobal("BroadcastChannel", channel);
   const { WorkflowCanvasView } = await import(
     "@/components/workflow/workflow-canvas"
   );
@@ -89,7 +97,7 @@ async function selectBinding(detail = canvas(), initial: WorkflowActions = {}) {
     refreshImageActions: refresh,
   });
   fireEvent.click(button("图片工具设置"));
-  fireEvent.click(button("工具来源"));
+  await act(async () => fireEvent.click(button("工具来源")));
   const dialog = within(screen.getByRole("dialog"));
   const pick = (action: string) => {
     fireEvent.click(dialog.getByRole("button", { name: action }));
@@ -108,12 +116,27 @@ async function selectBinding(detail = canvas(), initial: WorkflowActions = {}) {
   return { dialog, pick, save, apply, refresh };
 }
 
+it("broadcasts a canvas binding save without an explicit refresh", async () => {
+  const postMessage = vi.fn();
+  class Channel extends BroadcastChannel {
+    override postMessage = postMessage;
+  }
+  const { pick, save, refresh } = await selectBinding(canvas(), {}, Channel);
+  expect(refresh).toHaveBeenCalledOnce();
+  pick("扩图");
+  await save();
+  expect(api.updateWorkspaceSettings).toHaveBeenCalledOnce();
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith(null);
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
 it("reads global sources, ignores legacy canvas bindings and saves and clears expand globally", async () => {
   const detail = canvas();
   detail.content.actions = { expand: { ...binding, modelId: "legacy" } };
   const { dialog, pick, save, apply, refresh } = await selectBinding(detail, {
     repaint: binding,
   });
+  expect(refresh).toHaveBeenCalledOnce();
   fireEvent.click(dialog.getByRole("button", { name: "扩图" }));
   expect(dialog.getByRole("combobox", { name: /^来源/ })).toHaveValue("");
   expect(
@@ -134,7 +157,7 @@ it("reads global sources, ignores legacy canvas bindings and saves and clears ex
   expect(dialog.queryByText("已保存绑定")).toBeNull();
   await act(async () => ack());
   expect(await dialog.findByText("已保存绑定")).toBeVisible();
-  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(2);
   await act(async () =>
     fireEvent.click(dialog.getByRole("button", { name: "清除配置" })),
   );

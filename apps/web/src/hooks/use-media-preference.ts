@@ -1,5 +1,6 @@
 "use client";
 
+import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 type Preference<P> = {
@@ -81,6 +82,10 @@ export function useMediaPreference<P extends object, M extends { id: string }>(
     setCatalog((state) => ({ ...state, status: "loading" }));
     setRevision((value) => value + 1);
   }, []);
+  useEffect(() => {
+    if (!shouldLoad) return;
+    return subscribeModelDirectoryChanges(retryCatalog);
+  }, [shouldLoad, retryCatalog]);
   useEffect(() => {
     if (!shouldLoad) return;
     void revision;

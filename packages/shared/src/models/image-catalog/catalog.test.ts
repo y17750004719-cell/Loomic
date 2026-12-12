@@ -6,6 +6,7 @@ import {
   type ImageModelProfile,
   type ImageThinkingLevel,
   calculateImageModelSize,
+  isLayerDecompositionOnlyModel,
   normalizeCatalogModelName,
   resolveGeminiWireSpec,
   resolveImageCapabilitiesForProtocol,
@@ -72,6 +73,10 @@ describe("image model catalog", () => {
     expect(coreCapabilities(openai)).toEqual(coreCapabilities(gemini));
     expect(openai.aspectRatios).toBe(profile?.capabilities.aspectRatios);
     expect(openai.aspectRatios).toHaveLength(14);
+    expect(isLayerDecompositionOnlyModel(openai)).toBe(false);
+    expect(
+      resolveOpenAIWireSpec(model).supportsPromptMultiImageDecomposition,
+    ).toBe(true);
     expect(openai).toMatchObject({
       outputFormats: ["png", "svg"],
       backgrounds: ["auto", "opaque", "transparent"],
@@ -83,6 +88,19 @@ describe("image model catalog", () => {
       inputModes: ["text-to-image", "image-to-image"],
       maxInputImages: 14,
       maxOutputs: 1,
+      layerDecomposition: "prompt-multi-image",
+      layerDecompositionOptions: {
+        maxPromptLength: 10_000,
+        numLayersRange: [3, 6],
+        defaultNumLayers: 4,
+        supportsNamedLayers: true,
+        maxLayerDescriptionLength: 500,
+        resolutions: ["1k", "2k", "4k"],
+        defaultResolution: "2k",
+        aspectRatios: ["auto", ...(openai.aspectRatios ?? [])],
+        defaultAspectRatio: "auto",
+        supportsSeed: false,
+      },
     });
     expect(resolveGeminiWireSpec(model).supportsImageSize).toBe(true);
     expect(gemini.outputFormats).toBe(profile?.capabilities.outputFormats);
@@ -108,6 +126,20 @@ describe("image model catalog", () => {
       ],
       providerAspectRatio: "omit",
     });
+  });
+
+  it.each([
+    "nano-banana-2.1",
+    "nano-banana-pro",
+    "gemini-3.1-flash-image-preview",
+    "gemini-2.5-flash-image",
+    "gpt-image-2.6-flare",
+  ])("leaves layer decomposition disabled for %s", (model) => {
+    for (const protocol of ["gemini", "openai"] as const) {
+      const capabilities = resolveImageCapabilitiesForProtocol(model, protocol);
+      expect(capabilities.layerDecomposition).toBeUndefined();
+      expect(capabilities.layerDecompositionOptions).toBeUndefined();
+    }
   });
 
   it("preserves manually selected framing and explicit thinking with automatic resolution", () => {

@@ -221,6 +221,168 @@ describe("GoogleImageProvider", () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ candidates: [{ content: { parts } }] }),
     );
+
+  describe("prompt-based layer decomposition", () => {
+    const input = { model, image: `data:image/png;base64,${referencePng}` };
+    const layer = { inlineData: { data: referencePng, mimeType: "image/png" } };
+
+    it("omits the default aspect ratio, requests 4 layers at 2K and keeps all final raster parts", async () => {
+      reply(
+        { ...layer, thought: true },
+        { text: "summary" },
+        svg,
+        { inlineData: { data: "YXVk", mimeType: "audio/wav" } },
+        layer,
+        { inlineData: { data: `\n${markedPng}\n`, mimeType: "image/png" } },
+        layer,
+        layer,
+      );
+      const actual = await relayProvider().decomposeLayers(input);
+      expect(actual).toEqual(
+        [referencePng, markedPng, referencePng, referencePng].map(
+          (b64Json, zIndex) => ({
+            b64Json,
+            zIndex,
+            name: zIndex === 0 ? "背景层" : `图层 ${zIndex}`,
+            description: undefined,
+          }),
+        ),
+      );
+      const [url, init] = fetchMock.mock.lastCall ?? [];
+      expect(String(url)).toBe(
+        "https://relay.test/v1beta/models/vendor-nano:generateContent",
+      );
+      expect(JSON.parse(String(init?.body))).toEqual({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              layer,
+              { text: expect.stringContaining("exactly 4 separate") },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+          imageConfig: { imageSize: "2K" },
+          thinkingConfig: { thinkingLevel: "HIGH" },
+        },
+      });
+    });
+
+    it("uses named layers, fixed framing and additional instructions", async () => {
+      reply(layer, layer, layer);
+      const descriptions = ["背景", "主体", "标题"];
+      const actual = await relayProvider().decomposeLayers({
+        ...input,
+        numLayers: 3,
+        layers: descriptions,
+        resolution: "4k",
+        aspectRatio: "3:4",
+        prompt: "保留阴影",
+      });
+      expect(actual.map(({ description }) => description)).toEqual(
+        descriptions,
+      );
+      const body = JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
+      expect(body.generationConfig.imageConfig).toEqual({
+        aspectRatio: "3:4",
+        imageSize: "4K",
+      });
+      const prompt = body.contents[0].parts[1].text;
+      expect(prompt).toContain("EXACT original pixel coordinates and scale");
+      expect(prompt).toContain(
+        "(1) 背景 (clean, fully inpainted opaque background)",
+      );
+      expect(prompt).toContain("(2) 主体");
+      expect(prompt).toContain("(3) 标题");
+      expect(prompt).toContain(
+        "Additional decomposition instructions: 保留阴影",
+      );
+    });
+
+    it.each([
+      [0, "no_output", "拆图层未返回任何图层数据。"],
+      [1, "invalid_output", "模型仅返回 1 张图，请确认接口支持拆图层。"],
+      [51, "invalid_output", "模型返回的图层数量超过上限。"],
+    ])(
+      "rejects a response containing %s images",
+      async (count, code, message) => {
+        reply(...Array.from({ length: count }, () => layer));
+        await expect(
+          relayProvider().decomposeLayers(input),
+        ).rejects.toMatchObject({ code, message });
+      },
+    );
+
+    it("rejects a safety-blocked result", async () => {
+      fetchMock.mockResolvedValueOnce(
+        Response.json({
+          candidates: [
+            {
+              finishReason: "IMAGE_SAFETY",
+              content: { parts: [layer, layer] },
+            },
+          ],
+        }),
+      );
+      await expect(
+        relayProvider().decomposeLayers(input),
+      ).rejects.toMatchObject({ code: "safety_filter" });
+    });
+
+    it.each([
+      { seed: 0 },
+      { resolution: "8k" },
+      { layers: ["x".repeat(501), "人物", "道具"] },
+      { numLayers: 4, layers: ["背景", "人物", "道具"] },
+      { image: "" },
+    ])(
+      "rejects invalid decomposition parameters before the request",
+      async (options) => {
+        await expect(
+          relayProvider().decomposeLayers({ ...input, ...options }),
+        ).rejects.toMatchObject({ code: "invalid_input" });
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it("rejects unsupported source media and models without making a request", async () => {
+      await expect(
+        relayProvider().decomposeLayers({
+          ...input,
+          image: `data:image/svg+xml;base64,${svg.inlineData.data}`,
+        }),
+      ).rejects.toMatchObject({ code: "unsupported_input" });
+      await expect(
+        relayProvider("nano-banana-2.1").decomposeLayers(input),
+      ).rejects.toMatchObject({ code: "unsupported_option" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("cancels generateContent and preserves the caller's abort reason", async () => {
+      const controller = new AbortController();
+      const reason = new DOMException("fixture cancellation", "AbortError");
+      fetchMock.mockImplementationOnce(async (_url, init) => {
+        expect(init?.signal).toBeDefined();
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason),
+            { once: true },
+          );
+          controller.abort(reason);
+        });
+      });
+      await expect(
+        relayProvider().decomposeLayers({
+          ...input,
+          signal: controller.signal,
+        }),
+      ).rejects.toBe(reason);
+      expect(fetchMock.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+    });
+  });
   const requestBody = () =>
     JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body));
 

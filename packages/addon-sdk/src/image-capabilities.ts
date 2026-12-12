@@ -50,7 +50,11 @@ export interface ImageModelCapabilities {
     | "size-auto-with-resolution"
     | "aspect-ratio-auto"
     | "omit";
-  layerDecomposition?: "parameter" | "dedicated-model" | undefined;
+  layerDecomposition?:
+    | "parameter"
+    | "dedicated-model"
+    | "prompt-multi-image"
+    | undefined;
   inputModes: readonly ImageGenerationMode[];
   maxInputImages?: number | undefined;
   maxOutputs: number;

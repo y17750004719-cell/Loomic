@@ -76,7 +76,7 @@ export interface AsyncImagePrediction {
   error?: string | null;
 }
 
-export interface LayerDecompositionProviderParams {
+export interface LayerDecompositionProviderParams<Signal = never> {
   model: string;
   image: string;
   prompt?: string | undefined;
@@ -85,6 +85,7 @@ export interface LayerDecompositionProviderParams {
   resolution?: string | undefined;
   aspectRatio?: string | undefined;
   seed?: number | undefined;
+  signal?: Signal | undefined;
 }
 
 export interface RawDecomposedLayer {

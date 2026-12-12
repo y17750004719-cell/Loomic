@@ -75,6 +75,8 @@ export interface OpenAIImageWireSpec {
   inputImageEncoding: "multipart-raster" | "data-uri-array";
   /** 编辑图是否拒绝 SVG（MIME 与 hasSvgRoot） */
   rejectSvgInput?: boolean;
+  /** Allows prompt-based layer decomposition through Images edits. */
+  supportsPromptMultiImageDecomposition?: boolean;
   /** SVG 触发协议：GPT 走 output_format="svg"，Nano 3 走 task="SVG_LAYERING" */
   svgMode?: "output-format" | "task-svg-layering";
   /** 原生高清触发协议：Nano 3 走 task="UPSCALE"（省略 aspect_ratio/thinking_level/background/output_format） */

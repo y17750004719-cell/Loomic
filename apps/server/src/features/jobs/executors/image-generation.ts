@@ -405,6 +405,7 @@ registerExecutor(
               decomposeLayers.call(provider, {
                 ...providerParams,
                 image,
+                signal: ctx.signal,
               }),
             );
           },

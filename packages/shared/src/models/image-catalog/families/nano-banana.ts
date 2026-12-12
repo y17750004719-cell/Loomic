@@ -1,6 +1,7 @@
 import {
   IMAGE_RATIOS,
   type ImageModelCapabilities,
+  type LayerDecompositionCapabilities,
 } from "../../../image-generation.js";
 import type {
   GeminiImageWireSpec,
@@ -68,6 +69,18 @@ const NANO_BASE_RATIOS = [
   "5:4",
 ];
 const NANO_EXTENDED_RATIOS = [...NANO_BASE_RATIOS, "1:4", "4:1", "1:8", "8:1"];
+const NANO_BANANA_3_LAYER_OPTIONS: LayerDecompositionCapabilities = {
+  maxPromptLength: 10_000,
+  numLayersRange: [3, 6],
+  defaultNumLayers: 4,
+  supportsNamedLayers: true,
+  maxLayerDescriptionLength: 500,
+  resolutions: ["1k", "2k", "4k"],
+  defaultResolution: "2k",
+  aspectRatios: ["auto", ...NANO_EXTENDED_RATIOS],
+  defaultAspectRatio: "auto",
+  supportsSeed: false,
+};
 const NANO_TIERS = ["1k", "2k", "4k", "auto"];
 const NANO_THINKING = {
   thinkingLevels: ["minimal", "medium", "high"],
@@ -196,6 +209,8 @@ export const NANO_BANANA_IMAGE_PROFILES: readonly ImageModelProfile[] = [
       backgrounds: ["auto", "opaque", "transparent"],
       svg: { modes: NANO_BASE.inputModes, reasoningEfforts: [] },
       nativeUpscale: true,
+      layerDecomposition: "prompt-multi-image",
+      layerDecompositionOptions: NANO_BANANA_3_LAYER_OPTIONS,
       requestFields: [
         "aspectRatio",
         "imageSize",
@@ -218,6 +233,7 @@ export const NANO_BANANA_IMAGE_PROFILES: readonly ImageModelProfile[] = [
     },
     openaiWire: {
       ...NANO_OPENAI_IMAGE_SIZE_WIRE,
+      supportsPromptMultiImageDecomposition: true,
       svgMode: "task-svg-layering",
       upscaleMode: "task-upscale",
       thinkingLevelField: { name: "thinking_level", casing: "upper" },
