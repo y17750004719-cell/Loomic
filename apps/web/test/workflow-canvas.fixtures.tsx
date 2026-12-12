@@ -1,3 +1,4 @@
+import { workflowCanvasFixture } from "./helpers/workflow-canvas-state";
 import "@testing-library/jest-dom/vitest";
 import assert from "node:assert/strict";
 import type { CanvasMenuActions } from "@/components/canvas/canvas-project-menu";
@@ -331,15 +332,9 @@ const output = (id: string) => ({
   createdAt: "2026-11-10T00:00:00Z",
 });
 export function canvas(): WorkflowCanvasDetail {
-  return {
-    id: "canvas-1",
-    name: "Workflow",
-    projectId: "project-1",
-    canvasType: "workflow",
-    version: 1,
-    content: {
-      format: "loomic-workflow",
-      version: 1,
+  return workflowCanvasFixture(
+    {},
+    {
       nodes: [
         {
           id: "generator",
@@ -368,9 +363,8 @@ export function canvas(): WorkflowCanvasDetail {
           targetHandle: "image",
         },
       ],
-      viewport: { x: 0, y: 0, zoom: 1 },
     },
-  };
+  );
 }
 export function show(
   detail = canvas(),

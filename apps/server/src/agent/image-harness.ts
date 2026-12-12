@@ -202,20 +202,19 @@ export function createImageHarness(deps: {
     runtime: unknown,
     signal?: AbortSignal,
   ) {
-    let dimensions = turn.dimensions.get(ref);
-    if (!dimensions) {
-      dimensions = deps.imageVision
-        .readImageBuffer(ref, runtime, signal)
-        .then(({ width, height, mimeType }) => ({
-          width,
-          height,
-          mimeType,
-          aspectRatio:
-            width && height ? referenceRatio(width, height) : undefined,
-        }))
-        .catch(() => ({}));
-      turn.dimensions.set(ref, dimensions);
-    }
+    const cached = turn.dimensions.get(ref);
+    if (cached) return cached;
+    const dimensions: Promise<Partial<OriginalRefEntry>> = deps.imageVision
+      .readImageBuffer(ref, runtime, signal)
+      .then(({ width, height, mimeType }) => ({
+        width,
+        height,
+        mimeType,
+        aspectRatio:
+          width && height ? referenceRatio(width, height) : undefined,
+      }))
+      .catch(() => ({}));
+    turn.dimensions.set(ref, dimensions);
     return dimensions;
   }
   const middleware = createMiddleware({

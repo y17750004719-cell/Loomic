@@ -19,11 +19,9 @@ import {
 
 import type { LocalClient } from "../../database/user.js";
 import { generatePreparedImage } from "../../generation/image-generation.js";
+import { imageOutputFields } from "../../generation/image-options.js";
 import { prepareCanonicalImageRequest } from "../../generation/image-request-service.js";
-import {
-  imageOutputFields,
-  imageRequestFields,
-} from "../../generation/image-request.js";
+import { imageRequestFields } from "../../generation/image-request.js";
 import {
   type AvailableModel,
   getAvailableImageModels,
@@ -246,9 +244,9 @@ export async function runImageGenerate(
     input,
   );
   let generationDetails = imageGenerationDetails(baseDetails, preference);
-  let supabaseClient: LocalClient | undefined;
+  let localClient: LocalClient | undefined;
   if (configurable.createUserClient && configurable.access_token) {
-    supabaseClient = configurable.createUserClient(configurable.access_token);
+    localClient = configurable.createUserClient(configurable.access_token);
   }
   const lap = (label: string, extra?: Record<string, unknown>) => {
     structuredLogger.info("image_generate_step", {
@@ -266,7 +264,7 @@ export async function runImageGenerate(
     const { resolved, errors } = await resolveAssetImages(
       input.inputImages,
       attachmentMap,
-      supabaseClient,
+      localClient,
       localStorageRoot,
     );
 
@@ -403,9 +401,9 @@ export async function runImageGenerate(
       }
     }
 
-    if (!assetId && supabaseClient && configurable.workspace_id) {
+    if (!assetId && localClient && configurable.workspace_id) {
       try {
-        assetId = await createAsset(supabaseClient, {
+        assetId = await createAsset(localClient, {
           workspaceId: configurable.workspace_id,
           ...(configurable.project_id
             ? { projectId: configurable.project_id }

@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import { ZhenzhenVideoSettings } from "@loomic/addon-zhenzhen/web/video-settings";
-import { getOpenAIImageCapabilities } from "@loomic/shared";
+import { resolveImageCapabilitiesForProtocol } from "@loomic/shared";
 import {
   act,
   cleanup,
@@ -124,7 +124,7 @@ describe("media preference popover", () => {
       ...imageA,
       id: `relay:${native}`,
       model: native,
-      imageCapabilities: getOpenAIImageCapabilities(native).imageCapabilities,
+      imageCapabilities: resolveImageCapabilitiesForProtocol(native, "openai"),
     };
     catalogs.fetchImageModels.mockResolvedValue({ models: [model] });
     localStorage.setItem(
@@ -363,8 +363,8 @@ describe("media preference popover", () => {
     const openai = {
       ...imageA,
       id: "openai/fixture:gpt-image-2",
-      optionsProvider: "openai",
-      supportsOutputFormat: true,
+      protocol: "openai-image",
+
       imageCapabilities: {
         ...imageA.imageCapabilities,
         outputFormats: ["jpg"],

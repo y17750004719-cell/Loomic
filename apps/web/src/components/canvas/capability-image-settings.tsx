@@ -5,6 +5,7 @@ import {
   IMAGE_ASPECT_RATIO_AUTO,
   type ImageBackground,
   type ImageComplexity,
+  type ImageGenerationMode,
   type ImageSvgReasoningEffort,
   getImageOutputFormats,
   isSupportedImageRequestSize,
@@ -12,11 +13,20 @@ import {
   supportsTransparentImageFormat,
 } from "@loomic/shared";
 import { useState } from "react";
+import type { ImageModelInfo } from "../../lib/server-api";
 import {
   type ImageSettingsValue,
   normalizeImageOutputOptionsForModel,
 } from "../../providers/image-options";
-import type { ImageProviderSettingsProps } from "../../providers/image-settings";
+
+type CapabilityImageSettingsProps = {
+  surface?: "canvas" | "preference";
+  disabled?: boolean;
+  model: ImageModelInfo | undefined;
+  value: ImageSettingsValue;
+  mode?: ImageGenerationMode;
+  onChange: (value: ImageSettingsValue) => void;
+};
 
 export function CapabilityImageSettings({
   surface,
@@ -25,7 +35,7 @@ export function CapabilityImageSettings({
   value,
   mode = "text-to-image",
   onChange,
-}: ImageProviderSettingsProps) {
+}: CapabilityImageSettingsProps) {
   const [sizeDraft, setSizeDraft] = useState<string>();
   const [durationDraft, setDurationDraft] = useState<string>();
   const [svgModelDraft, setSvgModelDraft] = useState<string>();

@@ -1,7 +1,5 @@
 import { isJobTerminal } from "./job-contracts.js";
 
-import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
 import type { ZodType } from "zod";
 
@@ -25,6 +23,7 @@ import {
   normalizeLoomicError,
   normalizeStreamEvent,
   normalizeWorkflowActions,
+  resolveImageCapabilitiesForProtocol,
   resolveRegionEditStrategy,
   runCancelResponseSchema,
   runCreateRequestSchema,
@@ -37,11 +36,6 @@ import {
   workspaceSettingsUpdateRequestSchema,
 } from "./index.js";
 import * as sharedExports from "./index.js";
-
-const databaseTypeSource = readFileSync(
-  new URL("./supabase/database.ts", import.meta.url),
-  "utf8",
-);
 
 describe("@loomic/shared contracts", () => {
   it("validates finite visible bounds and passes them through run requests", () => {
@@ -674,88 +668,100 @@ describe("@loomic/shared contracts", () => {
     expect(parsed.service).toBe("loomic-server");
   });
 
-  it("accepts canvasId as optional field", () => {
-    const result = runCreateRequestSchema.parse({
-      sessionId: "session-1",
-      conversationId: "conv-1",
-      prompt: "Hello",
-      canvasId: "canvas-1",
-    });
-    expect(result.canvasId).toBe("canvas-1");
-  });
-
-  it("succeeds without canvasId (backward compat)", () => {
-    const result = runCreateRequestSchema.parse({
-      sessionId: "session-1",
-      conversationId: "conv-1",
-      prompt: "Hello",
-    });
-    expect(result.canvasId).toBeUndefined();
-    expect(result.canvasVisibleBounds).toBeUndefined();
-  });
-
-  it("accepts optional attachments in run creation", () => {
-    const result = runCreateRequestSchema.parse({
-      sessionId: "session-1",
-      conversationId: "conv-1",
-      prompt: "Analyze this image",
-      attachments: [
-        {
-          assetId: "asset-123",
-          url: "https://example.com/image.png",
-          mimeType: "image/png",
-        },
-      ],
-    });
-    expect(result.attachments).toHaveLength(1);
-    expect(result.attachments?.[0]?.assetId).toBe("asset-123");
-  });
-
-  it("accepts optional image generation preference in run creation", () => {
-    const result = runCreateRequestSchema.parse({
-      sessionId: "session-1",
-      conversationId: "conv-1",
-      prompt: "Generate a campaign key visual",
-      imageGenerationPreference: {
-        mode: "manual",
-        models: ["google/nano-banana-2", "black-forest-labs/flux-kontext-pro"],
+  it.each([
+    {
+      name: "accepts canvasId as optional field",
+      input: {
+        prompt: "Hello",
+        canvasId: "canvas-1",
       },
-    });
-
-    expect(result.imageGenerationPreference?.mode).toBe("manual");
-    expect(result.imageGenerationPreference?.models).toEqual([
-      "google/nano-banana-2",
-    ]);
-  });
-
-  it("accepts optional mentions in run creation", () => {
-    const result = runCreateRequestSchema.parse({
-      sessionId: "session-1",
-      conversationId: "conv-1",
-      prompt: "参考品牌资产生成一张海报",
-      mentions: [
-        {
-          mentionType: "image-model",
-          id: "google/nano-banana-2",
-          label: "Nano Banana 2",
+      verify(result: ReturnType<typeof runCreateRequestSchema.parse>) {
+        expect(result.canvasId).toBe("canvas-1");
+      },
+    },
+    {
+      name: "succeeds without canvasId (backward compat)",
+      input: {
+        prompt: "Hello",
+      },
+      verify(result: ReturnType<typeof runCreateRequestSchema.parse>) {
+        expect(result.canvasId).toBeUndefined();
+        expect(result.canvasVisibleBounds).toBeUndefined();
+      },
+    },
+    {
+      name: "accepts optional attachments in run creation",
+      input: {
+        prompt: "Analyze this image",
+        attachments: [
+          {
+            assetId: "asset-123",
+            url: "https://example.com/image.png",
+            mimeType: "image/png",
+          },
+        ],
+      },
+      verify(result: ReturnType<typeof runCreateRequestSchema.parse>) {
+        expect(result.attachments).toHaveLength(1);
+        expect(result.attachments?.[0]?.assetId).toBe("asset-123");
+      },
+    },
+    {
+      name: "accepts optional image generation preference in run creation",
+      input: {
+        prompt: "Generate a campaign key visual",
+        imageGenerationPreference: {
+          mode: "manual",
+          models: [
+            "google/nano-banana-2",
+            "black-forest-labs/flux-kontext-pro",
+          ],
         },
-        {
+      },
+      verify(result: ReturnType<typeof runCreateRequestSchema.parse>) {
+        expect(result.imageGenerationPreference?.mode).toBe("manual");
+        expect(result.imageGenerationPreference?.models).toEqual([
+          "google/nano-banana-2",
+        ]);
+      },
+    },
+    {
+      name: "accepts optional mentions in run creation",
+      input: {
+        prompt: "参考品牌资产生成一张海报",
+        mentions: [
+          {
+            mentionType: "image-model",
+            id: "google/nano-banana-2",
+            label: "Nano Banana 2",
+          },
+          {
+            mentionType: "brand-kit-asset",
+            id: "brand-logo-1",
+            label: "Loomic 主 Logo",
+            assetType: "logo",
+            fileUrl: "https://example.com/logo.png",
+          },
+        ],
+      },
+      verify(result: ReturnType<typeof runCreateRequestSchema.parse>) {
+        expect(result.mentions).toHaveLength(2);
+        expect(result.mentions?.[0]?.mentionType).toBe("image-model");
+        expect(result.mentions?.[1]).toMatchObject({
           mentionType: "brand-kit-asset",
-          id: "brand-logo-1",
-          label: "Loomic 主 Logo",
           assetType: "logo",
           fileUrl: "https://example.com/logo.png",
-        },
-      ],
-    });
-
-    expect(result.mentions).toHaveLength(2);
-    expect(result.mentions?.[0]?.mentionType).toBe("image-model");
-    expect(result.mentions?.[1]).toMatchObject({
-      mentionType: "brand-kit-asset",
-      assetType: "logo",
-      fileUrl: "https://example.com/logo.png",
-    });
+        });
+      },
+    },
+  ])("$name", ({ input, verify }) => {
+    verify(
+      runCreateRequestSchema.parse({
+        sessionId: "session-1",
+        conversationId: "conv-1",
+        ...input,
+      }),
+    );
   });
 
   it("accepts sessionId and conversationId for run creation", () => {
@@ -1241,25 +1247,6 @@ describe("@loomic/shared contracts", () => {
       status: "accepted",
     });
   });
-
-  it("tracks server-owned thread_id in shared Supabase typings", () => {
-    expect(databaseTypeSource).toMatch(/thread_id:\s*string \| null/);
-  });
-
-  it("declares shared agent_runs persistence typings", () => {
-    expect(databaseTypeSource).toMatch(/agent_runs:\s*{/);
-    expect(databaseTypeSource).toMatch(/session_id:\s*string/);
-    expect(databaseTypeSource).toMatch(/thread_id:\s*string/);
-  });
-
-  it("tracks official langgraph persistence schema typings", () => {
-    expect(databaseTypeSource).toMatch(/langgraph:\s*{/);
-    expect(databaseTypeSource).toMatch(/checkpoint_migrations:\s*{/);
-    expect(databaseTypeSource).toMatch(/checkpoints:\s*{/);
-    expect(databaseTypeSource).toMatch(/checkpoint_blobs:\s*{/);
-    expect(databaseTypeSource).toMatch(/checkpoint_writes:\s*{/);
-    expect(databaseTypeSource).toMatch(/store:\s*{/);
-  });
 });
 
 type AssertTrue<T extends true> = T;
@@ -1289,21 +1276,6 @@ const agentRunsRowTracksSessionAndThread: AssertTrue<
 
 void chatSessionRowSupportsServerOwnedThreadId;
 void agentRunsRowTracksSessionAndThread;
-
-const langgraphCheckpointsRowMatchesOfficialSchema: AssertTrue<
-  Extends<
-    Database["langgraph"]["Tables"]["checkpoints"]["Row"],
-    {
-      thread_id: string;
-      checkpoint_ns: string;
-      checkpoint_id: string;
-      checkpoint: unknown;
-      metadata: unknown;
-    }
-  >
-> = true;
-
-void langgraphCheckpointsRowMatchesOfficialSchema;
 
 function getExportedSchema(name: string): ZodType {
   const candidate = (sharedExports as Record<string, unknown>)[name];
@@ -1458,3 +1430,29 @@ it("preserves upscale bindings and gates requests by image input capability", ()
     );
   }
 });
+
+it.each([
+  { backgrounds: undefined },
+  { backgrounds: ["opaque"] },
+  { backgrounds: ["transparent"] },
+] as const)(
+  "requires the declared transparent background for cutout (%j)",
+  ({ backgrounds }) => {
+    const model = "fixture-image";
+    const listed = {
+      id: `relay/images:${model}`,
+      providerId: "relay",
+      connectionId: "images",
+      model,
+      imageCapabilities: {
+        ...resolveImageCapabilitiesForProtocol("gpt-image-2", "openai"),
+        backgrounds,
+      },
+    };
+    expect(imageToolModelBindingFor(listed, "cutout")).toEqual(
+      backgrounds?.some((background) => background === "transparent")
+        ? { connectionId: "relay/images", modelId: model }
+        : undefined,
+    );
+  },
+);

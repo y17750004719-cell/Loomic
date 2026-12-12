@@ -1,3 +1,4 @@
+import type { AsyncImagePrediction } from "@loomic/addon-sdk";
 import { ZHENZHEN_CONFIG } from "../config.js";
 import { ZhenzhenVideoError } from "./errors.js";
 const VIDEO_API_BASE_URL = ZHENZHEN_CONFIG.baseUrl;
@@ -108,4 +109,74 @@ export async function uploadZhenzhenReference(
       "ZHENZHEN upload returned no media URL.",
     );
   return body.url;
+}
+
+export const TASK_STATUS: Readonly<
+  Partial<Record<string, AsyncImagePrediction["status"]>>
+> = {
+  NOT_START: "starting",
+  SUBMITTED: "starting",
+  QUEUED: "starting",
+  PENDING: "starting",
+  IN_PROGRESS: "processing",
+  PROCESSING: "processing",
+  SUCCESS: "succeeded",
+  SUCCEEDED: "succeeded",
+  FAILURE: "failed",
+  FAILED: "failed",
+  CANCELED: "canceled",
+  CANCELLED: "canceled",
+};
+
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value))
+    return value as Record<string, unknown>;
+}
+
+// Paid submissions have a single attempt; the caller handles provider receipts.
+export function submitZhenzhenTask(
+  fetchImpl: typeof fetch,
+  url: string,
+  apiKey: string,
+  body: unknown,
+) {
+  return fetchImpl(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+    redirect: "error",
+  });
+}
+
+export function queryZhenzhenTask(
+  fetchImpl: typeof fetch,
+  url: string,
+  apiKey: string,
+  signal?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(10_000);
+  return fetchImpl(url, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    redirect: "error",
+  });
+}
+
+export function readTaskQuery(
+  response: Response,
+  apiKey: string,
+  provider: string,
+) {
+  return readZhenzhenResponse(
+    response,
+    apiKey,
+    provider,
+    response.status === 429 || response.status >= 500
+      ? "provider_query_unavailable"
+      : "provider_query_failed",
+  );
 }

@@ -99,12 +99,3 @@ export function createMainAgentTools(
 
   return tools;
 }
-
-/** @deprecated Use createMainAgentTools + sub-agents instead */
-export function createPhaseATools(backend: BackendProtocol | BackendFactory) {
-  return [
-    createProjectSearchTool(backend),
-    createImageGenerateTool(),
-    createVideoGenerateTool(),
-  ] as const;
-}

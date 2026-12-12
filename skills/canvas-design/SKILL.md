@@ -116,7 +116,6 @@ Write a complete Python script, then execute it.
 2. execute: python3 generate.py
 3. Output: img.save("output.png")      ← 相对路径
 4. execute: pwd                        ← 获取当前工作目录的完整路径
-5. persist_sandbox_file filePath="{pwd输出}/output.png"
 ```
 
 **禁止使用绝对路径写文件**：
@@ -134,11 +133,6 @@ After generating the initial artwork, take a second pass:
 - Re-examine the code for alignment, spacing, color calibration
 - Refine rather than add — make existing composition more cohesive
 - The user expects "museum quality" — every detail matters
-
-## Step 3: Persist Output
-
-After generating the artwork file, use the `persist_sandbox_file` tool to upload
-it to persistent storage. This gives the user a downloadable URL.
 
 ## Important Notes
 

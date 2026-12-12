@@ -1,3 +1,4 @@
+import { workflowCanvasFixture } from "./helpers/workflow-canvas-state";
 import "@testing-library/jest-dom/vitest";
 import { LayerFrameNode } from "@/components/workflow/layer-frame/layer-frame-node";
 import { GenerationNode } from "@/components/workflow/nodes/generation-node";
@@ -164,20 +165,11 @@ it("shows the themed default swatch without overwriting a saved canvas color", (
 it("keeps graph and workspace rendering out of live viewport changes while updating the zoom display", () => {
   render(
     <WorkflowCanvasView
-      canvas={{
+      canvas={workflowCanvasFixture({
         id: "canvas",
         projectId: "project",
         name: "Viewport",
-        canvasType: "workflow",
-        version: 1,
-        content: {
-          format: "loomic-workflow",
-          version: 1,
-          nodes: [],
-          edges: [],
-          viewport: { x: 0, y: 0, zoom: 1 },
-        },
-      }}
+      })}
       accessToken="token"
       projectName="Viewport"
       imageModels={[]}

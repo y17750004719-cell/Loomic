@@ -123,14 +123,9 @@ TPS 以有 usage 且至少两个有效输出增量的对应样本计算：`sum(o
 
 ### 真实采样验收记录
 
-2026-11-04 使用 `apps/server/scripts/probe-context-metering.ts` 对当前三个可用连接各执行 20 次合成中文累积请求；另执行 15 次基线、512/1024 图片、工具和较长输出的场景请求。只保存路由、估算、usage、性能，不保存凭据、接口地址或回复文本。复测命令（在仓库根目录运行）：
+2026-11-04 对当前三个可用连接各执行 20 次合成中文累积请求；另执行 15 次基线、512/1024 图片、工具和较长输出的场景请求。只保存路由、估算、usage、性能，不保存凭据、接口地址或回复文本。
 
-```sh
-node --env-file=.env.local --import ./apps/server/node_modules/tsx/dist/loader.mjs apps/server/scripts/probe-context-metering.ts
-node --env-file=.env.local --import ./apps/server/node_modules/tsx/dist/loader.mjs apps/server/scripts/probe-context-metering.ts --scenarios
-```
-
-默认报告写入 `/tmp/loomic-context-metering-probe.json` 和 `/tmp/loomic-context-metering-scenarios.json`，可传输出路径。三连接均使用项目当前的 Responses 适配链路，这不是对所有供应商原生协议的覆盖。
+当时的报告写入 `/tmp/loomic-context-metering-probe.json` 和 `/tmp/loomic-context-metering-scenarios.json`。三连接均使用项目当前的 Responses 适配链路，这不是对所有供应商原生协议的覆盖。
 
 首次采样（修正流式碎片投影前）：
 

@@ -112,13 +112,13 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
           enabled: true,
         },
         {
-          providerId: "openai",
-          connectionId: "test-video",
+          providerId: "ZHENZHEN",
+          connectionId: "z-video",
           protocol: "openai-video",
           apiKey: "test-key",
-          baseUrl: "https://video.example.invalid/v1",
+          baseUrl: "https://api.seedance.nz/v1",
           capabilities: ["video"],
-          models: ["sora-2"],
+          models: ["zhenzhen-video-v31-fast"],
           enabled: true,
         },
       ],
@@ -266,8 +266,8 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
     const videoRequest = {
       ...request,
       node_id: "video",
-      model: "openai/test-video:sora-2",
-      duration: 4,
+      model: "ZHENZHEN/z-video:zhenzhen-video-v31-fast",
+      duration: 8,
       resolution: "720p",
       idempotency_key: "workflow-video-run",
       input_images: [
@@ -283,8 +283,8 @@ it("creates workflow projects by default and recovers an enqueued workflow task 
     const videoJob = videoQueued.json().job;
     expect(videoJob.payload).toMatchObject({
       node_id: "video",
-      model: "openai/test-video:sora-2",
-      duration: 4,
+      model: "ZHENZHEN/z-video:zhenzhen-video-v31-fast",
+      duration: 8,
       resolution: "720p",
     });
     const videoDuplicate = await app.inject({

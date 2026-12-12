@@ -1,0 +1,130 @@
+[
+  {
+    "key": "branding-design",
+    "label": "品牌设计",
+    "cases": [
+      {
+        "id": "ji5ey5l",
+        "title": "The ART & Cultural Arts Center",
+        "coverImageUrl": "/home-seeds/discovery/branding-design/cover.webp",
+        "authorName": "Studio Arken",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/branding-design.svg",
+        "viewCount": 549,
+        "likeCount": 7,
+        "prompt": "请基于 ART & Cultural Arts Center 这个灵感方向，为我做一套文化艺术中心品牌探索。输出品牌关键词、主视觉方向、海报延展和社交媒体视觉提案，整体气质要现代、文化感强、适合艺术活动传播。"
+      }
+    ]
+  },
+  {
+    "key": "poster-and-ads",
+    "label": "海报与广告",
+    "cases": [
+      {
+        "id": "n9d21de",
+        "title": "Vintage Car Poster",
+        "coverImageUrl": "/home-seeds/discovery/poster-and-ads/cover.webp",
+        "authorName": "Retro Workshop",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/poster-and-ads.svg",
+        "viewCount": 359919,
+        "likeCount": 286,
+        "prompt": "围绕 Vintage Car Poster 这个方向，帮我设计一组复古汽车主题海报。需要包含主海报、社交媒体方图版本和标题排版建议，整体风格偏复古、胶片感、适合活动宣传。"
+      }
+    ]
+  },
+  {
+    "key": "illustration",
+    "label": "插画",
+    "cases": [
+      {
+        "id": "bjde0nh",
+        "title": "Cat Tarot Cards",
+        "coverImageUrl": "/home-seeds/discovery/illustration/cover.webp",
+        "authorName": "Mochi Art",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/illustration.svg",
+        "viewCount": 2054,
+        "likeCount": 116,
+        "prompt": "参考 Cat Tarot Cards 这个主题，帮我扩展一套猫咪塔罗风格插画系列。请给出角色设定、牌面视觉语言、配色建议和可延展的周边方向。"
+      }
+    ]
+  },
+  {
+    "key": "ui-design",
+    "label": "UI设计",
+    "cases": [
+      {
+        "id": "tl8zzk0",
+        "title": "Fallout-themed cake shop website.",
+        "coverImageUrl": "/home-seeds/discovery/ui-design/cover.webp",
+        "authorName": "Pixel Forge",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/ui-design.svg",
+        "viewCount": 4338,
+        "likeCount": 192,
+        "prompt": "以 Fallout-themed cake shop website 为灵感，帮我设计一个末日废土风蛋糕店官网。输出首页信息架构、首屏视觉、商品卡片样式和核心配色建议。"
+      }
+    ]
+  },
+  {
+    "key": "character-design",
+    "label": "角色设计",
+    "cases": [
+      {
+        "id": "fbn3mss",
+        "title": "My Creepy Clown Avatar in Abandoned Circus Park",
+        "coverImageUrl": "/home-seeds/discovery/character-design/cover.webp",
+        "authorName": "Dark Carnival",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/character-design.svg",
+        "viewCount": 749,
+        "likeCount": 12,
+        "prompt": "请围绕 My Creepy Clown Avatar in Abandoned Circus Park 这个概念，帮我做一套诡异马戏团角色设计。包含角色设定、表情变化、服装元素和场景氛围建议。"
+      }
+    ]
+  },
+  {
+    "key": "storyboard-video",
+    "label": "影片与分镜",
+    "cases": [
+      {
+        "id": "ikqo02k",
+        "title": "Mixtapes Emotions !",
+        "coverImageUrl": "/home-seeds/discovery/storyboard-video/cover.webp",
+        "authorName": "Frame Studio",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/storyboard-video.svg",
+        "viewCount": 3057,
+        "likeCount": 49,
+        "prompt": "基于 Mixtapes Emotions 这个方向，帮我做一组音乐情绪短片分镜。需要拆出镜头节奏、情绪转场、标题卡和视觉风格建议，适合做 15 到 30 秒的短视频。"
+      }
+    ]
+  },
+  {
+    "key": "product-design",
+    "label": "产品设计",
+    "cases": [
+      {
+        "id": "a4ncmvb",
+        "title": "Product Visualization - Robot Hand ",
+        "coverImageUrl": "/home-seeds/discovery/product-design/cover.webp",
+        "authorName": "Future Lab",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/product-design.svg",
+        "viewCount": 769,
+        "likeCount": 27,
+        "prompt": "围绕 Product Visualization - Robot Hand 这个概念，帮我设计一组未来感机械手产品视觉。请给出产品卖点表达、主视觉构图、材质方向和电商展示图思路。"
+      }
+    ]
+  },
+  {
+    "key": "architecture-design",
+    "label": "建筑设计",
+    "cases": [
+      {
+        "id": "ng716s0",
+        "title": "Building a new website and learning how to AI",
+        "coverImageUrl": "/home-seeds/discovery/architecture-design/cover.webp",
+        "authorName": "Arc Design",
+        "authorAvatarUrl": "/home-seeds/discovery/avatars/architecture-design.svg",
+        "viewCount": 1453,
+        "likeCount": 24,
+        "prompt": "请以 Building a new website and learning how to AI 为起点，帮我设计一个面向建筑工作室的网站概念。输出网站结构、首页视觉、项目展示模块和整体建筑感风格建议。"
+      }
+    ]
+  }
+]

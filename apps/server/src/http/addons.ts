@@ -3,8 +3,11 @@ import { z } from "zod";
 import { providerAddons } from "../addons/registry.js";
 import type { RuntimeProviderConfigStore } from "../config/runtime-provider-config.js";
 import type { RequestAuthenticator } from "../database/user.js";
+import { requireAuth } from "./route-helpers.js";
 
 const updateSchema = z.object({ enabled: z.boolean() }).strict();
+
+const unauthorizedBody = { message: "Authentication required." };
 
 export async function registerAddonRoutes(
   app: FastifyInstance,
@@ -22,16 +25,16 @@ export async function registerAddonRoutes(
   }
 
   app.get("/api/addons", async (request, reply) => {
-    if (!(await options.auth.authenticate(request)))
-      return reply.code(401).send({ message: "Authentication required." });
+    if (!(await requireAuth(options.auth, request, reply, unauthorizedBody)))
+      return reply;
     return { addons: listAddons() };
   });
 
   app.patch<{ Params: { id: string } }>(
     "/api/addons/:id",
     async (request, reply) => {
-      if (!(await options.auth.authenticate(request)))
-        return reply.code(401).send({ message: "Authentication required." });
+      if (!(await requireAuth(options.auth, request, reply, unauthorizedBody)))
+        return reply;
       if (
         !providerAddons.some(
           ({ manifest }) => manifest.id === request.params.id,

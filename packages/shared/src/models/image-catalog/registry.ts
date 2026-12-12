@@ -1,14 +1,8 @@
 import type { ImageModelCapabilities } from "../../image-generation.js";
-import {
-  GPT_IMAGE_PROFILES,
-  legacyGptImageHints,
-} from "./families/gpt-image.js";
+import { GPT_IMAGE_PROFILES } from "./families/gpt-image.js";
 import {
   GENERIC_GEMINI_IMAGE_FALLBACK,
   NANO_BANANA_IMAGE_PROFILES,
-  isNanoBanana3Model,
-  isNanoBananaModel,
-  legacyGeminiSizeStrategy,
 } from "./families/nano-banana.js";
 import { SEEDREAM_IMAGE_PROFILES } from "./families/seedream.js";
 import type {
@@ -61,6 +55,19 @@ export function normalizeCatalogModelName(raw: string): NormalizedModelRef {
   return { raw, afterColon, leaf };
 }
 
+export function imageCatalogProtocol(
+  protocol?: string,
+): ImageCatalogProtocol | undefined {
+  switch (protocol) {
+    case "gemini":
+      return "gemini";
+    case "openai-image":
+    case "responses":
+    case "chat-completions":
+      return "openai";
+  }
+}
+
 export function resolveImageModelProfile(
   model: string,
 ): ImageModelProfile | undefined {
@@ -88,7 +95,7 @@ export function resolveImageModelView(
       ? matched
       : fallback;
   const override = profile.protocolOverrides?.[selectedProtocol];
-  let capabilities = { ...profile.capabilities };
+  const capabilities = { ...profile.capabilities };
   for (const field of override?.omitCapabilities ?? [])
     delete capabilities[field];
   Object.assign(
@@ -96,26 +103,6 @@ export function resolveImageModelView(
     override?.capabilities,
     profile.dynamicCapabilities?.(ref, selectedProtocol),
   );
-  if (
-    selectedProtocol === "gemini" &&
-    options?.isOfficialGoogle &&
-    profile.geminiWire?.advancedRequiresRelay
-  ) {
-    const {
-      backgrounds,
-      transparentBackground,
-      svg,
-      nativeUpscale,
-      ...raster
-    } = capabilities;
-    capabilities = {
-      ...raster,
-      outputFormats: raster.outputFormats.filter((format) => format !== "svg"),
-      requestFields: raster.requestFields?.filter(
-        (field) => field !== "background" && field !== "task",
-      ),
-    };
-  }
   for (const field of Object.keys(
     capabilities,
   ) as (keyof ImageModelCapabilities)[])
@@ -128,35 +115,6 @@ export function resolveImageModelView(
     openaiWire: profile.openaiWire ?? GENERIC_OPENAI_IMAGE_FALLBACK.openaiWire,
     geminiWire: profile.geminiWire ?? GENERIC_GEMINI_IMAGE_FALLBACK.geminiWire,
   };
-}
-
-export function resolveLegacyGeminiImageModelView(model: string) {
-  const view = resolveImageModelView(model, "gemini");
-  return {
-    ...view,
-    sizeStrategy: legacyGeminiSizeStrategy(model, view.sizeStrategy),
-  };
-}
-
-export function resolveLegacyOpenAIImageModelView(model: string) {
-  const view = resolveImageModelView(model, "openai");
-  const ref = normalizeCatalogModelName(model);
-  if (
-    view.profile.family === "nano-banana" &&
-    !isNanoBanana3Model(ref) &&
-    !isNanoBananaModel(ref)
-  ) {
-    return resolveImageModelView(model, "openai", {
-      profile: GENERIC_OPENAI_IMAGE_FALLBACK,
-    });
-  }
-  if (view.openaiWire.legacyFallbackWireQuality) {
-    return {
-      ...view,
-      capabilities: { ...view.capabilities, ...legacyGptImageHints(ref) },
-    };
-  }
-  return view;
 }
 
 export function resolveImageCapabilitiesForProtocol(

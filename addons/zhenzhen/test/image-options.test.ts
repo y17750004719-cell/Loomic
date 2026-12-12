@@ -115,26 +115,36 @@ describe("ZHENZHEN image contracts", () => {
     expect(
       getZhenzhenImageCapabilities(
         "ZHENZHEN/z-image:ZHENZHEN-IMAGE-G-V2.6-SUNBURST",
-      ),
-    ).toMatchObject({ supportsGifAnimation: true, supportsComplexity: true });
-    expect(
-      getZhenzhenImageCapabilities("zhenzhen-image-g-v2.6-lowprice"),
-    ).toMatchObject({ supportsGifAnimation: true, supportsComplexity: false });
-    expect(
-      getZhenzhenImageCapabilities("zhenzhen-image-g-v2.5-flare"),
+      ).imageCapabilities,
     ).toMatchObject({
-      supportsOutputFormat: true,
-      supportsGifAnimation: false,
+      outputFormats: expect.arrayContaining(["gif"]),
+      gif: expect.any(Object),
+      complexityLevels: ["low", "medium", "high"],
     });
+    expect(
+      getZhenzhenImageCapabilities("zhenzhen-image-g-v2.6-lowprice")
+        .imageCapabilities,
+    ).toMatchObject({
+      outputFormats: expect.arrayContaining(["gif"]),
+      gif: expect.any(Object),
+    });
+    expect(
+      getZhenzhenImageCapabilities("zhenzhen-image-g-v2.6-lowprice")
+        .imageCapabilities.complexityLevels,
+    ).toBeUndefined();
+    expect(
+      getZhenzhenImageCapabilities("zhenzhen-image-g-v2.5-flare")
+        .imageCapabilities,
+    ).toMatchObject({ outputFormats: ["png", "jpg", "webp"] });
     for (const model of [
       "gpt-image-2.6-flare",
       "zhenzhen-image-nb-2.1",
       "image2.6-custom",
       "zhenzhen-image-g-v2.60-sunburst",
     ])
-      expect(getZhenzhenImageCapabilities(model).supportsOutputFormat).toBe(
-        false,
-      );
+      expect(
+        getZhenzhenImageCapabilities(model).imageCapabilities.outputFormats,
+      ).toEqual([]);
   });
 
   it.each([

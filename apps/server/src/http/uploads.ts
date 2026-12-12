@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fileTypeFromBuffer } from "file-type";
+import { requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   assetSignedUrlResponseSchema,
-  unauthenticatedErrorResponseSchema,
   uploadResponseSchema,
 } from "@loomic/shared";
 
@@ -34,31 +33,23 @@ export async function registerUploadRoutes(
   // Upload a file
   app.post("/api/uploads", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const file = await request.file();
       if (!file) {
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "upload_failed",
-              message: "No file provided.",
-            },
-          }),
-        );
+        return sendDomainError(reply, 400, {
+          code: "upload_failed",
+          message: "No file provided.",
+        });
       }
 
       const mimeType = file.mimetype;
       if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "upload_failed",
-              message: `Unsupported file type: ${mimeType}. Allowed: ${[...ALLOWED_MIME_TYPES].join(", ")}`,
-            },
-          }),
-        );
+        return sendDomainError(reply, 400, {
+          code: "upload_failed",
+          message: `Unsupported file type: ${mimeType}. Allowed: ${[...ALLOWED_MIME_TYPES].join(", ")}`,
+        });
       }
 
       const fileBuffer = await file.toBuffer();
@@ -102,8 +93,8 @@ export async function registerUploadRoutes(
     "/api/uploads/:assetId/url",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const url = await options.uploadService.getAssetUrl(
           user,
@@ -123,8 +114,8 @@ export async function registerUploadRoutes(
     app.get<{ Params: { "*": string } }>(
       "/api/local-files/*",
       async (request, reply) => {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
         const [bucket, ...path] = request.params["*"].split("/");
         if (!bucket || path.length === 0) return reply.code(404).send();
         try {
@@ -171,10 +162,8 @@ export async function registerUploadRoutes(
       async handler(request, reply) {
         let file: OpenAssetFile | undefined;
         try {
-          const user = await options.auth.authenticate(request);
-          const { openAssetFile, getAssetFile } = options.uploadService;
-          if (!user || (!openAssetFile && !getAssetFile))
-            return sendUnauthorized(reply);
+          const user = await requireAuth(options.auth, request, reply);
+          if (!user) return reply;
           const size = Number(request.query.size);
           const previewSize =
             size === 256 || size === 768 || size === 2048 ? size : undefined;
@@ -185,32 +174,18 @@ export async function registerUploadRoutes(
                 message: "Use preview size 256, 768 or 2048.",
               },
             });
-          file = await openAssetFile?.(user, request.params.assetId);
-          const legacy =
-            !file && getAssetFile
-              ? await getAssetFile(user, request.params.assetId)
-              : undefined;
-          const mimeType =
-            file?.mimeType ?? legacy?.mimeType ?? "application/octet-stream";
+          const opened = await options.uploadService.openAssetFile(
+            user,
+            request.params.assetId,
+          );
+          file = opened;
+          const { mimeType, version, handle } = opened;
           if (kind === "preview" && !mimeType.startsWith("image/"))
             return reply.code(415).send();
-          const version =
-            file?.version ??
-            createHash("sha256")
-              .update(legacy?.buffer ?? "")
-              .digest("hex");
-          const handle = file?.handle;
           const preview =
             kind === "preview" && previewSize
               ? await getPreview(
-                  {
-                    mimeType,
-                    version,
-                    read: () =>
-                      handle
-                        ? handle.readFile()
-                        : Promise.resolve(legacy!.buffer),
-                  },
+                  { mimeType, version, read: () => handle.readFile() },
                   previewSize,
                 )
               : null;
@@ -246,7 +221,7 @@ export async function registerUploadRoutes(
               `attachment; filename="${media.mimeType.startsWith("video/") ? "video" : "image"}.${safe}"`,
             );
           }
-          if (file && kind === "file") reply.header("Accept-Ranges", "bytes");
+          if (kind === "file") reply.header("Accept-Ranges", "bytes");
           if (
             request.headers["if-none-match"]?.split(",").some((tag) => {
               const candidate = tag.trim();
@@ -258,11 +233,12 @@ export async function registerUploadRoutes(
           )
             return reply.code(304).send();
           reply.type(media.mimeType);
-          if (preview || !file) {
-            const buffer = preview?.buffer ?? legacy?.buffer;
+          if (preview) {
             if (request.method === "HEAD")
-              return reply.header("Content-Length", buffer?.length ?? 0).send();
-            return reply.send(buffer);
+              return reply
+                .header("Content-Length", preview.buffer.length)
+                .send();
+            return reply.send(preview.buffer);
           }
 
           const range =
@@ -309,8 +285,8 @@ export async function registerUploadRoutes(
     "/api/uploads/:assetId",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         await options.uploadService.deleteAsset(user, request.params.assetId);
 
@@ -360,35 +336,16 @@ function mimeTypeFromPath(path: string): string {
   }
 }
 
-function sendUnauthorized(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
-}
-
 function sendUploadError(error: unknown, reply: FastifyReply) {
   if (error instanceof UploadServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
 
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: "application_error",
-        message: "Internal server error.",
-      },
-    }),
-  );
+  return sendDomainError(reply, 500, {
+    code: "application_error",
+    message: "Internal server error.",
+  });
 }

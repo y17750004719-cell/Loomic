@@ -337,23 +337,37 @@ describe("provider model discovery and import", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it("authenticates discovery and import before accessing providers", async () => {
-    authenticated = false;
-    for (const method of ["GET", "PATCH"] as const) {
-      const response = await app.inject({
-        method,
-        url:
-          method === "GET"
-            ? "/api/provider-settings/models?connectionId=chat-test"
-            : "/api/provider-settings/connections/chat-test",
-        ...(method === "PATCH" ? { payload: { models: ["gpt-4"] } } : {}),
-      });
+  it.each([
+    {
+      method: "GET",
+      url: "/api/provider-settings/models?connectionId=chat-test",
+    },
+    {
+      method: "PATCH",
+      url: "/api/provider-settings/connections/chat-test",
+      payload: { models: ["gpt-4"] },
+    },
+    {
+      method: "POST",
+      url: "/api/provider-settings/models/preview",
+      payload: {
+        providerId: "preview",
+        protocol: "responses",
+        baseUrl: "https://preview.example.test",
+        apiKey: "temporary-secret",
+      },
+    },
+  ] as const)(
+    "authenticates $method $url before accessing providers",
+    async (request) => {
+      authenticated = false;
+      const response = await app.inject(request);
       expect(response.statusCode).toBe(401);
       expect(response.body).not.toContain(connection.apiKey);
-    }
-    expect(fetchModels).not.toHaveBeenCalled();
-    expect(onChange).not.toHaveBeenCalled();
-  });
+      expect(fetchModels).not.toHaveBeenCalled();
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
 
   it("creates same-name connections with generated IDs and keeps legacy updates on the original identity", async () => {
     const models = ["gpt-4", "dall-e-3", "sora-2"];
@@ -532,23 +546,6 @@ describe("provider model discovery and import", () => {
     });
     expect(response.statusCode).toBe(400);
     expect(fetchModels).not.toHaveBeenCalled();
-  });
-
-  it("authenticates temporary discovery before fetching", async () => {
-    authenticated = false;
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/provider-settings/models/preview",
-      payload: {
-        providerId: "preview",
-        protocol: "responses",
-        baseUrl: "https://preview.example.test",
-        apiKey: "temporary-secret",
-      },
-    });
-    expect(response.statusCode).toBe(401);
-    expect(fetchModels).not.toHaveBeenCalled();
-    expect(onChange).not.toHaveBeenCalled();
   });
 
   it.each(["responses", "chat-completions", "openai-image", "gemini"])(

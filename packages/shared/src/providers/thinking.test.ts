@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   getGeminiThinkingConfig,
-  getVertexThinkingOptions,
   resolveChatModelThinkingCapability,
 } from "./thinking.js";
 
@@ -190,51 +189,36 @@ describe("chat model thinking capability", () => {
   });
 });
 
-describe("Gemini and Vertex thinking parameters", () => {
+describe("Gemini thinking parameters", () => {
   it("honors explicit level rules without a base model", () => {
     const rule = { thinkingEfforts: ["high", "off", "on"] } as const;
     expect(getGeminiThinkingConfig("relay", undefined, "high", rule)).toEqual({
       includeThoughts: true,
       thinkingLevel: "HIGH",
     });
-    expect(getVertexThinkingOptions("relay", undefined, "high", rule)).toEqual({
-      thinkingLevel: "HIGH",
-    });
-    expect(
-      getVertexThinkingOptions("relay", undefined, "medium", rule),
-    ).toEqual({});
     expect(getGeminiThinkingConfig("relay", undefined, "on", rule)).toEqual({
       includeThoughts: true,
     });
   });
   it.each([
-    ["off", "MINIMAL", "LOW", 0],
-    ["low", "LOW", "LOW", 1024],
-    ["medium", "MEDIUM", "MEDIUM", 8192],
-    ["high", "HIGH", "HIGH", 24576],
-  ] as const)(
-    "maps %s for Gemini 3 and 2.5 Flash",
-    (effort, level, vertexLevel, budget) => {
-      expect(
-        getGeminiThinkingConfig("gemini-3-flash-preview", undefined, effort),
-      ).toEqual({
-        includeThoughts: effort !== "off",
-        thinkingLevel: level,
-      });
-      expect(
-        getGeminiThinkingConfig("gemini-2.5-flash", undefined, effort),
-      ).toEqual({
-        includeThoughts: effort !== "off",
-        thinkingBudget: budget,
-      });
-      expect(
-        getVertexThinkingOptions("gemini-3-flash-preview", undefined, effort),
-      ).toEqual({ thinkingLevel: vertexLevel });
-      expect(
-        getVertexThinkingOptions("gemini-2.5-flash", undefined, effort),
-      ).toEqual({ thinkingBudget: budget });
-    },
-  );
+    ["off", "MINIMAL", 0],
+    ["low", "LOW", 1024],
+    ["medium", "MEDIUM", 8192],
+    ["high", "HIGH", 24576],
+  ] as const)("maps %s for Gemini 3 and 2.5 Flash", (effort, level, budget) => {
+    expect(
+      getGeminiThinkingConfig("gemini-3-flash-preview", undefined, effort),
+    ).toEqual({
+      includeThoughts: effort !== "off",
+      thinkingLevel: level,
+    });
+    expect(
+      getGeminiThinkingConfig("gemini-2.5-flash", undefined, effort),
+    ).toEqual({
+      includeThoughts: effort !== "off",
+      thinkingBudget: budget,
+    });
+  });
 
   it("keeps the baseline for default and invalid efforts", () => {
     expect(
@@ -245,15 +229,6 @@ describe("Gemini and Vertex thinking parameters", () => {
     ).toEqual({ includeThoughts: true });
     expect(getGeminiThinkingConfig("gemini-2.5-pro", undefined, "off")).toEqual(
       { includeThoughts: true, thinkingBudget: -1 },
-    );
-    expect(
-      getVertexThinkingOptions("gemini-3.1-pro", undefined, "xhigh"),
-    ).toEqual({});
-    expect(getVertexThinkingOptions("gemini-2.5-pro", undefined, "on")).toEqual(
-      { thinkingBudget: -1 },
-    );
-    expect(getVertexThinkingOptions("gemini-2.5-pro", false, "low")).toEqual(
-      {},
     );
   });
 });

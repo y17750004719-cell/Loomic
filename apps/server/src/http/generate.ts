@@ -5,12 +5,11 @@ import {
   prepareCanonicalVideoRequest,
   toVideoJobPayload,
 } from "../generation/video-request-service.js";
+import { requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
   applicationErrorCodeSchema,
-  applicationErrorResponseSchema,
   canonicalImageRequestSchema,
-  unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import type {
@@ -144,17 +143,8 @@ export async function registerGenerateRoutes(
     "/api/agent/generate-image",
     { bodyLimit: 50 * 1024 * 1024 },
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       let payload: z.infer<typeof generateImageRequestSchema> &
         z.infer<typeof canonicalImageRequestSchema>;
@@ -179,17 +169,13 @@ export async function registerGenerateRoutes(
           ...canonicalImageRequestSchema.parse(rawOptions),
         };
       } catch (error) {
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "invalid_request",
-              message:
-                error instanceof z.ZodError
-                  ? error.issues.map((issue) => issue.message).join("; ")
-                  : "Invalid request body.",
-            },
-          }),
-        );
+        return sendDomainError(reply, 400, {
+          code: "invalid_request",
+          message:
+            error instanceof z.ZodError
+              ? error.issues.map((issue) => issue.message).join("; ")
+              : "Invalid request body.",
+        });
       }
 
       const model = payload.model ?? getDefaultImageModelId();
@@ -255,14 +241,10 @@ export async function registerGenerateRoutes(
         );
 
         if (message.includes("No provider registered")) {
-          return reply.code(400).send(
-            applicationErrorResponseSchema.parse({
-              error: {
-                code: "provider_not_configured",
-                message: "Image generation is not available.",
-              },
-            }),
-          );
+          return sendDomainError(reply, 400, {
+            code: "provider_not_configured",
+            message: "Image generation is not available.",
+          });
         }
 
         const invalidRequest = error instanceof z.ZodError;
@@ -271,18 +253,14 @@ export async function registerGenerateRoutes(
           (errorCode.success && imageClientErrorCodes.has(errorCode.data))
             ? 400
             : 502;
-        return reply.code(statusCode).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: invalidRequest
-                ? "invalid_request"
-                : errorCode.success
-                  ? errorCode.data
-                  : "provider_generation_failed",
-              message,
-            },
-          }),
-        );
+        return sendDomainError(reply, statusCode, {
+          code: invalidRequest
+            ? "invalid_request"
+            : errorCode.success
+              ? errorCode.data
+              : "provider_generation_failed",
+          message,
+        });
       }
     },
   );
@@ -292,42 +270,25 @@ export async function registerGenerateRoutes(
     "/api/agent/generate-video",
     { bodyLimit: 50 * 1024 * 1024 },
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       let payload: z.infer<typeof generateVideoRequestSchema>;
       try {
         payload = generateVideoRequestSchema.parse(request.body);
       } catch {
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "invalid_request",
-              message: "Invalid request body.",
-            },
-          }),
-        );
+        return sendDomainError(reply, 400, {
+          code: "invalid_request",
+          message: "Invalid request body.",
+        });
       }
 
       if (!options.jobService) {
-        return reply.code(503).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "service_unavailable",
-              message:
-                "Video generation is not available (job service not configured).",
-            },
-          }),
-        );
+        return sendDomainError(reply, 503, {
+          code: "service_unavailable",
+          message:
+            "Video generation is not available (job service not configured).",
+        });
       }
 
       try {
@@ -358,14 +319,10 @@ export async function registerGenerateRoutes(
         );
 
         if ("error" in result) {
-          return reply.code(502).send(
-            applicationErrorResponseSchema.parse({
-              error: {
-                code: "generation_failed",
-                message: result.error,
-              },
-            }),
-          );
+          return sendDomainError(reply, 502, {
+            code: "generation_failed",
+            message: result.error,
+          });
         }
 
         return reply.code(200).send({
@@ -379,11 +336,10 @@ export async function registerGenerateRoutes(
         });
       } catch (error) {
         if (error instanceof JobServiceError) {
-          return reply.code(error.statusCode).send(
-            applicationErrorResponseSchema.parse({
-              error: { code: error.code, message: error.message },
-            }),
-          );
+          return sendDomainError(reply, error.statusCode, {
+            code: error.code,
+            message: error.message,
+          });
         }
 
         const message =
@@ -394,14 +350,10 @@ export async function registerGenerateRoutes(
           imageClientErrorCodes.has(error.code)
             ? 400
             : 502;
-        return reply.code(status).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "generation_failed",
-              message,
-            },
-          }),
-        );
+        return sendDomainError(reply, status, {
+          code: "generation_failed",
+          message,
+        });
       }
     },
   );

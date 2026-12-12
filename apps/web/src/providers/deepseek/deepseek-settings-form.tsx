@@ -1,12 +1,17 @@
 "use client";
 
+import { parseModelListText } from "@/components/providers/parse-model-list";
+import {
+  ProviderApiKeyField,
+  ProviderModelsField,
+} from "@/components/providers/provider-fields";
+
 import { Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { ModelPicker } from "@/components/model-picker";
 import { ModelsList } from "@/components/models-list";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   type FetchModelsResponse,
   type ProviderSettingsConnection,
@@ -47,14 +52,7 @@ export function DeepSeekSettingsForm({
   const [modelText, setModelText] = useState(
     (connection?.models ?? DEFAULT_MODELS).join(", "),
   );
-  const models = [
-    ...new Set(
-      modelText
-        .split(",")
-        .map((model) => model.trim())
-        .filter(Boolean),
-    ),
-  ];
+  const models = [...new Set(parseModelListText(modelText))];
   const [enabled, setEnabled] = useState(connection?.enabled ?? true);
   const [webToolsEnabled, setWebToolsEnabled] = useState(
     connection?.webToolsEnabled ?? false,
@@ -190,49 +188,29 @@ export function DeepSeekSettingsForm({
         </dl>
       </header>
 
-      <div className="space-y-2">
-        <label htmlFor="deepseek-api-key" className="text-sm font-medium">
-          API key
-        </label>
-        <div className="flex gap-2">
-          <Input
-            id="deepseek-api-key"
-            type="password"
-            autoComplete="new-password"
-            value={apiKey}
-            placeholder={connection?.hasKey ? connection.keyPreview : "sk-..."}
-            onChange={(event) => {
-              setApiKey(event.target.value);
-              if (event.target.value) setClearApiKey(false);
-            }}
-          />
-          {connection?.hasKey && (
-            <Button
-              type="button"
-              variant={clearApiKey ? "secondary" : "ghost"}
-              size="icon-sm"
-              aria-label={
-                clearApiKey ? "Keep saved API key" : "Clear saved API key"
-              }
-              title={clearApiKey ? "Keep saved API key" : "Clear saved API key"}
-              onClick={() => {
-                setClearApiKey(!clearApiKey);
-                if (!clearApiKey) {
-                  setEnabled(false);
-                  setWebToolsEnabled(false);
-                }
-              }}
-            >
-              <Trash2 aria-hidden="true" />
-            </Button>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {connection?.hasKey
+      <ProviderApiKeyField
+        id="deepseek-api-key"
+        value={apiKey}
+        keyPreview={connection?.hasKey ? connection.keyPreview : undefined}
+        clearPending={clearApiKey}
+        clearTitle
+        onChange={(value) => {
+          setApiKey(value);
+          if (value) setClearApiKey(false);
+        }}
+        onClear={() => {
+          setClearApiKey(!clearApiKey);
+          if (!clearApiKey) {
+            setEnabled(false);
+            setWebToolsEnabled(false);
+          }
+        }}
+        help={
+          connection?.hasKey
             ? `Saved key: ${connection.keyPreview}`
-            : "The API key is stored in the existing provider settings."}
-        </p>
-      </div>
+            : "The API key is stored in the existing provider settings."
+        }
+      />
 
       <section aria-labelledby="deepseek-models-heading" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -273,23 +251,11 @@ export function DeepSeekSettingsForm({
         <p className="text-xs text-muted-foreground">
           Live model discovery is available after adding an API key.
         </p>
-        <details>
-          <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            Advanced: Edit models manually
-          </summary>
-          <div className="mt-2 space-y-1">
-            <Input
-              aria-label="DeepSeek model IDs"
-              value={modelText}
-              onChange={(event) => setModelText(event.target.value)}
-              className="font-mono text-xs"
-            />
-            <p className="text-xs text-muted-foreground">
-              Separate model IDs with commas. Save to apply manual edits or
-              clearing.
-            </p>
-          </div>
-        </details>
+        <ProviderModelsField
+          aria-label="DeepSeek model IDs"
+          value={modelText}
+          onChange={(event) => setModelText(event.target.value)}
+        />
       </section>
 
       <label className="flex items-center gap-2 text-sm">

@@ -65,16 +65,14 @@ export function buildUserMessage(
 function buildInputImagesXml(attachments: ImageAttachment[]): string | null {
   if (attachments.length === 0) return null;
 
-  const imageXml = attachments
-    .map((attachment, i) => {
-      const nameAttr = attachment.name
-        ? ` name="${escapeXmlAttribute(attachment.name)}"`
-        : "";
-      return `<image index="${i + 1}" asset_id="${escapeXmlAttribute(attachment.assetId)}" mime_type="${escapeXmlAttribute(attachment.mimeType)}"${nameAttr} />`;
-    })
-    .join("\n  ");
+  const imageXml = attachments.map((attachment, i) => {
+    const nameAttr = attachment.name
+      ? ` name="${escapeXmlAttribute(attachment.name)}"`
+      : "";
+    return `<image index="${i + 1}" asset_id="${escapeXmlAttribute(attachment.assetId)}" mime_type="${escapeXmlAttribute(attachment.mimeType)}"${nameAttr} />`;
+  });
 
-  return `<input_images count="${attachments.length}">\n  ${imageXml}\n</input_images>`;
+  return xmlSection("input_images", imageXml);
 }
 
 function buildMentionXmlBlocks(mentions: MessageMention[]): string[] {
@@ -87,16 +85,12 @@ function buildMentionXmlBlocks(mentions: MessageMention[]): string[] {
       mention.mentionType === "image-model",
   );
   if (mentionedModels.length > 0) {
-    const modelXml = mentionedModels
-      .map(
-        (mention, i) =>
-          `<model index="${i + 1}" id="${escapeXmlAttribute(mention.id)}" display_name="${escapeXmlAttribute(mention.label)}" />`,
-      )
-      .join("\n  ");
-
-    xmlBlocks.push(
-      `<human_image_model_mentions count="${mentionedModels.length}">\n  ${modelXml}\n</human_image_model_mentions>`,
+    const modelXml = mentionedModels.map(
+      (mention, i) =>
+        `<model index="${i + 1}" id="${escapeXmlAttribute(mention.id)}" display_name="${escapeXmlAttribute(mention.label)}" />`,
     );
+
+    xmlBlocks.push(xmlSection("human_image_model_mentions", modelXml));
   }
 
   const mentionedBrandKitAssets = mentions.filter(
@@ -106,23 +100,19 @@ function buildMentionXmlBlocks(mentions: MessageMention[]): string[] {
       mention.mentionType === "brand-kit-asset",
   );
   if (mentionedBrandKitAssets.length > 0) {
-    const assetXml = mentionedBrandKitAssets
-      .map((mention, i) => {
-        const textContentAttr =
-          mention.textContent != null
-            ? ` text_content="${escapeXmlAttribute(mention.textContent)}"`
-            : "";
-        const fileUrlAttr =
-          mention.fileUrl != null
-            ? ` file_url="${escapeXmlAttribute(mention.fileUrl)}"`
-            : "";
-        return `<brand_kit_asset index="${i + 1}" id="${escapeXmlAttribute(mention.id)}" type="${escapeXmlAttribute(mention.assetType)}" display_name="${escapeXmlAttribute(mention.label)}"${textContentAttr}${fileUrlAttr} />`;
-      })
-      .join("\n  ");
+    const assetXml = mentionedBrandKitAssets.map((mention, i) => {
+      const textContentAttr =
+        mention.textContent != null
+          ? ` text_content="${escapeXmlAttribute(mention.textContent)}"`
+          : "";
+      const fileUrlAttr =
+        mention.fileUrl != null
+          ? ` file_url="${escapeXmlAttribute(mention.fileUrl)}"`
+          : "";
+      return `<brand_kit_asset index="${i + 1}" id="${escapeXmlAttribute(mention.id)}" type="${escapeXmlAttribute(mention.assetType)}" display_name="${escapeXmlAttribute(mention.label)}"${textContentAttr}${fileUrlAttr} />`;
+    });
 
-    xmlBlocks.push(
-      `<human_brand_kit_mentions count="${mentionedBrandKitAssets.length}">\n  ${assetXml}\n</human_brand_kit_mentions>`,
-    );
+    xmlBlocks.push(xmlSection("human_brand_kit_mentions", assetXml));
   }
 
   // Skill mentions — tell the agent to read and follow the mentioned skill
@@ -131,18 +121,18 @@ function buildMentionXmlBlocks(mentions: MessageMention[]): string[] {
       mention.mentionType === "skill",
   );
   if (mentionedSkills.length > 0) {
-    const skillXml = mentionedSkills
-      .map(
-        (mention, i) =>
-          `<skill index="${i + 1}" id="${escapeXmlAttribute(mention.id)}" name="${escapeXmlAttribute(mention.label)}" slug="${escapeXmlAttribute(mention.slug)}">\nThe user explicitly requested this skill. Read \`/workspace-skills/${mention.slug}/SKILL.md\` for full instructions and follow them.\n</skill>`,
-      )
-      .join("\n  ");
-    xmlBlocks.push(
-      `<human_skill_mentions count="${mentionedSkills.length}">\n  ${skillXml}\n</human_skill_mentions>`,
+    const skillXml = mentionedSkills.map(
+      (mention, i) =>
+        `<skill index="${i + 1}" id="${escapeXmlAttribute(mention.id)}" name="${escapeXmlAttribute(mention.label)}" slug="${escapeXmlAttribute(mention.slug)}">\nThe user explicitly requested this skill. Read \`/workspace-skills/${mention.slug}/SKILL.md\` for full instructions and follow them.\n</skill>`,
     );
+    xmlBlocks.push(xmlSection("human_skill_mentions", skillXml));
   }
 
   return xmlBlocks;
+}
+
+function xmlSection(name: string, items: string[]) {
+  return `<${name} count="${items.length}">\n  ${items.join("\n  ")}\n</${name}>`;
 }
 
 function escapeXmlAttribute(value: string): string {
@@ -347,6 +337,16 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           now,
         );
       };
+      const markFailed = (error: unknown) => {
+        const event = toFailedEvent(runId, now, error);
+        run.status = "failed";
+        return event;
+      };
+      const failRun = async (error: unknown) => {
+        const event = markFailed(error);
+        await updatePersistedRunFailure(settlementService, run, now, error);
+        return event;
+      };
       if (signal.aborted) {
         yield await cancelEvent();
         return;
@@ -359,9 +359,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           "running",
         );
       } catch (error) {
-        const failedEvent = toFailedEvent(runId, now, error);
-        run.status = "failed";
-        yield failedEvent;
+        yield markFailed(error);
         return;
       }
 
@@ -375,31 +373,16 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             : null;
         rlog.lap("persistence_init");
       } catch (error) {
-        const failedEvent = toFailedEvent(runId, now, error);
-        run.status = "failed";
-        await updatePersistedRunFailure(settlementService, run, now, error);
-        yield failedEvent;
+        yield await failRun(error);
         return;
       }
 
       if (run.threadId && !persistence) {
-        const failedEvent = toFailedEvent(
-          runId,
-          now,
+        yield await failRun(
           new Error(
             "Local persistence is required for persisted agent threads.",
           ),
         );
-        run.status = "failed";
-        await updatePersistedRunFailure(
-          settlementService,
-          run,
-          now,
-          new Error(
-            "Local persistence is required for persisted agent threads.",
-          ),
-        );
-        yield failedEvent;
         return;
       }
 
@@ -540,10 +523,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           });
           rlog.lap("agent_factory_done");
         } catch (error) {
-          const failedEvent = toFailedEvent(runId, now, error);
-          run.status = "failed";
-          await updatePersistedRunFailure(settlementService, run, now, error);
-          yield failedEvent;
+          yield await failRun(error);
           return;
         }
 
@@ -724,10 +704,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
             yield await cancelEvent();
             return;
           }
-          const failedEvent = toFailedEvent(runId, now, error);
-          run.status = "failed";
-          await updatePersistedRunFailure(settlementService, run, now, error);
-          yield failedEvent;
+          yield await failRun(error);
           return;
         }
 
@@ -750,9 +727,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
                 now,
               );
             } catch (error) {
-              const failedEvent = toFailedEvent(runId, now, error);
-              run.status = "failed";
-              yield failedEvent;
+              yield markFailed(error);
               return;
             }
             yield synchronizedEvent;
@@ -775,8 +750,7 @@ export function createAgentRunService(options: CreateAgentRuntimeOptions) {
           structuredLogger.error("agent_runtime_stream_failed", {
             error: streamError,
           });
-          const failedEvent = toFailedEvent(runId, now, streamError);
-          run.status = "failed";
+          const failedEvent = markFailed(streamError);
           await updatePersistedRunFailure(
             settlementService,
             run,

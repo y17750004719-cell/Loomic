@@ -20,7 +20,7 @@ import { type ImageModelInfo, compositeLayerFrameApi } from "@/lib/server-api";
 import {
   type LayerDecompositionOptions,
   computeLayerCompositionSignature,
-  getOpenAIImageCapabilities,
+  resolveImageCapabilitiesForProtocol,
 } from "@loomic/shared";
 import {
   act,
@@ -67,10 +67,10 @@ it.each([
   },
 );
 
-vi.mock("@/lib/server-api", async (original) => ({
-  ...(await original<typeof import("@/lib/server-api")>()),
-  compositeLayerFrameApi: vi.fn(),
-}));
+vi.mock("@/lib/server-api", async (original) => {
+  const { mockServerApi } = await import("./helpers/mock-server-api");
+  return mockServerApi(original, { compositeLayerFrameApi: vi.fn() });
+});
 vi.mock("@/lib/env", () => ({
   getServerBaseUrl: () => "http://localhost:3001",
 }));
@@ -203,7 +203,7 @@ it("offers only supported API models for decomposition", async () => {
     providerId: "relay",
     connectionId: "images",
     protocol,
-    imageCapabilities: getOpenAIImageCapabilities(id).imageCapabilities,
+    imageCapabilities: resolveImageCapabilitiesForProtocol(id, "openai"),
   });
   const relay = model("seedream-v5.5/layer-decomposition");
   const view = render(
@@ -1255,8 +1255,10 @@ it("edits advanced controls at the rigid anchor and resets them on model change"
       model={{
         ...model,
         id: "seedream",
-        imageCapabilities: getOpenAIImageCapabilities("doubao-seedream-5-5")
-          .imageCapabilities,
+        imageCapabilities: resolveImageCapabilitiesForProtocol(
+          "doubao-seedream-5-5",
+          "openai",
+        ),
       }}
     />,
   );

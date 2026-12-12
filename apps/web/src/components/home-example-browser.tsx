@@ -189,7 +189,7 @@ export function HomeExampleBrowser({
 
   return (
     <div className="mt-4 w-full">
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      <div className="flex min-h-18 flex-wrap items-center justify-center gap-2 max-[360px]:min-h-28 sm:min-h-8">
         {categories.map((category) => {
           const active = category.key === currentSelection?.categoryKey;
           const disabled =

@@ -5,7 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HomeDiscoveryGallery } from "@/components/home-discovery-gallery";
-import { homeDiscoverySeedCategories } from "@/lib/home-discovery-seeds";
+import { loadHomeDiscoveryCategories } from "@/lib/home-discovery-library";
+
+const homeDiscoverySeedCategories = await loadHomeDiscoveryCategories();
 
 describe("HomeDiscoveryGallery", () => {
   afterEach(() => {
@@ -65,13 +67,11 @@ describe("HomeDiscoveryGallery", () => {
     );
 
     expect(onCaseSelect).toHaveBeenCalledWith({
-      authorAvatarUrl:
-        "https://jmcrxgenontlkxktpihl.supabase.co/storage/v1/object/public/project-assets/home-seeds/discovery/avatars/branding-design.svg",
+      authorAvatarUrl: "/home-seeds/discovery/avatars/branding-design.svg",
       authorName: "Studio Arken",
       categoryKey: "branding-design",
       categoryLabel: "品牌设计",
-      coverImageUrl:
-        "https://jmcrxgenontlkxktpihl.supabase.co/storage/v1/object/public/project-assets/home-seeds/discovery/branding-design/cover.webp",
+      coverImageUrl: "/home-seeds/discovery/branding-design/cover.webp",
       id: "ji5ey5l",
       likeCount: 7,
       prompt:

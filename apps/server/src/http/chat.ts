@@ -1,21 +1,20 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { isZodError, requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   chatMessageCreateRequestSchema,
   messageCreateResponseSchema,
   messageListResponseSchema,
   sessionCreateResponseSchema,
   sessionListResponseSchema,
   sessionStatsSchema,
-  unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import type { RequestAuthenticator } from "../database/user.js";
 import {
   type ChatService,
-  type MessagePage,
   ChatServiceError,
+  type MessagePage,
 } from "../features/chat/chat-service.js";
 
 export async function registerChatRoutes(
@@ -30,8 +29,8 @@ export async function registerChatRoutes(
     "/api/canvases/:canvasId/sessions",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const sessions = await options.chatService.listSessions(
           user,
@@ -52,8 +51,8 @@ export async function registerChatRoutes(
     "/api/canvases/:canvasId/sessions",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const body = request.body as { title?: string } | undefined;
         const session = await options.chatService.createSession(
@@ -76,8 +75,8 @@ export async function registerChatRoutes(
     "/api/sessions/:sessionId",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const body = request.body as { title?: string } | undefined;
         if (body?.title) {
@@ -100,8 +99,8 @@ export async function registerChatRoutes(
     "/api/sessions/:sessionId",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         await options.chatService.deleteSession(user, request.params.sessionId);
 
@@ -117,8 +116,8 @@ export async function registerChatRoutes(
     "/api/sessions/:sessionId/stats",
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
         const stats = await options.chatService.getSessionStats(
           user,
           request.params.sessionId,
@@ -136,8 +135,8 @@ export async function registerChatRoutes(
     Querystring: Record<string, unknown>;
   }>("/api/sessions/:sessionId/messages", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
       const { sessionId } = request.params;
       const page = parseMessagePage(request.query);
       const response = page
@@ -167,8 +166,8 @@ export async function registerChatRoutes(
     { bodyLimit: 10 * 1024 * 1024 }, // 10 MB — messages may include base64 image data from canvas selections
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const input = chatMessageCreateRequestSchema.parse(request.body);
         const message = await options.chatService.createMessage(
@@ -251,27 +250,12 @@ function parseMessagePage(
   return page;
 }
 
-function sendUnauthorized(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
-}
-
 function sendChatError(error: unknown, reply: FastifyReply) {
   if (error instanceof ChatServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
 
   if (isZodError(error)) {
@@ -281,23 +265,8 @@ function sendChatError(error: unknown, reply: FastifyReply) {
     });
   }
 
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: "application_error",
-        message: "Internal server error.",
-      },
-    }),
-  );
-}
-
-function isZodError(
-  error: unknown,
-): error is { issues: unknown[]; name: string } {
-  return (
-    error instanceof Error &&
-    error.name === "ZodError" &&
-    "issues" in error &&
-    Array.isArray(error.issues)
-  );
+  return sendDomainError(reply, 500, {
+    code: "application_error",
+    message: "Internal server error.",
+  });
 }

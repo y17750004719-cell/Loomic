@@ -1,11 +1,14 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import {
+  isZodError,
+  sendDomainError,
+  sendUnauthorized,
+} from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   runCancelResponseSchema,
   runCreateRequestSchema,
   runCreateResponseSchema,
-  unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import type { AgentRunService } from "../agent/runtime.js";
@@ -101,25 +104,17 @@ export async function registerRunRoutes(
       return reply.code(202).send(response);
     } catch (error) {
       if (error instanceof ThreadServiceError) {
-        return reply.code(error.statusCode).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: error.code,
-              message: error.message,
-            },
-          }),
-        );
+        return sendDomainError(reply, error.statusCode, {
+          code: error.code,
+          message: error.message,
+        });
       }
 
       if (error instanceof AgentRunPersistenceError) {
-        return reply.code(error.statusCode).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: error.code,
-              message: error.message,
-            },
-          }),
-        );
+        return sendDomainError(reply, error.statusCode, {
+          code: error.code,
+          message: error.message,
+        });
       }
 
       return handleZodError(error, reply);
@@ -149,17 +144,6 @@ function hasBearerAuthorization(
     : false;
 }
 
-function sendUnauthorized(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
-}
-
 function handleZodError(error: unknown, reply: FastifyReply) {
   if (isZodError(error)) {
     return reply.code(400).send({
@@ -169,15 +153,4 @@ function handleZodError(error: unknown, reply: FastifyReply) {
   }
 
   throw error;
-}
-
-function isZodError(
-  error: unknown,
-): error is { issues: unknown[]; name: string } {
-  return (
-    error instanceof Error &&
-    error.name === "ZodError" &&
-    "issues" in error &&
-    Array.isArray(error.issues)
-  );
 }

@@ -1,9 +1,11 @@
+import { usePreparedImageActionSource } from "@/components/workflow/utils/prepared-image-action-source";
 import type { ImageModelInfo } from "@/lib/server-api";
 import { imageActionAdapters } from "@/providers/addons";
 import type { WorkflowActions } from "@loomic/shared";
 import {
   act,
   fireEvent,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -28,7 +30,7 @@ const model: ImageModelInfo = {
   description: "fixture",
   imageCapabilities: {
     supportsEditMask: true,
-    transparentBackground: true,
+    backgrounds: ["transparent"],
     outputFormats: ["png"],
     qualities: [],
     resolutions: [],
@@ -334,6 +336,51 @@ it.skipIf(!hasRunningHub).each(["addon", "model"] as const)(
     }
     expect(oldSubmit).not.toHaveBeenCalled();
     expect(api.uploadFile).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.skipIf(!hasRunningHub)(
+  "retries an addon preparation after switching through a model source",
+  async () => {
+    const adapter = imageActionAdapters.find(
+      ({ sourceType }) => sourceType === "runninghub",
+    );
+    if (!adapter) throw new Error("Missing RunningHub adapter");
+    const prepared = { label: "Region edit", submit: vi.fn() };
+    const prepare = vi
+      .spyOn(adapter, "prepare")
+      .mockRejectedValueOnce(new Error("Temporary preparation failure"))
+      .mockResolvedValueOnce(prepared);
+    const source = {
+      type: "runninghub",
+      variant: "workflow",
+      definitionId: "definition",
+    } as const;
+    const initialProps: { key: string; source: WorkflowActions["erase"] } = {
+      key: "addon",
+      source,
+    };
+    const { result, rerender } = renderHook(
+      ({ key, source }) =>
+        usePreparedImageActionSource(key, "token", "erase", source, "Failed"),
+      { initialProps },
+    );
+
+    await waitFor(() =>
+      expect(result.current.current?.error).toBe(
+        "Temporary preparation failure",
+      ),
+    );
+    rerender({ key: "model", source: binding });
+    expect(result.current.current).toBeUndefined();
+    expect(prepare).toHaveBeenCalledTimes(1);
+
+    rerender({ key: "addon", source });
+    await waitFor(() => expect(result.current.current?.result).toBe(prepared));
+    expect(prepare.mock.calls).toEqual([
+      ["token", "erase", source],
+      ["token", "erase", source],
+    ]);
   },
 );
 

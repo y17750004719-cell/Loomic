@@ -11,7 +11,6 @@ import sharp from "sharp";
 import { regionEditInstruction } from "../../../agent/erase-instruction.js";
 import { sanitizeSvg } from "../../../lib/svg-sanitizer.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
-import { restoreJobMedia } from "../../uploads/inline-media.js";
 import {
   executeLayerDecompositionJob,
   finalizeLayerDecompositionJob,
@@ -19,6 +18,16 @@ import {
   readLayerDecompositionCanvasMetadata,
 } from "../layer-decomposition.js";
 import { layerFrameAssets } from "../layer-frame-assets.js";
+import {
+  PROVIDER_WAIT_MS,
+  executorHeartbeat,
+  findGeneratedAsset,
+  pollProviderPrediction,
+  predictionFields,
+  restoreExecutorMedia,
+  submissionFields,
+  writeGeneratedBuffer,
+} from "./executor-shared.js";
 
 import { getImageAddon } from "../../../addons/registry.js";
 import { fromImageJobPayload } from "../../../generation/image-request-service.js";
@@ -27,7 +36,6 @@ import {
   getImageProvider,
   resolveImageProviderName,
 } from "../../../generation/providers/registry.js";
-import { getPredictionOutputUrl } from "../../../generation/providers/replicate-image.js";
 import type {
   AsyncImagePrediction,
   GeneratedImage,
@@ -37,15 +45,11 @@ import type {
 import {
   downloadImageBuffer,
   getImageDimensions,
+  getPredictionOutputUrl,
   invokeProvider,
-  providerDelay,
 } from "../../../generation/utils.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
-import {
-  localAssetUrl,
-  readLocalAsset,
-  writeLocalAsset,
-} from "../../uploads/upload-service.js";
+import { localAssetUrl } from "../../uploads/upload-service.js";
 import {
   eraseProvider,
   prepareEraseAssets,
@@ -60,8 +64,6 @@ import { buildUpscaleGenerateParams } from "../upscale-request.js";
 
 import { remoteCancellation } from "./remote-cancellation.js";
 
-const MAX_PROVIDER_WAIT_MS = 30 * 60 * 1000;
-const PROVIDER_POLL_INTERVAL_MS = 5_000;
 const IMAGE_VISIBILITY_TIMEOUT_SECONDS = 120;
 
 type PersistedProviderOutput = {
@@ -110,6 +112,30 @@ function getFileExtension(mimeType: string): string {
   return "png";
 }
 
+function logImageQueryRetry(
+  jobId: string,
+  predictionId: string,
+  error: unknown,
+) {
+  structuredLogger.warn("image_job_provider_query_retrying", {
+    jobId,
+    predictionId,
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+function providerImageFailure(
+  action: string,
+  status: string,
+  error?: string | null,
+) {
+  const canceled = status === "canceled";
+  return new ImageJobError(
+    canceled ? "provider_generation_canceled" : "provider_generation_failed",
+    `供应商${action}${canceled ? "已取消" : "失败"}：${error ?? "未提供具体原因"}`,
+  );
+}
+
 async function pollLayerDecomposition(
   provider: ImageProvider,
   getPrediction: NonNullable<ImageProvider["getLayerDecompositionPrediction"]>,
@@ -119,51 +145,40 @@ async function pollLayerDecomposition(
   signal: AbortSignal | undefined,
   cancellation: ReturnType<typeof remoteCancellation> | undefined,
 ) {
-  const deadline = Date.parse(createdAt) + MAX_PROVIDER_WAIT_MS;
-  while (Date.now() < deadline) {
-    signal?.throwIfAborted();
-    const cancel = provider.cancelPrediction?.bind(provider);
-    if (cancel) await cancellation?.request(() => cancel(predictionId, signal));
-    const prediction = await invokeProvider(signal, () =>
-      getPrediction(predictionId, signal),
-    ).catch((error: unknown) => {
+  signal?.throwIfAborted();
+  const cancel = provider.cancelPrediction?.bind(provider);
+  const prediction = await pollProviderPrediction({
+    deadline: Date.parse(createdAt) + PROVIDER_WAIT_MS,
+    query: () => getPrediction(predictionId, signal),
+    signal,
+    cancel: cancel
+      ? () => {
+          signal?.throwIfAborted();
+          return cancel(predictionId, signal);
+        }
+      : undefined,
+    cancellation,
+    onQueryError(error, retry) {
       signal?.throwIfAborted();
-      const code = (error as { code?: string })?.code;
-      if (
-        code === "provider_query_network_error" ||
-        code === "provider_query_unavailable"
-      ) {
-        structuredLogger.warn("image_job_provider_query_retrying", {
-          jobId,
-          predictionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return undefined;
+      if (retry) {
+        logImageQueryRetry(jobId, predictionId, error);
+        return;
       }
-      if (code === "invalid_output") throw error;
+      if ((error as { code?: string })?.code === "invalid_output") throw error;
       throw new ImageJobError(
         "provider_query_failed",
         `供应商拆图层任务查询失败：${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
       );
-    });
-    if (prediction) {
-      await cancellation?.observe(prediction.status);
-      if (prediction.status === "succeeded") {
-        if (!prediction.layers || prediction.layers.length < 2)
-          throw new ImageJobError("invalid_output", "供应商未返回完整图层。");
-        return prediction.layers;
-      }
-      if (prediction.status === "canceled" || prediction.status === "failed")
-        throw new ImageJobError(
-          prediction.status === "canceled"
-            ? "provider_generation_canceled"
-            : "provider_generation_failed",
-          `供应商拆图层${prediction.status === "canceled" ? "已取消" : "失败"}：${prediction.error ?? "未提供具体原因"}`,
-        );
-    }
-    await providerDelay(PROVIDER_POLL_INTERVAL_MS, signal);
+    },
+  });
+  if (prediction?.status === "succeeded") {
+    if (!prediction.layers || prediction.layers.length < 2)
+      throw new ImageJobError("invalid_output", "供应商未返回完整图层。");
+    return prediction.layers;
   }
+  if (prediction)
+    throw providerImageFailure("拆图层", prediction.status, prediction.error);
   signal?.throwIfAborted();
   await cancellation?.stopWithoutConfirmation();
   throw new ImageJobError(
@@ -272,10 +287,7 @@ registerExecutor(
         } else {
           const { data, error } = await admin
             .from("background_jobs")
-            .update({
-              generation_started_at: new Date().toISOString(),
-              vendor_name: provider.name,
-            })
+            .update(submissionFields(provider.name))
             .eq("id", jobId)
             .is("generation_started_at", null)
             .select("id")
@@ -287,9 +299,10 @@ registerExecutor(
             );
         }
       };
-      const heartbeat = setInterval(() => {
-        void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
-      }, IMAGE_VISIBILITY_TIMEOUT_SECONDS * 500);
+      const heartbeat = executorHeartbeat(
+        ctx,
+        IMAGE_VISIBILITY_TIMEOUT_SECONDS,
+      );
       try {
         if (
           createLayerDecompositionPrediction &&
@@ -347,10 +360,7 @@ registerExecutor(
             createdAt = new Date().toISOString();
             const { error } = await admin
               .from("background_jobs")
-              .update({
-                vendor_prediction_id: predictionId,
-                vendor_prediction_created_at: createdAt,
-              })
+              .update(predictionFields(predictionId, createdAt))
               .eq("id", jobId);
             if (error)
               throw new ImageJobError(
@@ -406,18 +416,9 @@ registerExecutor(
       }
     }
     if (payload.input_images?.length) {
-      payload.input_images = await restoreJobMedia(
+      payload.input_images = await restoreExecutorMedia(
+        ctx,
         payload.input_images,
-        ctx.env.localStorageRoot,
-        (id) => {
-          const row = ctx
-            .getAdminClient()
-            .database.sqlite.prepare(
-              "SELECT data FROM asset_objects WHERE id=?",
-            )
-            .get(id) as { data: string } | undefined;
-          return row ? JSON.parse(row.data) : undefined;
-        },
       );
     }
     const edit =
@@ -469,9 +470,10 @@ registerExecutor(
     const provider = prepared.provider;
     let params: ImageGenerateParams = prepared.params;
 
-    const heartbeatTimer = setInterval(() => {
-      void ctx.renewVt(IMAGE_VISIBILITY_TIMEOUT_SECONDS);
-    }, IMAGE_VISIBILITY_TIMEOUT_SECONDS * 500);
+    const heartbeatTimer = executorHeartbeat(
+      ctx,
+      IMAGE_VISIBILITY_TIMEOUT_SECONDS,
+    );
 
     try {
       let generated = isPersistedOutput(jobRow.vendor_output)
@@ -629,10 +631,7 @@ registerExecutor(
         else {
           const start = admin
             .from("background_jobs")
-            .update({
-              generation_started_at: new Date().toISOString(),
-              vendor_name: providerName,
-            })
+            .update(submissionFields(providerName))
             .eq("id", jobId);
           const { error, data: claimed } = edit
             ? await start
@@ -652,11 +651,12 @@ registerExecutor(
         ctx.signal?.throwIfAborted();
         if (ctx.signal) params.signal = ctx.signal;
 
-        if (provider.createPrediction && provider.getPrediction) {
+        const createPrediction = provider.createPrediction?.bind(provider);
+        if (createPrediction && provider.getPrediction) {
           let prediction: AsyncImagePrediction;
           try {
             prediction = await invokeProvider(ctx.signal, () =>
-              provider.createPrediction!(params),
+              createPrediction(params),
             );
           } catch (error) {
             throw new ImageJobError(
@@ -669,10 +669,7 @@ registerExecutor(
           submittedPrediction = prediction;
           const { error: persistError } = await admin
             .from("background_jobs")
-            .update({
-              vendor_prediction_id: predictionId,
-              vendor_prediction_created_at: new Date().toISOString(),
-            })
+            .update(predictionFields(predictionId))
             .eq("id", jobId);
           if (persistError) {
             throw new ImageJobError(
@@ -702,7 +699,10 @@ registerExecutor(
       }
 
       if (!generated && predictionId) {
-        if (!provider.getPrediction) {
+        const pendingId = predictionId;
+        const getPrediction = provider.getPrediction?.bind(provider);
+        const cancelPrediction = provider.cancelPrediction?.bind(provider);
+        if (!getPrediction) {
           throw new ImageJobError(
             "provider_recovery_unavailable",
             `Provider ${providerName} cannot resume prediction ${predictionId}`,
@@ -713,87 +713,54 @@ registerExecutor(
             (jobRow.generation_started_at as string | null) ??
             new Date().toISOString(),
         );
-        const deadline = createdAt + MAX_PROVIDER_WAIT_MS;
-
-        while (Date.now() < deadline) {
-          if (provider.cancelPrediction)
-            await cancellation?.request(() =>
-              provider.cancelPrediction!(predictionId!, ctx.signal),
-            );
-          let prediction: AsyncImagePrediction;
-          try {
-            prediction =
-              submittedPrediction ??
-              (await invokeProvider(ctx.signal, () =>
-                ctx.signal
-                  ? provider.getPrediction!(predictionId!, ctx.signal)
-                  : provider.getPrediction!(predictionId!),
-              ));
-            submittedPrediction = undefined;
-          } catch (error) {
-            const code = (error as { code?: string })?.code;
-            if (
-              code !== "provider_query_network_error" &&
-              code !== "provider_query_unavailable"
-            ) {
-              throw new ImageJobError(
-                "provider_query_failed",
-                `供应商任务查询失败：${error instanceof Error ? error.message : String(error)}`,
-                { cause: error },
-              );
+        const prediction = await pollProviderPrediction({
+          deadline: createdAt + PROVIDER_WAIT_MS,
+          query: () =>
+            ctx.signal
+              ? getPrediction(pendingId, ctx.signal)
+              : getPrediction(pendingId),
+          initial: submittedPrediction,
+          signal: ctx.signal,
+          cancel: cancelPrediction
+            ? () => cancelPrediction(pendingId, ctx.signal)
+            : undefined,
+          cancellation,
+          onQueryError(error, retry) {
+            if (retry) {
+              logImageQueryRetry(jobId, pendingId, error);
+              return;
             }
-            structuredLogger.warn("image_job_provider_query_retrying", {
-              jobId,
-              predictionId,
-              error: error instanceof Error ? error.message : String(error),
-            });
-            await providerDelay(PROVIDER_POLL_INTERVAL_MS, ctx.signal);
-            continue;
-          }
-
-          await cancellation?.observe(prediction.status);
-          if (prediction.status === "succeeded") {
-            const url = getPredictionOutputUrl(prediction.output);
-            if (!url) {
-              throw new ImageJobError(
-                "provider_generation_failed",
-                "供应商返回成功状态，但没有返回图片地址。",
-              );
-            }
-            const addon = getImageAddon(model);
-            const dimensions = addon
-              ? addon.imageDimensions(params)
-              : getImageDimensions(params);
-            generated = {
-              url,
-              mimeType:
-                params.outputFormat === "gif"
-                  ? "image/gif"
-                  : params.outputFormat === "jpg"
-                    ? "image/jpeg"
-                    : params.outputFormat === "webp"
-                      ? "image/webp"
-                      : params.outputFormat === "svg"
-                        ? "image/svg+xml"
-                        : "image/png",
-              ...dimensions,
-            };
-            await persistProviderOutput(admin, jobId, generated);
-            break;
-          }
-
-          if (
-            prediction.status === "failed" ||
-            prediction.status === "canceled"
-          ) {
             throw new ImageJobError(
-              prediction.status === "canceled"
-                ? "provider_generation_canceled"
-                : "provider_generation_failed",
-              `供应商生图${prediction.status === "canceled" ? "已取消" : "失败"}：${prediction.error ?? "未提供具体原因"}`,
+              "provider_query_failed",
+              `供应商任务查询失败：${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            );
+          },
+        });
+        if (prediction?.status === "succeeded") {
+          const url = getPredictionOutputUrl(prediction.output);
+          if (!url) {
+            throw new ImageJobError(
+              "provider_generation_failed",
+              "供应商返回成功状态，但没有返回图片地址。",
             );
           }
-          await providerDelay(PROVIDER_POLL_INTERVAL_MS, ctx.signal);
+          const addon = getImageAddon(model);
+          const dimensions = addon
+            ? addon.imageDimensions(params)
+            : getImageDimensions(params);
+          generated = {
+            url,
+            mimeType: getMimeType(params.outputFormat, "image/png"),
+            ...dimensions,
+          };
+          await persistProviderOutput(admin, jobId, generated);
+        } else if (prediction) {
+          throw providerImageFailure(
+            "生图",
+            prediction.status,
+            prediction.error,
+          );
         }
 
         if (!generated) {
@@ -885,44 +852,9 @@ registerExecutor(
       }
       lap("image_download_done");
 
-      const localMode = ctx.env.authMode === "local";
       const objectPath = `${workspaceId}/generated/${jobId}.${getFileExtension(generated.mimeType)}`;
       try {
-        if (localMode) {
-          try {
-            await (ctx.assetStorage?.write(
-              "project-assets",
-              objectPath,
-              buffer,
-            ) ??
-              writeLocalAsset(
-                ctx.env.localStorageRoot,
-                "project-assets",
-                objectPath,
-                buffer,
-              ));
-          } catch (error) {
-            if (
-              (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-              !buffer.equals(
-                await readLocalAsset(
-                  ctx.env.localStorageRoot,
-                  "project-assets",
-                  objectPath,
-                ),
-              )
-            )
-              throw error;
-          }
-        } else {
-          const { error: uploadError } = await admin.storage
-            .from("project-assets")
-            .upload(objectPath, buffer, {
-              contentType: generated.mimeType,
-              upsert: true,
-            });
-          if (uploadError) throw uploadError;
-        }
+        await writeGeneratedBuffer(ctx, objectPath, buffer);
       } catch (error) {
         throw new ImageJobError(
           "storage_upload_failed",
@@ -933,12 +865,8 @@ registerExecutor(
       lap("storage_upload_done");
 
       let assetId: string | undefined;
-      const { data: existingAsset, error: lookupError } = await admin
-        .from("asset_objects")
-        .select("id")
-        .eq("bucket", "project-assets")
-        .eq("object_path", objectPath)
-        .maybeSingle();
+      const { data: existingAsset, error: lookupError } =
+        await findGeneratedAsset(admin, objectPath);
       if (lookupError) {
         throw new ImageJobError(
           "asset_record_failed",
@@ -971,15 +899,10 @@ registerExecutor(
       }
 
       lap("asset_record_done");
-      const signedUrl = localMode
-        ? localAssetUrl(`http://localhost:${ctx.env.port}`, assetId)
-        : await createSignedUrl(admin, objectPath);
-      if (!signedUrl) {
-        throw new ImageJobError(
-          "storage_signed_url_failed",
-          "图片已存储，但未能创建访问链接。",
-        );
-      }
+      const signedUrl = localAssetUrl(
+        `http://localhost:${ctx.env.port}`,
+        assetId,
+      );
 
       const mediaResult = {
         asset_id: assetId,
@@ -1038,20 +961,4 @@ async function persistProviderOutput(
       `Failed to save generated image result: ${error.message}`,
     );
   }
-}
-
-async function createSignedUrl(
-  admin: ReturnType<ExecutorContext["getAdminClient"]>,
-  objectPath: string,
-): Promise<string> {
-  const { data, error } = await admin.storage
-    .from("project-assets")
-    .createSignedUrl(objectPath, 3600);
-  if (error || !data?.signedUrl) {
-    throw new ImageJobError(
-      "storage_signed_url_failed",
-      `图片已存储，但访问链接创建失败：${error?.message ?? "no URL returned"}`,
-    );
-  }
-  return data.signedUrl;
 }

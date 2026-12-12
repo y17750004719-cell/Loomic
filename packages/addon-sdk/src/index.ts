@@ -1,3 +1,5 @@
+export type * from "./media-types.js";
+
 /** Build-time contracts only. Provider capability schemas belong to each add-on. */
 export interface AddonManifest {
   id: string;
@@ -218,15 +220,19 @@ export interface JobPolicy {
   cancel: "immediate" | "remote-ack" | "provider-remote-ack";
   failureMode: "fail" | "retry";
 }
-export interface CanvasHost<Node = unknown, Job = unknown> {
+export interface CanvasHost<Node = unknown, Job = unknown, Edge = unknown> {
   accessToken: string;
   canvas: { id: string; projectId: string };
   nodesRef: { current: Node[] };
-  edgesRef: { current: unknown[] };
-  setEdges(update: (edges: unknown[]) => unknown[]): void;
+  edgesRef: { current: Edge[] };
+  setEdges(update: (edges: Edge[]) => Edge[]): void;
   updateNodeData(nodeId: string, patch: Record<string, unknown>): void;
   cancelJob(jobId: string): Promise<void>;
-  availableImages: { assetId: string; label: string }[];
+  availableImages: {
+    assetId: string;
+    label: string;
+    imageUrl?: string | undefined;
+  }[];
   runNode(nodeId: string): void | Promise<void>;
   selectOutput(nodeId: string, outputId: string): void;
   persistNow(): Promise<void>;

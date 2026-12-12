@@ -1,18 +1,15 @@
+import type {
+  LayerDecompositionProviderParams,
+  RawDecomposedLayer,
+} from "@loomic/addon-sdk";
+export type {
+  LayerDecompositionProviderParams,
+  RawDecomposedLayer,
+} from "@loomic/addon-sdk";
 import { MAX_LAYERS_PER_FRAME } from "@loomic/shared";
 import type OpenAI from "openai";
 import { z } from "zod";
 import { GenerationError } from "../utils.js";
-
-export interface LayerDecompositionProviderParams {
-  numLayers?: number | undefined;
-  layers?: readonly string[] | undefined;
-  resolution?: string | undefined;
-  aspectRatio?: string | undefined;
-  seed?: number | undefined;
-  model: string;
-  image: string;
-  prompt?: string | undefined;
-}
 
 const coordinate = z.union([
   z.number().finite(),
@@ -124,10 +121,6 @@ export function parseDecomposedLayersResponse(
     })
     .sort((a, b) => a.zIndex - b.zIndex);
 }
-
-export type RawDecomposedLayer = ReturnType<
-  typeof parseDecomposedLayersResponse
->[number];
 
 export async function requestLayerDecomposition(
   client: OpenAI,

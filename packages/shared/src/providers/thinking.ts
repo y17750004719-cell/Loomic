@@ -208,20 +208,3 @@ export function getGeminiThinkingConfig(
     ? { includeThoughts: true, thinkingBudget: thinkingBudgets[effort] }
     : { includeThoughts: true, thinkingLevel: thinkingLevels[effort] };
 }
-
-export function getVertexThinkingOptions(
-  model: string,
-  supportsThinking?: boolean,
-  effort?: ThinkingEffort,
-  rule?: ThinkingRule,
-): { thinkingBudget?: number; thinkingLevel?: "LOW" | "MEDIUM" | "HIGH" } {
-  const config = getGeminiThinkingConfig(model, supportsThinking, effort, rule);
-  if (config?.thinkingBudget !== undefined)
-    return { thinkingBudget: config.thinkingBudget };
-  if (config?.thinkingLevel)
-    return {
-      thinkingLevel:
-        config.thinkingLevel === "MINIMAL" ? "LOW" : config.thinkingLevel,
-    };
-  return {};
-}

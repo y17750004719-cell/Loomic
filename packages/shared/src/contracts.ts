@@ -10,6 +10,12 @@ import {
   imageEraseBindingSchema,
 } from "./image-erase.js";
 import {
+  imageExactSizeFields,
+  imageOutputFields,
+  imageOutputFormatField,
+  imageThinkingLevelField,
+} from "./image-option-fields.js";
+import {
   type LayerFrameItem,
   isLayerFrameCompositeFresh,
   layerCompositeRequestSchema,
@@ -161,35 +167,12 @@ export const projectSummarySchema = z.object({
 
 const workflowImageSettings = z.object({
   aspectRatio: z.string().optional(),
-  size: z
-    .string()
-    .regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)
-    .optional(),
-  inputFidelity: z.enum(["high", "low"]).optional(),
+  ...imageExactSizeFields,
   quality: z.string().optional(),
-  thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
+  thinkingLevel: imageThinkingLevelField,
   resolution: z.string().optional(),
-  outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
-  background: z.enum(["auto", "opaque", "transparent"]).optional(),
-  outputCompression: z.number().int().min(0).max(100).optional(),
-  complexity: z.enum(["low", "medium", "high"]).optional(),
-  moderation: z.enum(["auto", "low"]).optional(),
-  frameCount: z.number().int().min(2).max(16).optional(),
-  frameDurationMs: z.number().int().min(20).optional(),
-  svg: z
-    .object({
-      model: z.string().min(1).optional(),
-      reasoning: z
-        .object({
-          effort: z
-            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
-            .optional(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict()
-    .optional(),
+  outputFormat: imageOutputFormatField,
+  ...imageOutputFields,
 });
 
 export const workflowCanvasNodeSchema = z.object({
@@ -483,13 +466,14 @@ export const workflowActionSourceSchema = z.union([
     .passthrough(),
 ]);
 export type WorkflowActionSource = z.infer<typeof workflowActionSourceSchema>;
+const optionalImageActionSource = workflowActionSourceSchema.optional();
 export const workflowActionsSchema = z.object({
   decompose: workflowModelActionSourceSchema.optional(),
-  cutout: workflowActionSourceSchema.optional(),
-  erase: workflowActionSourceSchema.optional(),
-  repaint: workflowActionSourceSchema.optional(),
-  expand: workflowActionSourceSchema.optional(),
-  upscale: workflowActionSourceSchema.optional(),
+  cutout: optionalImageActionSource,
+  erase: optionalImageActionSource,
+  repaint: optionalImageActionSource,
+  expand: optionalImageActionSource,
+  upscale: optionalImageActionSource,
 });
 export type WorkflowActions = z.infer<typeof workflowActionsSchema>;
 

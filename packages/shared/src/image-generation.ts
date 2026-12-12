@@ -1,12 +1,8 @@
 import type {
-  ImageBackground,
-  ImageComplexity,
-  ImageModelCapabilities,
-  ImageOutputFormat,
-  ImageSvgOptions,
-  ImageThinkingLevel,
-} from "@loomic/addon-sdk/image-capabilities";
-
+  ImageGenerationOptions,
+  ImageOutputOptions,
+} from "@loomic/addon-sdk";
+import type { ImageModelCapabilities } from "@loomic/addon-sdk/image-capabilities";
 export const IMAGE_RATIOS = {
   square: "1:1",
   portrait: "2:3",
@@ -36,26 +32,10 @@ export type {
 
 export type { ImageCustomSizeBounds } from "@loomic/addon-sdk/image-size";
 
-export type ImageOutputOptions = {
-  outputFormat?: ImageOutputFormat | undefined;
-  n?: number | undefined;
-  background?: ImageBackground | undefined;
-  outputCompression?: number | undefined;
-  moderation?: "auto" | "low" | undefined;
-  complexity?: ImageComplexity | undefined;
-  frameCount?: number | undefined;
-  frameDurationMs?: number | undefined;
-  svg?: ImageSvgOptions | undefined;
-};
-
-export interface ImageGenerationOptions {
-  resolution?: string | undefined;
-  quality?: string | undefined;
-  thinkingLevel?: ImageThinkingLevel | undefined;
-  aspectRatio?: string | undefined;
-  size?: string | undefined;
-  inputFidelity?: "high" | "low" | undefined;
-}
+export type {
+  ImageGenerationOptions,
+  ImageOutputOptions,
+} from "@loomic/addon-sdk";
 
 export const SIZE_MAP = {
   square: ["1024x1024", "2048x2048", "4096x4096", "8192x8192"],

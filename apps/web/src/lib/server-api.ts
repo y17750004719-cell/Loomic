@@ -1,9 +1,15 @@
+import type { SkillFilesResponse } from "@loomic/shared";
 import {
   type layerCompositeRequestSchema,
   layerCompositeResponseSchema,
   layerDecompositionRequestSchema,
 } from "@loomic/shared";
-import type { ImageModelCapabilities, ImageToolRequest } from "@loomic/shared";
+import type {
+  ImageModelInfo,
+  ImageToolRequest,
+  VideoModelInfo,
+} from "@loomic/shared";
+export type { ImageModelInfo, VideoModelInfo } from "@loomic/shared";
 import { sessionStatsSchema } from "@loomic/shared";
 import type {
   AssetSignedUrlResponse,
@@ -114,37 +120,48 @@ async function handleErrorResponse(response: Response): Promise<never> {
   throw new ApiApplicationError(code, message, response.status);
 }
 
+async function apiResponse(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const response = await fetch(`${getServerBaseUrl()}${path}`, init);
+  if (!response.ok) return handleErrorResponse(response);
+  return response;
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await apiResponse(path, init)).json();
+}
+
+async function apiVoid(path: string, init?: RequestInit): Promise<void> {
+  await apiResponse(path, init);
+}
+
 export async function fetchViewer(
   accessToken: string,
 ): Promise<ViewerResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/viewer`, {
+  return apiRequest("/api/viewer", {
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as ViewerResponse;
 }
 
 export async function fetchProjects(
   accessToken: string,
 ): Promise<ProjectListResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/projects`, {
+  return apiRequest("/api/projects", {
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as ProjectListResponse;
 }
 
 export async function createProject(
   accessToken: string,
   data: ProjectCreateRequest,
 ): Promise<ProjectCreateResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/projects`, {
+  return apiRequest("/api/projects", {
     method: "POST",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify(data),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as ProjectCreateResponse;
 }
 
 export async function deleteProject(
@@ -152,14 +169,13 @@ export async function deleteProject(
   projectId: string,
   permanent = false,
 ): Promise<void> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/projects/${projectId}${permanent ? "?permanent=true" : ""}`,
+  return apiVoid(
+    `/api/projects/${projectId}${permanent ? "?permanent=true" : ""}`,
     {
       method: "DELETE",
       headers: authHeaders(accessToken),
     },
   );
-  if (!response.ok) return handleErrorResponse(response);
 }
 
 export async function fetchProject(
@@ -168,14 +184,9 @@ export async function fetchProject(
 ): Promise<{
   project: { id: string; name: string };
 }> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/projects/${projectId}`,
-    { headers: authHeaders(accessToken) },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as {
-    project: { id: string; name: string };
-  };
+  return apiRequest(`/api/projects/${projectId}`, {
+    headers: authHeaders(accessToken),
+  });
 }
 
 export async function updateProject(
@@ -183,15 +194,11 @@ export async function updateProject(
   projectId: string,
   data: ProjectUpdateRequest,
 ): Promise<void> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/projects/${projectId}`,
-    {
-      method: "PATCH",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(data),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
+  return apiVoid(`/api/projects/${projectId}`, {
+    method: "PATCH",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(data),
+  });
 }
 
 // --- Canvas API ---
@@ -201,12 +208,10 @@ export async function fetchWorkflowCanvas(
   canvasId: string,
   recoverJobs = false,
 ): Promise<{ canvas: WorkflowCanvasDetail }> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/workflow-canvases/${canvasId}${recoverJobs ? "?recoverJobs=true" : ""}`,
+  return apiRequest(
+    `/api/workflow-canvases/${canvasId}${recoverJobs ? "?recoverJobs=true" : ""}`,
     { headers: authHeaders(accessToken) },
   );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as { canvas: WorkflowCanvasDetail };
 }
 
 export async function saveWorkflowCanvas(
@@ -215,48 +220,33 @@ export async function saveWorkflowCanvas(
   content: WorkflowCanvasContent,
   expectedVersion: number,
 ): Promise<{ version: number }> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/workflow-canvases/${canvasId}`,
-    {
-      method: "PUT",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({ content, expectedVersion }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as { version: number };
+  return apiRequest(`/api/workflow-canvases/${canvasId}`, {
+    method: "PUT",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify({ content, expectedVersion }),
+  });
 }
 
 export async function createImageGenerationJob(
   accessToken: string,
   request: CreateImageJobRequest,
 ): Promise<JobResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/jobs/image-generation`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(request),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as JobResponse;
+  return apiRequest("/api/jobs/image-generation", {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(request),
+  });
 }
 
 export async function createVideoGenerationJob(
   accessToken: string,
   request: CreateVideoJobRequest,
 ): Promise<JobResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/jobs/video-generation`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(request),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as JobResponse;
+  return apiRequest("/api/jobs/video-generation", {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(request),
+  });
 }
 
 export async function uploadThumbnail(
@@ -266,15 +256,11 @@ export async function uploadThumbnail(
 ): Promise<void> {
   const formData = new FormData();
   formData.append("file", blob, "thumbnail.webp");
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/projects/${projectId}/thumbnail`,
-    {
-      method: "PUT",
-      headers: authHeaders(accessToken),
-      body: formData,
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
+  return apiVoid(`/api/projects/${projectId}/thumbnail`, {
+    method: "PUT",
+    headers: authHeaders(accessToken),
+    body: formData,
+  });
 }
 
 // --- Settings API ---
@@ -283,13 +269,11 @@ export async function updateProfile(
   accessToken: string,
   data: { displayName: string },
 ): Promise<ProfileUpdateResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/viewer/profile`, {
+  return apiRequest("/api/viewer/profile", {
     method: "PATCH",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify(data),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as ProfileUpdateResponse;
 }
 
 export const imageActionsChannel = "loomic:image-actions";
@@ -297,24 +281,20 @@ export const imageActionsChannel = "loomic:image-actions";
 export async function fetchWorkspaceSettings(
   accessToken: string,
 ): Promise<WorkspaceSettingsResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/workspace/settings`, {
+  return apiRequest("/api/workspace/settings", {
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as WorkspaceSettingsResponse;
 }
 
 export async function updateWorkspaceSettings(
   accessToken: string,
   data: WorkspaceSettingsUpdateRequest,
 ): Promise<WorkspaceSettingsResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/workspace/settings`, {
+  return apiRequest("/api/workspace/settings", {
     method: "PUT",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify(data),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as WorkspaceSettingsResponse;
 }
 
 export function fetchModels(accessToken?: string): Promise<ModelListResponse> {
@@ -339,12 +319,10 @@ export function fetchSessions(
   canvasId: string,
 ): Promise<SessionListResponse> {
   return dedupeRequest(`sessions:${canvasId}`, async () => {
-    const response = await fetch(
-      `${getServerBaseUrl()}/api/canvases/${canvasId}/sessions`,
+    return apiRequest<SessionListResponse>(
+      `/api/canvases/${canvasId}/sessions`,
       { headers: authHeaders(accessToken) },
     );
-    if (!response.ok) return handleErrorResponse(response);
-    return (await response.json()) as SessionListResponse;
   });
 }
 
@@ -353,16 +331,11 @@ export async function createSession(
   canvasId: string,
   title?: string,
 ): Promise<SessionCreateResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/canvases/${canvasId}/sessions`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(title ? { title } : {}),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SessionCreateResponse;
+  return apiRequest(`/api/canvases/${canvasId}/sessions`, {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(title ? { title } : {}),
+  });
 }
 
 export async function updateSessionTitle(
@@ -370,63 +343,52 @@ export async function updateSessionTitle(
   sessionId: string,
   title: string,
 ): Promise<void> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/sessions/${sessionId}`,
-    {
-      method: "PATCH",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({ title }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
+  return apiVoid(`/api/sessions/${sessionId}`, {
+    method: "PATCH",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify({ title }),
+  });
 }
 
 export async function deleteSession(
   accessToken: string,
   sessionId: string,
 ): Promise<void> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/sessions/${sessionId}`,
-    {
-      method: "DELETE",
-      headers: authHeaders(accessToken),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
+  return apiVoid(`/api/sessions/${sessionId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
 }
 
 export async function fetchMessages(
   accessToken: string,
   sessionId: string,
   page?: {
-    limit?: number;
-    before?: string;
-    after?: string;
-    messageId?: string;
+    limit?: number | undefined;
+    before?: string | undefined;
+    after?: string | undefined;
+    messageId?: string | undefined;
   },
   signal?: AbortSignal,
 ): Promise<MessageListResponse> {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(page ?? {}))
-    query.set(key, String(value));
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/sessions/${sessionId}/messages${query.size ? `?${query}` : ""}`,
+    if (value !== undefined) query.set(key, String(value));
+  return apiRequest(
+    `/api/sessions/${sessionId}/messages${query.size ? `?${query}` : ""}`,
     { headers: authHeaders(accessToken), ...(signal ? { signal } : {}) },
   );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as MessageListResponse;
 }
 
 export async function fetchSessionStats(
   accessToken: string,
   sessionId: string,
 ): Promise<SessionStats> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/sessions/${sessionId}/stats`,
-    { headers: authHeaders(accessToken) },
+  return sessionStatsSchema.parse(
+    await apiRequest(`/api/sessions/${sessionId}/stats`, {
+      headers: authHeaders(accessToken),
+    }),
   );
-  if (!response.ok) return handleErrorResponse(response);
-  return sessionStatsSchema.parse(await response.json());
 }
 
 export async function saveMessage(
@@ -434,16 +396,11 @@ export async function saveMessage(
   sessionId: string,
   data: ChatMessageCreateRequest,
 ): Promise<MessageCreateResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/sessions/${sessionId}/messages`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(data),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as MessageCreateResponse;
+  return apiRequest(`/api/sessions/${sessionId}/messages`, {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(data),
+  });
 }
 
 // --- Upload API ---
@@ -463,13 +420,11 @@ export async function uploadFile(
     formData.append("canvasId", canvasId);
   }
 
-  const response = await fetch(`${getServerBaseUrl()}/api/uploads`, {
+  return apiRequest("/api/uploads", {
     method: "POST",
     headers: authHeaders(accessToken),
     body: formData,
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as UploadResponse;
 }
 
 export async function getAssetUrl(
@@ -477,48 +432,23 @@ export async function getAssetUrl(
   assetId: string,
   signal?: AbortSignal,
 ): Promise<AssetSignedUrlResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/uploads/${assetId}/url`,
-    {
-      headers: authHeaders(accessToken),
-      ...(signal ? { signal } : {}),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as AssetSignedUrlResponse;
+  return apiRequest(`/api/uploads/${assetId}/url`, {
+    headers: authHeaders(accessToken),
+    ...(signal ? { signal } : {}),
+  });
 }
 
 export async function deleteAsset(
   accessToken: string,
   assetId: string,
 ): Promise<void> {
-  const response = await fetch(`${getServerBaseUrl()}/api/uploads/${assetId}`, {
+  return apiVoid(`/api/uploads/${assetId}`, {
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
 }
 
 // --- Canvas-Native Generation API ---
-
-export type ImageModelInfo = {
-  capabilityModel?: string;
-  id: string;
-  model?: string;
-  displayName: string;
-  description: string;
-  provider: string;
-  providerId?: string;
-  connectionId?: string;
-  protocol?: string;
-  capabilities?: string[];
-  imageCapabilities?: ImageModelCapabilities;
-  supportsOutputFormat?: boolean;
-  supportsSvgOutput?: boolean;
-  optionsProvider?: string;
-  supportsGifAnimation?: boolean;
-  iconUrl?: string;
-};
 
 export async function fetchImageModels(imageTools = false): Promise<{
   models: ImageModelInfo[];
@@ -537,49 +467,6 @@ export async function fetchImageModels(imageTools = false): Promise<{
   );
 }
 
-export type VideoModelInfo = {
-  addonId?: string;
-  rules?: unknown;
-  id: string;
-  model?: string;
-  displayName: string;
-  description: string;
-  provider: string;
-  providerId?: string;
-  connectionId?: string;
-  protocol?: string;
-  iconUrl?: string;
-  capabilities?: {
-    textToVideo: boolean;
-    imageToVideo: boolean;
-    videoToVideo: boolean;
-    audio: boolean;
-    audioToggle?: boolean;
-  };
-  limits?: {
-    maxDuration: number;
-    allowedDurations?: number[];
-    defaultDuration?: number;
-    durationMode?: "auto";
-    allowedResolutions?: string[];
-    allowedAspectRatios?: string[];
-    maxResolution: "480p" | "720p" | "1080p" | "2160p";
-    maxInputImages: number;
-  };
-  pricing?: {
-    currency: "CNY";
-    billingUnit: "generated_second";
-    providerPointsName: string;
-    evidenceDate: string;
-    rates: Array<{
-      resolution: "720p" | "1080p";
-      displayResolution: string;
-      providerPointsPerSecond: number;
-      cnyPerSecond: { min: number; max: number };
-    }>;
-  };
-};
-
 export async function fetchVideoModels(): Promise<{
   models: VideoModelInfo[];
 }> {
@@ -597,17 +484,12 @@ export async function createImageRegionEditJob(
   request: ImageToolRequest,
   signal?: AbortSignal,
 ): Promise<JobResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/jobs/image-region-edit`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify(request),
-      ...(signal ? { signal } : {}),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as JobResponse;
+  return apiRequest("/api/jobs/image-region-edit", {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify(request),
+    ...(signal ? { signal } : {}),
+  });
 }
 
 export async function fetchJob(
@@ -615,27 +497,20 @@ export async function fetchJob(
   jobId: string,
   signal?: AbortSignal,
 ): Promise<JobResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/jobs/${jobId}`, {
+  return apiRequest(`/api/jobs/${jobId}`, {
     headers: authHeaders(accessToken),
     ...(signal ? { signal } : {}),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as JobResponse;
 }
 
 export async function cancelJob(
   accessToken: string,
   jobId: string,
 ): Promise<JobResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/jobs/${jobId}/cancel`,
-    {
-      method: "POST",
-      headers: authHeaders(accessToken),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as JobResponse;
+  return apiRequest(`/api/jobs/${jobId}/cancel`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
 }
 
 // --- Skills API ---
@@ -643,35 +518,29 @@ export async function cancelJob(
 export async function fetchSkills(
   accessToken: string,
 ): Promise<SkillListResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/skills`, {
+  return apiRequest("/api/skills", {
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SkillListResponse;
 }
 
 export async function fetchSkillDetail(
   accessToken: string,
   id: string,
 ): Promise<SkillDetailResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/skills/${id}`, {
+  return apiRequest(`/api/skills/${id}`, {
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SkillDetailResponse;
 }
 
 export async function createSkill(
   accessToken: string,
   data: SkillCreateRequest,
 ): Promise<SkillDetailResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/skills`, {
+  return apiRequest("/api/skills", {
     method: "POST",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify(data),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SkillDetailResponse;
 }
 
 export async function updateSkill(
@@ -679,54 +548,30 @@ export async function updateSkill(
   id: string,
   data: SkillUpdateRequest,
 ): Promise<SkillDetailResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/skills/${id}`, {
+  return apiRequest(`/api/skills/${id}`, {
     method: "PUT",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify(data),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SkillDetailResponse;
 }
 
 export async function deleteSkill(
   accessToken: string,
   id: string,
 ): Promise<void> {
-  const response = await fetch(`${getServerBaseUrl()}/api/skills/${id}`, {
+  return apiVoid(`/api/skills/${id}`, {
     method: "DELETE",
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
 }
 
 export async function fetchSkillFiles(
   accessToken: string,
   skillId: string,
-): Promise<{
-  files: Array<{
-    id: string;
-    filePath: string;
-    content: string;
-    mimeType: string;
-    createdAt: string;
-    updatedAt: string;
-  }>;
-}> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/skills/${skillId}/files`,
-    { headers: authHeaders(accessToken) },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as {
-    files: Array<{
-      id: string;
-      filePath: string;
-      content: string;
-      mimeType: string;
-      createdAt: string;
-      updatedAt: string;
-    }>;
-  };
+): Promise<SkillFilesResponse> {
+  return apiRequest(`/api/skills/${skillId}/files`, {
+    headers: authHeaders(accessToken),
+  });
 }
 
 // --- Workspace Skills API ---
@@ -734,37 +579,30 @@ export async function fetchSkillFiles(
 export async function fetchWorkspaceSkills(
   accessToken: string,
 ): Promise<WorkspaceSkillListResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/workspaces/skills`, {
+  return apiRequest("/api/workspaces/skills", {
     headers: authHeaders(accessToken),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as WorkspaceSkillListResponse;
 }
 
 export async function installSkill(
   accessToken: string,
   skillId: string,
 ): Promise<void> {
-  const response = await fetch(`${getServerBaseUrl()}/api/workspaces/skills`, {
+  return apiVoid("/api/workspaces/skills", {
     method: "POST",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify({ skillId }),
   });
-  if (!response.ok) return handleErrorResponse(response);
 }
 
 export async function uninstallSkill(
   accessToken: string,
   skillId: string,
 ): Promise<void> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/workspaces/skills/${skillId}`,
-    {
-      method: "DELETE",
-      headers: authHeaders(accessToken),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
+  return apiVoid(`/api/workspaces/skills/${skillId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
 }
 
 export async function toggleSkill(
@@ -772,15 +610,11 @@ export async function toggleSkill(
   skillId: string,
   enabled: boolean,
 ): Promise<void> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/workspaces/skills/${skillId}`,
-    {
-      method: "PATCH",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({ enabled }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
+  return apiVoid(`/api/workspaces/skills/${skillId}`, {
+    method: "PATCH",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify({ enabled }),
+  });
 }
 
 // --- Marketplace API ---
@@ -796,12 +630,9 @@ export async function searchMarketplace(
     page: String(page),
     limit: String(limit),
   });
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/skills/marketplace/search?${params}`,
-    { headers: authHeaders(accessToken) },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as MarketplaceSearchResponse;
+  return apiRequest(`/api/skills/marketplace/search?${params}`, {
+    headers: authHeaders(accessToken),
+  });
 }
 
 export async function getMarketplaceDetail(
@@ -809,41 +640,31 @@ export async function getMarketplaceDetail(
   packageName: string,
 ): Promise<MarketplaceDetail> {
   const params = new URLSearchParams({ name: packageName });
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/skills/marketplace/detail?${params}`,
-    { headers: authHeaders(accessToken) },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as MarketplaceDetail;
+  return apiRequest(`/api/skills/marketplace/detail?${params}`, {
+    headers: authHeaders(accessToken),
+  });
 }
 
 export async function installMarketplaceSkill(
   accessToken: string,
   packageName: string,
 ): Promise<SkillDetailResponse> {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/skills/marketplace/install`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({ packageName }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SkillDetailResponse;
+  return apiRequest("/api/skills/marketplace/install", {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify({ packageName }),
+  });
 }
 
 export async function importSkillFromUrl(
   accessToken: string,
   url: string,
 ): Promise<SkillDetailResponse> {
-  const response = await fetch(`${getServerBaseUrl()}/api/skills/import`, {
+  return apiRequest("/api/skills/import", {
     method: "POST",
     headers: authJsonHeaders(accessToken),
     body: JSON.stringify({ url }),
   });
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as SkillDetailResponse;
 }
 
 export async function createLayerDecompositionJob(
@@ -852,20 +673,15 @@ export async function createLayerDecompositionJob(
 ): Promise<JobResponse> {
   const { note, options, ...request } =
     layerDecompositionRequestSchema.parse(input);
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/jobs/layer-decomposition`,
-    {
-      method: "POST",
-      headers: authJsonHeaders(accessToken),
-      body: JSON.stringify({
-        ...request,
-        ...(note ? { note } : {}),
-        ...(options ? { options } : {}),
-      }),
-    },
-  );
-  if (!response.ok) return handleErrorResponse(response);
-  return (await response.json()) as JobResponse;
+  return apiRequest("/api/jobs/layer-decomposition", {
+    method: "POST",
+    headers: authJsonHeaders(accessToken),
+    body: JSON.stringify({
+      ...request,
+      ...(note ? { note } : {}),
+      ...(options ? { options } : {}),
+    }),
+  });
 }
 
 export async function compositeLayerFrameApi(
@@ -873,15 +689,12 @@ export async function compositeLayerFrameApi(
   input: ReturnType<typeof layerCompositeRequestSchema.parse>,
   signal?: AbortSignal,
 ) {
-  const response = await fetch(
-    `${getServerBaseUrl()}/api/layer-frames/composite`,
-    {
+  return layerCompositeResponseSchema.parse(
+    await apiRequest("/api/layer-frames/composite", {
       method: "POST",
       headers: authJsonHeaders(accessToken),
       body: JSON.stringify(input),
       ...(signal ? { signal } : {}),
-    },
+    }),
   );
-  if (!response.ok) return handleErrorResponse(response);
-  return layerCompositeResponseSchema.parse(await response.json());
 }

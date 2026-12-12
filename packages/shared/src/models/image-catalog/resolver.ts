@@ -74,10 +74,7 @@ export function calculateImageModelSize(
     : calculateOpenAIModelSize(input, view);
 }
 
-export function calculateGeminiModelSize(
-  input: ImageCatalogInput,
-  view: ModelView,
-) {
+function calculateGeminiModelSize(input: ImageCatalogInput, view: ModelView) {
   const strategy = view.sizeStrategy;
   const { aspectRatio, resolution } = resolveGeminiOptions(input, view);
   if (
@@ -92,24 +89,11 @@ export function calculateGeminiModelSize(
   return calculateImageSize(ratio, resolution as ImageResolution, customRatio);
 }
 
-export function calculateOpenAIModelSize(
-  input: ImageCatalogInput,
-  view: ModelView,
-  legacy = false,
-) {
+function calculateOpenAIModelSize(input: ImageCatalogInput, view: ModelView) {
   const { sizeStrategy: strategy, capabilities: caps, openaiWire: wire } = view;
   const targetArea =
     strategy.kind === "custom-bounds" && strategy.fitMode === "target-area";
-  // The legacy target-area estimator reads only sizing inputs.
-  const optionsInput =
-    legacy && targetArea
-      ? {
-          aspectRatio: input.aspectRatio,
-          size: input.size,
-          resolution: input.resolution,
-        }
-      : input;
-  const options = resolveOpenAIOptions(optionsInput, view, legacy);
+  const options = resolveOpenAIOptions(input, view);
   const { resolution } = options;
   const explicitSize =
     input.size && input.size !== "auto" ? input.size : undefined;

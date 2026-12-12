@@ -1,12 +1,11 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { isZodError, requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   projectCreateRequestSchema,
   projectCreateResponseSchema,
   projectListResponseSchema,
   projectUpdateRequestSchema,
-  unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 import { z } from "zod";
 
@@ -25,18 +24,8 @@ export async function registerProjectRoutes(
 ) {
   app.get("/api/projects/:projectId", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { projectId } = request.params as { projectId: string };
       const project = await options.projectService.getProject(user, projectId);
@@ -48,18 +37,8 @@ export async function registerProjectRoutes(
 
   app.get("/api/projects", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const projects = await options.projectService.listProjects(user);
       request.log.info(
@@ -81,18 +60,8 @@ export async function registerProjectRoutes(
 
   app.delete("/api/projects/:projectId", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { projectId } = request.params as { projectId: string };
       const { permanent } = z
@@ -111,18 +80,8 @@ export async function registerProjectRoutes(
 
   app.post("/api/projects", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const payload = projectCreateRequestSchema.parse(request.body);
       const project = await options.projectService.createProject(user, payload);
@@ -146,18 +105,8 @@ export async function registerProjectRoutes(
 
   app.patch("/api/projects/:projectId", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-
-      if (!user) {
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
-      }
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { projectId } = request.params as { projectId: string };
       const payload = projectUpdateRequestSchema.parse(request.body);
@@ -181,28 +130,15 @@ export async function registerProjectRoutes(
     { bodyLimit: 2 * 1024 * 1024 }, // 2 MB for thumbnails
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) {
-          return reply.code(401).send(
-            unauthenticatedErrorResponseSchema.parse({
-              error: {
-                code: "unauthorized",
-                message: "Missing or invalid bearer token.",
-              },
-            }),
-          );
-        }
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const file = await request.file();
         if (!file) {
-          return reply.code(400).send(
-            applicationErrorResponseSchema.parse({
-              error: {
-                code: "upload_failed",
-                message: "No file uploaded.",
-              },
-            }),
-          );
+          return sendDomainError(reply, 400, {
+            code: "upload_failed",
+            message: "No file uploaded.",
+          });
         }
 
         const buffer = await file.toBuffer();
@@ -238,38 +174,19 @@ function sendProjectError(
       .code(400)
       .send({ message: "Invalid request", issues: error.issues });
   if (error instanceof ProjectServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
 
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: fallbackCode,
-        message:
-          fallbackCode === "project_query_failed"
-            ? "Unable to load projects."
-            : fallbackCode === "project_update_failed"
-              ? "Unable to update project."
-              : "Unable to create project.",
-      },
-    }),
-  );
-}
-
-function isZodError(
-  error: unknown,
-): error is { issues: unknown[]; name: string } {
-  return (
-    error instanceof Error &&
-    error.name === "ZodError" &&
-    "issues" in error &&
-    Array.isArray(error.issues)
-  );
+  return sendDomainError(reply, 500, {
+    code: fallbackCode,
+    message:
+      fallbackCode === "project_query_failed"
+        ? "Unable to load projects."
+        : fallbackCode === "project_update_failed"
+          ? "Unable to update project."
+          : "Unable to create project.",
+  });
 }

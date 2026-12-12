@@ -1,82 +1,21 @@
 import type {
-  ImageGenerationOptions,
-  ImageModelCapabilities,
-  ImageOutputFormat,
-  ImageOutputOptions,
-} from "@loomic/shared";
-import type {
+  AsyncImagePrediction,
+  AsyncLayerDecompositionPrediction,
+  GeneratedImage,
   LayerDecompositionProviderParams,
+  ModelInfo,
   RawDecomposedLayer,
-} from "./providers/layer-decomposition.js";
+  ImageGenerateParams as SdkImageGenerateParams,
+} from "@loomic/addon-sdk";
+import type { VideoModelInfo as VideoModelResponse } from "@loomic/shared";
 export type {
-  ImageQuality,
-  ImageResolution,
-  ImageRatio,
-} from "@loomic/shared";
+  GeneratedImage,
+  AsyncImagePrediction,
+  AsyncLayerDecompositionPrediction,
+  ModelInfo,
+} from "@loomic/addon-sdk";
 
-/** Metadata describing a model supported by a provider. */
-export interface ModelInfo {
-  /** Provider-scoped model ID, e.g. "google/nano-banana-pro" */
-  id: string;
-  /** Human-readable name shown to users */
-  displayName: string;
-  /** Short description for LLM model selection */
-  description: string;
-  /** URL to the model owner's avatar/icon */
-  iconUrl?: string;
-  /** Optional routing metadata for models supplied by a configured connection. */
-  providerId?: string;
-  connectionId?: string;
-  protocol?: string;
-  /** Provider-native model ID when `id` contains a routing prefix. */
-  model?: string;
-  /** Official model whose parameter rules apply to this relay alias. */
-  capabilityModel?: string;
-  /** Whether the adapter accepts an explicit output format. */
-  supportsOutputFormat?: boolean;
-  supportsSvgOutput?: boolean;
-  imageCapabilities?: ImageModelCapabilities;
-  /** Selects the provider-owned settings UI. */
-  optionsProvider?: string;
-  /** GIF output is enabled only for verified provider/model combinations. */
-  supportsGifAnimation?: boolean;
-}
-
-export type OutputFormat = ImageOutputFormat;
-
-export interface ImageGenerateParams
-  extends ImageGenerationOptions,
-    ImageOutputOptions {
-  prompt: string;
-  model: string;
-  inputImages?: string[];
-  aspectRatioMode?: "provider" | undefined;
-  task?: "upscale" | undefined;
-  metadata?: Record<string, unknown>;
-  editMask?: Buffer;
-  signal?: AbortSignal;
-}
-
-export interface GeneratedImage {
-  url: string;
-  mimeType: string;
-  width: number;
-  height: number;
-}
-
-export interface AsyncImagePrediction {
-  id: string;
-  status: "starting" | "processing" | "succeeded" | "failed" | "canceled";
-  output?: string | string[] | null;
-  error?: string | null;
-}
-
-export interface AsyncLayerDecompositionPrediction {
-  id: string;
-  status: AsyncImagePrediction["status"];
-  layers?: RawDecomposedLayer[];
-  error?: string | null;
-}
+export type ImageGenerateParams = SdkImageGenerateParams<Buffer, AbortSignal>;
 
 export interface ImageProvider {
   decomposeLayers?(
@@ -102,14 +41,6 @@ export interface ImageProvider {
     predictionId: string,
     signal?: AbortSignal,
   ): Promise<AsyncImagePrediction>;
-  getBalance?(): Promise<number>;
-}
-
-/** Minimal contract for future non-image language model providers. */
-export interface LLMProvider {
-  readonly name: string;
-  chat(messages: readonly unknown[]): Promise<unknown>;
-  stream(messages: readonly unknown[]): AsyncIterator<unknown>;
   getBalance?(): Promise<number>;
 }
 
@@ -169,45 +100,6 @@ export interface AsyncVideoPrediction {
   providerMetadata?: Record<string, unknown>;
 }
 
-export interface VideoPriceRate {
-  /** Loomic's resolution value sent through the public generation API. */
-  resolution: "720p" | "1080p";
-  /** Provider-native label shown to users, for example 768P or 2K. */
-  displayResolution: string;
-  providerPointsPerSecond: number;
-  cnyPerSecond: {
-    min: number;
-    max: number;
-  };
-}
-
-export interface VideoPricingInfo {
-  currency: "CNY";
-  billingUnit: "generated_second";
-  providerPointsName: string;
-  evidenceDate: string;
-  rates: readonly VideoPriceRate[];
-}
-
-/** Extended model info with video-specific capabilities metadata. */
-export interface VideoModelInfo extends ModelInfo {
-  capabilities: {
-    textToVideo: boolean;
-    imageToVideo: boolean;
-    videoToVideo: boolean;
-    audio: boolean;
-    audioToggle?: boolean;
-  };
-  limits: {
-    maxDuration: number;
-    allowedDurations?: number[];
-    defaultDuration?: number;
-    durationMode?: "auto";
-    allowedResolutions?: string[];
-    allowedAspectRatios?: string[];
-    maxResolution: "480p" | "720p" | "1080p" | "2160p";
-    maxInputImages: number;
-  };
-  /** Verified provider pricing, separate from Loomic's own credit balance. */
-  pricing?: VideoPricingInfo;
-}
+export type VideoModelInfo = ModelInfo &
+  Required<Pick<VideoModelResponse, "capabilities" | "limits">> &
+  Pick<VideoModelResponse, "pricing">;

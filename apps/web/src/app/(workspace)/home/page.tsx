@@ -22,16 +22,15 @@ import { useCreateProject } from "@/hooks/use-create-project";
 import { useDeleteProject } from "@/hooks/use-delete-project";
 import { useImageAttachments } from "@/hooks/use-image-attachments";
 import { useAuth } from "@/lib/auth-context";
-import { toHomeAssetUrl } from "@/lib/home-asset-url";
 import { loadHomeDiscoveryCategories } from "@/lib/home-discovery-library";
-import {
-  type HomeDiscoverySelection,
-  homeDiscoverySeedCategories,
+import type {
+  HomeDiscoveryCategory,
+  HomeDiscoverySelection,
 } from "@/lib/home-discovery-seeds";
 import { loadHomeExampleCategories } from "@/lib/home-example-library";
-import {
-  type HomeExampleSelection,
-  homeExampleSeedCategories,
+import type {
+  HomeExampleCategory,
+  HomeExampleSelection,
 } from "@/lib/home-example-seeds";
 import { fetchProjects } from "@/lib/server-api";
 import { formatDate } from "@/lib/utils";
@@ -76,6 +75,7 @@ const cardItem = {
 // ---------------------------------------------------------------------------
 export default function HomePage() {
   const { session } = useAuth();
+  const hasSession = Boolean(session);
   const router = useRouter();
 
   const { create: createNewProject, creating } = useCreateProject();
@@ -87,29 +87,12 @@ export default function HomePage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [homeDiscoveryCategories, setHomeDiscoveryCategories] = useState(
-    homeDiscoverySeedCategories.map((category) => ({
-      ...category,
-      cases: category.cases.map((item) => ({
-        ...item,
-        coverImageUrl: toHomeAssetUrl(item.coverImageUrl),
-        authorAvatarUrl: toHomeAssetUrl(item.authorAvatarUrl),
-      })),
-    })),
-  );
-  const [homeExampleCategories, setHomeExampleCategories] = useState(
-    homeExampleSeedCategories.map((category) => ({
-      ...category,
-      examples: category.examples.map((example) => ({
-        ...example,
-        previewImages: example.previewImages.map(toHomeAssetUrl),
-        inputMentions: example.inputMentions.map((mention) => ({
-          ...mention,
-          imgSrc: toHomeAssetUrl(mention.imgSrc),
-        })),
-      })),
-    })),
-  );
+  const [homeDiscoveryCategories, setHomeDiscoveryCategories] = useState<
+    HomeDiscoveryCategory[]
+  >([]);
+  const [homeExampleCategories, setHomeExampleCategories] = useState<
+    HomeExampleCategory[]
+  >([]);
   const [selectedExample, setSelectedExample] =
     useState<HomeExampleSelection | null>(null);
 
@@ -175,32 +158,31 @@ export default function HomePage() {
   );
 
   useEffect(() => {
-    if (!session) {
+    if (!hasSession) {
       return;
     }
 
     let cancelled = false;
 
-    void Promise.all([
+    void Promise.allSettled([
       loadHomeExampleCategories(),
       loadHomeDiscoveryCategories(),
-    ])
-      .then(([exampleCategories, discoveryCategories]) => {
-        if (cancelled) {
-          return;
-        }
+    ]).then(([examples, discovery]) => {
+      if (cancelled) return;
 
-        setHomeExampleCategories(exampleCategories);
-        setHomeDiscoveryCategories(discoveryCategories);
-      })
-      .catch((error) => {
-        console.warn("[home] failed to load home page seed content", error);
-      });
+      if (examples.status === "fulfilled")
+        setHomeExampleCategories(examples.value);
+      else console.warn("[home] failed to load examples", examples.reason);
+
+      if (discovery.status === "fulfilled")
+        setHomeDiscoveryCategories(discovery.value);
+      else console.warn("[home] failed to load discovery", discovery.reason);
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [hasSession]);
 
   // -----------------------------------------------------------------------
   // Prompt submit → create project → navigate to canvas

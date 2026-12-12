@@ -1,24 +1,17 @@
-import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFastifyFixture } from "../../test/helpers/fastify-fixture.js";
 
 import { loadServerEnv } from "../config/env.js";
-import { registerFontsRoutes } from "./fonts.js";
 import { registerHealthRoutes } from "./health.js";
 import { registerImageModelRoutes } from "./image-models.js";
 import { registerVideoModelRoutes } from "./video-models.js";
 
-const undiciFetch = vi.hoisted(() => vi.fn());
-vi.mock("undici", () => ({
-  ProxyAgent: class ProxyAgent {},
-  fetch: undiciFetch,
-}));
-
-const apps: Array<ReturnType<typeof Fastify>> = [];
+const fastify = createFastifyFixture();
 
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
-  for (const app of apps.splice(0)) await app.close();
+  await fastify.close();
 });
 
 function env(overrides: Partial<ReturnType<typeof loadServerEnv>> = {}) {
@@ -55,8 +48,7 @@ function viewerService() {
 
 describe("basic public and model routes", () => {
   it("returns the health contract", async () => {
-    const app = Fastify();
-    apps.push(app);
+    const app = fastify.open();
     await registerHealthRoutes(app, env());
 
     const response = await app.inject({ method: "GET", url: "/api/health" });
@@ -68,64 +60,8 @@ describe("basic public and model routes", () => {
     });
   });
 
-  it("loads, caches, searches, and filters Google fonts", async () => {
-    undiciFetch.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          items: [
-            { category: "sans-serif", family: "Inter", variants: ["400"] },
-            { category: "serif", family: "Merriweather", variants: ["700"] },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
-    const app = Fastify();
-    apps.push(app);
-    await registerFontsRoutes(app, {
-      env: env({ googleFontsApiKey: "fonts-key" }),
-    });
-
-    const first = await app.inject({ method: "GET", url: "/api/fonts" });
-    const filtered = await app.inject({
-      method: "GET",
-      url: "/api/fonts?search=inter&category=sans-serif",
-    });
-
-    expect(first.statusCode).toBe(200);
-    expect(first.json()).toEqual({
-      fonts: [
-        { category: "sans-serif", family: "Inter", variants: ["400"] },
-        { category: "serif", family: "Merriweather", variants: ["700"] },
-      ],
-    });
-    expect(filtered.json()).toEqual({
-      fonts: [{ category: "sans-serif", family: "Inter", variants: ["400"] }],
-    });
-    expect(undiciFetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns an empty font list when Google rejects the request", async () => {
-    undiciFetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
-    const app = Fastify();
-    apps.push(app);
-    await registerFontsRoutes(app, {
-      env: env({ googleFontsApiKey: "fonts-key" }),
-    });
-
-    const response = await app.inject({ method: "GET", url: "/api/fonts" });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
-      fonts: [
-        { category: "sans-serif", family: "Inter", variants: ["400"] },
-        { category: "serif", family: "Merriweather", variants: ["700"] },
-      ],
-    });
-  });
-
   it("annotates image and video models for unauthenticated viewers", async () => {
-    const app = Fastify();
-    apps.push(app);
+    const app = fastify.open();
     await registerImageModelRoutes(app);
     await registerVideoModelRoutes(app);
 
@@ -151,8 +87,7 @@ describe("basic public and model routes", () => {
   });
 
   it("keeps model listing available when authentication lookup fails", async () => {
-    const app = Fastify();
-    apps.push(app);
+    const app = fastify.open();
     const failingAuth = {
       authenticate: vi.fn(async () => {
         throw new Error("auth unavailable");

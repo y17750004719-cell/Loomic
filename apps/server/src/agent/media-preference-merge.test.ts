@@ -1,5 +1,6 @@
 import { zhenzhenServerPlugin } from "@loomic/addon-zhenzhen/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ONE_PIXEL_PNG_URL } from "../../test/helpers/provider-fixtures.js";
 import {
   prepareCanonicalImageRequest,
   toImageJobPayload,
@@ -46,8 +47,7 @@ const videoPreference = {
     enableAudio: false,
   },
 };
-const imageUrl =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const imageUrl = ONE_PIXEL_PNG_URL;
 const genImage = vi.fn(async () => ({
   url: imageUrl,
   mimeType: "image/png",
@@ -73,7 +73,6 @@ const imageModels = ["image/default", "image/manual"].map((id) => ({
     inputModes: ["text-to-image" as const],
     outputFormats: ["png" as const],
     maxOutputs: 1,
-    transparentBackground: false,
   },
 }));
 const videoModels: VideoModelInfo[] = ["video/default", "video/manual"].map(
@@ -506,9 +505,7 @@ it("locks supported image format fields and discards unavailable edit formats", 
     id,
     displayName: "Format fixture",
     description: "Format fixture",
-    supportsOutputFormat: false,
-    supportsGifAnimation: false,
-    supportsSvgOutput: false,
+
     imageCapabilities: {
       outputFormats: ["webp", "gif", "svg"] as const,
       qualities: ["auto", "high"],
@@ -517,7 +514,6 @@ it("locks supported image format fields and discards unavailable edit formats", 
       maxOutputs: 1,
       maxInputImages: 1,
       backgrounds: ["auto", "transparent"] as const,
-      transparentBackground: true,
       supportsOutputCompression: true,
       complexityLevels: ["medium"] as const,
       moderationLevels: ["auto", "low"] as const,

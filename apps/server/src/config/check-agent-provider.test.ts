@@ -81,33 +81,26 @@ it.each([
   },
 );
 
-it("preserves env-only Change2Pro and official Google bootstrap", async () => {
+it("preserves env-only Change2Pro bootstrap", async () => {
   const directory = await mkdtemp(join(tmpdir(), "loomic-provider-bootstrap-"));
   try {
-    for (const source of [
+    const source = {
+      LOOMIC_PROVIDER_CHANGE2PRO_ENABLED: "true",
+      LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL: "https://example.test/v1",
+      LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY: "fixture-key",
+      LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS: "gpt-6-sol",
+      LOOMIC_AGENT_MODEL: "change2pro/responses:gpt-6-sol",
+    };
+    const checked = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/check-agent-provider.ts"],
       {
-        LOOMIC_PROVIDER_CHANGE2PRO_ENABLED: "true",
-        LOOMIC_PROVIDER_CHANGE2PRO_BASE_URL: "https://example.test/v1",
-        LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_API_KEY: "fixture-key",
-        LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS: "gpt-6-sol",
-        LOOMIC_AGENT_MODEL: "change2pro/responses:gpt-6-sol",
+        env: { ...source, LOOMIC_DATA_ROOT: directory },
+        encoding: "utf-8",
       },
-      {
-        GOOGLE_API_KEY: "fixture-key",
-        LOOMIC_AGENT_MODEL: "google:gemini-2.5-flash",
-      },
-    ]) {
-      const checked = spawnSync(
-        process.execPath,
-        ["--import", "tsx", "scripts/check-agent-provider.ts"],
-        {
-          env: { ...source, LOOMIC_DATA_ROOT: directory },
-          encoding: "utf-8",
-        },
-      );
-      expect(checked.status).toBe(0);
-      expect(await readdir(directory)).toEqual([]);
-    }
+    );
+    expect(checked.status).toBe(0);
+    expect(await readdir(directory)).toEqual([]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

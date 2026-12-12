@@ -1,9 +1,9 @@
 "use client";
-import { ImageProviderSettings } from "../../providers/image-settings";
 import {
   ResolutionPicker,
   SegmentedPlatePicker,
 } from "../ui/motif/resolution-picker";
+import { CapabilityImageSettings } from "./capability-image-settings";
 import type { ImageGeneratorControlsProps } from "./image-generator-controls";
 import { ImageSizeControls } from "./image-size-controls";
 
@@ -144,7 +144,8 @@ export function ImageGenerationSettingsForm({
           />
         </fieldset>
       )}
-      <ImageProviderSettings
+      <CapabilityImageSettings
+        key={currentModel?.id}
         surface={surface}
         disabled={disabled}
         model={currentModel}

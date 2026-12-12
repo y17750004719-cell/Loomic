@@ -22,9 +22,7 @@ type InferenceOptions = {
 const aliases = new Map<string, ProviderLogoId>([
   ["chatgpt", "openai"],
   ["claude", "anthropic"],
-  ["vertex", "google"],
   ["googlegenai", "google"],
-  ["googlevertex", "google"],
   ["deepseekofficial", "deepseek"],
   ["doubao", "bytedance"],
   ["volcengine", "bytedance"],

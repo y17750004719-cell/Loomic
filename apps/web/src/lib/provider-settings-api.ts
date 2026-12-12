@@ -2,29 +2,21 @@ import type { AddonManifest } from "@loomic/addon-sdk";
 import type { ModelContext, ModelRules } from "@loomic/shared";
 import { getServerBaseUrl } from "./env";
 
-export type ProviderSettingsConnection = {
-  /** Retained for reading older responses; never used as a provider label. */
-  displayName?: string;
-  modelRules?: ModelRules;
-  modelContexts?: Record<string, ModelContext>;
-  providerId: string;
-  connectionId: string;
-  protocol: string;
-  baseUrl: string;
-  /** API capabilities; model categories are inferred separately. */
-  capabilities: Array<"chat" | "image" | "video" | "workflow">;
-  models: string[];
-  enabled: boolean;
-  webToolsEnabled?: boolean;
-  hasKey: boolean;
-  keyPreview: string;
-  isBuiltin?: boolean;
-};
-
-export type ProviderSettingsResponse = {
-  providers: ProviderSettingsConnection[];
-  builtinProviderIds: string[];
-};
+import type {
+  FetchModelsResponse,
+  NewProviderConnection,
+  ProviderSettingsConnection,
+  ProviderSettingsPatch,
+  ProviderSettingsResponse,
+  TemporaryConnectionParams,
+} from "@loomic/shared";
+export type {
+  FetchModelsResponse,
+  ProviderSettingsConnection,
+  ProviderSettingsPatch,
+  ProviderSettingsResponse,
+  TemporaryConnectionParams,
+} from "@loomic/shared";
 
 export type AddonSettings = AddonManifest & { enabled: boolean };
 
@@ -51,53 +43,6 @@ export function updateAddonSettings(
     `/api/addons/${encodeURIComponent(id)}`,
   );
 }
-
-export type ProviderSettingsPatch = {
-  displayName?: string;
-  modelRules?: ModelRules;
-  modelContexts?: Record<string, ModelContext>;
-  connectionId: string;
-  baseUrl: string;
-  providerId?: string;
-  protocol?: ProviderSettingsConnection["protocol"];
-  capabilities?: ProviderSettingsConnection["capabilities"];
-  models?: string[];
-  enabled?: boolean;
-  webToolsEnabled?: boolean;
-  apiKey?: string;
-  clearApiKey?: boolean;
-};
-
-type NewProviderConnection = Omit<
-  ProviderSettingsPatch,
-  "clearApiKey" | "providerId"
-> &
-  Required<Pick<ProviderSettingsPatch, "protocol" | "providerId">> & {
-    newProvider?: boolean;
-  };
-
-export type FetchModelsResponse = {
-  metadata?: Array<{
-    id: string;
-    connectionId: string;
-    displayName?: string;
-    inputTokenLimit?: number;
-    outputTokenLimit?: number;
-    supportedGenerationMethods?: string[];
-    thinking?: boolean;
-  }>;
-  total: number;
-  models: Record<"chat" | "image" | "video", string[]>;
-  raw: string[];
-  failures: Array<{ connectionId: string; message: string }>;
-};
-
-export type TemporaryConnectionParams = {
-  providerId?: string;
-  protocol: ProviderSettingsConnection["protocol"];
-  baseUrl: string;
-  apiKey: string;
-};
 
 async function requestProviderSettings<T = ProviderSettingsResponse>(
   accessToken: string,

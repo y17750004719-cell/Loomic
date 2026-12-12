@@ -1,6 +1,6 @@
-import { calculateOpenAIImageSize } from "@loomic/shared";
+import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
+import { calculateImageModelSize } from "@loomic/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { ZhenzhenImageProvider } from "../providers/zhenzhen/zhenzhen-adapter.js";
 import {
   fromImageJobPayload,
   prepareCanonicalImageRequest,
@@ -13,7 +13,6 @@ import {
 import { GoogleImageProvider } from "./providers/google-image.js";
 import { OpenAIImageProvider } from "./providers/openai-image.js";
 import { clearProviders, registerImageProvider } from "./providers/registry.js";
-import { ReplicateImageProvider } from "./providers/replicate-image.js";
 
 const model = "fixture/image:gpt-image-2";
 
@@ -51,45 +50,32 @@ describe("canonical image request preparation", () => {
       resolution: "1k",
       quality: "high",
     });
-    expect(calculateOpenAIImageSize(prepared.params)).toMatchObject({
+    expect(calculateImageModelSize(prepared.params, "openai")).toMatchObject({
       width: 1280,
       height: 720,
       size: "1280x720",
     });
   });
 
-  it("keeps official Google option resolution distinct from a Gemini relay without capability metadata", () => {
-    for (const name of ["google", "fixture/gemini"]) {
-      registerImageProvider({
-        name,
-        models: [
-          {
-            id: `${name}:vendor-nano`,
-            capabilityModel: "nano-banana-3",
-            displayName: "Nano 3",
-            description: "",
-            optionsProvider: "gemini",
-          },
-        ],
-        async generate() {
-          throw new Error("Option parsing must not generate an image");
-        },
-      });
-    }
-    expect(() =>
-      parseImageRequestOptions({
-        model: "google:vendor-nano",
-        outputFormat: "svg",
-      }),
-    ).toThrow(
-      "This Gemini model does not support the requested output format.",
-    );
+  it("keeps ZHENZHEN option validation scoped to addon models", () => {
     expect(
       parseImageRequestOptions({
-        model: "fixture/gemini:vendor-nano",
-        outputFormat: "svg",
-      }).outputFormat,
-    ).toBe("svg");
+        model: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
+        outputFormat: "gif",
+        quality: "max",
+        frameCount: 4,
+        frameDurationMs: 3000,
+      }),
+    ).toMatchObject({ quality: "max", frameCount: 4, frameDurationMs: 3000 });
+    expect(() =>
+      parseImageRequestOptions({
+        model: "custom:gpt-image-2",
+        resolution: "0.5k",
+      }),
+    ).toThrow();
+    expect(() =>
+      parseImageRequestOptions({ model: "custom:gpt-image-2", quality: "max" }),
+    ).toThrow();
   });
 
   it("round-trips Gemini relay output options through canonical requests and job payloads", () => {
@@ -199,17 +185,6 @@ describe("canonical image request preparation", () => {
     ).toThrow("aspectRatio");
   });
 
-  it("rejects advanced options on the official Gemini request parser", () => {
-    registerImageProvider(new GoogleImageProvider("fixture"));
-    const model = "google-official/gemini-3.1-flash-image-preview";
-    expect(() =>
-      parseImageRequestOptions({ model, background: "auto" }),
-    ).toThrow("background");
-    expect(() =>
-      parseImageRequestOptions({ model, outputFormat: "svg" }),
-    ).toThrow("outputFormat");
-  });
-
   it("keeps the requested resolution in canonical params across provider framing", () => {
     for (const [native, resolution, expected] of [
       ["gpt-image-1.5", "1k", "1k"],
@@ -241,10 +216,11 @@ describe("canonical image request preparation", () => {
         aspectRatioMode: "provider",
       });
       expect(
-        calculateOpenAIImageSize(
+        calculateImageModelSize(
           native === "gpt-image-1.5"
             ? { ...prepared.params, resolution: "auto" }
             : prepared.params,
+          "openai",
         ).size,
       ).toBe(
         native === "gpt-image-1.5" || expected === "auto"
@@ -253,18 +229,6 @@ describe("canonical image request preparation", () => {
       );
       clearProviders();
     }
-  });
-
-  it("does not route a Replicate openai/gpt-image model through OpenAI rules", () => {
-    registerImageProvider(new ReplicateImageProvider("fixture"));
-    const parsed = parseImageRequestOptions({
-      model: "openai/gpt-image-1.5",
-      size: "1280x720",
-    });
-    expect(parsed).toMatchObject({
-      size: "1280x720",
-      resolution: "1k",
-    });
   });
 
   it.each([

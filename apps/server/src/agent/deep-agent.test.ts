@@ -1,5 +1,4 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { ChatVertexAI } from "@langchain/google-vertexai";
 import { ChatOpenAICompletions, ChatOpenAIResponses } from "@langchain/openai";
 import type { ThinkingEffort } from "@loomic/shared";
 import { createSubAgentMiddleware } from "deepagents";
@@ -217,56 +216,27 @@ describe("thinking parameters in real SDK models", () => {
       [undefined, undefined, undefined, "LOW", undefined, "HIGH"],
     ],
     ["gemini-2.0-flash", [], []],
-  ] as const)(
-    "maps Gemini Developer API, relay and Vertex efforts for %s",
-    (name, budgets, levels) => {
-      for (const [index, thinkingEffort] of efforts.entries()) {
-        const budget = budgets[index];
-        const level = levels[index];
-        const official = createStreamingChatModel(
-          `google:${name}`,
-          {
-            ...testEnv([]),
-            googleApiKey: "test-key",
-          },
-          { thinkingEffort },
-        ) as ChatGoogleGenerativeAI;
-        const relayModel = connectedModel(
-          relay("gemini", name),
-          thinkingEffort,
-        ) as ChatGoogleGenerativeAI;
-        const vertex = createStreamingChatModel(
-          `google:${name}`,
-          {
-            ...testEnv([]),
-            googleVertexProject: "test-project",
-            googleVertexLocation: "us-central1",
-          },
-          { thinkingEffort },
-        ) as ChatVertexAI;
-        expect(vertex).toBeInstanceOf(ChatVertexAI);
-        const params = vertex.invocationParams({});
-        expect(params.maxReasoningTokens, thinkingEffort).toBe(budget);
-        expect(params.thinkingLevel, thinkingEffort).toBe(
-          level === "MINIMAL" ? "LOW" : level,
-        );
-        for (const model of [official, relayModel]) {
-          expect(model).toBeInstanceOf(ChatGoogleGenerativeAI);
-          expect(model.invocationParams({})).toEqual({});
-          expect(model.thinkingConfig?.thinkingBudget, thinkingEffort).toBe(
-            budget,
-          );
-          expect(model.thinkingConfig?.thinkingLevel, thinkingEffort).toBe(
-            level,
-          );
-          if (budget !== undefined && budget > 0) {
-            expect(model.maxOutputTokens).toBe(8192 + budget);
-            expect(params.maxOutputTokens).toBe(8192 + budget);
-          }
-        }
+  ] as const)("maps Gemini relay efforts for %s", (name, budgets, levels) => {
+    for (const [index, thinkingEffort] of efforts.entries()) {
+      const budget = budgets[index];
+      const level = levels[index];
+      const relayModel = connectedModel(
+        relay("gemini", name),
+        thinkingEffort,
+      ) as ChatGoogleGenerativeAI;
+      expect(relayModel).toBeInstanceOf(ChatGoogleGenerativeAI);
+      expect(relayModel.invocationParams({})).toEqual({});
+      expect(relayModel.thinkingConfig?.thinkingBudget, thinkingEffort).toBe(
+        budget,
+      );
+      expect(relayModel.thinkingConfig?.thinkingLevel, thinkingEffort).toBe(
+        level,
+      );
+      if (budget !== undefined && budget > 0) {
+        expect(relayModel.maxOutputTokens).toBe(8192 + budget);
       }
-    },
-  );
+    }
+  });
 
   it.each([
     [12_000, 3808],
@@ -322,15 +292,9 @@ describe("thinking parameters in real SDK models", () => {
         );
       try {
         const name = "gemini-2.5-flash";
-        const official = createStreamingChatModel(
-          `google:${name}`,
-          { ...testEnv([]), googleApiKey: "test-key" },
-          { thinkingEffort },
-        );
         const custom = connectedModel(relay("gemini", name), thinkingEffort);
-        await official.invoke("test");
         await custom.invoke("test");
-        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fetchMock).toHaveBeenCalledOnce();
         for (const [url, request] of fetchMock.mock.calls) {
           expect(String(url)).toMatch(/streamGenerateContent/);
           expect(JSON.parse(String(request?.body))).toMatchObject({

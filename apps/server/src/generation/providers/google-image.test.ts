@@ -126,7 +126,6 @@ describe("GoogleImageProvider", () => {
         ],
         outputFormats: ["png", "svg"],
         backgrounds: ["auto", "opaque", "transparent"],
-        transparentBackground: true,
         svg: {
           modes: ["text-to-image", "image-to-image"],
           reasoningEfforts: [],
@@ -245,7 +244,6 @@ describe("GoogleImageProvider", () => {
         thinkingLevels: ["minimal", "medium", "high"],
         defaultThinkingLevel: "medium",
         backgrounds: ["auto", "opaque", "transparent"],
-        transparentBackground: true,
         outputFormats: ["png", "svg"],
         svg: { modes: ["text-to-image", "image-to-image"] },
         nativeUpscale: true,
@@ -514,7 +512,6 @@ describe("GoogleImageProvider", () => {
     ["gemini-2.5-flash-image", relay],
     ["gemini-3.1-flash-image-preview", relay],
     ["gemini-nano-banana-2.1", relay],
-    ["nano-banana-3", "google"],
   ])("keeps extensions disabled on %s via %s", async (native, name) => {
     const provider = relayProvider(native, name);
     expect(provider.models[0]?.imageCapabilities).toMatchObject({
@@ -559,7 +556,7 @@ describe("GoogleImageProvider", () => {
     });
 
     expect(provider.models[0]).toMatchObject({
-      optionsProvider: "gemini",
+      protocol: "gemini",
       imageCapabilities: {
         outputFormats: ["png"],
         qualities: [],
@@ -592,15 +589,11 @@ describe("GoogleImageProvider", () => {
   ] as const;
   const nanoModels = [
     {
-      native: "gemini-nano-banana-2.1",
-      wireModel: "gemini-nano-banana-2.1",
       capabilityModel: "nano-banana-2.1",
       defaultSize: "1K",
       thinkingLevel: "medium",
     },
     {
-      native: "gemini-3-pro-image-preview",
-      wireModel: "gemini-3-pro-image",
       capabilityModel: "nano-banana-pro",
       defaultSize: "2K",
       thinkingLevel: undefined,
@@ -612,75 +605,6 @@ describe("GoogleImageProvider", () => {
       resolution,
       imageSize: resolution === undefined ? model.defaultSize : imageSize,
     })),
-  );
-
-  it.each(nanoCases)(
-    "sends $native resolution $resolution through Gemini Interactions",
-    async ({ native, wireModel, resolution, imageSize, thinkingLevel }) => {
-      fetchMock.mockResolvedValue(
-        Response.json({
-          id: "interaction-1",
-          status: "completed",
-          created: "2026-11-15T00:00:00Z",
-          updated: "2026-11-15T00:00:01Z",
-          steps: [
-            {
-              type: "model_output",
-              content: [
-                { type: "text", text: "Here is the image." },
-                { type: "image", data: "aW1hZ2U=", mime_type: "image/png" },
-              ],
-            },
-          ],
-        }),
-      );
-
-      const provider = new GoogleImageProvider("key");
-      const id = `google-official/${native}`;
-      expect(provider.models.find((model) => model.id === id)).toMatchObject({
-        optionsProvider: "gemini",
-        imageCapabilities: {
-          resolutions: ["1k", "2k", "4k", "auto"],
-          requestFields: expect.arrayContaining(["imageSize"]),
-        },
-      });
-      const result = await provider.generate({
-        model: id,
-        prompt: "A paper-cut landscape",
-        aspectRatio: "3:2",
-        ...(resolution ? { resolution } : {}),
-        ...(thinkingLevel ? { thinkingLevel } : {}),
-      });
-
-      const call = fetchMock.mock.calls[0];
-      if (!call) throw new Error("Expected an interaction request");
-      const [url, init] = call;
-      const request = new Request(url, init);
-      const body = await request.json();
-      expect(request.headers.get("Api-Revision")).toBe("2026-05-20");
-      expect(String(url)).toContain("/v1beta/interactions");
-      expect(body).toMatchObject({
-        model: wireModel,
-        input: [{ type: "text", text: "A paper-cut landscape" }],
-        response_format: {
-          type: "image",
-          aspect_ratio: "3:2",
-        },
-      });
-      if (thinkingLevel)
-        expect(body).toHaveProperty(
-          "generation_config.thinking_level",
-          thinkingLevel,
-        );
-      else {
-        expect(body).not.toHaveProperty("generation_config");
-        expect(body).toHaveProperty("store", false);
-      }
-      if (imageSize)
-        expect(body).toHaveProperty("response_format.image_size", imageSize);
-      else expect(body).not.toHaveProperty("response_format.image_size");
-      expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
-    },
   );
 
   it.each(nanoCases)(
@@ -751,17 +675,6 @@ describe("GoogleImageProvider", () => {
       expect(result.url).toBe("data:image/png;base64,aW1hZ2U=");
     },
   );
-
-  it("rejects unsupported image MIME types on Gemini Interactions", async () => {
-    await expect(
-      new GoogleImageProvider("key").generate({
-        model: "google-official/gemini-nano-banana-2.1",
-        prompt: "Edit this image",
-        inputImages: ["data:image/svg+xml;base64,PHN2Zy8+"],
-      }),
-    ).rejects.toThrow("does not support input image MIME type image/svg+xml");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 
   it("sends Gemini 3.1 small images and native extreme ratios exactly", async () => {
     fetchMock.mockResolvedValue(

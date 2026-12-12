@@ -288,6 +288,11 @@ export function createTrashService(client: LocalClient) {
   const storageRoot = client.localStorageRoot;
   const trashRoot = join(db.root, "trash");
 
+  async function pruneStorage() {
+    for (const bucket of MEDIA_BUCKETS)
+      await pruneEmptyDirectories(safePath(storageRoot, bucket));
+  }
+
   async function backup(
     state: FileState,
     selected: FileState,
@@ -522,8 +527,7 @@ export function createTrashService(client: LocalClient) {
       if (permanent) {
         if (purgedFolder)
           await rm(purgedFolder, { recursive: true, force: true });
-        for (const bucket of MEDIA_BUCKETS)
-          await pruneEmptyDirectories(safePath(storageRoot, bucket));
+        await pruneStorage();
       }
     },
     async restore(table: DeletableTable, id: string, now = Date.now()) {
@@ -667,8 +671,7 @@ export function createTrashService(client: LocalClient) {
       for (const folder of purgedFolders)
         await rm(folder, { recursive: true, force: true });
       await removeExpiredBackups(trashRoot, now);
-      for (const bucket of MEDIA_BUCKETS)
-        await pruneEmptyDirectories(safePath(storageRoot, bucket));
+      await pruneStorage();
       return result;
     },
   };

@@ -74,27 +74,23 @@ it("preserves manual expansion when the run completes", () => {
   ).toHaveAttribute("aria-expanded", "true");
 });
 
-it("keeps the title font size and spacing when the run completes", () => {
+it("removes the title's status role when the run completes", () => {
   const { container, rerender } = render(<Activity running />);
   const titleSelector = '[data-slot="agent-activity-title"]';
   const runningTitle = container.querySelector(titleSelector);
-  expect(runningTitle).toHaveClass("text-xs", "gap-1.5");
-  expect(runningTitle).not.toHaveClass("text-sm");
-  expect(runningTitle).not.toHaveClass("gap-2");
   expect(runningTitle).toHaveAttribute("role", "status");
 
   rerender(<Activity running={false} />);
-  expect(container.querySelector(titleSelector)).toHaveClass(
-    "text-xs",
-    "gap-1.5",
+  expect(container.querySelector(titleSelector)).not.toHaveAttribute(
+    "role",
+    "status",
   );
 });
 
-it("keeps the default LoadingState slot, font size, and spacing", () => {
+it("identifies the default LoadingState status slot", () => {
   render(<LoadingState>思考中</LoadingState>);
   const state = screen.getByRole("status");
   expect(state).toHaveAttribute("data-slot", "loading-state");
-  expect(state).toHaveClass("text-sm", "gap-2");
 });
 
 it.each([

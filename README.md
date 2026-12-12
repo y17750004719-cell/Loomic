@@ -40,7 +40,7 @@ CapCut 刚推出了 Video Studio——基于画布的 AI 视频制作空间，Lo
 
 Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对话，它直接生成图片、视频，摆好位置，调好样式。不需要时间轴，不需要模板，不需要学 prompt 工程。说"把左边那张换成暖色调"，AI 就懂了。
 
-从构思、角色设定、故事板、场景生成、细节打磨到导出——整个创作流程在一个画布上完成。底层是 LangGraph 驱动的 Agent，接了 Google Gemini / Vertex AI / OpenAI / Replicate 十几个模型（包括 Veo 3.1、Kling、Seedance、Sora 等），图片视频都能生。
+从构思、角色设定、故事板、场景生成、细节打磨到导出——整个创作流程在一个画布上完成。底层是 LangGraph 驱动的 Agent，通过已配置的模型连接生成图片和视频。
 
 开源，可以自己部署，数据全在你手里。
 
@@ -60,15 +60,13 @@ Loomic 做的是同一件事，但完全开源。你在无限画布上跟 AI 对
 - Agent 看得懂画布上下文，知道你在说哪个元素
 
 🖼️ **图片生成（15+ 模型）**
-- Google Imagen 4 / Gemini Image / Vertex AI
+- Google Imagen 4 / Gemini Image
 - OpenAI DALL-E 3 / GPT Image
-- Replicate: Flux Kontext, SDXL, Recraft, Seedream...
 - 填自己的 API Key，按需组合
 
 🎬 **视频生成**
-- Google Veo 3.1 / 3.0 / 2.0（文生视频、图生视频）
-- Replicate: Kling, Seedance, Wan, Sora, Hailuo...
-- 支持原生音频生成
+- ZHENZHEN 视频模型支持文生视频、图生视频，具体能力随模型而定
+- 支持音频的模型可生成原生音频
 
 🎨 **无限画布**
 - 基于 XYFlow，支持图片输入、图片生成、视频生成节点和节点连线
@@ -116,9 +114,9 @@ Fastify API (127.0.0.1:3001) + LangGraph
 | Canvas | XYFlow |
 | Backend | Node.js, Fastify 5, TypeScript |
 | AI Framework | LangChain 1.2, LangGraph 1.2 |
-| LLM Providers | OpenAI, Google Gemini, Google Vertex AI |
-| Image Generation | Imagen, DALL-E, Replicate (13+ models) |
-| Video Generation | Google Veo 3.x, Replicate (Kling, Sora, Seedance, etc.), Metaso MiniMax H3 |
+| LLM Providers | OpenAI-compatible, Gemini relays, DeepSeek |
+| Image Generation | Google Gemini, OpenAI-compatible connections, ZHENZHEN |
+| Video Generation | ZHENZHEN |
 | Data | SQLite (WAL), JSON configuration |
 | Identity | Fixed local user and workspace; no login |
 | Storage | Local filesystem |
@@ -232,7 +230,7 @@ Loomic/
 │       ├── src/
 │       │   ├── agent/          #   LangGraph agent, tools, prompts
 │       │   ├── generation/     #   Image & video generation providers
-│       │   │   └── providers/  #     Google, OpenAI, Replicate, Vertex AI, Volces
+│       │   │   └── providers/  #     Google, OpenAI
 │       │   ├── features/       #   Domain services
 │       │   │   ├── jobs/       #     Local job queue & executors
 │       │   │   ├── canvas/     #     Canvas CRUD
@@ -275,25 +273,12 @@ Loomic/
 | `LOOMIC_SKILLS_ROOT` | `./skills` | 仓库内置技能 |
 | `LOOMIC_CHANGE2PRO_BALANCE_URL` | — | 可选 Provider 余额接口 |
 
-### AI Providers (at least one required)
+### AI Providers (at least one chat connection required)
 
 | Variable | Description |
 |----------|-------------|
 | `LOOMIC_AGENT_MODEL` | Agent LLM route and model (e.g., `change2pro/responses:gpt-6-sol`) |
 | `LOOMIC_PROVIDER_CHANGE2PRO_*` | Independent change2pro chat/image connection URLs, keys, protocols and model lists |
-| `GOOGLE_API_KEY` | Google AI API key (Gemini + Imagen + Veo) |
-| `REPLICATE_API_TOKEN` | Replicate API token (13+ models) |
-| `METASO_API_KEY` | Metaso API key (MiniMax H3 video) |
-| `METASO_API_BASE` | Optional Metaso H3 V2 base URL (default: `https://metaso.cn/api/minimax/`) |
-
-### Google Vertex AI (optional)
-
-| Variable | Description |
-|----------|-------------|
-| `GOOGLE_APPLICATION_CREDENTIALS` | Path to service account JSON |
-| `GOOGLE_VERTEX_PROJECT` | GCP project ID |
-| `GOOGLE_VERTEX_LOCATION` | Region for image/LLM (`global`) |
-| `GOOGLE_VERTEX_VIDEO_LOCATION` | Region for video (`us-central1`) |
 
 ### Server & Worker
 
@@ -306,7 +291,6 @@ Loomic/
 | `WORKER_IMAGE_CONCURRENCY` | `3` | Image generation slots |
 | `WORKER_VIDEO_CONCURRENCY` | `2` | Video generation slots |
 | `WORKER_POLL_INTERVAL_MS` | `500` | Maximum wait in milliseconds after an idle queue scan |
-| `GOOGLE_FONTS_API_KEY` | — | Google Fonts API |
 
 ---
 
@@ -317,18 +301,13 @@ Loomic/
 | Provider | Models |
 |----------|--------|
 | Google (API Key) | Imagen 4, Gemini 2.5 Flash Image, Gemini 3 Pro Image |
-| Google (Vertex AI) | Gemini 3 Pro Image, Gemini 3.1 Flash Image, Gemini 2.5 Flash Image |
 | OpenAI | DALL-E 3, GPT Image 1.5 |
-| Replicate | Flux Kontext Pro/Max, SDXL, Recraft V3, Seedream, and more |
 
 ### Video Generation
 
 | Provider | Models |
 |----------|--------|
 | Google (API Key) | Veo 3.1, Veo 3.1 Fast, Veo 3.1 Lite, Veo 3.0, Veo 2.0 |
-| Google (Vertex AI) | Veo 3.1, Veo 3.1 Fast, Veo 3.1 Lite, Veo 3.0, Veo 2.0 |
-| Replicate | Kling V3, Seedance 1.5, Wan 2.6, Sora 2, Hailuo 2.3, and more |
-| Metaso | MiniMax H3（文生视频、首帧/首尾帧，4–15 秒，768P/2K） |
 
 本地版不进行 Loomic 积分扣减；模型价格元数据仅供参考，实际费用与余额以供应商账单为准。
 
@@ -336,7 +315,7 @@ Loomic/
 
 | Provider | Models |
 |----------|--------|
-| Google | Gemini 2.5 Flash, Gemini 2.5 Pro, Gemini 3 Flash |
+| Gemini relay | Models configured on the connection |
 | OpenAI | GPT-4o, GPT-4o-mini, or any OpenAI-compatible endpoint |
 
 ---

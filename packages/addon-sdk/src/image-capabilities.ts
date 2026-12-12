@@ -42,7 +42,6 @@ export interface ImageModelCapabilities {
   requestFields?: readonly string[] | undefined;
   /** Whether the model's wire protocol accepts an alpha edit mask. */
   supportsEditMask?: boolean | undefined;
-  transparentBackground?: boolean | undefined;
   /** Provider-native aspect ratios accepted without converting to pixels. */
   aspectRatios?: readonly string[] | undefined;
   /** How this model requests provider-selected framing on its wire protocol. */

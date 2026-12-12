@@ -45,7 +45,6 @@ describe("GET /api/models", () => {
     const { body, statusCode } = await getCatalog(
       loadServerEnv(
         {
-          googleApiKey: "test-key",
           providerConnections: [
             {
               providerId: "relay",
@@ -83,12 +82,6 @@ describe("GET /api/models", () => {
     expect(statusCode).toBe(200);
     const capability = (id: string) =>
       body.models.find((model) => model.id === id)?.thinking;
-    expect(capability("google:gemini-2.5-flash")).toEqual({
-      supported: true,
-      mode: "levels",
-      efforts: ["default", "off", "low", "medium", "high"],
-      defaultEffort: "default",
-    });
     expect(capability("deepseek/deepseek-official:deepseek-flash")).toEqual({
       supported: true,
       mode: "levels",
@@ -146,14 +139,16 @@ describe("GET /api/models", () => {
       const [older, flare] = response.json().models;
       expect(older).toMatchObject({
         id: "relay/images:gpt-image-1.5",
-        supportsOutputFormat: true,
+        imageCapabilities: { outputFormats: ["png", "jpg", "webp"] },
       });
-      expect(older).not.toHaveProperty("supportsGifAnimation");
-      expect(older).toHaveProperty("optionsProvider", "openai");
+      expect(older.imageCapabilities.gif).toBeUndefined();
+      expect(older).toHaveProperty("protocol", "openai-image");
       expect(flare).toMatchObject({
-        supportsOutputFormat: true,
-        supportsGifAnimation: true,
-        optionsProvider: "openai",
+        imageCapabilities: {
+          outputFormats: expect.arrayContaining(["gif"]),
+          gif: expect.any(Object),
+        },
+        protocol: "openai-image",
       });
     } finally {
       await app.close();
@@ -205,9 +200,7 @@ describe("GET /api/models", () => {
         expect(image.map((model: { id: string }) => model.id)).toEqual([
           "openai/openai-all:dall-e-3",
         ]);
-        expect(video.map((model: { id: string }) => model.id)).toEqual([
-          "openai/openai-all:sora-2",
-        ]);
+        expect(video).toEqual([]);
         expect(JSON.stringify({ chat, image })).not.toContain("test-key");
       } finally {
         await app.close();
@@ -224,7 +217,7 @@ describe("GET /api/models", () => {
     expect(models).toEqual([]);
   });
 
-  it("keeps official Google models and exposes configured connection models without keys", async () => {
+  it("exposes configured chat models without returning credentials", async () => {
     const models = await getModels({
       GOOGLE_API_KEY: "google-key",
       LOOMIC_PROVIDER_CHANGE2PRO_ENABLED: "true",
@@ -233,7 +226,7 @@ describe("GET /api/models", () => {
       LOOMIC_PROVIDER_CHANGE2PRO_CHAT_RESPONSES_MODELS: "gpt-6-astra",
     });
 
-    expect(models.map((model) => model.id)).toContain(
+    expect(models.map((model) => model.id)).not.toContain(
       "google:gemini-2.5-flash",
     );
     expect(models.map((model) => model.id)).toContain(
@@ -350,21 +343,5 @@ describe("GET /api/models", () => {
     } finally {
       await app.close();
     }
-  });
-
-  it("does not advertise a half-configured Vertex default", async () => {
-    const response = await getCatalog(
-      loadServerEnv(
-        {
-          agentModel: "gemini-2.5-flash",
-          googleVertexProject: "fixture-project",
-          providerConnections: [],
-        },
-        {},
-      ),
-    );
-    expect(response.statusCode).toBe(200);
-    expect(response.body.models).toEqual([]);
-    expect(response.body).not.toHaveProperty("defaultModel");
   });
 });

@@ -10,11 +10,7 @@ import type { ImageCatalogInput } from "./types.js";
 
 export type ModelView = ReturnType<typeof resolveImageModelView>;
 
-function validateImageControls(
-  input: ImageCatalogInput,
-  view: ModelView,
-  legacy = false,
-) {
+function validateImageControls(input: ImageCatalogInput, view: ModelView) {
   const { capabilities: caps, protocol, openaiWire } = view;
   const { quality, outputFormat, background, task, thinkingLevel } = input;
   if (protocol === "gemini") {
@@ -50,15 +46,14 @@ function validateImageControls(
     );
   if (task === "upscale" && background !== undefined)
     throw new Error("Native upscale does not support background.");
-  if (!legacy && task === "upscale" && outputFormat === "svg")
+  if (task === "upscale" && outputFormat === "svg")
     throw new Error("Native upscale requires raster output.");
   if (outputFormat === "svg" && background === "transparent")
     throw new Error("SVG output does not support transparent background.");
   if (
     quality !== undefined &&
     caps.qualities.length === 0 &&
-    !openaiWire.legacyFallbackWireQuality &&
-    !legacy
+    !openaiWire.legacyFallbackWireQuality
   )
     throw new Error("此模型不支持 quality 参数。");
 }
@@ -102,10 +97,9 @@ export function resolveGeminiOptions(
 export function resolveOpenAIOptions(
   input: ImageCatalogInput,
   view: ModelView,
-  legacy = false,
 ) {
   const { capabilities: caps, sizeStrategy, openaiWire: wire } = view;
-  validateImageControls(input, view, legacy);
+  validateImageControls(input, view);
   const framing = wire.framing;
   const targetArea =
     sizeStrategy.kind === "custom-bounds" &&
@@ -148,13 +142,13 @@ export function resolveOpenAIOptions(
   if (framing === "aspect-ratio") {
     if (input.quality !== undefined && quality === undefined)
       throw new Error("此模型不支持 quality 参数。");
-    const label = legacy ? "Nano Banana OpenAI" : "OpenAI aspect_ratio";
+    const label = "OpenAI aspect_ratio";
     if (
       input.aspectRatio !== undefined &&
       !/^[1-9]\d*:[1-9]\d*$/.test(aspectRatio)
     )
       throw new Error(`${label} requests require an integer W:H aspect ratio.`);
-    if (legacy ? Boolean(input.size) : input.size !== undefined)
+    if (input.size !== undefined)
       throw new Error(`${label} requests use aspect_ratio, not size.`);
     const resolution = input.resolution ?? defaultResolution;
     if (!caps.resolutions.includes(resolution))
@@ -185,9 +179,7 @@ export function resolveOpenAIOptions(
     !input.size &&
     input.outputFormat !== "gif" &&
     input.resolution === "auto";
-  const usesFallbackQuality =
-    Boolean(wire.legacyFallbackWireQuality) ||
-    (legacy && caps.layerDecomposition === "dedicated-model");
+  const usesFallbackQuality = Boolean(wire.legacyFallbackWireQuality);
   const { quality: fallbackQuality, ...options } = resolveImageOptions({
     ...input,
     quality: usesFallbackQuality ? input.quality : "high",

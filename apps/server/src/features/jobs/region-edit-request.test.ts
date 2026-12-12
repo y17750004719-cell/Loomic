@@ -1,9 +1,8 @@
 import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
-import { getOpenAIImageCapabilities } from "@loomic/shared";
+import { resolveImageCapabilitiesForProtocol } from "@loomic/shared";
 import { describe, expect, it } from "vitest";
 import { OpenAIImageProvider } from "../../generation/providers/openai-image.js";
-import { ReplicateImageProvider } from "../../generation/providers/replicate-image.js";
 import { buildRegionEditGenerateParams } from "./region-edit-request.js";
 
 const region = (width: number, height: number) => ({
@@ -180,7 +179,7 @@ describe("buildRegionEditGenerateParams", () => {
     const params = await buildRegionEditGenerateParams(
       { model, prompt: "edit", resolution: "2k" },
       region(1600, 900),
-      getOpenAIImageCapabilities(model).imageCapabilities,
+      resolveImageCapabilitiesForProtocol(model, "openai"),
     );
     expect(params).not.toHaveProperty("resolution");
     expect(params.size).toBe("1536x1024");
@@ -199,7 +198,7 @@ describe("buildRegionEditGenerateParams", () => {
         },
       ],
     });
-    const seedream = getOpenAIImageCapabilities(model).imageCapabilities;
+    const seedream = resolveImageCapabilitiesForProtocol(model, "openai");
     const params = await buildRegionEditGenerateParams(
       { model, prompt: "edit", resolution: "2k" },
       region(800, 600),
@@ -219,23 +218,6 @@ describe("buildRegionEditGenerateParams", () => {
     expect(extreme.size).toBeUndefined();
     expect(extreme.resolution).toBe("auto");
   });
-
-  it.each(["google/nano-banana", "openai/gpt-image-1.5"])(
-    "strips stale resolution for Replicate model %s",
-    async (model) => {
-      const provider = new ReplicateImageProvider("fixture");
-      const capabilities = provider.models.find(
-        (entry) => entry.id === model,
-      )?.imageCapabilities;
-      const params = await buildRegionEditGenerateParams(
-        { model, prompt: "edit", resolution: "2k" },
-        region(1600, 900),
-        capabilities,
-      );
-      expect(params).not.toHaveProperty("resolution");
-      expect(() => provider.validateParams(params)).not.toThrow();
-    },
-  );
 
   it.each(["zhenzhen-image-g-v2.6-lowprice", "zhenzhen-image-g-v2.5-flare"])(
     "validates two reference images for ZHENZHEN %s",

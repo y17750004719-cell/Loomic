@@ -99,24 +99,12 @@ const GEMINI_25_SIZE: ImageSizeStrategy = {
   table: GEMINI_25_IMAGE,
 };
 
-export function legacyGeminiSizeStrategy(
-  model: string,
-  strategy: ImageSizeStrategy,
-): ImageSizeStrategy {
-  // The old dimension helper chose its Flash table from the original model string.
-  if (strategy.kind !== "scaled-ratio-table") return strategy;
-  return model.includes("2.5-flash-image")
-    ? GEMINI_25_SIZE
-    : GEMINI_SCALED_SIZE;
-}
-
 const NANO_OPENAI_WIRE: OpenAIImageWireSpec = {
   framing: "aspect-ratio",
   providerAspectRatio: "aspect-ratio-auto",
   inputTransport: "edits-multipart",
   inputImageEncoding: "multipart-raster",
   rejectSvgInput: true,
-  optionsProvider: "openai",
 };
 const NANO_OPENAI_IMAGE_SIZE_WIRE: OpenAIImageWireSpec = {
   ...NANO_OPENAI_WIRE,
@@ -206,7 +194,6 @@ export const NANO_BANANA_IMAGE_PROFILES: readonly ImageModelProfile[] = [
       defaultResolution: "1k",
       outputFormats: ["png", "svg"],
       backgrounds: ["auto", "opaque", "transparent"],
-      transparentBackground: true,
       svg: { modes: NANO_BASE.inputModes, reasoningEfforts: [] },
       nativeUpscale: true,
       requestFields: [
@@ -225,7 +212,6 @@ export const NANO_BANANA_IMAGE_PROFILES: readonly ImageModelProfile[] = [
     },
     geminiWire: {
       ...GEMINI_WIRE,
-      advancedRequiresRelay: true,
       extensionsInExtraBody: true,
       svgMode: "task-svg-layering",
       upscaleMode: "task-upscale",
@@ -268,7 +254,6 @@ export const NANO_BANANA_IMAGE_PROFILES: readonly ImageModelProfile[] = [
               defaultThinkingLevel: undefined,
             }
           : { aspectRatios: NANO_BASE_RATIOS },
-    geminiWire: { ...GEMINI_WIRE, officialInteractionsApi: true },
     openaiWire: NANO_OPENAI_IMAGE_SIZE_WIRE,
     protocolOverrides: { openai: LEGACY_SIZE_OVERRIDE },
   },
@@ -285,7 +270,6 @@ export const NANO_BANANA_IMAGE_PROFILES: readonly ImageModelProfile[] = [
     id: "gemini-3-pro-image",
     match: ({ leaf }) => /^gemini-3-pro-image(?:-preview)?$/.test(leaf),
     capabilities: NANO_BASE,
-    geminiWire: { ...GEMINI_WIRE, officialInteractionsApi: true },
   },
   {
     ...NANO_PROFILE_DEFAULTS,

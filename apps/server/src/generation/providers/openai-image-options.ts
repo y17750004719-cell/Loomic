@@ -1,7 +1,7 @@
 import {
   type ImageModelCapabilities,
+  type ImageOutputOptions,
   type OpenAIImageWireSpec,
-  type OpenAIImagesGenerationsRequest,
   calculateImageModelSize,
   resolveOpenAIWireSpec,
 } from "@loomic/shared";
@@ -33,6 +33,24 @@ export function validateOpenAIGifSize(
   }
 }
 
+interface OpenAIImageRequestFields {
+  size?: string;
+  quality?: string;
+  n?: number;
+  task?: "UPSCALE" | "SVG_LAYERING";
+  output_format?:
+    | Exclude<ImageOutputOptions["outputFormat"], "jpg" | undefined>
+    | "jpeg";
+  background?: ImageOutputOptions["background"];
+  output_compression?: number;
+  complexity?: ImageOutputOptions["complexity"];
+  moderation?: ImageOutputOptions["moderation"];
+  frame_count?: number;
+  frame_duration_ms?: number;
+  input_fidelity?: "high" | "low";
+  svg?: ImageOutputOptions["svg"];
+}
+
 export function buildOpenAIRequestFields(
   params: ImageGenerateParams,
   caps: ImageModelCapabilities,
@@ -44,11 +62,7 @@ export function buildOpenAIRequestFields(
   },
   size: string,
   providerAspectRatio: ImageModelCapabilities["providerAspectRatio"],
-): Omit<Partial<OpenAIImagesGenerationsRequest>, "size" | "quality"> & {
-  size?: string;
-  quality?: string;
-  task?: "UPSCALE" | "SVG_LAYERING";
-} {
+): OpenAIImageRequestFields {
   const upscale =
     params.task === "upscale" && wire.upscaleMode === "task-upscale";
   const svgByTask =

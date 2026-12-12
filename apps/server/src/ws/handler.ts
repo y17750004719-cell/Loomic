@@ -343,8 +343,10 @@ async function resumeCanvas(
         : [],
     ),
   );
-  if (settlement && terminalIds.has(settlement.runId)) settlement = null;
-  if (settlement) terminalIds.add(settlement.runId);
+  if (settlement) {
+    if (terminalIds.has(settlement.runId)) settlement = null;
+    else terminalIds.add(settlement.runId);
+  }
   if (authorized) connectionManager.bindCanvas(connectionId, canvasId);
   connectionManager.sendTo(connectionId, {
     type: "command.ack",

@@ -76,6 +76,25 @@ type ChatSidebarProps = {
   initialCatalogTimeoutMs?: number;
 };
 
+function useLatestRef<T>(value: T) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
+function patchJobToolOutput(
+  block: ToolBlock,
+  output: ToolBlock["output"],
+  outputSummary: string,
+): ToolBlock {
+  return {
+    ...block,
+    status: "completed",
+    output: { ...block.output, ...output },
+    outputSummary,
+  };
+}
+
 export function ChatSidebar({
   accessToken,
   canvasId,
@@ -206,12 +225,10 @@ export function ChatSidebar({
     catalogStatus: imageCatalogStatus,
     retryCatalog: retryImageCatalog,
   } = useImageModelPreference(Boolean(initialPrompt));
-  const validatePreferenceRef = useRef(validatePreference);
-  validatePreferenceRef.current = validatePreference;
-  const activeImageGenerationPreferenceRef = useRef(
+  const validatePreferenceRef = useLatestRef(validatePreference);
+  const activeImageGenerationPreferenceRef = useLatestRef(
     activeImageGenerationPreference,
   );
-  activeImageGenerationPreferenceRef.current = activeImageGenerationPreference;
 
   const {
     activeVideoGenerationPreference,
@@ -220,12 +237,10 @@ export function ChatSidebar({
     catalogStatus: videoCatalogStatus,
     retryCatalog: retryVideoCatalog,
   } = useVideoModelPreference(Boolean(initialPrompt));
-  const validateVideoPreferenceRef = useRef(validateVideoPreference);
-  validateVideoPreferenceRef.current = validateVideoPreference;
-  const activeVideoGenerationPreferenceRef = useRef(
+  const validateVideoPreferenceRef = useLatestRef(validateVideoPreference);
+  const activeVideoGenerationPreferenceRef = useLatestRef(
     activeVideoGenerationPreference,
   );
-  activeVideoGenerationPreferenceRef.current = activeVideoGenerationPreference;
 
   const {
     model: selectedAgentModel,
@@ -236,24 +251,17 @@ export function ChatSidebar({
     catalogStatus: agentCatalogStatus,
     retryCatalog: retryAgentCatalog,
   } = useAgentModel();
-  const agentModelRef = useRef(activeModel);
-  agentModelRef.current = activeModel;
+  const agentModelRef = useLatestRef(activeModel);
   const [thinkingEffort, setThinkingEffort] = useThinkingEffort();
   const activeModelInfo = models?.find(
     (entry) => entry.id === (activeModel ?? defaultModel),
   );
-  const thinkingEffortRef = useRef({
+  const thinkingEffortRef = useLatestRef({
     selected: thinkingEffort,
     models,
     defaultModel,
   });
-  thinkingEffortRef.current = {
-    selected: thinkingEffort,
-    models,
-    defaultModel,
-  };
-  const validateModelRef = useRef(validateModel);
-  validateModelRef.current = validateModel;
+  const validateModelRef = useLatestRef(validateModel);
 
   const { toast: showToast } = useToast();
   const failureBurstRef = useRef({ count: 0, startedAt: 0 });
@@ -289,16 +297,16 @@ export function ChatSidebar({
         await onVideoGenerated?.(artifact);
       else await onCanvasSync?.();
       updateJobTool(sessionId, jobId, (block) => ({
-        ...block,
-        status: "completed",
-        output: {
-          ...block.output,
-          error: undefined,
-          success: true,
-          jobStatus: "succeeded",
-          jobPending: false,
-        },
-        outputSummary: artifact?.canvasInsertError ?? "生成完成",
+        ...patchJobToolOutput(
+          block,
+          {
+            error: undefined,
+            success: true,
+            jobStatus: "succeeded",
+            jobPending: false,
+          },
+          artifact?.canvasInsertError ?? "生成完成",
+        ),
         ...(artifact ? { artifacts: [artifact] } : {}),
       }));
     },
@@ -307,19 +315,19 @@ export function ChatSidebar({
         job.status === "canceled"
           ? (job.error_message ?? "生成任务已取消。")
           : formatJobError(job.error_code, job.error_message);
-      updateJobTool(sessionId, job.id, (block) => ({
-        ...block,
-        status: "completed",
-        output: {
-          ...block.output,
-          error,
-          errorCode: job.error_code,
-          success: false,
-          jobStatus: job.status,
-          jobPending: false,
-        },
-        outputSummary: `生成失败：${error}`,
-      }));
+      updateJobTool(sessionId, job.id, (block) =>
+        patchJobToolOutput(
+          block,
+          {
+            error,
+            errorCode: job.error_code,
+            success: false,
+            jobStatus: job.status,
+            jobPending: false,
+          },
+          `生成失败：${error}`,
+        ),
+      );
       const burst = failureBurstRef.current;
       if (Date.now() - burst.startedAt >= 5000) {
         burst.count = 0;
@@ -352,32 +360,32 @@ export function ChatSidebar({
               : job.generation_completed_at
                 ? "供应商已出图，正在下载..."
                 : "后台仍在生成，正在同步结果...";
-      updateJobTool(sessionId, job.id, (block) => ({
-        ...block,
-        status: "completed",
-        output: {
-          ...block.output,
-          error: undefined,
-          success: undefined,
-          jobStatus: job.status,
-          jobPending: true,
-        },
-        outputSummary: summary,
-      }));
+      updateJobTool(sessionId, job.id, (block) =>
+        patchJobToolOutput(
+          block,
+          {
+            error: undefined,
+            success: undefined,
+            jobStatus: job.status,
+            jobPending: true,
+          },
+          summary,
+        ),
+      );
     },
     onPollingStopped: (jobId, sessionId) => {
-      updateJobTool(sessionId, jobId, (block) => ({
-        ...block,
-        status: "completed",
-        output: {
-          ...block.output,
-          error: undefined,
-          success: undefined,
-          jobStatus: "unconfirmed",
-          jobPending: false,
-        },
-        outputSummary: "暂未确认生成结果，同步已暂停，请刷新画布查看。",
-      }));
+      updateJobTool(sessionId, jobId, (block) =>
+        patchJobToolOutput(
+          block,
+          {
+            error: undefined,
+            success: undefined,
+            jobStatus: "unconfirmed",
+            jobPending: false,
+          },
+          "暂未确认生成结果，同步已暂停，请刷新画布查看。",
+        ),
+      );
     },
   });
   useEffect(() => {
@@ -540,6 +548,10 @@ export function ChatSidebar({
     return () => clearTimeout(timer);
   }, [
     initialPrompt,
+    agentModelRef,
+    validateModelRef,
+    validatePreferenceRef,
+    validateVideoPreferenceRef,
     sessionsLoading,
     ws.connected,
     handleSend,
@@ -583,7 +595,14 @@ export function ChatSidebar({
       sessionStorage.removeItem(key);
     setInitialSendIssue(null);
     void handleSend(initialPrompt, payload?.attachments ?? [], {});
-  }, [activeSessionIdRef, handleSend, initialPrompt, streaming, ws.connected]);
+  }, [
+    activeSessionIdRef,
+    agentModelRef,
+    handleSend,
+    initialPrompt,
+    streaming,
+    ws.connected,
+  ]);
 
   const stopResumedRun = useChatSidebarReconnect({
     getActiveSend,

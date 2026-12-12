@@ -5,6 +5,7 @@ export {
   normalizeCatalogModelName,
   resolveGeminiWireSpec,
   resolveImageCapabilitiesForProtocol,
+  imageCatalogProtocol,
   resolveImageModelProfile,
   resolveImageSizeStrategy,
   resolveOpenAIWireSpec,

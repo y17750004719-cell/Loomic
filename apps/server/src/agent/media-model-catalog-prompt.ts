@@ -1,7 +1,11 @@
 import type { ZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
-import { isLayerDecompositionOnlyModel } from "@loomic/shared";
+import {
+  imageCatalogProtocol,
+  isLayerDecompositionOnlyModel,
+  resolveImageModelProfile,
+} from "@loomic/shared";
 import { z } from "zod";
-import { getVideoAddon } from "../addons/registry.js";
+import { getImageAddon, getVideoAddon } from "../addons/registry.js";
 import type {
   AvailableModel,
   AvailableVideoModel,
@@ -34,9 +38,20 @@ export function formatImageModelCatalogForAgent(
         displayName,
         description,
         imageCapabilities: c,
-        optionsProvider,
-      }) =>
-        line(id, [
+        protocol,
+        capabilityModel,
+        model,
+      }) => {
+        const route = imageCatalogProtocol(protocol);
+        const options =
+          getImageAddon(id)?.manifest.id ??
+          (route === "gemini" ||
+          (route === "openai" &&
+            resolveImageModelProfile(capabilityModel ?? model ?? id)
+              ?.openaiWire)
+            ? route
+            : undefined);
+        return line(id, [
           displayName !== id && displayName,
           description !== displayName && description.replace(/\s+/g, " "),
           list("input", c?.inputModes),
@@ -55,8 +70,9 @@ export function formatImageModelCatalogForAgent(
           list("complexity", c?.complexityLevels),
           list("fidelity", c?.inputFidelities),
           c?.supportsOutputCompression && "outputCompression",
-          optionsProvider && `options=${optionsProvider}`,
-        ]),
+          options && `options=${options}`,
+        ]);
+      },
     )
     .join("\n");
 }

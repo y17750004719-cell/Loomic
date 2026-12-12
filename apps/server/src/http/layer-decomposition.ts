@@ -19,6 +19,7 @@ import {
 } from "../features/jobs/job-service.js";
 import { layerFrameAssets } from "../features/jobs/layer-frame-assets.js";
 import type { SettingsService } from "../features/settings/settings-service.js";
+import { requireAuth } from "./route-helpers.js";
 
 export async function registerLayerDecompositionRoutes(
   app: FastifyInstance,
@@ -34,8 +35,10 @@ export async function registerLayerDecompositionRoutes(
 ) {
   app.post("/api/jobs/layer-decomposition", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return reply.code(401).send({ message: "请先登录。" });
+      const user = await requireAuth(options.auth, request, reply, {
+        message: "请先登录。",
+      });
+      if (!user) return reply;
       const input = layerDecompositionRequestSchema.parse(request.body);
       const canvas = await options.canvasService.getCanvas(
         user,

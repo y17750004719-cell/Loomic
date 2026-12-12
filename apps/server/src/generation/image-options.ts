@@ -1,19 +1,22 @@
 import {
+  EXACT_IMAGE_SIZE_PATTERN,
+  IMAGE_BACKGROUNDS,
+  IMAGE_COMPLEXITY_LEVELS,
+  IMAGE_INPUT_FIDELITIES,
+  IMAGE_MODERATION_LEVELS,
+  IMAGE_OUTPUT_FORMATS,
+  IMAGE_SVG_REASONING_EFFORTS,
+  IMAGE_THINKING_LEVELS,
   type ImageGenerationOptions,
   calculateImageSize,
   resolveImageOptions,
 } from "@loomic/shared";
 import { z } from "zod";
 import { validateImageProviderOptions } from "./providers/image-options.js";
-export type { ImageOutputOptions } from "@loomic/shared";
-
 export const imageGenerationFields = {
   aspectRatio: z.string().optional(),
-  size: z
-    .string()
-    .regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)
-    .optional(),
-  inputFidelity: z.enum(["high", "low"]).optional(),
+  size: z.string().regex(EXACT_IMAGE_SIZE_PATTERN).optional(),
+  inputFidelity: z.enum(IMAGE_INPUT_FIDELITIES).optional(),
   resolution: z
     .enum(["1k", "2k", "4k", "8k", "auto"])
     .optional()
@@ -27,7 +30,7 @@ export const imageGenerationFields = {
       "Sampling quality, independent of resolution. Only set when explicitly requested and the selected model supports sampling quality.",
     ),
   thinkingLevel: z
-    .enum(["minimal", "medium", "high"])
+    .enum(IMAGE_THINKING_LEVELS)
     .optional()
     .describe(
       "Thinking level for Gemini Nano Banana 2.1 and 3 (default: medium).",
@@ -35,12 +38,12 @@ export const imageGenerationFields = {
 };
 
 export const imageOutputFields = {
-  outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+  outputFormat: z.enum(IMAGE_OUTPUT_FORMATS).optional(),
   n: z.number().int().min(1).max(10).optional(),
-  background: z.enum(["auto", "opaque", "transparent"]).optional(),
+  background: z.enum(IMAGE_BACKGROUNDS).optional(),
   outputCompression: z.number().int().min(0).max(100).optional(),
-  complexity: z.enum(["low", "medium", "high"]).optional(),
-  moderation: z.enum(["auto", "low"]).optional(),
+  complexity: z.enum(IMAGE_COMPLEXITY_LEVELS).optional(),
+  moderation: z.enum(IMAGE_MODERATION_LEVELS).optional(),
   frameCount: z.number().int().min(2).max(16).optional(),
   frameDurationMs: z.number().int().min(20).optional(),
   svg: z
@@ -48,9 +51,7 @@ export const imageOutputFields = {
       model: z.string().min(1).optional(),
       reasoning: z
         .object({
-          effort: z
-            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
-            .optional(),
+          effort: z.enum(IMAGE_SVG_REASONING_EFFORTS).optional(),
         })
         .strict()
         .optional(),
@@ -59,10 +60,9 @@ export const imageOutputFields = {
     .optional(),
 };
 
-export const validateImageOutputOptions = validateImageProviderOptions;
 export const imageOutputOptionsSchema = z
   .object(imageOutputFields)
-  .superRefine(validateImageOutputOptions);
+  .superRefine(validateImageProviderOptions);
 
 export function validateImageOptions(
   options: ImageGenerationOptions,

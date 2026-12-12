@@ -21,7 +21,11 @@ import type {
   ImageProvider,
   ModelInfo,
 } from "../types.js";
-import { GenerationError, downloadImageBuffer } from "../utils.js";
+import {
+  GenerationError,
+  downloadImageBuffer,
+  formatProviderHttpError,
+} from "../utils.js";
 import {
   type LayerDecompositionProviderParams,
   requestLayerDecomposition,
@@ -56,25 +60,13 @@ export class OpenAIImageProvider implements ImageProvider {
         options?.modelMap?.[model.id] ??
         model.model ??
         model.id;
-      const wire: OpenAIImageWireSpec = resolveOpenAIWireSpec(capabilityModel);
       const imageCapabilities = buildOpenAIProtocolCapabilities(
         capabilityModel,
         model.protocol,
       );
       return {
         ...model,
-        ...(wire.optionsProvider
-          ? { optionsProvider: wire.optionsProvider }
-          : {}),
-        ...(imageCapabilities.outputFormats.length
-          ? { supportsOutputFormat: true }
-          : {}),
-        ...(imageCapabilities.outputFormats.includes("gif")
-          ? { supportsGifAnimation: true }
-          : {}),
-        ...(imageCapabilities.outputFormats.includes("svg")
-          ? { supportsSvgOutput: true }
-          : {}),
+        protocol: model.protocol ?? "openai-image",
         imageCapabilities,
       };
     });
@@ -107,7 +99,13 @@ export class OpenAIImageProvider implements ImageProvider {
         image: await normalizeSeedreamInputImage(params.image, this.name),
         prompt: params.prompt,
       },
-      (error) => formatOpenAIError(error, this.apiKey),
+      (error) =>
+        formatProviderHttpError(
+          "OpenAI",
+          error,
+          this.apiKey,
+          describeOpenAIError,
+        ),
     );
   }
 
@@ -310,7 +308,12 @@ export class OpenAIImageProvider implements ImageProvider {
       throw new GenerationError(
         this.name,
         "api_error",
-        formatOpenAIError(error, this.apiKey),
+        formatProviderHttpError(
+          "OpenAI",
+          error,
+          this.apiKey,
+          describeOpenAIError,
+        ),
       );
     }
   }
@@ -517,25 +520,10 @@ function getOutputMimeType(
   }
 }
 
-function formatOpenAIError(error: unknown, apiKey: string): string {
-  const status =
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof error.status === "number"
-      ? error.status
-      : undefined;
-
-  if (status === 401 || status === 403) {
-    return `OpenAI image API rejected the credentials (HTTP ${status}).`;
-  }
-  if (status === 404) {
-    return "OpenAI image API route or model was not found (HTTP 404). Check the connection URL and model.";
-  }
-  if (status === 429) {
-    return "OpenAI image API rate limit exceeded (HTTP 429).";
-  }
-
+function describeOpenAIError(
+  error: unknown,
+  status: number | undefined,
+): string {
   let message = error instanceof Error ? error.message : "Unknown OpenAI error";
   if (status === undefined && error instanceof Error) {
     const seen = new Set<Error>([error]);
@@ -554,12 +542,5 @@ function formatOpenAIError(error: unknown, apiKey: string): string {
     }
     if (detail && detail !== message) message += ` (${detail})`;
   }
-  message = message
-    .replace(/(?:https?|socks5?|wss?):\/\/[^\s)]+/gi, "[redacted-url]")
-    .replace(
-      /(["']?(?:api[-_ ]?key|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:bearer|basic)\s+)?[^,\s}]+)/gi,
-      "$1[redacted]",
-    );
-  if (apiKey) message = message.split(apiKey).join("[redacted]");
-  return `OpenAI image API error${status ? ` (HTTP ${status})` : ""}: ${message}`;
+  return message;
 }

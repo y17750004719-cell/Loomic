@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import React, { useMemo } from "react";
 
-import type { ActivityMeta, ContentBlock, ToolArtifact } from "@loomic/shared";
+import type { ActivityMeta, ContentBlock } from "@loomic/shared";
 import {
   type ActivityStep,
   AssistantActivity,
@@ -13,9 +13,6 @@ import { ImagePill } from "./chat/image-lightbox";
 import { MarkdownRenderer } from "./chat/markdown-renderer";
 import { MentionPill } from "./chat/mention-pill";
 import { isToolFailure } from "./chat/utils";
-
-// Re-export types for backward compatibility with existing consumers
-export type { ContentBlock, ToolArtifact };
 
 /* ------------------------------------------------------------------ */
 /*  ChatMessage                                                        */

@@ -1,8 +1,9 @@
 import {
-  type ImageCatalogProtocol,
   calculateImageModelSize,
+  imageCatalogProtocol,
   resolveImageCapabilitiesForProtocol,
   resolveImageModelOptions,
+  resolveImageModelProfile,
   resolveOpenAIWireSpec,
 } from "@loomic/shared";
 import type {
@@ -15,8 +16,8 @@ import { assertCapabilities } from "./image-capabilities.js";
 import {
   imageGenerationFields,
   imageOptionsSchema,
+  imageOutputFields,
   imageOutputOptionsSchema,
-  imageOutputFields as sharedImageOutputFields,
 } from "./image-options.js";
 import { getAvailableImageModels } from "./providers/registry.js";
 type ImageRequest = ImageGenerationOptions &
@@ -27,22 +28,15 @@ type ImageRequest = ImageGenerationOptions &
     task?: "upscale" | undefined;
   };
 
-// Transport fields describe the tool contract; the selected provider validates values.
-export const imageOutputFields = sharedImageOutputFields;
-
 export const imageRequestFields = {
   aspectRatio: z
     .string()
     .optional()
     .describe("Canonical W:H aspect ratio, for example 16:9."),
-  size: z
-    .string()
-    .regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)
-    .optional()
-    .describe(
-      "Exact WxH size; available only to canvas/provider-aware callers.",
-    ),
-  inputFidelity: z.enum(["high", "low"]).optional(),
+  size: imageGenerationFields.size.describe(
+    "Exact WxH size; available only to canvas/provider-aware callers.",
+  ),
+  inputFidelity: imageGenerationFields.inputFidelity,
   resolution: z
     .string()
     .optional()
@@ -55,12 +49,7 @@ export const imageRequestFields = {
     .describe(
       "Sampling quality defaults to high. Common: auto/low/medium/high. GPT Image 2.5/2.6 Sunburst/Flare and ZHENZHEN support xhigh/max. Use only model-supported values.",
     ),
-  thinkingLevel: z
-    .enum(["minimal", "medium", "high"])
-    .optional()
-    .describe(
-      "Thinking level for Gemini Nano Banana 2.1 and 3 (default: medium).",
-    ),
+  thinkingLevel: imageGenerationFields.thinkingLevel,
   ...imageOutputFields,
 };
 
@@ -79,14 +68,17 @@ export function parseImageRequestOptions(
     model: model?.capabilityModel ?? model?.model ?? input.model,
   };
   const ruleModel = ruleInput.model ?? "";
+  const route = imageCatalogProtocol(model?.protocol);
+  const useOpenAiProfile =
+    route === "openai" && resolveImageModelProfile(ruleModel)?.openaiWire;
   const openaiCaps =
-    !model || model.optionsProvider === "openai"
+    !model || useOpenAiProfile
       ? resolveImageCapabilitiesForProtocol(ruleModel, "openai")
       : undefined;
-  const protocol: ImageCatalogProtocol | undefined =
-    model?.optionsProvider === "gemini" || model?.optionsProvider === "openai"
-      ? model.optionsProvider
-      : !model && openaiCaps?.outputFormats.length
+  const protocol =
+    route === "gemini"
+      ? route
+      : useOpenAiProfile || (!model && openaiCaps?.outputFormats.length)
         ? "openai"
         : undefined;
   if (!protocol)
@@ -110,9 +102,7 @@ export function parseImageRequestOptions(
           protocol,
         ).size
       : undefined;
-  const resolved = resolveImageModelOptions(ruleInput, protocol, {
-    isOfficialGoogle: model?.provider === "google",
-  });
+  const resolved = resolveImageModelOptions(ruleInput, protocol);
   if (!("ratio" in resolved)) return resolved;
   const { aspectRatio, ratio, ...options } = resolved;
   return {

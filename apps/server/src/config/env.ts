@@ -12,19 +12,15 @@ import {
 
 export const DEFAULT_AGENT_BACKEND_MODE = "state";
 export const DEFAULT_AGENT_MODEL = "change2pro/responses:gpt-6-sol";
-export const DEFAULT_GOOGLE_AGENT_MODEL = "gemini-2.5-flash";
 export const DEFAULT_SERVER_PORT = 3001;
 export const DEFAULT_WEB_ORIGIN = "http://localhost:3000";
 export const DEFAULT_LOCAL_STORAGE_ROOT = join(DEFAULT_DATA_ROOT, "storage");
 
 /**
  * Resolve the default agent model based on available chat provider configuration.
- * The configured change2pro chat route takes priority, then official Google.
+ * Use the first enabled connection offering a chat model.
  */
 export function resolveDefaultAgentModel(env: {
-  googleApiKey?: string | undefined;
-  googleVertexProject?: string | undefined;
-  googleVertexLocation?: string | undefined;
   providerConnections?: ProviderConnection[] | undefined;
 }): string {
   for (const connection of env.providerConnections ?? []) {
@@ -35,9 +31,6 @@ export function resolveDefaultAgentModel(env: {
     if (model)
       return `${connection.providerId}/${providerConnectionRoute(connection)}:${model}`;
   }
-  const hasGoogle = hasGoogleAgentCredentials(env);
-
-  if (hasGoogle) return DEFAULT_GOOGLE_AGENT_MODEL;
   return DEFAULT_AGENT_MODEL;
 }
 
@@ -82,25 +75,7 @@ export function resolveChatConnection(
 }
 
 type AgentModelEnv = Pick<ServerEnv, "agentModel"> &
-  Partial<
-    Pick<
-      ServerEnv,
-      | "providerConnections"
-      | "googleApiKey"
-      | "googleVertexProject"
-      | "googleVertexLocation"
-    >
-  >;
-
-export function hasGoogleAgentCredentials(env: {
-  googleApiKey?: string | undefined;
-  googleVertexProject?: string | undefined;
-  googleVertexLocation?: string | undefined;
-}) {
-  return Boolean(
-    env.googleApiKey || (env.googleVertexProject && env.googleVertexLocation),
-  );
-}
+  Partial<Pick<ServerEnv, "providerConnections">>;
 
 export function resolveAgentModelSpecifier(env: AgentModelEnv) {
   const model = env.agentModel;
@@ -115,12 +90,6 @@ export function resolveAgentModelSpecifier(env: AgentModelEnv) {
     );
   }
   if (matches[0]) return `${chatConnectionRoute(matches[0])}:${model}`;
-  if (
-    model.startsWith("gemini-") &&
-    (env.providerConnections === undefined || hasGoogleAgentCredentials(env))
-  ) {
-    return `google:${model}`;
-  }
   if (env.providerConnections === undefined) {
     return `${DEFAULT_AGENT_MODEL.split(":", 1)[0]}:${model}`;
   }
@@ -157,20 +126,9 @@ export type ServerEnv = {
   agentFilesRoot?: string;
   agentModel: string;
   providerConnections: ProviderConnection[];
-  googleApiKey?: string;
-  googleApplicationCredentials?: string;
-  googleFontsApiKey?: string;
-  googleVertexLocation?: string;
-  googleVertexProject?: string;
-  googleVertexVideoLocation?: string;
   localStorageRoot: string;
-  metasoApiBase?: string;
-  metasoApiKey?: string;
   port: number;
-  replicateApiToken?: string;
   version: string;
-  volcesApiKey?: string;
-  volcesBaseUrl?: string;
   skillsRoot?: string;
   webOrigin: string;
   workerImageConcurrency?: number;
@@ -208,34 +166,6 @@ export function loadServerEnv(
     );
   const providerConnections =
     overrides.providerConnections ?? parseProviderConnections(source);
-  const googleApiKey =
-    overrides.googleApiKey ?? normalizeOptionalString(source.GOOGLE_API_KEY);
-  const googleApplicationCredentials =
-    overrides.googleApplicationCredentials ??
-    normalizeOptionalString(source.GOOGLE_APPLICATION_CREDENTIALS);
-  const googleFontsApiKey =
-    overrides.googleFontsApiKey ??
-    normalizeOptionalString(source.GOOGLE_FONTS_API_KEY);
-  const googleVertexProject =
-    overrides.googleVertexProject ??
-    normalizeOptionalString(source.GOOGLE_VERTEX_PROJECT);
-  const googleVertexLocation =
-    overrides.googleVertexLocation ??
-    normalizeOptionalString(source.GOOGLE_VERTEX_LOCATION);
-  const googleVertexVideoLocation =
-    overrides.googleVertexVideoLocation ??
-    normalizeOptionalString(source.GOOGLE_VERTEX_VIDEO_LOCATION);
-  const replicateApiToken =
-    overrides.replicateApiToken ??
-    normalizeOptionalString(source.REPLICATE_API_TOKEN);
-  const metasoApiKey =
-    overrides.metasoApiKey ?? normalizeOptionalString(source.METASO_API_KEY);
-  const metasoApiBase =
-    overrides.metasoApiBase ?? normalizeOptionalString(source.METASO_API_BASE);
-  const volcesApiKey =
-    overrides.volcesApiKey ?? normalizeOptionalString(source.VOLCES_API_KEY);
-  const volcesBaseUrl =
-    overrides.volcesBaseUrl ?? normalizeOptionalString(source.VOLCES_BASE_URL);
   const skillsRoot =
     overrides.skillsRoot ??
     resolveDataRoot(
@@ -255,15 +185,12 @@ export function loadServerEnv(
   );
 
   // Explicit LOOMIC_AGENT_MODEL always takes precedence. Otherwise use an
-  // enabled chat connection, official Google, or the configured Responses default.
+  // enabled chat connection or the configured Responses default.
   const explicitModel =
     overrides.agentModel ?? parseAgentModel(source.LOOMIC_AGENT_MODEL);
   const resolvedAgentModel =
     explicitModel ??
     resolveDefaultAgentModel({
-      googleApiKey,
-      googleVertexProject,
-      googleVertexLocation,
       providerConnections,
     });
 
@@ -281,18 +208,7 @@ export function loadServerEnv(
     webOrigin:
       overrides.webOrigin ?? source.LOOMIC_WEB_ORIGIN ?? DEFAULT_WEB_ORIGIN,
     ...(agentFilesRoot ? { agentFilesRoot } : {}),
-    ...(googleApiKey ? { googleApiKey } : {}),
-    ...(googleApplicationCredentials ? { googleApplicationCredentials } : {}),
-    ...(googleFontsApiKey ? { googleFontsApiKey } : {}),
-    ...(googleVertexProject ? { googleVertexProject } : {}),
-    ...(googleVertexLocation ? { googleVertexLocation } : {}),
-    ...(googleVertexVideoLocation ? { googleVertexVideoLocation } : {}),
     localStorageRoot,
-    ...(replicateApiToken ? { replicateApiToken } : {}),
-    ...(metasoApiKey ? { metasoApiKey } : {}),
-    ...(metasoApiBase ? { metasoApiBase } : {}),
-    ...(volcesApiKey ? { volcesApiKey } : {}),
-    ...(volcesBaseUrl ? { volcesBaseUrl } : {}),
     ...(skillsRoot ? { skillsRoot } : {}),
     ...(workerImageConcurrency ? { workerImageConcurrency } : {}),
     ...(workerVideoConcurrency ? { workerVideoConcurrency } : {}),

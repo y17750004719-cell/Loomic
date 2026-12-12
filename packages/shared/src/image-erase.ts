@@ -65,7 +65,7 @@ export function imageToolModelBindingFor(
   }
   const capabilities = model.imageCapabilities;
   if (
-    capabilities?.transparentBackground &&
+    capabilities?.backgrounds?.includes("transparent") &&
     capabilities.inputModes.includes("image-to-image") &&
     capabilities.outputFormats.includes("png")
   )

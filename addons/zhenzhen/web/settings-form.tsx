@@ -34,7 +34,9 @@ export function ZhenzhenSettingsForm({
 }) {
   const {
     Button,
-    Input,
+    ProviderApiKeyField,
+    ProviderModelsField,
+    parseModelListText,
     ModelsList,
     ModelPicker,
     fetchAvailableModels,
@@ -64,14 +66,7 @@ export function ZhenzhenSettingsForm({
     useState<FetchModelsResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const models = [
-    ...new Set(
-      modelText
-        .split(",")
-        .map((model) => model.trim())
-        .filter(Boolean),
-    ),
-  ];
+  const models = [...new Set(parseModelListText(modelText))];
 
   async function fetchModels() {
     setCatalogMode(false);
@@ -231,53 +226,33 @@ export function ZhenzhenSettingsForm({
           </p>
         </div>
       </header>
-      <div className="space-y-2">
-        <label htmlFor="zhenzhen-api-key" className="text-sm font-medium">
-          API key
-        </label>
-        <div className="flex gap-2">
-          <Input
-            id="zhenzhen-api-key"
-            type="password"
-            autoComplete="new-password"
-            value={apiKey}
-            placeholder={connection?.hasKey ? connection.keyPreview : "sk-..."}
-            onChange={(event) => {
-              setApiKey(event.target.value);
-              if (event.target.value) setClearApiKey(false);
-            }}
-          />
-          {connection?.hasKey && (
-            <Button
-              type="button"
-              variant={clearApiKey ? "secondary" : "ghost"}
-              size="icon-sm"
-              aria-label={
-                clearApiKey ? "Keep saved API key" : "Clear saved API key"
-              }
-              onClick={() => {
-                setClearApiKey(!clearApiKey);
-                if (!clearApiKey)
-                  setEnabled(
-                    Object.fromEntries(
-                      ZHENZHEN_CONNECTIONS.map((config) => [
-                        config.connectionId,
-                        false,
-                      ]),
-                    ),
-                  );
-              }}
-            >
-              <Trash2 aria-hidden="true" />
-            </Button>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {connection?.hasKey
+      <ProviderApiKeyField
+        id="zhenzhen-api-key"
+        value={apiKey}
+        keyPreview={connection?.hasKey ? connection.keyPreview : undefined}
+        clearPending={clearApiKey}
+        onChange={(value) => {
+          setApiKey(value);
+          if (value) setClearApiKey(false);
+        }}
+        onClear={() => {
+          setClearApiKey(!clearApiKey);
+          if (!clearApiKey)
+            setEnabled(
+              Object.fromEntries(
+                ZHENZHEN_CONNECTIONS.map(({ connectionId }) => [
+                  connectionId,
+                  false,
+                ]),
+              ),
+            );
+        }}
+        help={
+          connection?.hasKey
             ? `Saved key: ${connection.keyPreview}`
-            : "Add your ZHENZHEN API key to get started."}
-        </p>
-      </div>
+            : "Add your ZHENZHEN API key to get started."
+        }
+      />
       <section aria-labelledby="zhenzhen-models-heading" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="zhenzhen-models-heading" className="text-sm font-medium">
@@ -360,23 +335,11 @@ export function ZhenzhenSettingsForm({
               .join("、")}
           </output>
         )}
-        <details>
-          <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            Advanced: Edit models manually
-          </summary>
-          <div className="mt-2 space-y-1">
-            <Input
-              aria-label="ZHENZHEN model IDs"
-              value={modelText}
-              onChange={(event) => setModelText(event.target.value)}
-              className="font-mono text-xs"
-            />
-            <p className="text-xs text-muted-foreground">
-              Separate model IDs with commas. Save to apply manual edits or
-              clearing.
-            </p>
-          </div>
-        </details>
+        <ProviderModelsField
+          aria-label="ZHENZHEN model IDs"
+          value={modelText}
+          onChange={(event) => setModelText(event.target.value)}
+        />
       </section>
       <div className="space-y-2">
         {ZHENZHEN_CONNECTIONS.map((config) => (

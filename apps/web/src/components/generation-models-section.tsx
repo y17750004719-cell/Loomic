@@ -27,58 +27,50 @@ const emptyDirectory = <T,>(): DirectoryState<T> => ({
   status: "idle",
 });
 
+function useModelDirectory<T extends { id: string }>(
+  fetchModels: () => Promise<{ models: T[] }>,
+  kind: ModelKind,
+) {
+  const [directory, setDirectory] = useState<DirectoryState<T>>(emptyDirectory);
+  const [selectedId, setSelectedId] = useState("");
+  const load = useCallback(async () => {
+    setDirectory((current) => ({ models: current.models, status: "loading" }));
+    try {
+      const { models } = await fetchModels();
+      setDirectory({ models, status: "success" });
+      setSelectedId((current) =>
+        models.some(({ id }) => id === current)
+          ? current
+          : (models[0]?.id ?? ""),
+      );
+    } catch (error) {
+      setDirectory((current) => ({
+        ...current,
+        status: "error",
+        error:
+          error instanceof Error
+            ? error.message
+            : `Failed to load ${kind} models.`,
+      }));
+    }
+  }, [fetchModels, kind]);
+  return { directory, selectedId, setSelectedId, load };
+}
+
 export function GenerationModelsSection() {
   const [kind, setKind] = useState<ModelKind>("image");
-  const [images, setImages] =
-    useState<DirectoryState<ImageModelInfo>>(emptyDirectory);
-  const [videos, setVideos] =
-    useState<DirectoryState<VideoModelInfo>>(emptyDirectory);
-  const [selectedImageId, setSelectedImageId] = useState("");
-  const [selectedVideoId, setSelectedVideoId] = useState("");
-
-  const loadImages = useCallback(async () => {
-    setImages((current) => ({ models: current.models, status: "loading" }));
-    try {
-      const { models } = await fetchImageModels();
-      setImages({ models, status: "success" });
-      setSelectedImageId((current) =>
-        models.some((model) => model.id === current)
-          ? current
-          : (models[0]?.id ?? ""),
-      );
-    } catch (error) {
-      setImages((current) => ({
-        ...current,
-        status: "error",
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to load image models.",
-      }));
-    }
-  }, []);
-
-  const loadVideos = useCallback(async () => {
-    setVideos((current) => ({ models: current.models, status: "loading" }));
-    try {
-      const { models } = await fetchVideoModels();
-      setVideos({ models, status: "success" });
-      setSelectedVideoId((current) =>
-        models.some((model) => model.id === current)
-          ? current
-          : (models[0]?.id ?? ""),
-      );
-    } catch (error) {
-      setVideos((current) => ({
-        ...current,
-        status: "error",
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to load video models.",
-      }));
-    }
-  }, []);
+  const {
+    directory: images,
+    selectedId: selectedImageId,
+    setSelectedId: setSelectedImageId,
+    load: loadImages,
+  } = useModelDirectory(fetchImageModels, "image");
+  const {
+    directory: videos,
+    selectedId: selectedVideoId,
+    setSelectedId: setSelectedVideoId,
+    load: loadVideos,
+  } = useModelDirectory(fetchVideoModels, "video");
 
   useEffect(() => {
     void loadImages();
@@ -322,10 +314,7 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
   return (
     <div className="space-y-5 pt-4">
       {!capabilities && <UnknownCapabilities />}
-      <div>
-        <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-          Generation
-        </h4>
+      <DetailSection title="Generation">
         <PropertyList
           rows={[
             {
@@ -361,12 +350,9 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
               : []),
           ]}
         />
-      </div>
+      </DetailSection>
 
-      <div>
-        <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-          Output
-        </h4>
+      <DetailSection title="Output">
         <PropertyList
           rows={[
             {
@@ -390,12 +376,9 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
             },
           ]}
         />
-      </div>
+      </DetailSection>
 
-      <div>
-        <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-          Options
-        </h4>
+      <DetailSection title="Options">
         <PropertyList
           rows={[
             { label: "Quality", value: declaredList(capabilities?.qualities) },
@@ -509,7 +492,7 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
               : []),
           ]}
         />
-      </div>
+      </DetailSection>
 
       {(model.protocol || capabilities?.requestFields?.length) && (
         <details className="border-t border-border pt-3">
@@ -545,10 +528,7 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
 
   return (
     <div className="space-y-5 pt-4">
-      <div>
-        <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-          Generation
-        </h4>
+      <DetailSection title="Generation">
         <PropertyList
           rows={[
             { label: "Prompt", value: <RequiredLabel /> },
@@ -595,12 +575,9 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
             },
           ]}
         />
-      </div>
+      </DetailSection>
 
-      <div>
-        <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-          Limits
-        </h4>
+      <DetailSection title="Limits">
         <PropertyList
           rows={[
             {
@@ -650,7 +627,21 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
             },
           ]}
         />
-      </div>
+      </DetailSection>
+    </div>
+  );
+}
+
+function DetailSection({
+  title,
+  children,
+}: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+        {title}
+      </h4>
+      {children}
     </div>
   );
 }

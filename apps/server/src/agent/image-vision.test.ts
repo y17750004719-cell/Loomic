@@ -11,12 +11,12 @@ import {
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { ChatVertexAI } from "@langchain/google-vertexai";
 import { MemorySaver } from "@langchain/langgraph";
 import { ChatOpenAIResponses } from "@langchain/openai";
 import { StateBackend } from "deepagents";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { thenableQuery } from "../../test/helpers/mock-db.js";
 import { loadServerEnv } from "../config/env.js";
 import {
   clearProviders,
@@ -190,10 +190,7 @@ async function fixture(useLocalStorage = false) {
           data: get()[0] ?? null,
           error: null,
         })),
-        // biome-ignore lint/suspicious/noThenProperty: Match PostgREST's awaitable query builder.
-        then(resolve: (value: unknown) => unknown) {
-          return Promise.resolve({ data: get(), error: null }).then(resolve);
-        },
+        ...thenableQuery(() => ({ data: get(), error: null })),
       };
       return query;
     },
@@ -1089,12 +1086,6 @@ describe("vision in the real agent graph", () => {
   });
 });
 
-class VertexPayloadModel extends ChatVertexAI {
-  requestBody(messages: BaseMessage[]) {
-    return this.connection.formatData(messages, this.invocationParams({}));
-  }
-}
-
 describe("provider vision payloads", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -1174,17 +1165,6 @@ describe("provider vision payloads", () => {
     expect(requests).toHaveLength(1);
     const body = JSON.stringify(requests[0]);
     expect(body).toContain('"inlineData":{"data":');
-    expect(body).toContain('"mimeType":"image/png"');
-  });
-
-  it("formats inlineData with the installed Vertex request builder", async () => {
-    const model = new VertexPayloadModel({
-      model: "gemini-2.5-flash",
-      authOptions: { projectId: "test-project" },
-      location: "us-central1",
-    });
-    const body = JSON.stringify(await model.requestBody(await visualInput()));
-    expect(body).toContain('"inlineData":');
     expect(body).toContain('"mimeType":"image/png"');
   });
 });

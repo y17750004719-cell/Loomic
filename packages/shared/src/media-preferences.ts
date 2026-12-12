@@ -1,31 +1,17 @@
 import { z } from "zod";
+import {
+  imageOutputFields,
+  imageOutputFormatField,
+  imageThinkingLevelField,
+} from "./image-option-fields.js";
 
 export const imagePreferenceParamsSchema = z.object({
   aspectRatio: z.string().min(1).optional(),
   resolution: z.string().min(1).optional(),
   quality: z.string().min(1).optional(),
-  thinkingLevel: z.enum(["minimal", "medium", "high"]).optional(),
-  outputFormat: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
-  background: z.enum(["auto", "opaque", "transparent"]).optional(),
-  outputCompression: z.number().int().min(0).max(100).optional(),
-  complexity: z.enum(["low", "medium", "high"]).optional(),
-  moderation: z.enum(["auto", "low"]).optional(),
-  frameCount: z.number().int().min(2).max(16).optional(),
-  frameDurationMs: z.number().int().min(20).optional(),
-  svg: z
-    .object({
-      model: z.string().min(1).optional(),
-      reasoning: z
-        .object({
-          effort: z
-            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
-            .optional(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict()
-    .optional(),
+  thinkingLevel: imageThinkingLevelField,
+  outputFormat: imageOutputFormatField,
+  ...imageOutputFields,
 });
 
 export const videoPreferenceParamsSchema = z.object({

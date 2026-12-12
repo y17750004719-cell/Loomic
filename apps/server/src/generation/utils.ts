@@ -1,13 +1,6 @@
 import { calculateImageSize, resolveImageOptions } from "@loomic/shared";
 import { structuredLogger } from "../utils/structured-logger.js";
-import type { ImageGenerateParams } from "./types.js";
-export {
-  calculateImageSize,
-  RES_LONG_SIDE,
-  RES_PIXEL_LIMIT,
-  SIZE_MAP,
-} from "@loomic/shared";
-
+import type { AsyncImagePrediction, ImageGenerateParams } from "./types.js";
 const KNOWN_RATIOS: Record<string, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
   "16:9": { width: 1024, height: 576 },
@@ -242,4 +235,48 @@ export async function providerDelay(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function getPredictionOutputUrl(
+  output: AsyncImagePrediction["output"],
+): string | undefined {
+  const value = Array.isArray(output) ? output[0] : output;
+  return typeof value === "string" && value ? value : undefined;
+}
+
+export function formatProviderHttpError(
+  provider: "OpenAI" | "Gemini",
+  error: unknown,
+  apiKey: string,
+  describe?: (error: unknown, status: number | undefined) => string,
+): string {
+  const status =
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    typeof error.status === "number"
+      ? error.status
+      : undefined;
+
+  if (status === 401 || status === 403) {
+    return `${provider} image API rejected the credentials (HTTP ${status}).`;
+  }
+  if (status === 404) {
+    return `${provider} image API route or model was not found (HTTP 404). Check the connection URL and model.`;
+  }
+  if (status === 429) {
+    return `${provider} image API rate limit exceeded (HTTP 429).`;
+  }
+
+  let message =
+    describe?.(error, status) ??
+    (error instanceof Error ? error.message : String(error));
+  message = message
+    .replace(/(?:https?|socks5?|wss?):\/\/[^\s)]+/gi, "[redacted-url]")
+    .replace(
+      /(["']?(?:api[-_ ]?key|authorization)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:bearer|basic)\s+)?[^,\s}]+)/gi,
+      "$1[redacted]",
+    );
+  if (apiKey) message = message.split(apiKey).join("[redacted]");
+  return `${provider} image API error${status ? ` (HTTP ${status})` : ""}: ${message}`;
 }

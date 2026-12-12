@@ -33,7 +33,6 @@ describe("ConnectionManager", () => {
     expect(second.send).toHaveBeenCalledTimes(2);
     expect(manager.getEntry("c1")?.canvasId).toBe("canvas-2");
     expect(manager.sendTo("c1", { ok: true })).toBe(true);
-    expect(manager.sendToUser("u1", { ok: true })).toBe(true);
     expect(manager.sendTo("missing", {})).toBe(false);
   });
 

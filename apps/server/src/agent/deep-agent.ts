@@ -1,6 +1,5 @@
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { ChatVertexAI } from "@langchain/google-vertexai";
 import type {
   BaseCheckpointSaver,
   BaseStore,
@@ -10,7 +9,6 @@ import {
   type ThinkingEffort,
   classifyConnectionModel,
   getGeminiThinkingConfig,
-  getVertexThinkingOptions,
 } from "@loomic/shared";
 import {
   createFilesystemMiddleware,
@@ -278,8 +276,7 @@ export function createLoomicDeepAgent(options: {
 /**
  * Create a streaming chat model from a `<provider>:<model-id>` specifier.
  *
- * Supported providers are connection-scoped Responses/Gemini routes and the
- * official Google Developer or Vertex AI route.
+ * The specifier selects a configured chat connection and model.
  */
 export function createStreamingChatModel(
   specifier: string,
@@ -362,19 +359,9 @@ export function createStreamingChatModel(
     }
   }
 
-  const hasGoogleApiKey = !!env.googleApiKey;
-  const hasVertexAI = !!(env.googleVertexProject && env.googleVertexLocation);
-  const hasGoogle = hasGoogleApiKey || hasVertexAI;
-
-  if (provider === "google" && !hasGoogle) {
-    throw new Error(
-      "Google route is not configured. Set GOOGLE_API_KEY or Vertex AI credentials.",
-    );
-  }
-
   const rule = connection?.modelRules?.[modelName];
   let geminiThinking =
-    provider === "gemini" || provider === "google"
+    provider === "gemini"
       ? getGeminiThinkingConfig(modelName, undefined, effort, rule)
       : undefined;
   let maxGeminiOutput = outputReserve;
@@ -404,42 +391,6 @@ export function createStreamingChatModel(
   const reasoningEffort = openAIReasoningEffort(effort);
 
   switch (provider) {
-    case "google":
-      // Prefer Vertex AI (service account) when configured; fall back to Developer API key
-      if (hasVertexAI) {
-        const vertexProject = env.googleVertexProject;
-        const vertexLocation = env.googleVertexLocation;
-        if (!vertexProject || !vertexLocation) {
-          throw new Error("Vertex AI credentials are incomplete.");
-        }
-        structuredLogger.info("agent_model_vertex_selected", {
-          model: modelName,
-          project: vertexProject,
-          location: vertexLocation,
-        });
-        return new ChatVertexAI({
-          ...retryOptions,
-          ...(geminiThinking?.thinkingBudget !== undefined
-            ? { thinkingBudget: geminiThinking.thinkingBudget }
-            : getVertexThinkingOptions(modelName, undefined, effort, rule)),
-          model: modelName,
-          location: vertexLocation,
-          authOptions: { projectId: vertexProject },
-          streaming: true,
-          maxOutputTokens: maxGeminiOutput,
-        });
-      }
-      if (!env.googleApiKey) {
-        throw new Error("Google API key is not configured.");
-      }
-      return new ChatGoogleGenerativeAI({
-        ...retryOptions,
-        model: modelName,
-        apiKey: env.googleApiKey,
-        streaming: true,
-        maxOutputTokens: maxGeminiOutput,
-        ...(developerThinking ? { thinkingConfig: developerThinking } : {}),
-      });
     case "openai-image":
     case "responses":
       if (!connection?.apiKey) {

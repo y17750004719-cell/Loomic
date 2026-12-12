@@ -1,5 +1,4 @@
 import {
-  hasGoogleAgentCredentials,
   loadServerEnv,
   resolveAgentModelSpecifier,
   resolveChatConnection,
@@ -23,22 +22,9 @@ try {
   const colon = specifier.indexOf(":");
   const route = specifier.slice(0, colon);
   const model = specifier.slice(colon + 1);
-  const hasCredentials =
-    route === "google"
-      ? hasGoogleAgentCredentials({
-          ...(configured(env.googleApiKey)
-            ? { googleApiKey: env.googleApiKey }
-            : {}),
-          ...(configured(env.googleVertexProject)
-            ? { googleVertexProject: env.googleVertexProject }
-            : {}),
-          ...(configured(env.googleVertexLocation)
-            ? { googleVertexLocation: env.googleVertexLocation }
-            : {}),
-        })
-      : configured(
-          resolveChatConnection(route, model, env.providerConnections)?.apiKey,
-        );
+  const hasCredentials = configured(
+    resolveChatConnection(route, model, env.providerConnections)?.apiKey,
+  );
   if (!hasCredentials) throw new Error("Chat model unavailable");
 } catch {
   // Parser errors can contain raw configuration. Only emit a fixed diagnostic.
