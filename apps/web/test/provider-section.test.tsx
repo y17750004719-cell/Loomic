@@ -703,69 +703,54 @@ describe("ProviderSection", () => {
     ]);
   });
 
-  it("shows the saved preview and never submits it as a replacement key", async () => {
+  it.each([
+    {
+      name: "shows the saved preview without submitting it",
+      async edit(user: ReturnType<typeof userEvent.setup>, input: HTMLElement) {
+        expect(input).toHaveValue("secret-k********1234");
+        expect(input).toHaveAttribute("type", "text");
+        expect(
+          screen.getByRole("button", { name: "Clear API key" }),
+        ).toBeEnabled();
+        await user.click(input);
+        expect(input).toHaveValue("");
+        await user.tab();
+        expect(input).toHaveValue("secret-k********1234");
+      },
+      absent: ["apiKey", "clearApiKey"],
+    },
+    {
+      name: "submits only the newly typed key",
+      async edit(user: ReturnType<typeof userEvent.setup>, input: HTMLElement) {
+        await user.type(input, "new-secret-key-456");
+        expect(input).toHaveAttribute("type", "password");
+      },
+      expected: { apiKey: "new-secret-key-456" },
+      absent: ["clearApiKey"],
+    },
+    {
+      name: "clears a saved key without typing a replacement",
+      async edit(user: ReturnType<typeof userEvent.setup>, input: HTMLElement) {
+        const clear = screen.getByRole("button", { name: "Clear API key" });
+        await user.click(clear);
+        expect(input).toHaveValue("");
+        expect(clear).toBeDisabled();
+      },
+      expected: { clearApiKey: true },
+      absent: ["apiKey"],
+    },
+  ])("$name", async ({ edit, expected, absent }) => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
       await screen.findByRole("button", { name: "Edit chat-responses" }),
     );
-
-    const input = screen.getByLabelText("API Key");
-    expect(input).toHaveValue("secret-k********1234");
-    expect(input).toHaveAttribute("type", "text");
-    expect(screen.getByRole("button", { name: "Clear API key" })).toBeEnabled();
-
-    await user.click(input);
-    expect(input).toHaveValue("");
-    await user.tab();
-    expect(input).toHaveValue("secret-k********1234");
+    await edit(user, screen.getByLabelText("API Key"));
     await user.click(screen.getByRole("button", { name: "Save" }));
-
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     const patch = updateProviderSettings.mock.calls[0]?.[1][0];
-    expect(patch).not.toHaveProperty("apiKey");
-    expect(patch).not.toHaveProperty("clearApiKey");
-  });
-
-  it("submits only the newly typed key when replacing a saved key", async () => {
-    const user = userEvent.setup();
-    render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
-    );
-
-    const input = screen.getByLabelText("API Key");
-    await user.type(input, "new-secret-key-456");
-    expect(input).toHaveAttribute("type", "password");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
-    expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
-      apiKey: "new-secret-key-456",
-    });
-    expect(updateProviderSettings.mock.calls[0]?.[1][0]).not.toHaveProperty(
-      "clearApiKey",
-    );
-  });
-
-  it("can clear a previously saved key without typing a new one", async () => {
-    const user = userEvent.setup();
-    render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Clear API key" }));
-    expect(screen.getByLabelText("API Key")).toHaveValue("");
-    expect(
-      screen.getByRole("button", { name: "Clear API key" }),
-    ).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
-    const patch = updateProviderSettings.mock.calls[0]?.[1][0];
-    expect(patch).toMatchObject({ clearApiKey: true });
-    expect(patch).not.toHaveProperty("apiKey");
+    if (expected) expect(patch).toMatchObject(expected);
+    for (const key of absent) expect(patch).not.toHaveProperty(key);
   });
 
   it("starts new connections with an empty key instead of another connection's preview", async () => {

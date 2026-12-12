@@ -19,14 +19,14 @@ import { closeSqlite } from "../../database/sqlite-connection.js";
 import { getExecutor } from "../../features/jobs/job-executor.js";
 import { createJobService } from "../../features/jobs/job-service.js";
 import "../../features/jobs/executors/image-generation.js";
+import { ZHENZHEN_CONNECTIONS } from "@loomic/addon-zhenzhen/config";
+import { ZhenzhenVideoProvider } from "@loomic/addon-zhenzhen/server/video-provider";
 import { emptyWorkflowContent } from "../../features/canvas/workflow-canvas-service.js";
 import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
 import { buildUpscaleGenerateParams } from "../../features/jobs/upscale-request.js";
 import { registerImageModelRoutes } from "../../http/image-models.js";
 import { registerVideoModelRoutes } from "../../http/video-models.js";
 import { createLocalClient } from "../../local-client.js";
-import { ZHENZHEN_CONNECTIONS } from "../../providers/zhenzhen/zhenzhen-config.js";
-import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { createFileQueue } from "../../queue/file-queue.js";
 import {
   fromImageJobPayload,
@@ -489,7 +489,7 @@ describe("registerAllProviders OpenAI connections", () => {
             expect(model.imageCapabilities).toMatchObject({
               outputFormats: ["png", "svg"],
               nativeUpscale: true,
-              transparentBackground: true,
+              backgrounds: expect.arrayContaining(["transparent"]),
             });
             expect(imageToolModelBindingFor(model, "cutout")).toEqual(binding);
           }
@@ -938,13 +938,18 @@ describe("registerAllProviders OpenAI connections", () => {
     expect(getAvailableImageModels()).toMatchObject([
       {
         id: "ZHENZHEN/z-image:zhenzhen-image-g-v2.6-sunburst",
-        supportsGifAnimation: true,
+        imageCapabilities: {
+          outputFormats: expect.arrayContaining(["gif"]),
+          gif: expect.any(Object),
+        },
         connectionId: "z-image",
       },
       { id: "ZHENZHEN/z-image:zhenzhen-image-nb-2.1" },
       { id: "ZHENZHEN/custom-relay:gpt-image-2.6-flare" },
     ]);
-    expect(getAvailableImageModels()[1]?.supportsOutputFormat).toBeUndefined();
+    expect(
+      getAvailableImageModels()[1]?.imageCapabilities?.outputFormats,
+    ).toEqual([]);
     expect(getAvailableVideoModels()).toEqual([]);
   });
 
@@ -1094,8 +1099,6 @@ describe("registerAllProviders OpenAI connections", () => {
           });
           if (nano3 && protocol === "openai-image")
             expect(model).toMatchObject({
-              supportsOutputFormat: true,
-              supportsSvgOutput: true,
               imageCapabilities: {
                 outputFormats: ["png", "svg"],
                 backgrounds: ["auto", "opaque", "transparent"],
@@ -1197,28 +1200,17 @@ describe("registerAllProviders OpenAI connections", () => {
       ),
     );
 
-    const models = getAvailableImageModels();
-    for (const model of models) {
-      expect(model.supportsOutputFormat).toBe(true);
-      expect(model.optionsProvider).toBe("openai");
-    }
     expect(
-      models.find(
-        (model) => model.id === "openai/official:gpt-image-2.6-sunburst",
-      )?.supportsGifAnimation,
-    ).toBe(true);
-    expect(
-      models.find((model) => model.id === "openai/official:gpt-image-1.5")
-        ?.supportsGifAnimation,
-    ).toBeUndefined();
-    expect(
-      models.find((model) => model.id === "openai/relay:gpt-image-2.6-sunburst")
-        ?.supportsGifAnimation,
-    ).toBe(true);
-    expect(
-      models.find((model) => model.id === "openai/relay:gpt-image-2.6-flare")
-        ?.supportsGifAnimation,
-    ).toBe(true);
+      getAvailableImageModels().map(({ imageCapabilities, protocol }) => ({
+        gif: imageCapabilities?.outputFormats.includes("gif"),
+        protocol,
+      })),
+    ).toEqual(
+      [true, true, false, true, true].map((gif) => ({
+        gif,
+        protocol: "openai-image",
+      })),
+    );
   });
 
   it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
@@ -1250,20 +1242,15 @@ describe("registerAllProviders OpenAI connections", () => {
         },
       ]);
       const model = getAvailableImageModels()[0];
-      expect(model?.supportsGifAnimation).toBe(
-        protocol === "gemini" ? undefined : true,
+      expect(model?.imageCapabilities?.outputFormats.includes("gif")).toBe(
+        protocol !== "gemini",
       );
-      expect(model?.supportsOutputFormat).toBe(
-        protocol === "gemini" ? undefined : true,
-      );
-      expect(model?.optionsProvider).toBe(
-        protocol === "gemini" ? "gemini" : "openai",
-      );
+      expect(model?.protocol).toBe(protocol);
     },
   );
 
   it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
-    "advertises standard formats only for GPT Image models using %s",
+    "keeps model controls scoped to the adapter using %s",
     (protocol) => {
       registerAllProviders(
         loadServerEnv(
@@ -1293,22 +1280,8 @@ describe("registerAllProviders OpenAI connections", () => {
         ),
       );
       for (const model of getAvailableImageModels()) {
-        expect(model.supportsOutputFormat).toBe(
-          protocol !== "gemini" && model.model?.startsWith("gpt-image-")
-            ? true
-            : undefined,
-        );
-        expect(model.supportsGifAnimation).toBeUndefined();
-        expect(model.optionsProvider).toBe(
-          protocol !== "gemini" &&
-            (model.model?.startsWith("gpt-image-") ||
-              (model.model?.includes("gemini") &&
-                model.model.includes("image")))
-            ? "openai"
-            : protocol === "gemini"
-              ? "gemini"
-              : undefined,
-        );
+        expect(model.imageCapabilities?.outputFormats).not.toContain("gif");
+        expect(model.protocol).toBe(protocol);
         if (model.model === "gemini-2.5-flash-image" && protocol !== "gemini")
           expect(model.imageCapabilities?.requestFields).toEqual([
             "aspect_ratio",
@@ -1375,13 +1348,12 @@ describe("registerAllProviders OpenAI connections", () => {
   });
 
   it.each(["responses", "chat-completions", "openai-image", "gemini"] as const)(
-    "registers classified video models on %s without changing legacy providers",
+    "ignores non-plugin video models on %s",
     (protocol) => {
       const model = protocol === "gemini" ? "veo-2.0-generate-001" : "sora-2";
       registerAllProviders(
         loadServerEnv(
           {
-            metasoApiKey: "legacy-key",
             providerConnections: [
               {
                 providerId: "mixed",
@@ -1398,20 +1370,10 @@ describe("registerAllProviders OpenAI connections", () => {
           {},
         ),
       );
-      expect(getAvailableVideoModels().map((item) => item.id)).toEqual([
-        "metaso/minimax-h3",
-        `mixed/all:${model}`,
-      ]);
-      expect(
-        getAvailableVideoModels().find(
-          (item) => item.id === `mixed/all:${model}`,
-        ),
-      ).toMatchObject({
-        providerId: "mixed",
-        connectionId: "all",
-        protocol,
-      });
-      expect(resolveVideoProviderName(`mixed/all:${model}`)).toBe("mixed/all");
+      expect(getAvailableVideoModels()).toEqual([]);
+      expect(() => resolveVideoProviderName(`mixed/all:${model}`)).toThrow(
+        "No provider registered",
+      );
       expect(getAvailableImageModels().map((item) => item.id)).toEqual([
         "mixed/all:dall-e-3",
       ]);

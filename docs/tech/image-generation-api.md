@@ -58,9 +58,9 @@ Loomic 以 OpenAI Images API 的字段语义作为通用图像请求基准，再
 |---|---|---|
 | OpenAI Images API | 同步 `POST /v1/images/generations` 或 `/v1/images/edits` | Adapter 将共享字段映射到 OpenAI wire 字段，编辑使用 Edits 端点。SVG 能力由模型 profile 控制。 |
 | ZHENZHEN GPT Image G v2.6 | 异步 `POST /v1/image/generations`，随后轮询 `GET /v1/image/generations/{id}` | 路径使用单数 `image`；SVG/GIF 仅文生图且单张输出。SVG 使用固定作者模型 `gpt-5.4-mini`。 |
-| Gemini 原生图片 API | `generateContent`；Nano Banana 2.1 使用 Interactions API | Nano Banana 2 是 Gemini 3.1 Flash Image 的产品名称（模型 ID `gemini-3.1-flash-image`），共用同一能力规则：支持 0.5K/1K/2K/4K、14 张参考图及 `minimal`/`high` 思考等级，默认 `minimal`。Gemini 3.1 的 `thinkingLevel` 映射为 `thinkingConfig.thinkingLevel`。 |
+| Gemini 原生图片 API | Gemini 中转使用 `generateContent` | Nano Banana 2 是 Gemini 3.1 Flash Image 的产品名称（模型 ID `gemini-3.1-flash-image`），共用同一能力规则：支持 0.5K/1K/2K/4K、14 张参考图及 `minimal`/`high` 思考等级，默认 `minimal`。Gemini 3.1 的 `thinkingLevel` 映射为 `thinkingConfig.thinkingLevel`。 |
 
-Nano Banana 2.1（`gemini-nano-banana-2.1`）是独立模型，不是 Gemini 3.1 Flash Image 的别名；官方能力表为其声明 `minimal`/`medium`/`high`，默认 `medium`，由 Interactions API 发送 `generation_config.thinking_level`。
+Nano Banana 2.1（`gemini-nano-banana-2.1`）是独立模型，不是 Gemini 3.1 Flash Image 的别名；官方能力表为其声明 `minimal`/`medium`/`high`，默认 `medium`，中转请求使用 `generationConfig.thinkingConfig.thinkingLevel`。
 
 在 OpenAI 协议连接中使用 Nano Banana 时，模型能力声明开放 `aspect_ratio` 与 `quality`；质量使用 OpenAI 基础枚举 `auto`、`low`、`medium`、`high`，应用默认发送 `high`。请求不发送 `size` 或 `image_size`。供应商对字段和枚举的实际支持仍需真实调用验证。
 
@@ -76,7 +76,7 @@ Nano Banana 2.1（`gemini-nano-banana-2.1`）是独立模型，不是 Gemini 3.1
 
 ## 官方字段基准与应用支持范围
 
-完整官方字段目录记录在 [`packages/shared/src/openai-images-schema.ts`](../../packages/shared/src/openai-images-schema.ts)，包括 Generations 和 Edits 的 wire 字段。该目录是 OpenAI 官方 API 的参考边界；它不代表 Loomic 已在应用请求、UI 和响应处理中接通每一个字段。
+OpenAI Images 的 Generations 和 Edits 官方字段见本页末尾引用。Loomic 使用的请求字段由 [`buildOpenAIRequestFields`](../../apps/server/src/generation/providers/openai-image-options.ts) 组装。
 
 当前 Loomic 请求链路没有接入 OpenAI 专属的 `stream`、`partial_images`、`safety_identifier`、已弃用的 `user`、legacy `response_format`/`style`，也没有接通 Edits 的 `mask` 和 `markup`。`inputFidelity` 已通过 `providerOptions.openai` 支持，但仅对提供该能力的模型和图像编辑模式有效。这些基准字段是否在应用侧可用，取决于是否完成对应的验证、请求映射和响应处理；不要仅凭官方字段目录推断应用已经支持。
 

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { isZodError, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   profileUpdateRequestSchema,
   profileUpdateResponseSchema,
   unauthenticatedErrorResponseSchema,
@@ -75,14 +75,10 @@ export async function registerViewerRoutes(
         .single();
 
       if (error || !data) {
-        return reply.code(500).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "profile_update_failed",
-              message: "Unable to update profile.",
-            },
-          }),
-        );
+        return sendDomainError(reply, 500, {
+          code: "profile_update_failed",
+          message: "Unable to update profile.",
+        });
       }
 
       return reply.code(200).send(
@@ -113,17 +109,6 @@ export async function registerViewerRoutes(
   });
 }
 
-function isZodError(
-  error: unknown,
-): error is { issues: unknown[]; name: string } {
-  return (
-    error instanceof Error &&
-    error.name === "ZodError" &&
-    "issues" in error &&
-    Array.isArray(error.issues)
-  );
-}
-
 function sendApplicationError(
   error: unknown,
   reply: FastifyReply,
@@ -131,22 +116,14 @@ function sendApplicationError(
   fallbackMessage: string,
 ) {
   if (error instanceof BootstrapError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
 
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: fallbackCode,
-        message: fallbackMessage,
-      },
-    }),
-  );
+  return sendDomainError(reply, 500, {
+    code: fallbackCode,
+    message: fallbackMessage,
+  });
 }

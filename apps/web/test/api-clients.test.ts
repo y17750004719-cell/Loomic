@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fetchGoogleFonts } from "../src/lib/font-api";
 import {
   createProviderConnection,
   deleteProviderConnection,
@@ -96,19 +95,6 @@ describe("authenticated API clients", () => {
         body: JSON.stringify(input),
       },
     );
-  });
-
-  it("maps fonts", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        fonts: [{ family: "Inter", category: "sans", variants: ["400"] }],
-      }),
-    });
-    await expect(fetchGoogleFonts("Inter", "sans")).resolves.toEqual([
-      { family: "Inter", category: "sans", variants: ["400"] },
-    ]);
   });
 
   it("authenticates model discovery and sends imports only to the encoded connection path", async () => {

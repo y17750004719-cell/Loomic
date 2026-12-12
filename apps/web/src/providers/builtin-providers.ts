@@ -1,15 +1,4 @@
-import {
-  ZHENZHEN_CONFIG,
-  ZHENZHEN_CONNECTIONS,
-} from "@loomic/addon-zhenzhen/config";
 import { providerAddons } from "./addons";
-export { ZHENZHEN_CONNECTIONS };
-export const ZHENZHEN_BUILTIN_PROVIDER = {
-  ...ZHENZHEN_CONFIG,
-  key: "builtin:zhenzhen",
-  displayName: "ZHENZHEN",
-  description: "ZHENZHEN chat, image and video generation",
-} as const;
 export const BUILTIN_PROVIDERS = [
   {
     key: "builtin:deepseek",
@@ -25,7 +14,6 @@ export const BUILTIN_PROVIDERS = [
 ] as const;
 
 export const DEEPSEEK_BUILTIN_KEY = "builtin:deepseek";
-export const ZHENZHEN_BUILTIN_KEY = "builtin:zhenzhen";
 
 export function customProviderKey(providerId: string) {
   return `custom:${providerId}`;

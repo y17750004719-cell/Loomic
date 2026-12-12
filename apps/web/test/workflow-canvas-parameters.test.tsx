@@ -1,7 +1,7 @@
 import { localMediaUrl } from "@/lib/local-media-url";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
 import {
-  getOpenAIImageCapabilities,
+  resolveImageCapabilitiesForProtocol,
   workflowCanvasContentSchema,
 } from "@loomic/shared";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -22,10 +22,10 @@ describe("workflow generation parameters", () => {
       id: `relay:${native}`,
       model: native,
       provider: "relay",
-      optionsProvider: "openai",
+      protocol: "openai-image",
       displayName: native,
       description: "",
-      imageCapabilities: getOpenAIImageCapabilities(native).imageCapabilities,
+      imageCapabilities: resolveImageCapabilitiesForProtocol(native, "openai"),
     };
     Object.assign(generator.data, {
       model: model.id,
@@ -131,8 +131,8 @@ describe("workflow generation parameters", () => {
       displayName: "Seedream 5.5",
       description: "",
       provider: "relay",
-      optionsProvider: "openai",
-      supportsOutputFormat: true,
+      protocol: "openai-image",
+
       imageCapabilities: {
         outputFormats: ["png", "jpg"] as const,
         qualities: [],
@@ -226,7 +226,7 @@ describe("workflow generation parameters", () => {
           displayName: "Gemini Nano",
           description: "",
           provider: "relay/image-gemini",
-          optionsProvider: "gemini",
+          protocol: "gemini",
           imageCapabilities: {
             outputFormats: ["png"],
             qualities: [],
@@ -246,7 +246,7 @@ describe("workflow generation parameters", () => {
           displayName: "OpenAI Nano",
           description: "",
           provider: "relay/image-openai",
-          optionsProvider: "openai",
+          protocol: "openai-image",
           imageCapabilities: {
             outputFormats: [],
             qualities: ["auto", "low", "medium", "high"],
@@ -263,14 +263,11 @@ describe("workflow generation parameters", () => {
     let settings = within(screen.getByRole("dialog", { name: "图像设置" }));
     expect(settings.queryByText("质量")).not.toBeInTheDocument();
     expect(settings.getByText("思考等级")).toBeInTheDocument();
-    expect(settings.getByRole("button", { name: "中等" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(settings.getByRole("button", { name: "清晰度 1K" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    for (const name of ["中等", "清晰度 1K"])
+      expect(settings.getByRole("button", { name })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
     await user.click(settings.getByRole("button", { name: "高" }));
     expect(settings.getByRole("button", { name: "高" })).toHaveAttribute(
       "aria-pressed",
@@ -310,8 +307,8 @@ describe("workflow generation parameters", () => {
           displayName: "ZHENZHEN Nano",
           description: "",
           provider: "ZHENZHEN/z-image",
-          optionsProvider: "zhenzhen",
-          supportsOutputFormat: true,
+          protocol: "openai-image",
+
           imageCapabilities: {
             outputFormats: ["png"],
             qualities: ["auto", "low", "medium", "high", "xhigh", "max"],
@@ -328,7 +325,7 @@ describe("workflow generation parameters", () => {
           displayName: "Gemini Nano",
           description: "",
           provider: "relay/image-gemini",
-          optionsProvider: "gemini",
+          protocol: "gemini",
           imageCapabilities: {
             outputFormats: ["png"],
             qualities: [],
@@ -776,9 +773,11 @@ describe("workflow generation parameters", () => {
       displayName: "GPT One",
       provider: "first",
       description: "",
-      optionsProvider: "openai",
-      imageCapabilities:
-        getOpenAIImageCapabilities("gpt-image-1").imageCapabilities,
+      protocol: "openai-image",
+      imageCapabilities: resolveImageCapabilitiesForProtocol(
+        "gpt-image-1",
+        "openai",
+      ),
     };
     const gptTwo = {
       ...gpt,
@@ -792,7 +791,7 @@ describe("workflow generation parameters", () => {
       displayName: "Gemini",
       provider: "third",
       description: "",
-      optionsProvider: "gemini",
+      protocol: "gemini",
     };
     const imageModels = [gpt, gptTwo, gemini];
     Object.assign(node.data, {

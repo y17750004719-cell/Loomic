@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { type ImageAction, actionLabels } from "../utils/image-action";
+import { findBoundImageToolModel } from "../utils/prepared-image-action-source";
 import { useWorkflowCanvas } from "../workflow-context";
 import { pngFile } from "./image-region-editor";
 
@@ -100,12 +101,7 @@ export function ImageEraseEditor({
   } = useWorkflowCanvas();
   const label = actionLabels[operation];
   const saved = actions?.[operation];
-  const model =
-    saved?.type === "model"
-      ? imageModels.find(
-          (item) => item.id === `${saved.connectionId}:${saved.modelId}`,
-        )
-      : undefined;
+  const model = findBoundImageToolModel(imageModels, saved);
   const binding = model && imageToolModelBindingFor(model, operation);
   const [tool, setTool] = useState<Tool>("brush");
   const [sizes, setSizes] = useState({ brush: 24, eraser: 24 });
@@ -190,6 +186,13 @@ export function ImageEraseEditor({
     diameter > 0 &&
     Math.abs(cursor.x - width / 2) < (imageWidth * zoom) / 2 &&
     Math.abs(cursor.y - height / 2) < (imageHeight * zoom) / 2;
+
+  function applyHistoryCount(next: number) {
+    const strokes = history.current.slice(0, next);
+    repaint(strokes);
+    setAlpha(selectionAlpha(mask.current, strokes));
+    setCount(next);
+  }
 
   function repaint(items: Stroke[], draft = stroke.current) {
     const context = mask.current?.getContext("2d");
@@ -469,13 +472,7 @@ export function ImageEraseEditor({
           aria-label="撤销"
           title="撤销"
           disabled={disabled || !count}
-          onClick={() => {
-            repaint(history.current.slice(0, count - 1));
-            setAlpha(
-              selectionAlpha(mask.current, history.current.slice(0, count - 1)),
-            );
-            setCount(count - 1);
-          }}
+          onClick={() => applyHistoryCount(count - 1)}
         >
           <Undo2 aria-hidden="true" />
         </Button>
@@ -485,13 +482,7 @@ export function ImageEraseEditor({
           aria-label="重做"
           title="重做"
           disabled={disabled || count >= history.current.length}
-          onClick={() => {
-            repaint(history.current.slice(0, count + 1));
-            setAlpha(
-              selectionAlpha(mask.current, history.current.slice(0, count + 1)),
-            );
-            setCount(count + 1);
-          }}
+          onClick={() => applyHistoryCount(count + 1)}
         >
           <Redo2 aria-hidden="true" />
         </Button>

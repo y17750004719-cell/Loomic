@@ -1,4 +1,3 @@
-import { GenerateContentResponse } from "@google/genai";
 import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import { createImageJobRequestSchema } from "@loomic/shared";
 import Fastify from "fastify";
@@ -12,7 +11,6 @@ import {
   toImageJobPayload,
 } from "./image-request-service.js";
 import { GoogleImageProvider } from "./providers/google-image.js";
-import { GoogleVertexImageProvider } from "./providers/google-vertex-image.js";
 import { OpenAIImageProvider } from "./providers/openai-image.js";
 import { registerAllProviders } from "./providers/register-all.js";
 import {
@@ -21,13 +19,11 @@ import {
   getImageProvider,
   registerImageProvider,
 } from "./providers/registry.js";
-import { ReplicateImageProvider } from "./providers/replicate-image.js";
 
 const geminiBaseUrl = "https://generativelanguage.googleapis.com";
 
 beforeEach(() => {
   vi.stubEnv("GOOGLE_GEMINI_BASE_URL", undefined);
-  vi.stubEnv("GOOGLE_VERTEX_BASE_URL", undefined);
   vi.stubEnv("GOOGLE_GENAI_USE_VERTEXAI", undefined);
 });
 
@@ -183,7 +179,7 @@ it("uses provider framing for a registered Gemini connection", async () => {
   });
 });
 
-it("omits empty Gemini framing and keeps generateContent MIME handling separate from Interactions", async () => {
+it("omits empty Gemini relay framing and rejects unsupported MIME types", async () => {
   const data = canvasReference.split(",")[1];
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
     Response.json({
@@ -196,13 +192,17 @@ it("omits empty Gemini framing and keeps generateContent MIME handling separate 
   );
   const logs = vi.spyOn(structuredLogger, "debug");
   const params = {
-    model: "google-official/gemini-2.5-flash-image",
+    model: "gemini-2.5-flash-image",
     prompt: "private prompt",
     aspectRatioMode: "provider" as const,
     resolution: "auto" as const,
     inputImages: [canvasReference],
   };
-  const provider = new GoogleImageProvider("private-credential");
+  const provider = new GoogleImageProvider("private-credential", {
+    name: "relay/gemini",
+    baseUrl: "https://relay.test",
+    models: [{ id: params.model, displayName: params.model, description: "" }],
+  });
   await provider.generate(params);
   expect(fetchMock).toHaveBeenCalledOnce();
   const [url, init] = fetchMock.mock.calls[0] ?? [];
@@ -213,7 +213,7 @@ it("omits empty Gemini framing and keeps generateContent MIME handling separate 
     inlineData: { data, mimeType: "image/png" },
   });
   expect(logs).toHaveBeenCalledExactlyOnceWith("gemini_image_request", {
-    provider: "google",
+    provider: "relay/gemini",
     apiModel: "gemini-2.5-flash-image",
     apiMode: "generateContent",
     aspectRatioMode: "provider",
@@ -227,53 +227,7 @@ it("omits empty Gemini framing and keeps generateContent MIME handling separate 
       inputImages: [`data:image/avif;base64,${data}`],
     }),
   ).rejects.toMatchObject({ code: "unsupported_input" });
-  await expect(
-    provider.generate({
-      ...params,
-      model: "google-official/gemini-3-pro-image-preview",
-      inputImages: [`data:image/avif;base64,${data}`],
-    }),
-  ).rejects.toThrow(
-    "Gemini Interactions does not support input image MIME type image/avif",
-  );
   expect(fetchMock).toHaveBeenCalledOnce();
-});
-
-it("omits empty provider framing from Vertex generateContent", async () => {
-  const data = canvasReference.split(",")[1];
-  if (!data) throw new Error("Expected inline image data");
-  const provider = new GoogleVertexImageProvider({
-    project: "test-project",
-    location: "global",
-  });
-  // biome-ignore lint/complexity/useLiteralKeys: Mock the SDK call without Vertex authentication.
-  const client = provider["client"];
-  const generateContent = vi
-    .spyOn(client.models, "generateContent")
-    .mockResolvedValue(
-      Object.assign(new GenerateContentResponse(), {
-        candidates: [
-          {
-            content: {
-              parts: [
-                {
-                  inlineData: { data, mimeType: "image/png" },
-                },
-              ],
-            },
-          },
-        ],
-      }),
-    );
-  await provider.generate({
-    model: "google-vertex/gemini-2.5-flash-image",
-    prompt: "A scene",
-    aspectRatioMode: "provider",
-    resolution: "auto",
-  });
-  expect(generateContent.mock.calls[0]?.[0].config).toEqual({
-    responseModalities: ["IMAGE"],
-  });
 });
 
 function canvasImageJob(body: Record<string, unknown>) {
@@ -392,77 +346,6 @@ it.each([false, true])(
     }
   },
 );
-
-it("lets Gemini Interactions choose framing without discarding the resolution", async () => {
-  const model = "google-official/gemini-3-pro-image-preview";
-  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    Response.json({
-      steps: [
-        {
-          type: "model_output",
-          content: [
-            {
-              type: "image",
-              data: canvasReference.split(",")[1],
-              mime_type: "image/png",
-            },
-          ],
-        },
-      ],
-    }),
-  );
-  const provider = new GoogleImageProvider("synthetic");
-  expect(
-    provider.models.find(({ id }) => id === model)?.imageCapabilities
-      ?.providerAspectRatio,
-  ).toBe("omit");
-  registerImageProvider(provider);
-  await provider.generate(
-    fromImageJobPayload(
-      canvasImageJob({
-        model,
-        prompt: "A landscape",
-        aspect_ratio_mode: "provider",
-        resolution: "2k",
-      }),
-    ).params,
-  );
-  const [url, init] = fetchMock.mock.calls[0] ?? [];
-  expect(String(url)).toBe(`${geminiBaseUrl}/v1beta/interactions`);
-  expect(JSON.parse(String(init?.body)).model).toBe("gemini-3-pro-image");
-  expect(JSON.parse(String(init?.body)).response_format).toEqual({
-    type: "image",
-    image_size: "2K",
-  });
-});
-
-it("uses Replicate's omission contract while retaining references and resolution", async () => {
-  const provider = new ReplicateImageProvider("synthetic");
-  registerImageProvider(provider);
-  const fetchMock = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValue(Response.json({ id: "fixture", status: "starting" }));
-  await provider.createPrediction(
-    fromImageJobPayload(
-      canvasImageJob({
-        model: "google/nano-banana-pro",
-        prompt: "Keep the subject",
-        aspect_ratio_mode: "provider",
-        resolution: "2k",
-        input_images: [canvasReference],
-      }),
-    ).params,
-  );
-  expect(fetchMock).toHaveBeenCalledOnce();
-  const input = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).input;
-  expect(input).toMatchObject({
-    prompt: "Keep the subject",
-    resolution: "2K",
-    image_input: [canvasReference],
-  });
-  expect(input).not.toHaveProperty("aspect_ratio");
-  expect(input).not.toHaveProperty("size");
-});
 
 it("uses ZHENZHEN's native size=auto and separate resolution on edit", async () => {
   const native = "zhenzhen-image-nb-2.1";

@@ -69,6 +69,16 @@ const nonempty = (value: unknown) =>
   typeof value === "string" && value.trim().length > 0;
 const int = (value: unknown, min: number, max: number) =>
   z.number().int().min(min).max(max).parse(value);
+function validateFramingFields(
+  params: ZhenzhenVideoParams,
+  metadata: Record<string, unknown>,
+) {
+  if (params.resolution !== undefined && metadata.resolution !== undefined)
+    throw new Error("Use one resolution field.");
+  if (params.aspectRatio !== undefined && metadata.ratio !== undefined)
+    throw new Error("Use one ratio field.");
+}
+
 export function buildVideoRequest(
   profile: ZhenzhenVideoModel,
   params: ZhenzhenVideoParams,
@@ -79,10 +89,7 @@ export function buildVideoRequest(
   const metadata = { ...native.metadata };
   if (native.content !== undefined && metadata.content !== undefined)
     throw new Error("Use one content field.");
-  if (params.resolution !== undefined && metadata.resolution !== undefined)
-    throw new Error("Use one resolution field.");
-  if (params.aspectRatio !== undefined && metadata.ratio !== undefined)
-    throw new Error("Use one ratio field.");
+  validateFramingFields(params, metadata);
   if (params.enableAudio !== undefined && metadata.generate_audio !== undefined)
     throw new Error("Use one audio-generation field.");
   if (params.enableAudio !== undefined && !profile.capabilities.audio)
@@ -702,10 +709,7 @@ export function buildLegacyVideoRequest(
   if (!params.prompt.trim()) throw new Error(`${model} requires a prompt.`);
   if (params.enableAudio !== undefined)
     throw new Error("Legacy video models do not accept enableAudio.");
-  if (params.resolution !== undefined && metadata.resolution !== undefined)
-    throw new Error("Use one resolution field.");
-  if (params.aspectRatio !== undefined && metadata.ratio !== undefined)
-    throw new Error("Use one ratio field.");
+  validateFramingFields(params, metadata);
   const resolution = z
     .string()
     .optional()

@@ -1,6 +1,89 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { aspectRatioToDimensions, downloadImageBuffer } from "./utils.js";
+import {
+  aspectRatioToDimensions,
+  downloadImageBuffer,
+  fetchAsBase64,
+  getImageDimensions,
+  getPredictionOutputUrl,
+  invokeProvider,
+} from "./utils.js";
+
+it("stops waiting when the caller aborts a provider that ignores the signal", async () => {
+  const controller = new AbortController();
+  const reason = new Error("job canceled");
+  const invoke = vi.fn(() => new Promise<never>(() => {}));
+  const result = invokeProvider(controller.signal, invoke);
+  expect(invoke).toHaveBeenCalledOnce();
+  controller.abort(reason);
+  await expect(result).rejects.toBe(reason);
+});
+
+describe("getPredictionOutputUrl", () => {
+  const url = "https://cdn.example/image.png";
+
+  it("accepts a URL or the first result from a provider list", () => {
+    expect(getPredictionOutputUrl(url)).toBe(url);
+    expect(getPredictionOutputUrl([url, "https://cdn.example/other.png"])).toBe(
+      url,
+    );
+  });
+
+  it("treats an absent or empty first result as missing", () => {
+    expect(getPredictionOutputUrl(undefined)).toBeUndefined();
+    expect(getPredictionOutputUrl(null)).toBeUndefined();
+    expect(getPredictionOutputUrl([])).toBeUndefined();
+    expect(getPredictionOutputUrl(["", url])).toBeUndefined();
+  });
+});
+
+it("scales 4K OpenAI dimensions to provider limits and aligns to 16 pixels", () => {
+  const params = {
+    model: "gpt-image-1",
+    prompt: "landscape",
+    resolution: "4k",
+    aspectRatio: "1:1",
+  };
+  expect(getImageDimensions(params)).toEqual({ width: 4096, height: 4096 });
+  expect(getImageDimensions(params, true)).toEqual({
+    width: 2880,
+    height: 2880,
+  });
+});
+
+describe("fetchAsBase64", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("converts hosted input bytes and preserves MIME information with a caller signal", async () => {
+    const url = "https://cdn.example/reference.png";
+    const signal = new AbortController().signal;
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response("image", { headers: { "content-type": "image/png" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchAsBase64("fixture", url, signal)).resolves.toEqual({
+      data: "aW1hZ2U=",
+      mimeType: "image/png",
+    });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, { signal });
+  });
+
+  it("preserves provider context when the reference download fails", async () => {
+    const url = "https://cdn.example/reference.png";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("offline")),
+    );
+    await expect(fetchAsBase64("fixture", url)).rejects.toMatchObject({
+      provider: "fixture",
+      code: "input_fetch_error",
+      message: "Failed to fetch input: offline",
+    });
+  });
+});
 
 describe("aspectRatioToDimensions", () => {
   it("keeps high-resolution dimensions within the 8.3 MP limit", () => {

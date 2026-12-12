@@ -1,9 +1,8 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   canvasSaveResponseSchema,
-  unauthenticatedErrorResponseSchema,
   workflowCanvasGetResponseSchema,
   workflowCanvasSaveRequestSchema,
 } from "@loomic/shared";
@@ -37,8 +36,8 @@ export async function registerWorkflowCanvasRoutes(
     },
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
         const canvas = await options.workflowCanvasService.getCanvas(
           user,
           request.params.canvasId,
@@ -58,8 +57,8 @@ export async function registerWorkflowCanvasRoutes(
     { bodyLimit: 50 * 1024 * 1024 },
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthorized(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
         const payload = workflowCanvasSaveRequestSchema.parse(request.body);
         const result = await options.workflowCanvasService.saveCanvasContent(
           user,
@@ -80,24 +79,12 @@ export async function registerWorkflowCanvasRoutes(
   );
 }
 
-function sendUnauthorized(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
-}
-
 function sendCanvasError(error: unknown, reply: FastifyReply) {
   if (error instanceof CanvasServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: { code: error.code, message: error.message },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
   if (
     error instanceof Error &&
@@ -109,12 +96,8 @@ function sendCanvasError(error: unknown, reply: FastifyReply) {
       message: "Invalid workflow canvas request",
     });
   }
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: "application_error",
-        message: "Internal server error.",
-      },
-    }),
-  );
+  return sendDomainError(reply, 500, {
+    code: "application_error",
+    message: "Internal server error.",
+  });
 }

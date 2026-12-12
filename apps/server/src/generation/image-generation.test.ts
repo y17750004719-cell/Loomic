@@ -1,4 +1,4 @@
-import { getOpenAIImageCapabilities } from "@loomic/shared";
+import { resolveImageCapabilitiesForProtocol } from "@loomic/shared";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -108,9 +108,10 @@ describe("generateImage resolution", () => {
           id: "gpt-image-2.6-sunburst",
           displayName: "GPT Image 2.6 Sunburst",
           description: "GIF capable",
-          imageCapabilities: getOpenAIImageCapabilities(
+          imageCapabilities: resolveImageCapabilitiesForProtocol(
             "gpt-image-2.6-sunburst",
-          ).imageCapabilities,
+            "openai",
+          ),
         },
       ],
       generate: async () => ({

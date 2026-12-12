@@ -15,7 +15,15 @@ import type {
   ModelInfo,
   RawDecomposedLayer,
 } from "../image-types.js";
-import { readZhenzhenResponse, uploadZhenzhenReference } from "./client.js";
+import {
+  TASK_STATUS,
+  asRecord,
+  queryZhenzhenTask,
+  readTaskQuery,
+  readZhenzhenResponse,
+  submitZhenzhenTask,
+  uploadZhenzhenReference,
+} from "./client.js";
 import { ZhenzhenVideoError as GenerationError } from "./errors.js";
 import type { ZhenzhenImageRequest } from "./image-request-types.js";
 import {
@@ -23,26 +31,6 @@ import {
   validateZhenzhenGifSize,
   zhenzhenImageRequestSchema,
 } from "./image-schema.js";
-
-const STATUS_MAP: Record<string, AsyncImagePrediction["status"]> = {
-  NOT_START: "starting",
-  SUBMITTED: "starting",
-  QUEUED: "starting",
-  PENDING: "starting",
-  IN_PROGRESS: "processing",
-  PROCESSING: "processing",
-  SUCCESS: "succeeded",
-  SUCCEEDED: "succeeded",
-  FAILURE: "failed",
-  FAILED: "failed",
-  CANCELED: "canceled",
-  CANCELLED: "canceled",
-};
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  if (value && typeof value === "object" && !Array.isArray(value))
-    return value as Record<string, unknown>;
-}
 
 function imageUrl(value: unknown, httpsOnly = false) {
   if (typeof value !== "string" || !value.trim()) return;
@@ -126,14 +114,7 @@ export class ZhenzhenImageProvider {
       );
       return {
         ...model,
-        optionsProvider: "zhenzhen",
-        ...(capabilities.supportsOutputFormat
-          ? { supportsOutputFormat: true }
-          : {}),
-        ...(capabilities.supportsGifAnimation
-          ? { supportsGifAnimation: true }
-          : {}),
-        ...(capabilities.supportsSvgOutput ? { supportsSvgOutput: true } : {}),
+        protocol: model.protocol ?? ZHENZHEN_CONFIG.protocol,
         imageCapabilities: capabilities.imageCapabilities,
       };
     });
@@ -152,8 +133,7 @@ export class ZhenzhenImageProvider {
       capabilities.imageCapabilities.layerDecomposition === "dedicated-model" &&
       capabilities.imageCapabilities.inputModes.length === 0
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         `${model} is only available for layer decomposition.`,
       );
@@ -164,8 +144,7 @@ export class ZhenzhenImageProvider {
         !initialParams.prompt.trim() ||
         [...initialParams.prompt].length > maxPromptLength
       )
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "invalid_input",
           `ZHENZHEN prompt must contain 1–${maxPromptLength} characters.`,
         );
@@ -173,16 +152,14 @@ export class ZhenzhenImageProvider {
         initialParams.metadata?.seed !== undefined ||
         initialParams.metadata?.negative_prompt !== undefined
       )
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_option",
           `seed and negative_prompt are not supported for ${model}.`,
         );
     }
     if (initialParams.editMask) {
       if (capabilities.imageCapabilities.supportsEditMask !== true)
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_option",
           "This ZHENZHEN model does not support edit masks.",
         );
@@ -190,14 +167,12 @@ export class ZhenzhenImageProvider {
         initialParams.outputFormat === "gif" ||
         initialParams.outputFormat === "svg"
       )
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_format",
           "ZHENZHEN mask editing requires static images.",
         );
       if (!initialParams.inputImages?.length)
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "invalid_input",
           "ZHENZHEN mask editing requires at least one input image.",
         );
@@ -206,8 +181,7 @@ export class ZhenzhenImageProvider {
       initialParams.aspectRatioMode &&
       !capabilities.imageCapabilities.providerAspectRatio
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         `Provider-selected aspect ratio is not supported for ${model}.`,
       );
@@ -216,8 +190,7 @@ export class ZhenzhenImageProvider {
       (initialParams.aspectRatio !== undefined ||
         initialParams.size !== undefined)
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "invalid_input",
         "Provider-selected aspect ratio cannot be combined with a fixed aspect ratio or size.",
       );
@@ -227,8 +200,7 @@ export class ZhenzhenImageProvider {
         initialParams.outputFormat,
       )
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_format",
         `${initialParams.outputFormat} output is not supported for ${model}.`,
       );
@@ -239,8 +211,7 @@ export class ZhenzhenImageProvider {
       outputCount < 1 ||
       outputCount > capabilities.imageCapabilities.maxOutputs
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "invalid_input",
         `This model supports 1-${capabilities.imageCapabilities.maxOutputs} output image(s).`,
       );
@@ -248,11 +219,7 @@ export class ZhenzhenImageProvider {
       (params.outputFormat === "svg" || params.outputFormat === "gif") &&
       outputCount !== 1
     )
-      throw new GenerationError(
-        this.name,
-        "unsupported_option",
-        "SVG and GIF output require n=1.",
-      );
+      this.fail("unsupported_option", "SVG and GIF output require n=1.");
     const hasOutputOptions = Boolean(
       params.outputFormat ||
         params.background ||
@@ -265,8 +232,7 @@ export class ZhenzhenImageProvider {
     );
     const caps = capabilities.imageCapabilities;
     if (hasOutputOptions && !caps.outputFormats.length) {
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         `Output options are not supported by ${model}.`,
       );
@@ -275,8 +241,7 @@ export class ZhenzhenImageProvider {
       params.complexity &&
       !caps.complexityLevels?.includes(params.complexity)
     ) {
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         `ZHENZHEN does not support complexity for ${model}.`,
       );
@@ -290,8 +255,7 @@ export class ZhenzhenImageProvider {
       gif?.frameDurationStepMs &&
       params.frameDurationMs % gif.frameDurationStepMs !== 0
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "invalid_input",
         `ZHENZHEN GIF frame duration must use ${gif.frameDurationStepMs}ms increments.`,
       );
@@ -300,22 +264,19 @@ export class ZhenzhenImageProvider {
       gif?.excludeComplexity &&
       params.complexity !== undefined
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         "ZHENZHEN complexity is available for static images only.",
       );
     if (params.outputFormat === "svg") {
       const svg = caps.svg;
       if (!svg?.modes.includes(mode))
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_format",
           "ZHENZHEN SVG output requires a GPT Image 2.6 model and text input.",
         );
       if (svg.modelRequired && params.svg?.model !== svg.model)
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_option",
           `ZHENZHEN SVG output requires svg.model="${svg.model}".`,
         );
@@ -323,16 +284,14 @@ export class ZhenzhenImageProvider {
         params.svg?.reasoning?.effort &&
         !svg.reasoningEfforts.includes(params.svg.reasoning.effort)
       )
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_option",
           "ZHENZHEN SVG reasoning effort is not supported.",
         );
     }
     if (params.outputFormat === "gif") {
       if (!gif?.modes.includes(mode)) {
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "unsupported_format",
           "ZHENZHEN GIF generation requires a GPT Image 2.6 model and text input without reference images.",
         );
@@ -342,8 +301,7 @@ export class ZhenzhenImageProvider {
         (params.size !== undefined ||
           resolveZhenzhenImageOptions(params).resolution !== "auto")
       ) {
-        throw new GenerationError(
-          this.name,
+        this.fail(
           "invalid_gif_size",
           "ZHENZHEN GPT Image 2.6 Lowprice GIF requires resolution=auto. Explain the size adjustment before resubmitting.",
         );
@@ -474,8 +432,7 @@ export class ZhenzhenImageProvider {
       (model.toLowerCase() !== ZHENZHEN_NB3_LAYER_MODEL &&
         model.toLowerCase() !== ZHENZHEN_NB3_LAYER_LOWPRICE_MODEL)
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         `Unsupported ZHENZHEN layer model: ${model}.`,
       );
@@ -511,8 +468,7 @@ export class ZhenzhenImageProvider {
     if (!options.aspectRatios?.includes(aspectRatio))
       throw invalid("Unsupported ZHENZHEN layer aspect ratio.");
     if (seed !== undefined && !options.supportsSeed)
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "unsupported_option",
         "This ZHENZHEN layer model does not support seed.",
       );
@@ -527,16 +483,14 @@ export class ZhenzhenImageProvider {
       typeof params.image !== "string" ||
       (!params.image.startsWith("data:image/") && !imageUrl(params.image, true))
     )
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "invalid_input",
         "ZHENZHEN layer decomposition requires one image.",
       );
     const uploaded = await this.uploadReference(params.image);
     const url = imageUrl(uploaded, true);
     if (!url)
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "invalid_input",
         "ZHENZHEN layer decomposition requires a public HTTPS image URL.",
       );
@@ -562,25 +516,21 @@ export class ZhenzhenImageProvider {
   private async submitImageRequest(
     body: ZhenzhenImageRequest,
   ): Promise<{ id: string; status: "starting" }> {
-    // A timed-out paid submission must never be automatically submitted again.
-    const response = await this.fetchImpl(`${this.baseUrl}/image/generations`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
-      redirect: "error",
-    });
-    const data = await this.readResponse(response, "provider_submit_failed");
+    const response = await submitZhenzhenTask(
+      this.fetchImpl,
+      `${this.baseUrl}/image/generations`,
+      this.apiKey,
+      body,
+    );
+    const data = await readZhenzhenResponse(
+      response,
+      this.apiKey,
+      this.name,
+      "provider_submit_failed",
+    );
     const id = data.task_id ?? data.id;
     if (typeof id !== "string" || !id.trim()) {
-      throw new GenerationError(
-        this.name,
-        "provider_submit_failed",
-        "ZHENZHEN returned no task ID.",
-      );
+      this.fail("provider_submit_failed", "ZHENZHEN returned no task ID.");
     }
     return { id, status: "starting" };
   }
@@ -622,8 +572,7 @@ export class ZhenzhenImageProvider {
       };
     const layers = readDecomposedLayers(task);
     if (layers.length < 2 || layers.length > 50)
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "invalid_output",
         `ZHENZHEN returned ${layers.length} valid layers. Expected 2–50.`,
       );
@@ -631,47 +580,36 @@ export class ZhenzhenImageProvider {
   }
 
   private async getImageTask(predictionId: string, signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(10_000);
     let body: Record<string, unknown>;
     try {
-      const response = await this.fetchImpl(
+      const response = await queryZhenzhenTask(
+        this.fetchImpl,
         `${this.baseUrl}/image/generations/${encodeURIComponent(predictionId)}`,
-        {
-          headers: { Authorization: `Bearer ${this.apiKey}` },
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-          redirect: "error",
-        },
+        this.apiKey,
+        signal,
       );
-      body = await this.readResponse(
-        response,
-        response.status === 429 || response.status >= 500
-          ? "provider_query_unavailable"
-          : "provider_query_failed",
-      );
+      body = await readTaskQuery(response, this.apiKey, this.name);
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof GenerationError) throw error;
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "provider_query_network_error",
         `ZHENZHEN task query failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     const task = asRecord(body.data);
     if (!task) {
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "provider_query_failed",
         "ZHENZHEN returned an invalid task record.",
       );
     }
     const status =
       typeof task.status === "string"
-        ? STATUS_MAP[task.status.toUpperCase()]
+        ? TASK_STATUS[task.status.toUpperCase()]
         : undefined;
     if (!status)
-      throw new GenerationError(
-        this.name,
+      this.fail(
         "provider_query_failed",
         `ZHENZHEN returned an unknown task status: ${String(task.status)}`,
       );
@@ -683,16 +621,12 @@ export class ZhenzhenImageProvider {
     };
   }
 
-  private async readResponse(
-    response: Response,
-    code: string,
-  ): Promise<Record<string, unknown>> {
-    return readZhenzhenResponse(response, this.apiKey, this.name, code);
+  private fail(code: string, message: string): never {
+    throw new GenerationError(this.name, code, message);
   }
 
   async generate(_params: ImageGenerateParams): Promise<GeneratedImage> {
-    throw new GenerationError(
-      this.name,
+    this.fail(
       "sync_not_supported",
       "ZHENZHEN requires a background image job. Use createPrediction() and getPrediction().",
     );

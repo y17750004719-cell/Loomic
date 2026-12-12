@@ -25,8 +25,6 @@ LOOMIC_SKILLS_ROOT=./skills
    - Agent activates canvas-design skill (check server logs for `[SkillsMiddleware]`)
    - Agent calls `execute` tool with Python code
    - Generated PNG appears in sandbox tmpdir
-   - Agent calls `persist_sandbox_file` to upload
-   - User receives downloadable URL
    - Sandbox tmpdir cleaned up after run
 
 ### Troubleshooting

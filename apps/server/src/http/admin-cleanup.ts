@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import { requireAuth } from "./route-helpers.js";
 
 import type { LocalClient } from "../database/admin.js";
 import type { RequestAuthenticator } from "../database/user.js";
@@ -21,12 +22,11 @@ export function registerAdminCleanupRoutes(
         .code(503)
         .send({ success: false, message: "Manual cleanup is disabled." });
     }
-    const user = await options.auth.authenticate(request);
-    if (!user) {
-      return reply
-        .code(401)
-        .send({ success: false, message: "Authentication required." });
-    }
+    const user = await requireAuth(options.auth, request, reply, {
+      success: false,
+      message: "Authentication required.",
+    });
+    if (!user) return reply;
     // Local authentication alone grants no administrative access.
     const token = request.headers["x-loomic-admin-token"];
     const expected = Buffer.from(options.adminToken);

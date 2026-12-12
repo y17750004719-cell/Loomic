@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFastifyFixture } from "../../test/helpers/fastify-fixture.js";
 import { closeSqlite } from "../database/sqlite-connection.js";
 import { createSkillService } from "../features/skills/skill-service.js";
 import { createLocalClient } from "../local-client.js";
@@ -60,7 +60,7 @@ const file = {
 };
 
 describe("skill HTTP routes", () => {
-  const apps: Fastify.FastifyInstance[] = [];
+  const fastify = createFastifyFixture();
   const roots: string[] = [];
 
   beforeEach(() => {
@@ -68,7 +68,7 @@ describe("skill HTTP routes", () => {
   });
 
   afterEach(async () => {
-    for (const app of apps.splice(0)) await app.close();
+    await fastify.close();
     for (const root of roots.splice(0)) {
       closeSqlite(root);
       await rm(root, { recursive: true, force: true });
@@ -76,8 +76,7 @@ describe("skill HTTP routes", () => {
   });
 
   async function setup() {
-    const app = Fastify();
-    apps.push(app);
+    const app = fastify.open();
     const root = await mkdtemp(join(tmpdir(), "loomic-skill-http-"));
     roots.push(root);
     const client = createLocalClient({
@@ -321,8 +320,7 @@ describe("skill HTTP routes", () => {
       ).statusCode,
     ).toBe(400);
 
-    const unauthorized = Fastify();
-    apps.push(unauthorized);
+    const unauthorized = fastify.open();
     registerSkillRoutes(unauthorized, {
       auth: { authenticate: vi.fn(async () => null) } as never,
       skillService: {} as never,

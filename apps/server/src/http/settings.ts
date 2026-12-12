@@ -1,8 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { isZodError, requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
-  unauthenticatedErrorResponseSchema,
   workspaceSettingsResponseSchema,
   workspaceSettingsUpdateRequestSchema,
 } from "@loomic/shared";
@@ -24,8 +23,8 @@ export async function registerSettingsRoutes(
 ) {
   app.get("/api/workspace/settings", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const viewer = await options.viewerService.ensureViewer(user);
       const settings = await options.settingsService.getWorkspaceSettings(
@@ -43,8 +42,8 @@ export async function registerSettingsRoutes(
 
   app.put("/api/workspace/settings", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const payload = workspaceSettingsUpdateRequestSchema.parse(request.body);
       const viewer = await options.viewerService.ensureViewer(user);
@@ -63,27 +62,12 @@ export async function registerSettingsRoutes(
   });
 }
 
-function sendUnauthorized(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
-}
-
 function sendSettingsError(error: unknown, reply: FastifyReply) {
   if (error instanceof SettingsServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
 
   if (isZodError(error)) {
@@ -93,23 +77,8 @@ function sendSettingsError(error: unknown, reply: FastifyReply) {
     });
   }
 
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: "application_error",
-        message: "Internal server error.",
-      },
-    }),
-  );
-}
-
-function isZodError(
-  error: unknown,
-): error is { issues: unknown[]; name: string } {
-  return (
-    error instanceof Error &&
-    error.name === "ZodError" &&
-    "issues" in error &&
-    Array.isArray(error.issues)
-  );
+  return sendDomainError(reply, 500, {
+    code: "application_error",
+    message: "Internal server error.",
+  });
 }

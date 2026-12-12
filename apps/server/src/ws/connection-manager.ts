@@ -210,26 +210,6 @@ export class ConnectionManager {
     return true;
   }
 
-  /**
-   * Send a raw JSON message to ANY open connection for a user (backward compat).
-   * Broadcasts to all open connections for the user and returns true if at least
-   * one was delivered.
-   */
-  sendToUser(userId: string, message: Record<string, unknown>): boolean {
-    const ids = this.userIndex.get(userId);
-    if (!ids) return false;
-    const payload = JSON.stringify(message);
-    let delivered = false;
-    for (const cid of ids) {
-      const entry = this.connections.get(cid);
-      if (entry && entry.ws.readyState === 1) {
-        entry.ws.send(payload);
-        delivered = true;
-      }
-    }
-    return delivered;
-  }
-
   // ---------------------------------------------------------------------------
   // RPC (unchanged semantics, keyed by UUID)
   // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import {
   isLayerDecompositionOnlyModel,
-  isSeedreamLayerDecompositionModel,
+  resolveImageModelProfile,
 } from "@loomic/shared";
 import type {
   ImageProvider,
@@ -72,8 +72,10 @@ export function getAvailableImageModels(
       .filter((model) =>
         isLayerDecompositionOnlyModel(model.imageCapabilities)
           ? includeDecomposition
-          : !isSeedreamLayerDecompositionModel(
-              model.capabilityModel ?? model.model ?? model.id,
+          : !isLayerDecompositionOnlyModel(
+              resolveImageModelProfile(
+                model.capabilityModel ?? model.model ?? model.id,
+              )?.capabilities,
             ),
       )
       .map((m) => ({ ...m, provider: p.name })),
@@ -132,10 +134,7 @@ export function getDefaultVideoModelId(
   models = getAvailableVideoModels(),
 ): string | undefined {
   const generationModels = models.filter(isVideoGenerationModel);
-  return (
-    generationModels.find((model) => model.id === "wan-video/wan-2.6")?.id ??
-    generationModels[0]?.id
-  );
+  return generationModels[0]?.id;
 }
 
 /** Resolves the provider name that handles a given video model ID. */

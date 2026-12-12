@@ -1,3 +1,4 @@
+import type { CanvasHost } from "@loomic/addon-sdk";
 import type { Edge } from "@xyflow/react";
 import type { Definition } from "../workflow.js";
 
@@ -34,28 +35,11 @@ export type RunningHubCanvasNode = {
   };
 };
 
-export type RunningHubCanvasHost = {
-  accessToken: string;
-  canvas: { id: string; projectId: string };
-  nodesRef: { current: RunningHubCanvasNode[] };
-  edgesRef: { current: Edge[] };
-  setEdges: (update: (edges: Edge[]) => Edge[]) => void;
-  updateNodeData(nodeId: string, patch: Record<string, unknown>): void;
-  cancelJob(jobId: string): Promise<void>;
-  availableImages: {
-    assetId: string;
-    label: string;
-    imageUrl?: string | undefined;
-  }[];
-  runNode(nodeId: string): void | Promise<void>;
-  selectOutput(nodeId: string, outputId: string): void;
-  persistNow(): Promise<void>;
-  sanitizeErrorMessage(error: unknown, fallback: string): string;
-  resolveIncomingValues(
-    nodeId: string,
-    allowMissing?: boolean,
-  ): Record<string, string>;
-};
+export type RunningHubCanvasHost = CanvasHost<
+  RunningHubCanvasNode,
+  unknown,
+  Edge
+>;
 
 export type RunningHubCanvasState = {
   workflows: Definition[];

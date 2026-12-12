@@ -23,6 +23,7 @@ export default defineConfig({
         "src/features/uploads/asset-reference-service.ts",
         "src/features/uploads/image-previews.ts",
         "src/http/uploads.ts",
+        "src/http/route-helpers.ts",
         "src/queue/file-queue.ts",
         "src/utils/**/*.ts",
         "src/ws/connection-manager.ts",

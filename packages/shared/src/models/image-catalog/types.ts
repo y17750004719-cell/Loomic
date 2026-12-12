@@ -95,8 +95,6 @@ export interface OpenAIImageWireSpec {
   legacyFallbackWireQuality?: "high";
   /** GIF 拼帧尺寸护栏（供 validateOpenAIGifSize 声明式读取） */
   gifSheetBounds?: { maxEdge: number; maxArea: number };
-  /** 是否给 ModelInfo 标注 optionsProvider: "openai" */
-  optionsProvider?: "openai";
 }
 
 export interface GeminiImageWireSpec {
@@ -106,12 +104,8 @@ export interface GeminiImageWireSpec {
   imageSizeMap?: Readonly<Record<string, string>>;
   /** 是否通过 config.httpOptions.extraBody 注入 generationConfig.imageConfig.{background,task} */
   extensionsInExtraBody?: boolean;
-  /** 高阶能力（SVG/透明背景/原生高清）是否仅对自定义 Gemini 中转生效（this.name !== "google"） */
-  advancedRequiresRelay?: boolean;
   svgMode?: "task-svg-layering";
   upscaleMode?: "task-upscale";
-  /** 官方 Google Developer API 是否走 interactions.create（仅 NB2.1 与 Gemini 3 Pro） */
-  officialInteractionsApi?: boolean;
 }
 
 export interface ImageModelProtocolOverride {
@@ -151,7 +145,6 @@ export type ImageCatalogInput = ImageGenerationOptions &
   };
 
 export interface ImageCatalogResolveOptions {
-  isOfficialGoogle?: boolean;
   /** Resolve a standalone profile with the same engine as registered models. */
   profile?: ImageModelProfile;
 }

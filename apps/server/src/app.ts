@@ -64,12 +64,9 @@ import { clearProviders } from "./generation/providers/registry.js";
 import { registerAddonRoutes } from "./http/addons.js";
 import { registerAdminCleanupRoutes } from "./http/admin-cleanup.js";
 import { registerChatRoutes } from "./http/chat.js";
-import { registerFontsRoutes } from "./http/fonts.js";
 import { registerGenerateRoutes } from "./http/generate.js";
 import { registerHealthRoutes } from "./http/health.js";
-import { registerHomeAssetRoute } from "./http/home-assets.js";
 import { registerImageModelRoutes } from "./http/image-models.js";
-import { registerImageProxyRoute } from "./http/image-proxy.js";
 import { registerJobRoutes } from "./http/jobs.js";
 import { registerLayerDecompositionRoutes } from "./http/layer-decomposition.js";
 import { registerLayerFrameRoutes } from "./http/layer-frames.js";
@@ -310,12 +307,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       onChange,
     });
   }
-  void registerFontsRoutes(app, { env });
-  void registerImageProxyRoute(app);
-  void registerHomeAssetRoute(app, {
-    getAdminClient,
-    ...(localMode ? { localStorageRoot: env.localStorageRoot } : {}),
-  });
   void registerRunRoutes(app, agentRuns, {
     agentRunMetadataService,
     auth,

@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { canvasVisibleBoundsSchema } from "./contracts.js";
+import {
+  imageOutputCountField,
+  imageOutputFields,
+  imageOutputFormatField,
+  imageThinkingLevelField,
+} from "./image-option-fields.js";
 import { canonicalImageJobFields } from "./image-request.js";
 
 const imageDataUrlSchema = z
@@ -37,27 +43,14 @@ export const backgroundJobTypeSchema = z.enum([
 export type BackgroundJobType = z.infer<typeof backgroundJobTypeSchema>;
 
 const imageOutputPayloadFields = {
-  n: z.number().int().min(1).max(10).optional(),
-  background: z.enum(["auto", "opaque", "transparent"]).optional(),
-  output_compression: z.number().int().min(0).max(100).optional(),
-  complexity: z.enum(["low", "medium", "high"]).optional(),
-  moderation: z.enum(["auto", "low"]).optional(),
-  frame_count: z.number().int().min(2).max(16).optional(),
-  frame_duration_ms: z.number().int().min(20).optional(),
-  svg: z
-    .object({
-      model: z.string().min(1).optional(),
-      reasoning: z
-        .object({
-          effort: z
-            .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
-            .optional(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict()
-    .optional(),
+  n: imageOutputCountField,
+  background: imageOutputFields.background,
+  output_compression: imageOutputFields.outputCompression,
+  complexity: imageOutputFields.complexity,
+  moderation: imageOutputFields.moderation,
+  frame_count: imageOutputFields.frameCount,
+  frame_duration_ms: imageOutputFields.frameDurationMs,
+  svg: imageOutputFields.svg,
 };
 
 // --- Payloads ---
@@ -80,9 +73,9 @@ export const imageGenerationPayloadSchema = z
     model: z.string().optional(),
     title: z.string().optional(),
     quality: z.string().optional(),
-    thinking_level: z.enum(["minimal", "medium", "high"]).optional(),
+    thinking_level: imageThinkingLevelField,
     ...canonicalImageJobFields,
-    output_format: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+    output_format: imageOutputFormatField,
     ...imageOutputPayloadFields,
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),
@@ -202,9 +195,9 @@ export const createImageJobRequestSchema = z
     prompt: z.string().min(1),
     model: z.string().optional(),
     quality: z.string().optional(),
-    thinking_level: z.enum(["minimal", "medium", "high"]).optional(),
+    thinking_level: imageThinkingLevelField,
     ...canonicalImageJobFields,
-    output_format: z.enum(["png", "jpg", "webp", "gif", "svg"]).optional(),
+    output_format: imageOutputFormatField,
     ...imageOutputPayloadFields,
     input_images: z.array(imageDataUrlSchema).max(16).optional(),
     node_id: z.string().min(1).max(200).optional(),

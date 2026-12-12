@@ -1,5 +1,5 @@
-import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFastifyFixture } from "../../test/helpers/fastify-fixture.js";
 
 const generatePreparedImage = vi.hoisted(() => vi.fn());
 const downloadImageBuffer = vi.hoisted(() => vi.fn());
@@ -69,13 +69,13 @@ const viewer = {
     type: "personal",
   },
 };
-const apps: Array<ReturnType<typeof Fastify>> = [];
+const fastify = createFastifyFixture();
 
 afterEach(async () => {
   vi.clearAllMocks();
   getVideoProvider.mockReset().mockReturnValue({});
   vi.useRealTimers();
-  for (const app of apps.splice(0)) await app.close();
+  await fastify.close();
 });
 
 function services(overrides: Record<string, unknown> = {}) {
@@ -97,8 +97,7 @@ function services(overrides: Record<string, unknown> = {}) {
 }
 
 async function createApp(options: Record<string, unknown> = {}) {
-  const app = Fastify();
-  apps.push(app);
+  const app = fastify.open();
   await registerGenerateRoutes(app, services(options) as never);
   return app;
 }

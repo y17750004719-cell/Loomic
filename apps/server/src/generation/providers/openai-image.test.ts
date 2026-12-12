@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { openAIImageProviderFixture } from "../../../test/helpers/provider-fixtures.js";
 
 import sharp from "sharp";
 
@@ -163,11 +164,7 @@ describe("OpenAIImageProvider", () => {
 
     it("preserves unknown gateway defaults and one-reference edit transport", async () => {
       const model = "vendor-image";
-      const provider = new OpenAIImageProvider(
-        "fixture",
-        "https://relay.test",
-        { fetch: fetchMock },
-      );
+      const provider = openAIImageProviderFixture(fetchMock);
       const png = await sharp({
         create: { width: 1, height: 1, channels: 3, background: "red" },
       })
@@ -286,11 +283,9 @@ describe("OpenAIImageProvider", () => {
         );
         return Response.json({ data: [{ b64_json: png.toString("base64") }] });
       });
-      const provider = new OpenAIImageProvider(
-        "fixture",
-        "https://relay.test/v1",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
         {
-          fetch: fetchMock,
           models: [
             {
               id: model,
@@ -301,6 +296,7 @@ describe("OpenAIImageProvider", () => {
             },
           ],
         },
+        "https://relay.test/v1",
       );
       const capabilities = provider.models[0]?.imageCapabilities;
       expect(capabilities?.supportsEditMask).toBe(true);
@@ -334,21 +330,16 @@ describe("OpenAIImageProvider", () => {
   ])(
     "uses two references and native sizing fields for %s",
     async (model, ratio, resolution) => {
-      const provider = new OpenAIImageProvider(
-        "fixture",
-        "https://relay.test",
-        {
-          fetch: fetchMock,
-          models: [
-            {
-              id: model,
-              protocol: "openai-image",
-              displayName: model,
-              description: "",
-            },
-          ],
-        },
-      );
+      const provider = openAIImageProviderFixture(fetchMock, {
+        models: [
+          {
+            id: model,
+            protocol: "openai-image",
+            displayName: model,
+            description: "",
+          },
+        ],
+      });
       const caps = provider.models[0]?.imageCapabilities;
       expect(caps?.supportsEditMask).toBeUndefined();
       expect(caps?.requestFields).toContain("image[]");
@@ -408,8 +399,7 @@ describe("OpenAIImageProvider", () => {
 
   it("sends Nano Banana 3 generation and edit fields through an Images alias", async () => {
     const model = "comfyui/images:vendor-nano";
-    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
-      fetch: fetchMock,
+    const provider = openAIImageProviderFixture(fetchMock, {
       modelMap: { [model]: "vendor-nano" },
       models: [
         {
@@ -505,8 +495,7 @@ describe("OpenAIImageProvider", () => {
     "gemini-nano-banana-3-8k",
   ])("sends the full Nano Banana 3 Images request for %s", async (native) => {
     const model = `comfyui/images:${native}`;
-    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
-      fetch: fetchMock,
+    const provider = openAIImageProviderFixture(fetchMock, {
       modelMap: { [model]: native },
       models: [
         {
@@ -555,13 +544,7 @@ describe("OpenAIImageProvider", () => {
     "serializes Nano 3 transparent and SVG options through images/%s",
     async (endpoint) => {
       const model = "gemini-nano-banana-3-8k";
-      const provider = new OpenAIImageProvider(
-        "fixture",
-        "https://relay.test",
-        {
-          fetch: fetchMock,
-        },
-      );
+      const provider = openAIImageProviderFixture(fetchMock);
       const png = await sharp({
         create: { width: 2, height: 2, channels: 4, background: "transparent" },
       })
@@ -647,9 +630,7 @@ describe("OpenAIImageProvider", () => {
   );
 
   it("limits Nano 3 UPSCALE to edits with 1 to 14 references", async () => {
-    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
-      fetch: fetchMock,
-    });
+    const provider = openAIImageProviderFixture(fetchMock);
     const params = {
       model: "gemini-nano-banana-3-8k",
       prompt: "Upscale",
@@ -701,9 +682,7 @@ describe("OpenAIImageProvider", () => {
   });
 
   it("rejects SVG references by declared MIME and SVG root before posting an edit", async () => {
-    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
-      fetch: fetchMock,
-    });
+    const provider = openAIImageProviderFixture(fetchMock);
     const nativeFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response("not a recognizable SVG", {
         headers: { "content-type": "image/svg+xml; charset=utf-8" },
@@ -739,8 +718,7 @@ describe("OpenAIImageProvider", () => {
     ["gpt-image-2.6-flare", "responses"],
     ["nano-banana-2.1", "chat-completions"],
   ])("rejects reference images for %s on %s", async (model, protocol) => {
-    const provider = new OpenAIImageProvider("fixture", "https://relay.test", {
-      fetch: fetchMock,
+    const provider = openAIImageProviderFixture(fetchMock, {
       models: [{ id: model, protocol, displayName: model, description: "" }],
     });
     const caps = provider.models[0]?.imageCapabilities;
@@ -797,16 +775,9 @@ describe("OpenAIImageProvider", () => {
       { inputImages = ["data:image/png;base64,aW1hZ2U="], ...options },
       code,
     ) => {
-      const provider = new OpenAIImageProvider(
-        "fixture",
-        "https://relay.test",
-        {
-          fetch: fetchMock,
-          models: [
-            { id: model, protocol, displayName: model, description: "" },
-          ],
-        },
-      );
+      const provider = openAIImageProviderFixture(fetchMock, {
+        models: [{ id: model, protocol, displayName: model, description: "" }],
+      });
       const params = {
         model,
         prompt: "Edit",
@@ -840,9 +811,12 @@ describe("OpenAIImageProvider", () => {
       fields = await new Request(url, init).formData();
       return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
     });
-    await new OpenAIImageProvider("key", "https://relay.test/v1", {
-      fetch: fetchMock,
-    }).generate({
+    await openAIImageProviderFixture(
+      fetchMock,
+      undefined,
+      "https://relay.test/v1",
+      "key",
+    ).generate({
       model: "gpt-image-1.5",
       prompt: "Combine both",
       inputImages: [
@@ -868,18 +842,22 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ url: "https://cdn.test/image.png" }] }),
     );
-    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
-      fetch: fetchMock,
-      modelMap: { "relay/image:premium": "premium" },
-      models: [
-        {
-          id: "relay/image:premium",
-          capabilityModel: "gpt-image-2.6-flare",
-          displayName: "premium",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        modelMap: { "relay/image:premium": "premium" },
+        models: [
+          {
+            id: "relay/image:premium",
+            capabilityModel: "gpt-image-2.6-flare",
+            displayName: "premium",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.test/v1",
+      "key",
+    );
     await provider.generate({
       model: "relay/image:premium",
       prompt: "A cat",
@@ -904,21 +882,25 @@ describe("OpenAIImageProvider", () => {
       Response.json({ data: [{ url: "https://cdn.test/nano.png" }] }),
     );
     const modelId = "relay/image:nano-banana-pro";
-    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
-      fetch: fetchMock,
-      modelMap: { [modelId]: "nano-banana-pro" },
-      models: [
-        {
-          id: modelId,
-          model: "nano-banana-pro",
-          displayName: "Nano Banana Pro",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        modelMap: { [modelId]: "nano-banana-pro" },
+        models: [
+          {
+            id: modelId,
+            model: "nano-banana-pro",
+            displayName: "Nano Banana Pro",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.test/v1",
+      "key",
+    );
 
     expect(provider.models[0]).toMatchObject({
-      optionsProvider: "openai",
+      protocol: "openai-image",
       imageCapabilities: {
         requestFields: ["aspect_ratio", "quality", "image_size"],
         maxOutputs: 1,
@@ -958,18 +940,22 @@ describe("OpenAIImageProvider", () => {
       fields = await new Request(url, init).formData();
       return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
     });
-    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
-      fetch: fetchMock,
-      modelMap: { "relay/image:nano-banana": "nano-banana" },
-      models: [
-        {
-          id: "relay/image:nano-banana",
-          model: "nano-banana",
-          displayName: "Nano Banana",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        modelMap: { "relay/image:nano-banana": "nano-banana" },
+        models: [
+          {
+            id: "relay/image:nano-banana",
+            model: "nano-banana",
+            displayName: "Nano Banana",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.test/v1",
+      "key",
+    );
 
     await provider.generate({
       model: "relay/image:nano-banana",
@@ -1026,11 +1012,9 @@ describe("OpenAIImageProvider", () => {
       fetchMock.mockImplementation(async () =>
         Response.json({ data: [{ b64_json: png.toString("base64") }] }),
       );
-      const provider = new OpenAIImageProvider(
-        "fixture",
-        "https://relay.test/v1",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
         {
-          fetch: fetchMock,
           modelMap: { [alias]: "vendor-nano" },
           models: [
             {
@@ -1042,6 +1026,7 @@ describe("OpenAIImageProvider", () => {
             },
           ],
         },
+        "https://relay.test/v1",
       );
       const options = {
         prompt: "A cat",
@@ -1085,10 +1070,12 @@ describe("OpenAIImageProvider", () => {
   );
 
   it("rejects unsupported Nano size and quality options before transport", async () => {
-    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
-      fetch: fetchMock,
-      modelMap: { "relay/image:nano-banana": "nano-banana" },
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      { modelMap: { "relay/image:nano-banana": "nano-banana" } },
+      "https://relay.test/v1",
+      "key",
+    );
     await expect(
       provider.generate({
         model: "relay/image:nano-banana",
@@ -1114,9 +1101,12 @@ describe("OpenAIImageProvider", () => {
   });
 
   it("does not send unsupported fidelity or silently resize explicit dimensions", async () => {
-    const provider = new OpenAIImageProvider("key", "https://relay.test/v1", {
-      fetch: fetchMock,
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      undefined,
+      "https://relay.test/v1",
+      "key",
+    );
     await expect(
       provider.generate({
         model: "gpt-image-2",
@@ -1145,9 +1135,12 @@ describe("OpenAIImageProvider", () => {
       ),
     );
     await expect(
-      new OpenAIImageProvider("key", "https://example.test/v1", {
-        fetch: fetchMock,
-      }).generate({ model: "gpt-image-2", prompt: "A cat" }),
+      openAIImageProviderFixture(
+        fetchMock,
+        undefined,
+        "https://example.test/v1",
+        "key",
+      ).generate({ model: "gpt-image-2", prompt: "A cat" }),
     ).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -1158,9 +1151,12 @@ describe("OpenAIImageProvider", () => {
       fetchMock.mockResolvedValue(
         Response.json({ data: [{ url: "https://cdn.example/image.png" }] }),
       );
-      await new OpenAIImageProvider("key", "https://example.test/v1", {
-        fetch: fetchMock,
-      }).generate({
+      await openAIImageProviderFixture(
+        fetchMock,
+        undefined,
+        "https://example.test/v1",
+        "key",
+      ).generate({
         model: "gpt-image-2",
         prompt: "A cat",
         aspectRatio: "16:9",
@@ -1173,38 +1169,42 @@ describe("OpenAIImageProvider", () => {
     },
   );
 
-  it("sends automatic size to the provider", async () => {
+  it.each([
+    {
+      name: "sends automatic size to the provider",
+      apiKey: "key",
+      request: {
+        model: "gpt-image-2",
+        prompt: "A cat",
+        resolution: "auto",
+        quality: "low",
+      },
+      wire: { size: "auto", quality: "low" },
+    },
+    {
+      name: "honors an explicit fixed ratio even when native OpenAI resolution is automatic",
+      apiKey: "fixture",
+      request: {
+        model: "gpt-image-1.5",
+        prompt: "Keep the subject",
+        aspectRatio: "2:3",
+        resolution: "auto",
+      },
+      wire: { size: "1024x1536" },
+    },
+  ])("$name", async ({ apiKey, request, wire }) => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ url: "https://cdn.example/image.png" }] }),
     );
-    await new OpenAIImageProvider("key", "https://example.test/v1", {
-      fetch: fetchMock,
-    }).generate({
-      model: "gpt-image-2",
-      prompt: "A cat",
-      resolution: "auto",
-      quality: "low",
-    });
+    await openAIImageProviderFixture(
+      fetchMock,
+      undefined,
+      "https://example.test/v1",
+      apiKey,
+    ).generate(request);
     expect(
       JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
-    ).toMatchObject({ size: "auto", quality: "low" });
-  });
-
-  it("honors an explicit fixed ratio even when native OpenAI resolution is automatic", async () => {
-    fetchMock.mockResolvedValue(
-      Response.json({ data: [{ url: "https://cdn.example/image.png" }] }),
-    );
-    await new OpenAIImageProvider("fixture", "https://example.test/v1", {
-      fetch: fetchMock,
-    }).generate({
-      model: "gpt-image-1.5",
-      prompt: "Keep the subject",
-      aspectRatio: "2:3",
-      resolution: "auto",
-    });
-    expect(
-      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
-    ).toMatchObject({ size: "1024x1536" });
+    ).toMatchObject(wire);
   });
 
   it("passes independent quality and resolution through the edit route", async () => {
@@ -1214,9 +1214,12 @@ describe("OpenAIImageProvider", () => {
       fields = await new Request(url, init).formData();
       return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
     });
-    await new OpenAIImageProvider("key", "https://example.test/v1", {
-      fetch: fetchMock,
-    }).generate({
+    await openAIImageProviderFixture(
+      fetchMock,
+      undefined,
+      "https://example.test/v1",
+      "key",
+    ).generate({
       model: "gpt-image-2",
       prompt: "A cat",
       resolution: "1k",
@@ -1227,57 +1230,46 @@ describe("OpenAIImageProvider", () => {
     expect(fields?.get("quality")).toBe("high");
   });
 
-  it("calls the configured /v1 image route and accepts a hosted URL", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({ data: [{ url: "https://cdn.example/image.png" }] }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
-
-    const provider = new OpenAIImageProvider(
-      "image-key",
-      "https://api.change2pro.com/v1",
-      { fetch: fetchMock },
-    );
-    const result = await provider.generate({
-      model: "gpt-image-2",
-      prompt: "A cat",
-    });
-
-    expect(result.url).toBe("https://cdn.example/image.png");
-    expect(result).toMatchObject({ width: 2048, height: 2048 });
-    expect(
-      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
-    ).toMatchObject({ size: "2048x2048" });
-    const request = fetchMock.mock.calls[0]?.[0];
-    const requestUrl =
-      request instanceof Request ? request.url : String(request);
-    expect(requestUrl).toBe("https://api.change2pro.com/v1/images/generations");
-  });
-
-  it("adds /v1 when an OpenAI image connection provides only a host", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({ data: [{ url: "https://cdn.example/image.png" }] }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
-
-    const provider = new OpenAIImageProvider(
-      "image-key",
-      "https://gateway.change2pro.com",
-      { fetch: fetchMock },
-    );
-    await provider.generate({ model: "gpt-image-2", prompt: "A cat" });
-
-    const request = fetchMock.mock.calls[0]?.[0];
-    const requestUrl =
-      request instanceof Request ? request.url : String(request);
-    expect(requestUrl).toBe(
-      "https://gateway.change2pro.com/v1/images/generations",
-    );
-  });
+  it.each([
+    {
+      baseUrl: "https://api.change2pro.com/v1",
+      host: "api.change2pro.com",
+      assertResult: true,
+    },
+    {
+      baseUrl: "https://gateway.change2pro.com",
+      host: "gateway.change2pro.com",
+      assertResult: false,
+    },
+  ])(
+    "uses /v1/images/generations for $baseUrl",
+    async ({ baseUrl, host, assertResult }) => {
+      const url = "https://cdn.example/image.png";
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify({ data: [{ url }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      const result = await openAIImageProviderFixture(
+        fetchMock,
+        undefined,
+        baseUrl,
+        "image-key",
+      ).generate({ model: "gpt-image-2", prompt: "A cat" });
+      if (assertResult) {
+        expect(result.url).toBe(url);
+        expect(result).toMatchObject({ width: 2048, height: 2048 });
+        expect(
+          JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+        ).toMatchObject({ size: "2048x2048" });
+      }
+      const request = fetchMock.mock.calls[0]?.[0];
+      expect(request instanceof Request ? request.url : String(request)).toBe(
+        `https://${host}/v1/images/generations`,
+      );
+    },
+  );
 
   it("converts b64_json responses to a data URL", async () => {
     fetchMock.mockResolvedValue(
@@ -1287,10 +1279,11 @@ describe("OpenAIImageProvider", () => {
       }),
     );
 
-    const provider = new OpenAIImageProvider(
-      "image-key",
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      undefined,
       "https://api.change2pro.com/v1",
-      { fetch: fetchMock },
+      "image-key",
     );
     const result = await provider.generate({
       model: "gpt-image-2",
@@ -1311,13 +1304,11 @@ describe("OpenAIImageProvider", () => {
       fetchMock.mockResolvedValue(
         Response.json({ data: [{ b64_json: "aW1hZ2U=" }] }),
       );
-      const provider = new OpenAIImageProvider(
-        "key",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
+        { modelMap: { "relay/image:gpt-image-1.5": "gpt-image-1.5" } },
         "https://relay.example/v1",
-        {
-          modelMap: { "relay/image:gpt-image-1.5": "gpt-image-1.5" },
-          fetch: fetchMock,
-        },
+        "key",
       );
       const result = await provider.generate({
         model: "relay/image:gpt-image-1.5",
@@ -1353,9 +1344,8 @@ describe("OpenAIImageProvider", () => {
       fields = await new Request(url, init).formData();
       return Response.json({ data: [{ b64_json: "aW1hZ2U=" }] });
     });
-    const provider = new OpenAIImageProvider(
-      "key",
-      "https://relay.example/v1",
+    const provider = openAIImageProviderFixture(
+      fetchMock,
       {
         models: [
           {
@@ -1364,8 +1354,9 @@ describe("OpenAIImageProvider", () => {
             description: "",
           },
         ],
-        fetch: fetchMock,
       },
+      "https://relay.example/v1",
+      "key",
     );
     const result = await provider.generate({
       model: "gpt-image-2.6-flare",
@@ -1396,9 +1387,8 @@ describe("OpenAIImageProvider", () => {
       fetchMock.mockResolvedValue(
         Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] }),
       );
-      const provider = new OpenAIImageProvider(
-        "image-key",
-        "https://relay.example/v1",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
         {
           models: [
             {
@@ -1408,14 +1398,13 @@ describe("OpenAIImageProvider", () => {
             },
           ],
           modelMap: { [modelId]: model },
-          fetch: fetchMock,
         },
+        "https://relay.example/v1",
+        "image-key",
       );
 
       expect(provider.models[0]).toMatchObject({
-        supportsGifAnimation: true,
-        supportsOutputFormat: true,
-        optionsProvider: "openai",
+        protocol: "openai-image",
       });
       const result = await provider.generate({
         model: modelId,
@@ -1493,12 +1482,11 @@ describe("OpenAIImageProvider", () => {
       async (filename) => {
         const url = `https://cdn.example/${filename}`;
         fetchMock.mockResolvedValue(Response.json({ data: [{ url }] }));
-        const provider = new OpenAIImageProvider(
-          "key",
+        const provider = openAIImageProviderFixture(
+          fetchMock,
+          undefined,
           "https://relay.example/v1",
-          {
-            fetch: fetchMock,
-          },
+          "key",
         );
 
         await expect(provider.generate(input)).resolves.toMatchObject({ url });
@@ -1508,12 +1496,11 @@ describe("OpenAIImageProvider", () => {
 
     it("reports an empty response when neither a URL nor base64 is returned", async () => {
       fetchMock.mockResolvedValue(Response.json({ data: [{}] }));
-      const provider = new OpenAIImageProvider(
-        "key",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
+        undefined,
         "https://relay.example/v1",
-        {
-          fetch: fetchMock,
-        },
+        "key",
       );
 
       await expect(provider.generate(input)).rejects.toMatchObject({
@@ -1530,12 +1517,11 @@ describe("OpenAIImageProvider", () => {
           { status: 500 },
         ),
       );
-      const provider = new OpenAIImageProvider(
-        "key",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
+        undefined,
         "https://relay.example/v1",
-        {
-          fetch: fetchMock,
-        },
+        "key",
       );
 
       await expect(provider.generate(input)).rejects.toMatchObject({
@@ -1547,10 +1533,11 @@ describe("OpenAIImageProvider", () => {
   });
 
   it("rejects GIF for a model without animation support before making a request", async () => {
-    const provider = new OpenAIImageProvider(
-      "image-key",
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      undefined,
       "https://relay.example/v1",
-      { fetch: fetchMock },
+      "image-key",
     );
 
     await expect(
@@ -1570,10 +1557,11 @@ describe("OpenAIImageProvider", () => {
   ] as const)(
     "rejects incompatible fixed GIF sizes before transport: %j",
     async ({ resolution, frameCount }) => {
-      const provider = new OpenAIImageProvider(
-        "key",
+      const provider = openAIImageProviderFixture(
+        fetchMock,
+        undefined,
         "https://relay.example/v1",
-        { fetch: fetchMock },
+        "key",
       );
       const params = {
         model: "gpt-image-2.6-flare",
@@ -1594,9 +1582,12 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ b64_json: "R0lGODlhAQABAA==" }] }),
     );
-    await new OpenAIImageProvider("key", "https://relay.example/v1", {
-      fetch: fetchMock,
-    }).generate({
+    await openAIImageProviderFixture(
+      fetchMock,
+      undefined,
+      "https://relay.example/v1",
+      "key",
+    ).generate({
       model: "gpt-image-2.6-sunburst",
       prompt: "Loop",
       outputFormat: "gif",
@@ -1620,10 +1611,11 @@ describe("OpenAIImageProvider", () => {
       ),
     );
 
-    const provider = new OpenAIImageProvider(
-      "image-key",
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      undefined,
       "https://api.change2pro.com/v1",
-      { fetch: fetchMock },
+      "image-key",
     );
     await provider.generate({
       model: "gpt-image-2",
@@ -1643,10 +1635,11 @@ describe("OpenAIImageProvider", () => {
       }),
     );
 
-    const provider = new OpenAIImageProvider(
-      "super-secret-image-key",
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      undefined,
       "https://api.change2pro.com/v1",
-      { fetch: fetchMock },
+      "super-secret-image-key",
     );
 
     await expect(
@@ -1661,11 +1654,9 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
     );
-    const provider = new OpenAIImageProvider(
-      "image-key",
-      "https://ark.example/api/v3/",
+    const provider = openAIImageProviderFixture(
+      fetchMock,
       {
-        fetch: fetchMock,
         models: [
           {
             id: "ep-20261028",
@@ -1676,6 +1667,8 @@ describe("OpenAIImageProvider", () => {
           },
         ],
       },
+      "https://ark.example/api/v3/",
+      "image-key",
     );
     expect(provider.models[0]?.imageCapabilities).toMatchObject({
       inputModes: ["text-to-image", "image-to-image"],
@@ -1721,17 +1714,21 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
     );
-    const provider = new OpenAIImageProvider("key", "https://relay.example", {
-      fetch: fetchMock,
-      models: [
-        {
-          id: "seedream-v5.5",
-          protocol: "openai-image",
-          displayName: "Seedream",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        models: [
+          {
+            id: "seedream-v5.5",
+            protocol: "openai-image",
+            displayName: "Seedream",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.example",
+      "key",
+    );
     const original = `data:image/png;base64,${png.toString("base64")}`;
     const params = await buildRegionEditGenerateParams(
       { model: "seedream-v5.5", prompt: "Remove the mark", resolution: "2k" },
@@ -1759,17 +1756,21 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
     );
-    const provider = new OpenAIImageProvider("key", "https://relay.example", {
-      fetch: fetchMock,
-      models: [
-        {
-          id: "seedream-v5.5",
-          protocol: "openai-image",
-          displayName: "Seedream",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        models: [
+          {
+            id: "seedream-v5.5",
+            protocol: "openai-image",
+            displayName: "Seedream",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.example",
+      "key",
+    );
     await provider.generate({
       model: "seedream-v5.5",
       prompt: "A landscape",
@@ -1838,17 +1839,21 @@ describe("OpenAIImageProvider", () => {
   });
 
   it("accepts ten Seedream references, rejects eleven and unsupported options", async () => {
-    const provider = new OpenAIImageProvider("key", "https://relay.example", {
-      fetch: fetchMock,
-      models: [
-        {
-          id: "seedream-v5.5",
-          protocol: "openai-image",
-          displayName: "Seedream",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        models: [
+          {
+            id: "seedream-v5.5",
+            protocol: "openai-image",
+            displayName: "Seedream",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.example",
+      "key",
+    );
     const image = "data:image/png;base64,aW1hZ2U=";
     expect(() =>
       provider.validateParams({
@@ -1884,17 +1889,21 @@ describe("OpenAIImageProvider", () => {
     fetchMock.mockResolvedValue(
       Response.json({ data: [{ url: "https://cdn.example/seedream.png" }] }),
     );
-    const provider = new OpenAIImageProvider("key", "https://relay.example", {
-      fetch: fetchMock,
-      models: [
-        {
-          id: "seedream-v5.5",
-          protocol: "openai-image",
-          displayName: "Seedream",
-          description: "",
-        },
-      ],
-    });
+    const provider = openAIImageProviderFixture(
+      fetchMock,
+      {
+        models: [
+          {
+            id: "seedream-v5.5",
+            protocol: "openai-image",
+            displayName: "Seedream",
+            description: "",
+          },
+        ],
+      },
+      "https://relay.example",
+      "key",
+    );
     await provider.generate({
       model: "seedream-v5.5",
       prompt: "A transparent icon",

@@ -13,7 +13,7 @@ import {
   layerDecompositionRequestSchema,
   validateLayerDecompositionRequestForCapabilities,
 } from "./layer-frame.js";
-import { getOpenAIImageCapabilities } from "./providers/openai-image.js";
+import { resolveImageCapabilitiesForProtocol } from "./models/image-catalog/index.js";
 
 it("accepts an omitted note and trims before validating the decomposition note limit", () => {
   const uuid = "4927d2e5-639e-421a-8cee-76d90305e373";
@@ -40,7 +40,10 @@ it("accepts an omitted note and trims before validating the decomposition note l
 it.each(["doubao-seedream-5-5", "seedream-v5.5/layer-decomposition"])(
   "keeps the 2000-character limit and rejects options for %s",
   (model) => {
-    const { imageCapabilities } = getOpenAIImageCapabilities(model);
+    const imageCapabilities = resolveImageCapabilitiesForProtocol(
+      model,
+      "openai",
+    );
     const validate = validateLayerDecompositionRequestForCapabilities;
     expect(
       validate({ note: "拆".repeat(2000) }, imageCapabilities),
@@ -111,7 +114,7 @@ describe("layer decomposition models", () => {
     "enables the official parameter on %s",
     (model) => {
       expect(
-        getOpenAIImageCapabilities(model).imageCapabilities.layerDecomposition,
+        resolveImageCapabilitiesForProtocol(model, "openai").layerDecomposition,
       ).toBe("parameter");
     },
   );
@@ -120,7 +123,7 @@ describe("layer decomposition models", () => {
     "does not enable decomposition on %s",
     (model) => {
       expect(
-        getOpenAIImageCapabilities(model).imageCapabilities.layerDecomposition,
+        resolveImageCapabilitiesForProtocol(model, "openai").layerDecomposition,
       ).toBeUndefined();
     },
   );
@@ -130,7 +133,10 @@ describe("layer decomposition models", () => {
     "ark/seedream-v5-flash/layer-decomposition",
     "p/c:seedream-v5-pro-260101/layer-decomposition",
   ])("isolates %s", (model) => {
-    const { imageCapabilities } = getOpenAIImageCapabilities(model);
+    const imageCapabilities = resolveImageCapabilitiesForProtocol(
+      model,
+      "openai",
+    );
     expect(isLayerDecompositionOnlyModel(imageCapabilities)).toBe(true);
     const entry = {
       id: `p/c:${model}`,

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
+import { ONE_PIXEL_PNG } from "../../test/helpers/provider-fixtures.js";
 
 import type { AuthenticatedUser } from "../database/user.js";
 import { registerUploadRoutes } from "./uploads.js";
@@ -26,10 +27,7 @@ describe("GET /api/local-files/*", () => {
       "workspace-1",
       "canvas-image-file-id",
     );
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
+    const png = Buffer.from(ONE_PIXEL_PNG, "base64");
     await writeFile(extensionlessFilePath, png);
 
     const authenticate = vi.fn().mockResolvedValue(user);

@@ -42,7 +42,6 @@ import {
 } from "./hooks/use-workflow-graph";
 import { useWorkflowHistory } from "./hooks/use-workflow-history";
 import { useWorkflowMedia } from "./hooks/use-workflow-media";
-import { downloadConflictDraft } from "./utils/conflict-drafts";
 import { useWorkflowPersistence } from "./hooks/use-workflow-persistence";
 import { useWorkflowRecovery } from "./hooks/use-workflow-recovery";
 import {
@@ -64,6 +63,7 @@ import {
   getWorkflowImageItems,
   selectedWorkflowImageIds,
 } from "./utils/canvas-images";
+import { downloadConflictDraft } from "./utils/conflict-drafts";
 import { hasOpenDialog } from "./utils/dialog-shortcuts";
 import { SelectedGenerationComposer, nodeTypes } from "./utils/node-registry";
 import { createPreviewQualityController } from "./utils/preview-quality";
@@ -520,6 +520,11 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       right: `${rightInset + 32}px` as `${number}px`,
     },
   };
+  const createToolbarNode = (type: Parameters<typeof addNode>[0]) => {
+    addNode(type);
+    setActiveTool("selection");
+  };
+
   const contextValue = useMemo<WorkflowCanvasContextValue>(
     () => ({
       accessToken,
@@ -802,23 +807,14 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
         <CanvasToolbar
           activeTool={activeTool}
           onToolChange={onToolChange}
-          onCreateImage={() => {
-            addNode("image-generator");
-            setActiveTool("selection");
-          }}
+          onCreateImage={() => createToolbarNode("image-generator")}
           workflowTools={enabledAddonNodes.map((node) => ({
             type: node.type,
             label: node.menuLabel,
             iconSrc: node.menuIconSrc,
-            create: () => {
-              addNode(node.type);
-              setActiveTool("selection");
-            },
+            create: () => createToolbarNode(node.type),
           }))}
-          onCreateVideo={() => {
-            addNode("video-generator");
-            setActiveTool("selection");
-          }}
+          onCreateVideo={() => createToolbarNode("video-generator")}
           chatOpen={chatOpen && breakpoint === "desktop"}
           sidebarWidth={sidebarWidth}
         />
@@ -839,23 +835,53 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           empty={nodes.length === 0}
           onOpenChat={() => setChatOpen(true)}
         />
-        {(saveError || graph.editError || imageImportError || drafts.length > 0 || restoredDraft) && (
+        {(saveError ||
+          graph.editError ||
+          imageImportError ||
+          drafts.length > 0 ||
+          restoredDraft) && (
           <div className="absolute left-3 top-14 z-20 max-w-sm rounded-xl border border-destructive bg-card p-3 text-xs">
             {(saveError || graph.editError || imageImportError) && (
-              <p role="alert" className="text-destructive">{saveError || graph.editError || imageImportError}</p>
+              <p role="alert" className="text-destructive">
+                {saveError || graph.editError || imageImportError}
+              </p>
             )}
-            {restoredDraft && <p role="status">已恢复到编辑区，等待保存画布。</p>}
+            {restoredDraft && (
+              <output className="block">已恢复到编辑区，等待保存画布。</output>
+            )}
             {drafts.length > 0 && (
               <section aria-label="画布冲突草稿" className="mt-2 space-y-2">
                 <p>草稿只引用仍可访问的素材。</p>
                 {drafts.map((draft) => (
                   <div key={draft.id} className="space-y-1">
-                    <p>{new Date(draft.createdAt).toLocaleString()} · 版本 {draft.baseVersion}</p>
-                    {draft.id === undurableDraftId && <p>浏览器无法保存此草稿，请下载后再离开。</p>}
+                    <p>
+                      {new Date(draft.createdAt).toLocaleString()} · 版本{" "}
+                      {draft.baseVersion}
+                    </p>
+                    {draft.id === undurableDraftId && (
+                      <p>浏览器无法保存此草稿，请下载后再离开。</p>
+                    )}
                     <div className="flex gap-3 underline">
-                      <button type="button" onClick={() => void restoreDraft(draft).catch(() => undefined)}>恢复草稿</button>
-                      <button type="button" onClick={() => downloadConflictDraft(draft)}>下载草稿</button>
-                      <button type="button" onClick={() => discardDraft(draft.id)}>丢弃草稿</button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void restoreDraft(draft).catch(() => undefined)
+                        }
+                      >
+                        恢复草稿
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadConflictDraft(draft)}
+                      >
+                        下载草稿
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => discardDraft(draft.id)}
+                      >
+                        丢弃草稿
+                      </button>
                     </div>
                   </div>
                 ))}

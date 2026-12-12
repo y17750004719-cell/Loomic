@@ -1,11 +1,15 @@
 import { ModelPicker } from "@/components/model-picker";
 import { ModelsList } from "@/components/models-list";
+import { parseModelListText } from "@/components/providers/parse-model-list";
+import {
+  ProviderApiKeyField,
+  ProviderModelsField,
+} from "@/components/providers/provider-fields";
 import { Button } from "@/components/ui/button";
 import {
   type ConfirmDialogOptions,
   useConfirmDialog,
 } from "@/components/ui/confirm-dialog";
-import { Input } from "@/components/ui/input";
 import { getServerBaseUrl } from "@/lib/env";
 import {
   type ProviderSettingsConnection,
@@ -21,7 +25,9 @@ const settingsHost = {
   ModelPicker,
   ModelsList,
   Button,
-  Input,
+  ProviderApiKeyField,
+  ProviderModelsField,
+  parseModelListText,
   fetchAvailableModels,
   fetchModelsFromTemporaryConnection,
 };

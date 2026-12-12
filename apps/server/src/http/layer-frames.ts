@@ -13,6 +13,7 @@ import {
 } from "../features/jobs/job-service.js";
 import { layerFrameAssets } from "../features/jobs/layer-frame-assets.js";
 import { compositeLayerFrame } from "../features/jobs/layer-frame-composite.js";
+import { requireAuth } from "./route-helpers.js";
 
 export async function registerLayerFrameRoutes(
   app: FastifyInstance,
@@ -25,8 +26,10 @@ export async function registerLayerFrameRoutes(
 ) {
   app.post("/api/layer-frames/composite", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return reply.code(401).send({ message: "请先登录。" });
+      const user = await requireAuth(options.auth, request, reply, {
+        message: "请先登录。",
+      });
+      if (!user) return reply;
       const input = layerCompositeRequestSchema.parse(request.body);
       const { workspace } = await options.viewerService.ensureViewer(user);
       const assets = layerFrameAssets(

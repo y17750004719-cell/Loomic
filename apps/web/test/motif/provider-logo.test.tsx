@@ -74,7 +74,6 @@ it.each([
   [" Chat_GPT ", "openai"],
   ["Claude", "anthropic"],
   ["google-genai", "google"],
-  ["google-vertex", "google"],
   ["Gemini", "gemini"],
   ["deepseek-official", "deepseek"],
   ["Seedream", "bytedance"],

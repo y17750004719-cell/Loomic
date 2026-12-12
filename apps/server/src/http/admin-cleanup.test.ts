@@ -1,5 +1,5 @@
-import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFastifyFixture } from "../../test/helpers/fastify-fixture.js";
 
 import { createLocalRequestAuthenticator } from "../database/user.js";
 import { registerAdminCleanupRoutes } from "./admin-cleanup.js";
@@ -9,17 +9,16 @@ vi.mock("../features/canvas/canvas-file-cleanup.js", () => ({
   cleanupOrphanedCanvasFiles: cleanup,
 }));
 
-const apps: ReturnType<typeof Fastify>[] = [];
+const fastify = createFastifyFixture();
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.close();
+  await fastify.close();
   vi.resetAllMocks();
 });
 
 function setup(
   overrides: Partial<Parameters<typeof registerAdminCleanupRoutes>[1]> = {},
 ) {
-  const app = Fastify();
-  apps.push(app);
+  const app = fastify.open();
   const admin = {};
   const getAdminClient = vi.fn(() => admin as never);
   registerAdminCleanupRoutes(app, {

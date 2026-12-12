@@ -1,5 +1,11 @@
 "use client";
 
+import { parseModelListText } from "@/components/providers/parse-model-list";
+import {
+  ProviderApiKeyField,
+  ProviderModelsField,
+} from "@/components/providers/provider-fields";
+
 import {
   type ModelContext,
   type ModelRules,
@@ -73,23 +79,17 @@ export function ConnectionForm({
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }) {
-  const [apiKeyFocused, setApiKeyFocused] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchedModels, setFetchedModels] =
     useState<FetchModelsResponse | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const baseModelListId = useId();
   const { success, error: showError, toast } = useToast();
-  const showKeyPreview =
-    keyPreview && !data.apiKey && !data.clearApiKey && !apiKeyFocused;
   const set = <K extends keyof ProviderFormData>(
     key: K,
     value: ProviderFormData[K],
   ) => onChange({ ...data, [key]: value });
-  const models = data.models
-    .split(",")
-    .map((model) => model.trim())
-    .filter(Boolean);
+  const models = parseModelListText(data.models);
   const missingPreviewFields = !data.baseUrl.trim() || !data.apiKey.trim();
   const providerIdError = data.newProvider
     ? (validateCustomProviderId(data.providerId, reservedProviderIds) ??
@@ -357,27 +357,12 @@ export function ConnectionForm({
             ? "Test with the current connection details. Selected models are saved when you save this connection."
             : "Fetch uses this connection's saved URL and API key."}
         </p>
-        <details>
-          <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            Advanced: Edit models manually
-          </summary>
-          <div className="mt-2 space-y-1">
-            <Label htmlFor="models-raw" className="sr-only">
-              Model IDs
-            </Label>
-            <Input
-              id="models-raw"
-              value={data.models}
-              onChange={(event) => set("models", event.target.value)}
-              placeholder="gpt-6-sol, gpt-image-2"
-              className="font-mono text-xs"
-            />
-            <p className="text-xs text-muted-foreground">
-              Separate model IDs with commas. Save to apply manual edits or
-              clearing.
-            </p>
-          </div>
-        </details>
+        <ProviderModelsField
+          id="models-raw"
+          value={data.models}
+          onChange={(event) => set("models", event.target.value)}
+          placeholder="gpt-6-sol, gpt-image-2"
+        />
         <details>
           <summary className="cursor-pointer text-xs text-muted-foreground">
             模型规则与别名
@@ -523,51 +508,20 @@ export function ConnectionForm({
           placeholder="https://api.example.com/v1"
         />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="api-key">API Key</Label>
-        <div className="flex gap-2">
-          <Input
-            id="api-key"
-            type={showKeyPreview ? "text" : "password"}
-            autoComplete="new-password"
-            aria-describedby="api-key-help"
-            value={showKeyPreview ? keyPreview : data.apiKey}
-            onFocus={() => setApiKeyFocused(true)}
-            onBlur={() => setApiKeyFocused(false)}
-            onChange={(event) =>
-              onChange({
-                ...data,
-                apiKey: event.target.value,
-                clearApiKey: false,
-              })
-            }
-            placeholder={
-              keyPreview ? "Enter a replacement key" : "Enter API key"
-            }
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label="Clear API key"
-            title="Clear API key"
-            disabled={!data.apiKey && (!keyPreview || data.clearApiKey)}
-            onClick={() => onChange({ ...data, apiKey: "", clearApiKey: true })}
-          >
-            <Trash2 aria-hidden="true" />
-          </Button>
-        </div>
-        <p id="api-key-help" className="text-xs text-muted-foreground">
-          {keyPreview
+      <ProviderApiKeyField
+        id="api-key"
+        value={data.apiKey}
+        keyPreview={keyPreview}
+        clearPending={data.clearApiKey}
+        replaceOnFocus
+        onChange={(apiKey) => onChange({ ...data, apiKey, clearApiKey: false })}
+        onClear={() => onChange({ ...data, apiKey: "", clearApiKey: true })}
+        help={
+          keyPreview
             ? "Click the field to replace the saved key. Leave blank to keep it."
-            : "Enter your provider API key."}
-        </p>
-        {data.clearApiKey && (
-          <p className="text-xs text-destructive">
-            The saved key will be removed when you save.
-          </p>
-        )}
-      </div>
+            : "Enter your provider API key."
+        }
+      />
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"

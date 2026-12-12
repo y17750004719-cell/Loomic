@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ONE_PIXEL_PNG } from "../../../test/helpers/provider-fixtures.js";
 
 import type { FileDatabase } from "../../database/file-store.js";
 import type { AuthenticatedUser } from "../../database/user.js";
@@ -30,6 +31,37 @@ const user: AuthenticatedUser = {
 };
 
 describe("upload service", () => {
+  it("returns the local file route for an authorized asset", async () => {
+    const query = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({
+        data: { bucket: "project-assets", object_path: "clip.mp4" },
+      }),
+    };
+    const service = createUploadService({
+      createUserClient: () => ({ from: () => query }) as never,
+      localStorageRoot: tmpdir(),
+      localBaseUrl: "http://127.0.0.1:43161",
+    });
+    await expect(service.getAssetUrl(user, "known-video")).resolves.toBe(
+      "http://127.0.0.1:43161/api/uploads/known-video/file",
+    );
+    expect(query.eq).toHaveBeenCalledWith("id", "known-video");
+  });
+  it("maps missing assets to 404 when deleting them", async () => {
+    const transaction = vi.fn(async (mutate) =>
+      mutate({ asset_objects: [], asset_references: [] }),
+    );
+    const service = createUploadService({
+      createUserClient: () =>
+        ({ database: { root: tmpdir(), transaction } }) as never,
+    });
+    await expect(service.deleteAsset(user, "missing")).rejects.toMatchObject({
+      code: "asset_not_found",
+      statusCode: 404,
+    });
+  });
   it("rejects SVG uploads over 10 MiB before parsing or accessing storage", async () => {
     const createUserClient = vi.fn();
     const service = createUploadService({ createUserClient });
@@ -140,10 +172,7 @@ describe("upload service", () => {
     const service = createUploadService({
       createUserClient: () => client as never,
     });
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
+    const png = Buffer.from(ONE_PIXEL_PNG, "base64");
 
     await expect(
       service.uploadFile(user, {
@@ -208,20 +237,16 @@ it("binds file identity and range metadata to the opened descriptor across repla
   try {
     await mkdir(join(root, bucket));
     await writeFile(target, "first");
-    const original = await service.openAssetFile!(user, "video");
+    const original = await service.openAssetFile(user, "video");
     try {
       await writeFile(`${target}.next`, "other");
       await rename(`${target}.next`, target);
-      const replacement = await service.openAssetFile!(user, "video");
+      const replacement = await service.openAssetFile(user, "video");
       try {
         expect(replacement.version).not.toBe(original.version);
         expect(original.length).toBe(5);
         expect(String(await original.handle.readFile())).toBe("first");
         expect(String(await replacement.handle.readFile())).toBe("other");
-        await expect(service.getAssetFile!(user, "video")).resolves.toEqual({
-          buffer: Buffer.from("other"),
-          mimeType: "video/mp4",
-        });
       } finally {
         await replacement.handle.close();
       }

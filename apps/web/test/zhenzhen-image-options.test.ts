@@ -1,7 +1,7 @@
 import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
 import {
-  getOpenAIImageCapabilities,
   isSupportedImageRequestSize,
+  resolveImageCapabilitiesForProtocol,
 } from "@loomic/shared";
 import { describe, expect, it } from "vitest";
 import {
@@ -18,8 +18,8 @@ describe("provider-owned image settings", () => {
     provider: "ZHENZHEN/z-image",
     displayName: "Sunburst",
     description: "ZHENZHEN Sunburst",
-    optionsProvider: "zhenzhen",
-    supportsOutputFormat: true,
+    protocol: "openai-image",
+
     imageCapabilities: getZhenzhenImageCapabilities(
       "zhenzhen-image-g-v2.6-sunburst",
     ).imageCapabilities,
@@ -145,9 +145,11 @@ describe("provider-owned image settings", () => {
           ...model,
           id: "custom:gpt-image-2.6-flare",
           model: "gpt-image-2.6-flare",
-          optionsProvider: "openai",
-          imageCapabilities: getOpenAIImageCapabilities("gpt-image-2.6-flare")
-            .imageCapabilities,
+          protocol: "openai-image",
+          imageCapabilities: resolveImageCapabilitiesForProtocol(
+            "gpt-image-2.6-flare",
+            "openai",
+          ),
         },
         options,
       ),
@@ -157,7 +159,7 @@ describe("provider-owned image settings", () => {
         {
           ...model,
           model: "zhenzhen-image-nb-2.1",
-          supportsOutputFormat: false,
+
           imageCapabilities: getZhenzhenImageCapabilities(
             "zhenzhen-image-nb-2.1",
           ).imageCapabilities,

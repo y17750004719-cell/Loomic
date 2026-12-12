@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { afterEach, expect, it, vi } from "vitest";
+import { ONE_PIXEL_PNG_URL } from "../../../test/helpers/provider-fixtures.js";
 import { FileDatabase } from "../../database/file-store.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
 import { createLocalClient } from "../../local-client.js";
@@ -13,8 +14,7 @@ import { MediaPersistenceService } from "./media-persistence-service.js";
 import { createUploadService } from "./upload-service.js";
 
 const roots: string[] = [];
-const image =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const image = ONE_PIXEL_PNG_URL;
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const root of roots.splice(0)) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { parseModelListText } from "@/components/providers/parse-model-list";
+
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -216,10 +218,7 @@ export function ProviderSection() {
     setSaving(true);
     setError(null);
     setSaved(false);
-    const models = formData.models
-      .split(",")
-      .map((model) => model.trim())
-      .filter(Boolean);
+    const models = parseModelListText(formData.models);
     const patch = {
       connectionId: formData.connectionId,
       baseUrl: formData.baseUrl.trim(),

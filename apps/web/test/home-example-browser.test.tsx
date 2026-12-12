@@ -5,7 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HomeExampleBrowser } from "@/components/home-example-browser";
-import { homeExampleSeedCategories } from "@/lib/home-example-seeds";
+import { loadHomeExampleCategories } from "@/lib/home-example-library";
+
+const homeExampleSeedCategories = await loadHomeExampleCategories();
 
 describe("HomeExampleBrowser", () => {
   afterEach(() => {
@@ -54,7 +56,7 @@ describe("HomeExampleBrowser", () => {
         prompt:
           "Make a poster for a music festival in the Bauhaus style. Use a limited color palette of pink, red, and cream. Abstract geometric shapes representing sound waves. Minimalist vertical text.",
         previewImages: expect.arrayContaining([
-          expect.stringContaining("supabase.co"),
+          "/home-seeds/examples/design/e1-1.webp",
         ]),
       }),
     );
@@ -85,7 +87,7 @@ describe("HomeExampleBrowser", () => {
         prompt:
           "Generate a set of 5 images, each a ceramic tableware piece: 1 small bowl, 1 large bowl, 1 small plate, 1 large plate, 1 mug. They belong to the same set, harmoniously blends Scandinavian minimalism and Japanese wabi-sabi aesthetics - soft neutral tones, organic textures, imperfect hand-thrown forms, subtle glaze variations, natural lighting. Each piece is photographed against a seamless white background; even studio production photography lighting.",
         previewImages: expect.arrayContaining([
-          expect.stringContaining("supabase.co"),
+          "/home-seeds/examples/design/e2-1.webp",
         ]),
         inputMentions: [],
       }),

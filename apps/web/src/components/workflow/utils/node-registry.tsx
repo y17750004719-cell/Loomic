@@ -26,7 +26,6 @@ import {
   type ReactNode,
   createContext,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -54,6 +53,7 @@ import { workflowInputMimeType } from "./canvas-images";
 import type { ImageAction } from "./image-action";
 import { resolveNodeCompareSource } from "./image-compare";
 import { getWorkflowNodeBlockingState } from "./node-blocking";
+import { usePreparedImageActionSource } from "./prepared-image-action-source";
 import { useSelectionTools } from "./selection-tools";
 import { stableKey } from "./sync";
 
@@ -310,13 +310,6 @@ function GenerationComposerOverlay({
     operation: Exclude<ImageAction, "decompose" | "upscale">;
     assetId: string;
   }>();
-  const [preparedSource, setPreparedSource] = useState<{
-    key: string;
-    prepared?: Awaited<
-      ReturnType<(typeof imageActionAdapters)[number]["prepare"]>
-    >;
-    error?: string;
-  }>();
   const [actionError, setActionError] = useState("");
   const [failedAction, setFailedAction] = useState<ImageAction>();
   const [preparingAction, setPreparingAction] = useState<ImageAction | null>(
@@ -362,44 +355,19 @@ function GenerationComposerOverlay({
       ? actions?.[regionEdit.operation]
       : undefined;
   const sourceKey = stableKey([regionEdit, activeSource, accessToken]);
-  const activeAdapter = imageActionAdapters.find(
-    (item) => item.sourceType === activeSource?.type,
-  );
-  useEffect(() => {
-    if (!regionEdit || !activeSource || !activeAdapter) {
-      if (preparedSource?.key !== undefined) setPreparedSource(undefined);
-      return;
-    }
-    if (preparedSource?.key === sourceKey) return;
-    let cancelled = false;
-    void activeAdapter
-      .prepare(accessToken, regionEdit.operation, activeSource)
-      .then(
-        (prepared) => {
-          if (!cancelled) setPreparedSource({ key: sourceKey, prepared });
-        },
-        (error) => {
-          if (!cancelled)
-            setPreparedSource({
-              key: sourceKey,
-              error: sanitizeErrorMessage(error, "图片工具来源无法加载。"),
-            });
-        },
-      );
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    regionEdit,
-    activeSource,
-    activeAdapter,
+  const {
+    adapter: activeAdapter,
+    current: currentPreparation,
+    sourceLoading,
+    setPreparation,
+  } = usePreparedImageActionSource(
     sourceKey,
     accessToken,
-    preparedSource?.key,
-  ]);
-  const currentPreparation =
-    preparedSource?.key === sourceKey ? preparedSource : undefined;
-  const prepared = activeAdapter && currentPreparation?.prepared;
+    regionEdit?.operation,
+    activeSource,
+    "图片工具来源无法加载。",
+  );
+  const prepared = currentPreparation?.result;
   const sourceError =
     activeSource && activeSource.type !== "model" && !activeAdapter
       ? "图片工具来源不可用，请重新配置。"
@@ -744,9 +712,9 @@ function GenerationComposerOverlay({
                     );
                   } else if (prepared?.createMask) {
                     const nextRegion = { assetId, operation: action };
-                    setPreparedSource({
+                    setPreparation({
                       key: stableKey([nextRegion, source, accessToken]),
-                      prepared,
+                      result: prepared,
                     });
                     setRegionEdit(nextRegion);
                   } else
@@ -864,7 +832,7 @@ function GenerationComposerOverlay({
             assetId={regionEdit.assetId}
             operation={regionEdit.operation}
             source={source}
-            sourceLoading={Boolean(activeAdapter && !currentPreparation)}
+            sourceLoading={sourceLoading}
             sourceError={sourceError}
             sourceKey={sourceKey}
             nodeId={node.id}
@@ -877,7 +845,7 @@ function GenerationComposerOverlay({
             }
             onClose={() => {
               setRegionEdit(undefined);
-              setPreparedSource(undefined);
+              setPreparation(undefined);
             }}
           />
         )

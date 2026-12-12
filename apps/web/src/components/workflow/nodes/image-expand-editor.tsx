@@ -1,13 +1,11 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
-import { imageActionAdapters } from "@/providers/addons";
 import {
   type ImageExpandResolution,
   expandResolutionSupport,
   imageToolModelBindingFor,
 } from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
-import type { PreparedImageAction } from "../types";
 import {
   type ExpandFrame,
   type ExpandPresetId,
@@ -18,6 +16,10 @@ import {
   expandPresets,
   expandedImageRect,
 } from "../utils/expand-geometry";
+import {
+  findBoundImageToolModel,
+  usePreparedImageActionSource,
+} from "../utils/prepared-image-action-source";
 import { stableKey } from "../utils/sync";
 import { useWorkflowCanvas } from "../workflow-context";
 import { ExpandCanvasOverlay } from "./expand-canvas-overlay";
@@ -41,15 +43,13 @@ export function ImageExpandEditor({
   const { accessToken, actions, imageModels, runImageAction } =
     useWorkflowCanvas();
   const source = actions?.expand;
-  const sourceKey = stableKey(source);
-  const adapter = imageActionAdapters.find(
-    (item) => item.sourceType === source?.type,
+  const { current: prepared, sourceLoading } = usePreparedImageActionSource(
+    stableKey([source, accessToken, assetId]),
+    accessToken,
+    "expand",
+    source,
+    "扩图来源无法加载。",
   );
-  const [preparation, setPreparation] = useState<{
-    key: string;
-    result?: PreparedImageAction;
-    error?: string;
-  }>();
   const [natural, setNatural] = useState<{ width: number; height: number }>();
   const [loadError, setLoadError] = useState("");
   const [pads, setPads] = useState(emptyExpandPads);
@@ -76,23 +76,6 @@ export function ImageExpandEditor({
   }, [assetId]);
 
   useEffect(() => {
-    if (!source || !adapter) return;
-    let active = true;
-    void adapter.prepare(accessToken, "expand", source).then(
-      (result) => active && setPreparation({ key: sourceKey, result }),
-      (error) =>
-        active &&
-        setPreparation({
-          key: sourceKey,
-          error: sanitizeErrorMessage(error, "扩图来源无法加载。"),
-        }),
-    );
-    return () => {
-      active = false;
-    };
-  }, [accessToken, adapter, source, sourceKey]);
-
-  useEffect(() => {
     function close(event: KeyboardEvent) {
       if (
         event.key !== "Escape" ||
@@ -110,12 +93,7 @@ export function ImageExpandEditor({
     return () => window.removeEventListener("keydown", close, true);
   }, [onClose, settingsOpen]);
 
-  const model =
-    source?.type === "model"
-      ? imageModels.find(
-          (item) => item.id === `${source.connectionId}:${source.modelId}`,
-        )
-      : undefined;
+  const model = findBoundImageToolModel(imageModels, source);
   const modelReady = model && imageToolModelBindingFor(model, "expand");
   const { supports4k } = expandResolutionSupport(
     modelReady ? model?.imageCapabilities : undefined,
@@ -125,8 +103,6 @@ export function ImageExpandEditor({
     if (!supports4k) setResolution("2k");
   }, [supports4k]);
 
-  const prepared = preparation?.key === sourceKey ? preparation : undefined;
-  const sourceLoading = Boolean(adapter && !prepared);
   const sourceError =
     prepared?.error ??
     (source && !sourceLoading && !modelReady && !prepared?.result

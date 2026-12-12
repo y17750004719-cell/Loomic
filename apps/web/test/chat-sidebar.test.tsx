@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createTestWebSocket } from "./helpers/mock-ws";
 
 import "@testing-library/jest-dom/vitest";
 import {
@@ -85,24 +86,6 @@ vi.mock("../src/lib/server-api", () => ({
   getAssetUrl: vi.fn(),
 }));
 
-function createMockWs(): WebSocketHandle {
-  return {
-    connected: true,
-    startRun: vi.fn((payload, onAck) => {
-      // Simulate server ack
-      onAck?.({
-        type: "command.ack",
-        action: "agent.run",
-        payload: { runId: "run_123" },
-      });
-    }),
-    cancelRun: vi.fn(),
-    onEvent: vi.fn(() => () => {}),
-    registerRPC: vi.fn(() => () => {}),
-    resumeCanvas: vi.fn(),
-  };
-}
-
 const canvasImages: CanvasImageItem[] = [
   {
     kind: "canvas-image",
@@ -162,6 +145,21 @@ function attachmentCard(name: string) {
 
 describe("ChatSidebar", () => {
   let mockWs: WebSocketHandle;
+  function renderHomepagePrompt(initialPrompt: string) {
+    return render(
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId="canvas-1"
+          initialPrompt={initialPrompt}
+          open
+          onToggle={() => {}}
+          ws={mockWs}
+        />
+      </ToastProvider>,
+    );
+  }
+
   const jobPolls = new Map<
     ReturnType<typeof setInterval>,
     () => Promise<void>
@@ -184,7 +182,7 @@ describe("ChatSidebar", () => {
       value: vi.fn(),
       writable: true,
     });
-    mockWs = createMockWs();
+    mockWs = createTestWebSocket();
     jobPolls.clear();
     fetchJobMock.mockReset();
     createSessionMock.mockReset();
@@ -1189,18 +1187,7 @@ describe("ChatSidebar", () => {
       INITIAL_VIDEO_GENERATION_PREFERENCE_KEY,
       JSON.stringify({ mode: "auto", models: ["retired-video"] }),
     );
-    render(
-      <ToastProvider>
-        <ChatSidebar
-          accessToken="token"
-          canvasId="canvas-1"
-          initialPrompt="画一只猫"
-          open
-          onToggle={() => {}}
-          ws={mockWs}
-        />
-      </ToastProvider>,
-    );
+    renderHomepagePrompt("画一只猫");
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
     expect(
       screen.queryByRole("button", { name: "按默认模型发送" }),
@@ -1215,18 +1202,7 @@ describe("ChatSidebar", () => {
   it("keeps the homepage prompt pending until the user confirms a default for unavailable media", async () => {
     const video = JSON.stringify({ mode: "manual", models: ["video-gone"] });
     sessionStorage.setItem(INITIAL_VIDEO_GENERATION_PREFERENCE_KEY, video);
-    render(
-      <ToastProvider>
-        <ChatSidebar
-          accessToken="token"
-          canvasId="canvas-1"
-          initialPrompt="画一只猫"
-          open
-          onToggle={() => {}}
-          ws={mockWs}
-        />
-      </ToastProvider>,
-    );
+    renderHomepagePrompt("画一只猫");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "所选模型当前不可用",
     );
@@ -1286,18 +1262,7 @@ describe("ChatSidebar", () => {
       await new Promise((resolve) => setTimeout(resolve, 450));
       return { models: [{ id: model, model: "gpt-6.1-sol" }] };
     });
-    render(
-      <ToastProvider>
-        <ChatSidebar
-          accessToken="token"
-          canvasId="canvas-1"
-          initialPrompt="keep this"
-          open
-          onToggle={() => {}}
-          ws={mockWs}
-        />
-      </ToastProvider>,
-    );
+    renderHomepagePrompt("keep this");
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(mockWs.startRun).not.toHaveBeenCalled();
     await waitFor(() => expect(mockWs.startRun).toHaveBeenCalledOnce());
@@ -1335,18 +1300,7 @@ describe("ChatSidebar", () => {
       JSON.stringify([attachment]),
     );
     fetchModelsMock.mockRejectedValue(new Error("offline"));
-    render(
-      <ToastProvider>
-        <ChatSidebar
-          accessToken="token"
-          canvasId="canvas-1"
-          initialPrompt="retry me"
-          open
-          onToggle={() => {}}
-          ws={mockWs}
-        />
-      </ToastProvider>,
-    );
+    renderHomepagePrompt("retry me");
     expect(await screen.findByRole("alert")).toHaveTextContent("目录加载失败");
     expect(mockWs.startRun).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(INITIAL_AGENT_MODEL_KEY)).toBe(model);

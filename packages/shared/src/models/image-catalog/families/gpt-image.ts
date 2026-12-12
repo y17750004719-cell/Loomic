@@ -2,7 +2,7 @@ import type {
   ImageCustomSizeBounds,
   ImageModelCapabilities,
 } from "../../../image-generation.js";
-import type { ImageModelProfile, NormalizedModelRef } from "../types.js";
+import type { ImageModelProfile } from "../types.js";
 
 export const OPENAI_CUSTOM_SIZE_BOUNDS: ImageCustomSizeBounds = {
   maxEdge: 3840,
@@ -42,7 +42,6 @@ const GPT_EXTENDED_QUALITY_FRAGMENT = {
 };
 const GPT_TRANSPARENT_BACKGROUND = {
   backgrounds: ["auto", "opaque", "transparent"],
-  transparentBackground: true,
 } as const;
 const GPT_COMPLEXITY_LEVELS = ["low", "medium", "high"] as const;
 const GPT_15_FIDELITIES = ["low", "high"] as const;
@@ -86,7 +85,6 @@ const GPT_OPENAI_WIRE = {
   omitAutoSize: false,
   sendPngFormatOnTransparentDefault: true,
   gifSheetBounds: { maxEdge: 3840, maxArea: 8_294_400 },
-  optionsProvider: "openai",
 } as const;
 
 const GPT_FIXED = {
@@ -187,16 +185,3 @@ export const GPT_IMAGE_PROFILES: readonly ImageModelProfile[] = [
       /^chatgpt-image-latest(?:-\d{4}-\d{2}-\d{2})?$/.test(leaf),
   },
 ];
-
-// The old OpenAI capability helper exposed these hints for unverified suffixes.
-export function legacyGptImageHints({
-  leaf,
-}: NormalizedModelRef): Partial<ImageModelCapabilities> {
-  if (/^gpt-image-2\.[56]-(?:sunburst|flare)(?:-|$)/.test(leaf))
-    return { complexityLevels: GPT_COMPLEXITY_LEVELS };
-  if (/^gpt-image-1\.5(?:-|$)/.test(leaf))
-    return { inputFidelities: GPT_15_FIDELITIES };
-  if (/^gpt-image-1-mini(?:-|$)/.test(leaf))
-    return { inputFidelities: GPT_MINI_FIDELITIES };
-  return {};
-}

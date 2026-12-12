@@ -161,7 +161,7 @@ async function fixture(
         id: "test-image",
         displayName: "Test image",
         description: "Replay model",
-        supportsGifAnimation: true,
+
         imageCapabilities: {
           aspectRatios: ["1:1", "4:3", "16:9"],
           inputModes: ["text-to-image", "image-to-image"],

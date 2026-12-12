@@ -14,41 +14,9 @@ import {
   providerConnectionRoute,
   resolveChatConnection,
 } from "../config/env.js";
-import { hasGoogleAgentCredentials } from "../config/env.js";
 import type { RequestAuthenticator } from "../database/user.js";
 import type { ViewerService } from "../features/bootstrap/ensure-user-foundation.js";
 import type { SettingsService } from "../features/settings/settings-service.js";
-
-const GOOGLE_MODELS: ModelInfo[] = [
-  // Gemini 3 series (Preview)
-  {
-    id: "google:gemini-3.1-pro-preview",
-    name: "Gemini 3.1 Pro",
-    provider: "google",
-  },
-  {
-    id: "google:gemini-3-flash-preview",
-    name: "Gemini 3 Flash",
-    provider: "google",
-  },
-  {
-    id: "google:gemini-3.1-flash-lite-preview",
-    name: "Gemini 3.1 Flash Lite",
-    provider: "google",
-  },
-  // Gemini 2.5 series (GA)
-  { id: "google:gemini-2.5-pro", name: "Gemini 2.5 Pro", provider: "google" },
-  {
-    id: "google:gemini-2.5-flash",
-    name: "Gemini 2.5 Flash",
-    provider: "google",
-  },
-  {
-    id: "google:gemini-2.5-flash-lite",
-    name: "Gemini 2.5 Flash Lite",
-    provider: "google",
-  },
-];
 
 export async function registerModelRoutes(
   app: FastifyInstance,
@@ -61,17 +29,6 @@ export async function registerModelRoutes(
 ) {
   app.get("/api/models", async (request, reply) => {
     const models: ModelInfo[] = [];
-    if (hasGoogleAgentCredentials(env)) {
-      models.push(
-        ...GOOGLE_MODELS.map((model) => ({
-          ...model,
-          thinking: resolveAgentThinking(
-            model.id.slice("google:".length),
-            "google",
-          ),
-        })),
-      );
-    }
     for (const connection of env.providerConnections) {
       if (!connection.enabled || !connection.apiKey) continue;
       models.push(

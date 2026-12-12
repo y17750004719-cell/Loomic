@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, type FileHandle } from "node:fs/promises";
+import { type FileHandle, open } from "node:fs/promises";
 import type { AssetBucket, AssetObject, Database } from "@loomic/shared";
 
 import type { AuthenticatedUser, LocalClient } from "../../database/user.js";
@@ -54,14 +54,10 @@ export type UploadService = {
   getAssetUrl(user: AuthenticatedUser, assetId: string): Promise<string>;
 
   deleteAsset(user: AuthenticatedUser, assetId: string): Promise<void>;
-  openAssetFile?: (
+  openAssetFile(
     user: AuthenticatedUser,
     assetId: string,
-  ) => Promise<OpenAssetFile>;
-  getAssetFile?: (
-    user: AuthenticatedUser,
-    assetId: string,
-  ) => Promise<{ buffer: Buffer; mimeType: string }>;
+  ): Promise<OpenAssetFile>;
 };
 
 const SIGNED_URL_EXPIRY_SECONDS = 3600;
@@ -335,21 +331,6 @@ export function createUploadService(options: {
     },
 
     openAssetFile,
-
-    async getAssetFile(user, assetId) {
-      const { handle, mimeType } = await openAssetFile(user, assetId);
-      try {
-        return { buffer: await handle.readFile(), mimeType };
-      } catch {
-        throw new UploadServiceError(
-          "asset_not_found",
-          "Asset not found.",
-          404,
-        );
-      } finally {
-        await handle.close();
-      }
-    },
   };
 
   async function openAssetFile(user: AuthenticatedUser, assetId: string) {

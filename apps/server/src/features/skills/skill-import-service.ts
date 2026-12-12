@@ -633,6 +633,7 @@ async function extractTarballEntries(
       const safe =
         entryPath &&
         !entryPath.startsWith("/") &&
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: Archive paths must reject every ASCII control character.
         !/[\\:\x00-\x1f]/.test(entryPath) &&
         !entryPath
           .split("/")
@@ -840,13 +841,7 @@ async function importTarball(
 
   // Collect files from allowed subdirectories
   const files: ImportedSkillFile[] = entries
-    .filter((entry) => {
-      // Must be in an allowed subdirectory
-      if (!SKILL_DIR.test(entry.path)) return false;
-      // Must not be binary
-      if (isBinaryFile(entry.path)) return false;
-      return true;
-    })
+    .filter(({ path }) => SKILL_DIR.test(path) && !isBinaryFile(path))
     .map((entry) => ({
       filePath: entry.path,
       content: entry.content,

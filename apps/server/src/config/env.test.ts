@@ -39,7 +39,6 @@ describe("loadServerEnv AI routes", () => {
     };
     expect(
       resolveDefaultAgentModel({
-        googleApiKey: "google-key",
         providerConnections: [
           { ...base, enabled: false },
           { ...base, apiKey: "" },
@@ -47,7 +46,7 @@ describe("loadServerEnv AI routes", () => {
           { ...base, models: [] },
         ],
       }),
-    ).toBe("gemini-2.5-flash");
+    ).toBe(DEFAULT_AGENT_MODEL);
   });
 
   it("keeps manual cleanup disabled unless a server-only token is configured", () => {
@@ -150,10 +149,11 @@ describe("loadServerEnv AI routes", () => {
     expect(env.providerConnections).toEqual([]);
   });
 
-  it("preserves the official Google default when configured", () => {
+  it("ignores the retired Google media key", () => {
     const env = loadServerEnv({}, { GOOGLE_API_KEY: "google-key" });
 
-    expect(env.agentModel).toBe("gemini-2.5-flash");
+    expect(env.agentModel).toBe(DEFAULT_AGENT_MODEL);
+    expect(env).not.toHaveProperty("googleApiKey");
   });
 });
 

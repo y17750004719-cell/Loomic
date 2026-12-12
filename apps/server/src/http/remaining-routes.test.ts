@@ -1,6 +1,7 @@
 import { providerPlugin } from "@loomic/addon-zhenzhen/server";
-import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFastifyFixture } from "../../test/helpers/fastify-fixture.js";
+import { mockDbChain } from "../../test/helpers/mock-db.js";
 import { createSkillService } from "../features/skills/skill-service.js";
 import { GoogleImageProvider } from "../generation/providers/google-image.js";
 import { OpenAIImageProvider } from "../generation/providers/openai-image.js";
@@ -22,7 +23,7 @@ import { registerSkillRoutes } from "./skills.js";
 import { registerUploadRoutes } from "./uploads.js";
 import { registerViewerRoutes } from "./viewer.js";
 
-const apps: Array<ReturnType<typeof Fastify>> = [];
+const fastify = createFastifyFixture();
 const user = {
   accessToken: "access-token",
   email: "maker@example.com",
@@ -52,7 +53,7 @@ const iso = "2026-10-18T00:00:00.000Z";
 afterEach(async () => {
   vi.restoreAllMocks();
   clearProviders();
-  for (const app of apps.splice(0)) await app.close();
+  await fastify.close();
 });
 
 const TEST_IMAGE_MODEL = "gpt-image-2.6-flare";
@@ -82,15 +83,12 @@ function viewerService() {
 }
 
 function app() {
-  const instance = Fastify();
-  apps.push(instance);
+  const instance = fastify.open();
   return instance;
 }
 
 function chain(result: Record<string, unknown> = { data: null, error: null }) {
-  // biome-ignore lint/suspicious/noExplicitAny: dynamic Supabase query test double
-  const query: Record<string, any> = {};
-  for (const method of [
+  const query = mockDbChain([
     "select",
     "order",
     "eq",
@@ -98,9 +96,9 @@ function chain(result: Record<string, unknown> = { data: null, error: null }) {
     "insert",
     "update",
     "upsert",
-  ]) {
-    query[method] = vi.fn(() => query);
-  }
+    "maybeSingle",
+    "single",
+  ]);
   query.maybeSingle = vi.fn(async () => result);
   query.single = vi.fn(async () => result);
   return query;
@@ -508,13 +506,13 @@ describe("remaining HTTP routes", () => {
 
   it("persists Nano Banana 2.1 Gemini defaults and explicit options in image jobs", async () => {
     const instance = app();
-    const model = "google-official/gemini-nano-banana-2.1";
+    const model = "relay/gemini:gemini-nano-banana-2.1";
     const jobService = {
       createJob: vi.fn(async (_user: unknown, _input: unknown) => job),
     };
     registerImageProvider(
       new GoogleImageProvider("test-key", {
-        name: "google/test",
+        name: "relay/gemini",
         models: [
           {
             id: model,
@@ -663,64 +661,33 @@ describe("remaining HTTP routes", () => {
       viewerService: viewerService(),
     });
 
-    expect(
-      (
-        await instance.inject({
-          method: "GET",
-          url: "/api/uploads/asset-1/url",
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (await instance.inject({ method: "DELETE", url: "/api/uploads/asset-1" }))
-        .statusCode,
-    ).toBe(200);
-    expect(
-      (await instance.inject({ method: "GET", url: "/api/skills" })).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "GET",
-          url: "/api/skills/skill-1/files",
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect(
-      (
-        await instance.inject({
-          method: "GET",
-          url: "/api/skills/marketplace/detail",
-        })
-      ).statusCode,
-    ).toBe(400);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/skills/marketplace/install",
-          payload: {},
-        })
-      ).statusCode,
-    ).toBe(400);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/agent/generate-image",
-          payload: {},
-        })
-      ).statusCode,
-    ).toBe(400);
-    expect(
-      (
-        await instance.inject({
-          method: "POST",
-          url: "/api/agent/generate-video",
-          payload: { prompt: "x" },
-        })
-      ).statusCode,
-    ).toBe(503);
+    for (const { status, ...request } of [
+      { method: "GET", url: "/api/uploads/asset-1/url", status: 200 },
+      { method: "DELETE", url: "/api/uploads/asset-1", status: 200 },
+      { method: "GET", url: "/api/skills", status: 200 },
+      { method: "GET", url: "/api/skills/skill-1/files", status: 200 },
+      { method: "GET", url: "/api/skills/marketplace/detail", status: 400 },
+      {
+        method: "POST",
+        url: "/api/skills/marketplace/install",
+        payload: {},
+        status: 400,
+      },
+      {
+        method: "POST",
+        url: "/api/agent/generate-image",
+        payload: {},
+        status: 400,
+      },
+      {
+        method: "POST",
+        url: "/api/agent/generate-video",
+        payload: { prompt: "x" },
+        status: 503,
+      },
+    ] as const) {
+      expect((await instance.inject(request)).statusCode).toBe(status);
+    }
   });
 
   it("returns unauthorized consistently across protected route groups", async () => {
@@ -744,14 +711,30 @@ describe("remaining HTTP routes", () => {
       auth: noAuth,
       chatService: {} as never,
     });
+    for (const [method, url] of [
+      ["GET", "/api/projects"],
+      ["GET", "/api/projects/project-1"],
+      ["POST", "/api/projects"],
+      ["PATCH", "/api/projects/project-1"],
+      ["DELETE", "/api/projects/project-1"],
+      ["PUT", "/api/projects/project-1/thumbnail"],
+    ] as const) {
+      const response = await instance.inject({ method, url });
+      expect(response.statusCode).toBe(401);
+      expect(response.json()).toEqual({
+        error: {
+          code: "unauthorized",
+          message: "Missing or invalid bearer token.",
+        },
+      });
+    }
     const responses = await Promise.all([
-      instance.inject({ method: "GET", url: "/api/projects" }),
       instance.inject({ method: "GET", url: "/api/uploads/asset-1/url" }),
       instance.inject({ method: "GET", url: "/api/skills" }),
       instance.inject({ method: "GET", url: "/api/sessions/session-1/stats" }),
     ]);
     expect(responses.map((response) => response.statusCode)).toEqual([
-      401, 401, 401, 401,
+      401, 401, 401,
     ]);
   });
   it("validates private video fields before queueing and keeps finalization prompt empty", async () => {

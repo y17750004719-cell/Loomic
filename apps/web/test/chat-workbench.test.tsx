@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createTestWebSocket } from "./helpers/mock-ws";
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -34,25 +35,14 @@ vi.mock("../src/lib/server-api", () => ({
 
 function createMockWs() {
   let listener: ((event: StreamEvent) => void) | undefined;
-  const ws: WebSocketHandle = {
-    connected: true,
-    startRun: vi.fn((_payload, onAck) => {
-      onAck?.({
-        type: "command.ack",
-        action: "agent.run",
-        payload: { runId: "run_123" },
-      });
-    }),
-    cancelRun: vi.fn(),
+  const ws = createTestWebSocket({
     onEvent: vi.fn((callback: (event: StreamEvent) => void) => {
       listener = callback;
       return () => {
         if (listener === callback) listener = undefined;
       };
     }),
-    registerRPC: vi.fn(() => () => {}),
-    resumeCanvas: vi.fn(),
-  };
+  });
 
   return {
     ws,

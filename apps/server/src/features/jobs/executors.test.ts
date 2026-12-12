@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockDbChain } from "../../../test/helpers/mock-db.js";
+import { ONE_PIXEL_PNG } from "../../../test/helpers/provider-fixtures.js";
 import { closeSqlite } from "../../database/sqlite-connection.js";
+import {
+  executorHeartbeat,
+  restoreExecutorMedia,
+  writeGeneratedBuffer,
+} from "./executors/executor-shared.js";
 
 const mocks = vi.hoisted(() => ({
   applyWatermark: vi.fn(async (buffer: Buffer) => buffer),
@@ -106,10 +113,12 @@ vi.mock("./region-edit-request.js", { spy: true });
 vi.mock("./layer-decomposition.js", { spy: true });
 
 import { fitRegionSizeToBounds } from "@loomic/addon-sdk/image-size";
+import { ZhenzhenImageProvider } from "@loomic/addon-zhenzhen/server/image-adapter";
 import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-models";
+import { ZhenzhenVideoProvider } from "@loomic/addon-zhenzhen/server/video-provider";
 import {
   type ImageModelCapabilities,
-  getOpenAIImageCapabilities,
+  resolveImageCapabilitiesForProtocol,
 } from "@loomic/shared";
 import {
   getAvailableImageModels,
@@ -122,8 +131,6 @@ import type {
   ImageGenerateParams,
   ImageProvider,
 } from "../../generation/types.js";
-import { ZhenzhenImageProvider } from "../../providers/zhenzhen/zhenzhen-adapter.js";
-import { ZhenzhenVideoProvider } from "../../providers/zhenzhen/zhenzhen-video-adapter.js";
 import { getExecutor } from "./job-executor.js";
 import {
   executeLayerDecompositionJob,
@@ -138,17 +145,21 @@ import "./executors/video-generation.js";
 const jobId = "00000000-0000-0000-0000-000000000020";
 const userId = "00000000-0000-0000-0000-000000000021";
 const workspaceId = "00000000-0000-0000-0000-000000000022";
+let localStorageRoot: string;
+
+beforeEach(async () => {
+  localStorageRoot = await mkdtemp(join(tmpdir(), "loomic-executor-fixture-"));
+});
+afterEach(async () => {
+  await rm(localStorageRoot, { recursive: true, force: true });
+});
 
 function adminClient(
   jobPayload: Record<string, unknown> = { prompt: "make it" },
   jobFields: Record<string, unknown> = {},
 ) {
   const tableQuery = (table: string) => {
-    // biome-ignore lint/suspicious/noExplicitAny: dynamic Supabase query test double
-    const query: Record<string, any> = {};
-    for (const method of ["select", "eq", "insert", "update", "is"])
-      query[method] = vi.fn(() => query);
-    query.single = vi.fn(async () => {
+    const single = vi.fn(async () => {
       if (table === "background_jobs") {
         return {
           data: {
@@ -164,24 +175,24 @@ function adminClient(
       }
       return { data: { id: "asset-1" }, error: null };
     });
+    const query = mockDbChain([
+      "select",
+      "eq",
+      "insert",
+      "update",
+      "is",
+      "single",
+      "maybeSingle",
+    ]);
+    query.single = single;
     query.maybeSingle = vi.fn(async () => ({
       data: { plan: "pro" },
       error: null,
     }));
     return query;
   };
-  const storage = {
-    from: vi.fn(() => ({
-      createSignedUrl: vi.fn(async () => ({
-        data: { signedUrl: "https://signed" },
-        error: null,
-      })),
-      upload: vi.fn(async () => ({ error: null })),
-    })),
-  };
   return {
     from: vi.fn((table: string) => tableQuery(table)),
-    storage,
   } as never;
 }
 
@@ -191,7 +202,7 @@ function context(
   signal?: AbortSignal,
 ) {
   return {
-    env,
+    env: { authMode: "local", localStorageRoot, port: 3001, ...env },
     getAdminClient: () => admin,
     jobService: {},
     msgId: 1,
@@ -238,6 +249,7 @@ describe("layer decomposition job executor", () => {
   function fixture(
     modelId = "zhenzhen-image-nb-3-layer-decomposition",
     isAsync = true,
+    cancelPrediction?: ImageProvider["cancelPrediction"],
   ) {
     const name = "ZHENZHEN/z-image";
     const model = `${name}:${modelId}`;
@@ -298,6 +310,7 @@ describe("layer decomposition job executor", () => {
       name,
       models: [modelInfo],
       generate: vi.fn(),
+      ...(cancelPrediction ? { cancelPrediction } : {}),
       ...(isAsync
         ? {
             createLayerDecompositionPrediction: create,
@@ -541,61 +554,75 @@ describe("layer decomposition job executor", () => {
     },
   );
 
-  it("records a paid task ID before honoring cancellation during submission", async () => {
-    const { executor, payload, create, get, env } = fixture();
-    const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import(
-      "@loomic/shared"
-    );
-    const { loadServerEnv } = await import("../../config/env.js");
-    const { createLocalClient } = await import("../../local-client.js");
-    const { createFileQueue } = await import("../../queue/file-queue.js");
-    const { createJobService, JobCanceledError } = await import(
-      "./job-service.js"
-    );
-    const root = await mkdtemp(join(tmpdir(), "loomic-layer-cancel-"));
-    const queue = createFileQueue(root);
-    try {
-      const config = loadServerEnv(
-        {
-          dataRoot: root,
-          providerConnections: env.providerConnections.map((connection) => ({
-            ...connection,
-            baseUrl: "https://fixture.test/v1",
-            capabilities: ["image"],
-          })),
-        },
-        {},
+  it.each([{ remote: false }, { remote: true }])(
+    "persists a paid layer task before cancellation (remote=$remote)",
+    async ({ remote }) => {
+      const cancel = vi.fn<NonNullable<ImageProvider["cancelPrediction"]>>();
+      const { executor, payload, create, get, env } = fixture(
+        undefined,
+        true,
+        remote ? cancel : undefined,
       );
-      const client = createLocalClient(config);
-      await client.operation("bootstrap_local_viewer");
-      const service = createJobService({
-        createUserClient: () => client,
-        getAdminClient: () => client,
-      });
-      const user = {
-        id: LOCAL_USER_ID,
-        accessToken: "local",
-        email: "local@example.test",
-        userMetadata: {},
-      };
-      const job = await service.createJob(user, {
-        workspaceId: LOCAL_WORKSPACE_ID,
-        jobType: "image_generation",
-        payload,
-      });
-      await service.markRunning(job.id);
-      const controller = new AbortController();
-      const canceled = new JobCanceledError("canceled locally");
-      create.mockImplementationOnce(async () => {
-        expect(await service.cancelJob(user, job.id)).toMatchObject({
-          status: "canceled",
-          remote_cancel_status: "local_stop",
+      const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import(
+        "@loomic/shared"
+      );
+      const { loadServerEnv } = await import("../../config/env.js");
+      const { createLocalClient } = await import("../../local-client.js");
+      const { createFileQueue } = await import("../../queue/file-queue.js");
+      const { createJobService, JobCanceledError } = await import(
+        "./job-service.js"
+      );
+      const root = await mkdtemp(join(tmpdir(), "loomic-layer-cancel-"));
+      const queue = createFileQueue(root);
+      try {
+        const config = loadServerEnv(
+          {
+            dataRoot: root,
+            providerConnections: env.providerConnections.map((connection) => ({
+              ...connection,
+              baseUrl: "https://fixture.test/v1",
+              capabilities: ["image"],
+            })),
+          },
+          {},
+        );
+        const client = createLocalClient(config);
+        await client.operation("bootstrap_local_viewer");
+        const service = createJobService({
+          createUserClient: () => client,
+          getAdminClient: () => client,
         });
-        controller.abort(canceled);
-        return { id: "paid", status: "starting" };
-      });
-      await expect(
-        executor(
+        const user = {
+          id: LOCAL_USER_ID,
+          accessToken: "local",
+          email: "local@example.test",
+          userMetadata: {},
+        };
+        const job = await service.createJob(user, {
+          workspaceId: LOCAL_WORKSPACE_ID,
+          jobType: "image_generation",
+          payload,
+        });
+        await service.markRunning(job.id);
+        const controller = new AbortController();
+        const canceled = new JobCanceledError("canceled locally");
+        create.mockImplementationOnce(async () => {
+          expect(await service.cancelJob(user, job.id)).toMatchObject({
+            status: remote ? "running" : "canceled",
+            remote_cancel_status: remote ? "pending" : "local_stop",
+          });
+          if (!remote) controller.abort(canceled);
+          return { id: "paid", status: "starting" };
+        });
+        cancel.mockImplementationOnce(async () => {
+          expect(await service.getJobAdmin(job.id)).toMatchObject({
+            vendor_prediction_id: "paid",
+          });
+          return true;
+        });
+        if (remote)
+          get.mockResolvedValueOnce({ id: "paid", status: "canceled" });
+        const execution = executor(
           job.id,
           {},
           {
@@ -615,21 +642,36 @@ describe("layer decomposition job executor", () => {
               ),
             renewVt: async () => {},
           },
-        ),
-      ).rejects.toBe(canceled);
-      expect(await service.getJobAdmin(job.id)).toMatchObject({
-        status: "canceled",
-        remote_cancel_status: "local_stop",
-        vendor_prediction_id: "paid",
-      });
-      expect(get).not.toHaveBeenCalled();
-      expect(finalize).not.toHaveBeenCalled();
-    } finally {
-      await queue.shutdown();
-      closeSqlite(root);
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+        );
+        if (remote) {
+          await expect(execution).rejects.toMatchObject({
+            code: "job_canceled",
+          });
+          expect(cancel).toHaveBeenCalledExactlyOnceWith(
+            "paid",
+            controller.signal,
+          );
+          expect(get).toHaveBeenCalledExactlyOnceWith(
+            "paid",
+            controller.signal,
+          );
+        } else {
+          await expect(execution).rejects.toBe(canceled);
+          expect(get).not.toHaveBeenCalled();
+        }
+        expect(await service.getJobAdmin(job.id)).toMatchObject({
+          status: "canceled",
+          remote_cancel_status: remote ? "confirmed" : "local_stop",
+          vendor_prediction_id: "paid",
+        });
+        expect(finalize).not.toHaveBeenCalled();
+      } finally {
+        await queue.shutdown();
+        closeSqlite(root);
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each(["seedream-v5.5/layer-decomposition", "doubao-seedream-5-5"])(
     "uses the existing synchronous call for %s",
@@ -728,13 +770,12 @@ describe("generation job executors", () => {
               maxOutputs: 1,
               outputFormats: ["png", "svg"],
               backgrounds: ["auto", "opaque", "transparent"],
-              transparentBackground: true,
               qualities: [],
               resolutions: ["1k", "2k", "4k", "8k", "auto"],
               aspectRatios: ["1:1", "16:9", "9:16"],
               ...(providerAspectRatio ? { providerAspectRatio } : {}),
             }
-          : getOpenAIImageCapabilities(model).imageCapabilities;
+          : resolveImageCapabilitiesForProtocol(model, "openai");
         const modelInfo = {
           id: `${connectionId}:${model}`,
           provider: connectionId,
@@ -848,7 +889,7 @@ describe("generation job executors", () => {
         model,
         displayName: model,
         description: model,
-        imageCapabilities: getOpenAIImageCapabilities(model).imageCapabilities,
+        imageCapabilities: resolveImageCapabilitiesForProtocol(model, "openai"),
       };
       const generate = vi.fn((params: ImageGenerateParams) =>
         mocks.imageProviderGenerate(params),
@@ -1187,13 +1228,18 @@ describe("generation job executors", () => {
     const result = await executor(jobId, {}, context(adminClient()));
     expect(result).toMatchObject({
       asset_id: "asset-1",
-      signed_url: "https://signed",
+      signed_url: "http://localhost:3001/api/uploads/asset-1/file",
       width: 10,
     });
     expect(mocks.imageProviderGenerate).toHaveBeenCalledWith(
       expect.objectContaining({ model: "image-model", prompt: "make it" }),
     );
     expect(applyWatermark).not.toHaveBeenCalled();
+    expect(
+      await readFile(
+        join(localStorageRoot, "project-assets", String(result.object_path)),
+      ),
+    ).toEqual(Buffer.from("image"));
   });
 
   it("returns workflow results without inserting legacy elements", async () => {
@@ -1494,6 +1540,135 @@ it.each([
   },
 );
 
+describe("remote video downloads", () => {
+  const url = "https://cdn.test/video.mp4";
+  const objectPath = `${workspaceId}/generated/${jobId}.mp4`;
+
+  async function runDownload(response: Response, signal?: AbortSignal) {
+    const { loadServerEnv } = await import("../../config/env.js");
+    const { createLocalClient } = await import("../../local-client.js");
+    const executor = getExecutor("video_generation");
+    assert(executor);
+    const storage = join(localStorageRoot, "storage");
+    const client = createLocalClient(
+      loadServerEnv(
+        { dataRoot: localStorageRoot, localStorageRoot: storage },
+        {},
+      ),
+    );
+    const admin = Object.assign(adminClient({ prompt: "animate" }), {
+      database: client.database,
+    });
+    generateVideo.mockResolvedValueOnce({
+      url,
+      mimeType: "video/mp4",
+      width: 100,
+      height: 200,
+      durationSeconds: 3,
+    });
+    const fetch = vi.fn().mockResolvedValueOnce(response);
+    vi.stubGlobal("fetch", fetch);
+    try {
+      return await executor(
+        jobId,
+        {},
+        context(admin, { localStorageRoot: storage }, signal),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      closeSqlite(localStorageRoot);
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(url, {
+        signal: expect.any(AbortSignal),
+      });
+    }
+  }
+
+  it("streams every chunk to the claimed asset without reading an arrayBuffer", async () => {
+    const chunks = [
+      Buffer.from("video-"),
+      Buffer.from("chunk-"),
+      Buffer.from("end"),
+    ];
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      }),
+    );
+    const arrayBuffer = vi.spyOn(response, "arrayBuffer");
+    await expect(runDownload(response)).resolves.toMatchObject({
+      object_path: objectPath,
+      mime_type: "video/mp4",
+    });
+    const storage = join(localStorageRoot, "storage");
+    expect(await readFile(join(storage, "project-assets", objectPath))).toEqual(
+      Buffer.concat(chunks),
+    );
+    expect(await readdir(storage)).toEqual(["project-assets"]);
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(response.body?.locked).toBe(false);
+  });
+
+  it("cancels and discards a streamed download one byte over 500 MiB", async () => {
+    // Reuse the same chunk to exercise the real limit with bounded memory.
+    const chunk = new Uint8Array(8 * 1024 * 1024);
+    const cancel = vi.fn();
+    let pulls = 0;
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (pulls < 62) controller.enqueue(chunk);
+          if (pulls === 62)
+            controller.enqueue(chunk.subarray(0, chunk.length / 2));
+          if (pulls === 63) controller.enqueue(new Uint8Array(1));
+          pulls += 1;
+        },
+        cancel,
+      }),
+    );
+    const arrayBuffer = vi.spyOn(response, "arrayBuffer");
+    await expect(runDownload(response)).rejects.toThrow(
+      "Video download exceeds 500MB",
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(response.body?.locked).toBe(false);
+    expect(await readdir(join(localStorageRoot, "storage"))).toEqual([]);
+  }, 15_000);
+
+  it("aborts an in-progress download and removes the staging directory", async () => {
+    const abort = new AbortController();
+    const cancel = vi.fn();
+    let notifyReading = () => {};
+    const reading = new Promise<void>((resolve) => {
+      notifyReading = resolve;
+    });
+    let pulls = 0;
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          if (pulls < 3) controller.enqueue(Buffer.from("partial-video"));
+          else notifyReading();
+        },
+        cancel,
+      }),
+    );
+    const arrayBuffer = vi.spyOn(response, "arrayBuffer");
+    const download = runDownload(response, abort.signal);
+    const rejection = expect(download).rejects.toThrow(/aborted/i);
+    await reading;
+    abort.abort();
+    await rejection;
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(response.body?.locked).toBe(false);
+    expect(await readdir(join(localStorageRoot, "storage"))).toEqual([]);
+  });
+});
+
 it("resumes a persisted video download after restart without resubmission or duplicate workflow nodes", async () => {
   const { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } = await import("@loomic/shared");
   const { loadServerEnv } = await import("../../config/env.js");
@@ -1788,5 +1963,68 @@ it("persists a queued image job in a workflow canvas across client restarts", as
   } finally {
     closeSqlite(root);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps the executor claim alive until processing finishes", async () => {
+  vi.useFakeTimers();
+  const renewVt = vi.fn(async () => {});
+  const heartbeat = executorHeartbeat({ renewVt }, 120);
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(renewVt).toHaveBeenCalledExactlyOnceWith(120);
+  } finally {
+    clearInterval(heartbeat);
+    vi.useRealTimers();
+  }
+});
+
+it("restores historical asset URLs from SQLite and reuses only byte-identical buffered output", async () => {
+  const { loadServerEnv } = await import("../../config/env.js");
+  const { createLocalClient } = await import("../../local-client.js");
+  const env = loadServerEnv(
+    {
+      dataRoot: localStorageRoot,
+      localStorageRoot: join(localStorageRoot, "storage"),
+    },
+    {},
+  );
+  const client = createLocalClient(env);
+  try {
+    const objectPath = `${workspaceId}/generated/${jobId}.png`;
+    const original = Buffer.from(ONE_PIXEL_PNG, "base64");
+    await writeGeneratedBuffer({ env }, objectPath, original);
+    await expect(
+      writeGeneratedBuffer({ env }, objectPath, original),
+    ).resolves.toBeUndefined();
+    await expect(
+      writeGeneratedBuffer({ env }, objectPath, Buffer.from("different")),
+    ).rejects.toMatchObject({ code: "EEXIST" });
+    const assetId = "legacy-fixture";
+    client.database.sqlite
+      .prepare("INSERT INTO asset_objects(_key,data) VALUES (?,?)")
+      .run(
+        assetId,
+        JSON.stringify({
+          id: assetId,
+          bucket: "project-assets",
+          object_path: objectPath,
+          mime_type: "image/png",
+        }),
+      );
+    await expect(
+      restoreExecutorMedia(
+        { env, getAdminClient: () => client },
+        { input: [`/api/uploads/${assetId}/file`] },
+      ),
+    ).resolves.toEqual({ input: [`data:image/png;base64,${ONE_PIXEL_PNG}`] });
+    await expect(
+      restoreExecutorMedia(
+        { env, getAdminClient: () => client },
+        "/api/uploads/missing/file",
+      ),
+    ).rejects.toThrow("Job input asset is missing");
+  } finally {
+    closeSqlite(localStorageRoot);
   }
 });

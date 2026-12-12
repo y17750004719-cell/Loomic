@@ -7,6 +7,7 @@ import { useChatSidebarReconnect } from "../src/hooks/use-chat-sidebar-reconnect
 import { useChatSidebarSend } from "../src/hooks/use-chat-sidebar-send";
 import { useChatStream } from "../src/hooks/use-chat-stream";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
+import { createTestWebSocket } from "./helpers/mock-ws";
 
 const { fetchSessions, fetchMessages, saveMessage } = vi.hoisted(() => ({
   fetchSessions: vi.fn(),
@@ -42,11 +43,8 @@ function setup(local = false) {
   const listeners = new Set<(event: StreamEvent) => void>();
   const onRunFailed = vi.fn();
   const setStreaming = vi.fn();
-  const ws: WebSocketHandle = {
-    connected: true,
+  const ws = createTestWebSocket({
     startRun: vi.fn(),
-    cancelRun: vi.fn(),
-    registerRPC: vi.fn(() => () => {}),
     resumeCanvas: vi.fn((_canvasId, ack) =>
       ack?.({
         type: "command.ack",
@@ -60,7 +58,7 @@ function setup(local = false) {
         listeners.delete(listener);
       };
     },
-  };
+  });
   const updateSessionMessages = vi.fn();
   const localSend = local ? {} : null;
   const sessionRef = { current: "session" };
@@ -131,7 +129,7 @@ type ConnectionProps = {
 function setupReal(initialProps: ConnectionProps = { connected: true }) {
   type Listener = Parameters<WebSocketHandle["onEvent"]>[0];
   const listeners = new Set<Listener>();
-  const ws: WebSocketHandle = {
+  const ws = createTestWebSocket({
     connected: initialProps.connected,
     startRun: vi.fn((_payload, ack) =>
       ack?.({
@@ -140,14 +138,11 @@ function setupReal(initialProps: ConnectionProps = { connected: true }) {
         payload: { runId: "local-run" },
       }),
     ),
-    cancelRun: vi.fn(),
-    resumeCanvas: vi.fn(),
-    registerRPC: vi.fn(() => () => {}),
     onEvent: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-  };
+  });
   const result = renderHook(
     ({ connected, initialPrompt }: ConnectionProps) => {
       const sessions = useChatSessions({

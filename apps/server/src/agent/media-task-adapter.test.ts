@@ -4,6 +4,7 @@ import { getZhenzhenVideoModel } from "@loomic/addon-zhenzhen/server/video-model
 import { ZhenzhenVideoProvider } from "@loomic/addon-zhenzhen/server/video-provider";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { ONE_PIXEL_PNG } from "../../test/helpers/provider-fixtures.js";
 import { loadServerEnv } from "../config/env.js";
 import {
   fromImageJobPayload,
@@ -174,7 +175,6 @@ function fixture(
           inputModes: ["text-to-image", "image-to-image"],
           maxInputImages: 16,
           maxOutputs: 1,
-          transparentBackground: true,
           backgrounds: ["auto", "opaque", "transparent"],
           supportsOutputCompression: true,
           complexityLevels: ["low", "medium", "high"],
@@ -984,10 +984,7 @@ it.each([
     const { tasks, input, createJob } = fixture({
       imageGenerationPreference: preference,
     });
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
+    const png = Buffer.from(ONE_PIXEL_PNG, "base64");
     vi.mocked(downloadImageBuffer).mockResolvedValue(png);
     const reference = `data:image/png;base64,${png.toString("base64")}`;
     let posts = 0;
@@ -1147,10 +1144,7 @@ it.each([
   async ({ route, native, resolution }) => {
     const name = route === "zhenzhen" ? "ZHENZHEN/z-image" : "fixture/images";
     const model = `${name}:${native}`;
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
+    const png = Buffer.from(ONE_PIXEL_PNG, "base64");
     const data = png.toString("base64");
     const calls: unknown[] = [];
     const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
@@ -1355,7 +1349,7 @@ it("does not expose, queue, forward or display a ratio for a no-ratio model", as
         id: model,
         displayName: model,
         description: "",
-        optionsProvider: "gemini",
+        protocol: "gemini",
         model: "nano-banana-2.1",
         imageCapabilities: {
           aspectRatios: [],

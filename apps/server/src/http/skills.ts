@@ -1,11 +1,9 @@
 import {
-  applicationErrorResponseSchema,
   skillCreateRequestSchema,
   skillDetailResponseSchema,
   skillImportRequestSchema,
   skillListResponseSchema,
   skillUpdateRequestSchema,
-  unauthenticatedErrorResponseSchema,
   workspaceSkillListResponseSchema,
   workspaceSkillToggleRequestSchema,
 } from "@loomic/shared";
@@ -20,6 +18,7 @@ import {
   type SkillService,
   SkillServiceError,
 } from "../features/skills/skill-service.js";
+import { requireAuth, sendDomainError } from "./route-helpers.js";
 
 export async function registerSkillRoutes(
   app: FastifyInstance,
@@ -36,16 +35,8 @@ export async function registerSkillRoutes(
     action: (user: AuthenticatedUser) => Promise<unknown>,
   ) {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user)
-        return reply.code(401).send(
-          unauthenticatedErrorResponseSchema.parse({
-            error: {
-              code: "unauthorized",
-              message: "Missing or invalid bearer token.",
-            },
-          }),
-        );
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
       return await action(user);
     } catch (error) {
       if (
@@ -63,23 +54,19 @@ export async function registerSkillRoutes(
           : error instanceof SkillImportError
             ? 400
             : 500;
-      return reply.code(status).send(
-        applicationErrorResponseSchema.parse({
-          error: {
-            code:
-              error instanceof SkillServiceError ||
-              (error instanceof SkillImportError &&
-                error.code.startsWith("import_"))
-                ? error.code
-                : code,
-            message:
-              error instanceof SkillServiceError ||
-              error instanceof SkillImportError
-                ? error.message
-                : "Unable to complete skill operation.",
-          },
-        }),
-      );
+      return sendDomainError(reply, status, {
+        code:
+          error instanceof SkillServiceError ||
+          (error instanceof SkillImportError &&
+            error.code.startsWith("import_"))
+            ? error.code
+            : code,
+        message:
+          error instanceof SkillServiceError ||
+          error instanceof SkillImportError
+            ? error.message
+            : "Unable to complete skill operation.",
+      });
     }
   }
   const id = (request: FastifyRequest) => (request.params as { id: string }).id;

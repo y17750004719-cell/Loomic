@@ -29,7 +29,6 @@ it("skips auto in the density scale and keeps unsupported resolutions disabled",
       />
     </fieldset>,
   );
-  expect(screen.getByRole("group", { name: "分辨率" })).toHaveClass("min-w-0");
   expect(container.querySelector("fieldset fieldset")).toBeNull();
   const buttons = screen.getAllByRole("button");
   expect(

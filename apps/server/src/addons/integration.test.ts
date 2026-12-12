@@ -1,3 +1,5 @@
+import { ZhenzhenVideoError } from "@loomic/addon-zhenzhen/server/errors";
+import { videoGenerationPayloadSchema } from "@loomic/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type SubmitVideoJobFn,
@@ -10,7 +12,12 @@ import {
   clearProviders,
   getAvailableVideoModels,
 } from "../generation/providers/registry.js";
-import { prepareCanonicalVideoRequest } from "../generation/video-request-service.js";
+import { GenerationError } from "../generation/utils.js";
+import {
+  fromVideoJobPayload,
+  prepareCanonicalVideoRequest,
+} from "../generation/video-request-service.js";
+import { bridgeAddon } from "./registry.js";
 
 afterEach(clearProviders);
 const native = "seedance-2.5-standard-draft-to-video";
@@ -86,4 +93,61 @@ describe("configured add-on models through the host registry", () => {
     register(false);
     expect(getAvailableVideoModels()).toEqual([]);
   });
+});
+
+it("translates coded addon failures at the host boundary", async () => {
+  const error = new ZhenzhenVideoError(
+    "fixture",
+    "invalid_input",
+    "Invalid video options",
+  );
+  const plain = new Error("Other failure");
+  const provider = bridgeAddon({
+    name: "addon/video",
+    validate() {
+      throw error;
+    },
+    async submit() {
+      throw error;
+    },
+    async poll() {
+      throw plain;
+    },
+  });
+  const expected = {
+    name: "GenerationError",
+    provider: "addon/video",
+    code: "invalid_input",
+    message: "Invalid video options",
+  };
+  expect(() => provider.validate()).toThrow(GenerationError);
+  expect(() => provider.validate()).toThrow(expect.objectContaining(expected));
+  await expect(provider.submit()).rejects.toMatchObject(expected);
+  await expect(provider.poll()).rejects.toBe(plain);
+});
+
+it("reads retired video job payloads without routing them to an addon", () => {
+  register();
+  const stored = videoGenerationPayloadSchema.parse({
+    model: "openai/legacy:sora-2",
+    prompt: "Animate this",
+    duration: 4,
+    resolution: "720p",
+    aspect_ratio: "16:9",
+    input_video: "https://fixture.test/clip.mp4",
+    enable_audio: false,
+    provider_options: { legacy: { author: "test" } },
+  });
+  const request = fromVideoJobPayload(stored);
+  expect(request).toMatchObject({
+    model: stored.model,
+    duration: 4,
+    aspectRatio: "16:9",
+    inputVideo: stored.input_video,
+    enableAudio: false,
+    providerOptions: stored.provider_options,
+  });
+  expect(() => prepareCanonicalVideoRequest(request)).toThrow(
+    expect.objectContaining({ code: "model_not_found" }),
+  );
 });

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import type { CanvasNodeUi } from "@loomic/addon-sdk";
 import {
   act,
@@ -79,40 +78,6 @@ it("marks connected ports, including legacy image edges, until the last edge is 
   );
   expect(output).not.toHaveAttribute("data-connected");
   expect(legacyInput).not.toHaveAttribute("data-connected");
-});
-
-it("shows plus icons only when idle and keeps connection dots at the handle center", () => {
-  const css = readFileSync("src/app/workflow/workflow.css", "utf8");
-  const idleOnly =
-    ".workflow-flow:not(:has(.react-flow__connection, .react-flow__handle:is(.connectingfrom, .clickconnecting)))";
-  const plusRules = css.match(
-    /[^{}]+\{[^{}]*--workflow-handle-plus-opacity: 1;[^{}]*\}/g,
-  );
-  expect(plusRules).toHaveLength(2);
-  expect(plusRules?.[0]).toContain(
-    ".react-flow__node:is(:hover, :focus-visible)",
-  );
-  for (const rule of plusRules ?? []) expect(rule).toContain(idleOnly);
-  expect(css).not.toContain('[data-connection-candidate="valid"]');
-
-  const plus = css.match(
-    /\.workflow-flow \.workflow-handle::after \{([^}]*)\}/,
-  )?.[1];
-  expect(plus).toContain("transform 360ms cubic-bezier(0.16, 1, 0.3, 1)");
-  expect(plus).toContain("opacity 280ms cubic-bezier(0.16, 1, 0.3, 1)");
-  expect(plus).not.toMatch(/transform:[^;]*scale\(/);
-  expect(css).toMatch(
-    /\.workflow-handle:is\(\[data-connected="true"\], \.connectingfrom, \.clickconnecting, \.connectingto\.valid\)\s*> \.workflow-handle-dot\s*\{\s*opacity: 1;\s*visibility: visible;/,
-  );
-  expect(css).toMatch(
-    /\.workflow-handle-dot\s*\{[^}]*top: 50%;\s*left: 50%;[^}]*transform: translate\(-50%, -50%\)/,
-  );
-  expect(css).toMatch(
-    /\.workflow-handle\.connectingto\.valid > \.workflow-handle-dot\s*\{[^}]*box-shadow:/,
-  );
-  expect(css).toMatch(
-    /@media \(prefers-reduced-motion: reduce\)\s*\{[^{}]*\.workflow-handle::after,[^{}]*\.workflow-handle-dot,[^{}]*\{\s*transition: none;/,
-  );
 });
 
 it("marks only opposite eligible ports for dragging and click connection without pointer-driven renders", () => {

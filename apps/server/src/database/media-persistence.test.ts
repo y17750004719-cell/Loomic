@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOCAL_USER_ID, LOCAL_WORKSPACE_ID } from "@loomic/shared";
 import { expect, it } from "vitest";
+import { ONE_PIXEL_PNG } from "../../test/helpers/provider-fixtures.js";
 import { restoreJobMedia } from "../features/uploads/inline-media.js";
 import { createUploadService } from "../features/uploads/upload-service.js";
 import { createLocalClient } from "../local-client.js";
@@ -34,10 +35,7 @@ it("stores only references on new writes, deduplicates uploads against existing 
       .select("id")
       .single();
     assert(session.data);
-    const bytes = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
+    const bytes = Buffer.from(ONE_PIXEL_PNG, "base64");
     const image = `data:image/png;base64,${bytes.toString("base64")}`;
     const message = await client
       .from("chat_messages")

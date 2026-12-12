@@ -27,10 +27,6 @@ describe("custom provider IDs", () => {
   it.each([
     "deepseek",
     "DeepSeek",
-    "google-vertex",
-    "replicate",
-    "metaso",
-    "volces",
     "builtin",
     "custom",
     "conn-1234",

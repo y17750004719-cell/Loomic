@@ -36,7 +36,22 @@ export interface SettingsHost {
       size?: "icon-sm" | "sm";
     }
   >;
-  Input: ComponentType<InputHTMLAttributes<HTMLInputElement>>;
+  ProviderModelsField: ComponentType<
+    Pick<
+      InputHTMLAttributes<HTMLInputElement>,
+      "aria-label" | "value" | "onChange"
+    >
+  >;
+  ProviderApiKeyField: ComponentType<{
+    id: string;
+    value: string;
+    keyPreview?: string | undefined;
+    clearPending: boolean;
+    onChange(value: string): void;
+    onClear(): void;
+    help: string;
+  }>;
+  parseModelListText(text: string): string[];
   ModelsList: ComponentType<{
     models: string[];
     classify?: (model: string) => "chat" | "image" | "video";

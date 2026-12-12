@@ -518,20 +518,8 @@ function extractOutput(
   hasArtifacts: boolean,
   mediaTool: boolean,
 ): Record<string, unknown> | undefined {
-  let text = "";
-  if (ToolMessageClass.isInstance(output)) {
-    text = extractChunkText(output);
-  } else if (typeof output === "string") {
-    text = output;
-  } else if (output && typeof output === "object") {
-    text = JSON.stringify(output);
-  }
-
-  const parsed = tryParseJson(text);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    return undefined;
-
-  const unwrapped = unwrapCommandOutput(parsed as Record<string, unknown>);
+  const unwrapped = parseToolOutputRecord(output);
+  if (!unwrapped) return undefined;
 
   // Strip artifact keys if artifacts were extracted
   const result: Record<string, unknown> = {};
@@ -563,41 +551,37 @@ function extractOutput(
   return result;
 }
 
-function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
-  let text = "";
-  if (ToolMessageClass.isInstance(output)) {
-    text = extractChunkText(output);
-  } else if (typeof output === "string") {
-    text = output;
-  } else if (output && typeof output === "object") {
-    text = JSON.stringify(output);
-  }
-
+function parseToolOutputRecord(output: unknown) {
+  const text = ToolMessageClass.isInstance(output)
+    ? extractChunkText(output)
+    : typeof output === "string"
+      ? output
+      : isRecord(output)
+        ? JSON.stringify(output)
+        : "";
   const parsed = tryParseJson(text);
-  if (!parsed || typeof parsed !== "object") return undefined;
+  // LangChain Command responses carry the structured result in update.messages.
+  return isRecord(parsed) && !Array.isArray(parsed)
+    ? unwrapCommandOutput(parsed)
+    : undefined;
+}
 
-  // If this is a LangChain Command object (from sub-agent), dig into
-  // update.messages[0].kwargs.content to find the real structured response.
-  const unwrapped = unwrapCommandOutput(parsed as Record<string, unknown>);
-
+function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
+  const record = parseToolOutputRecord(output);
+  if (!record) return undefined;
   const artifacts: ToolArtifact[] = [];
-  const record = unwrapped;
+  const metadata = Object.fromEntries(
+    ["canvasNodeId", "canvasInsertError", "assetId", "jobId"].flatMap((key) =>
+      typeof record[key] === "string" ? [[key, record[key]]] : [],
+    ),
+  );
 
   // New format: sub-agent structured response with a media URL.
   if (typeof record.url === "string" && record.url.length > 0) {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
-      ...(typeof record.canvasNodeId === "string"
-        ? { canvasNodeId: record.canvasNodeId }
-        : {}),
-      ...(typeof record.canvasInsertError === "string"
-        ? { canvasInsertError: record.canvasInsertError }
-        : {}),
+      ...metadata,
       url: record.url,
-      ...(typeof record.assetId === "string"
-        ? { assetId: record.assetId }
-        : {}),
-      ...(typeof record.jobId === "string" ? { jobId: record.jobId } : {}),
       mimeType: (record.mimeType as string) ?? "image/png",
       width: typeof record.width === "number" ? record.width : 512,
       height: typeof record.height === "number" ? record.height : 512,
@@ -615,17 +599,8 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   if (artifacts.length === 0 && typeof record.imageUrl === "string") {
     const candidate: Record<string, unknown> = {
       type: "image" as const,
-      ...(typeof record.canvasNodeId === "string"
-        ? { canvasNodeId: record.canvasNodeId }
-        : {}),
-      ...(typeof record.canvasInsertError === "string"
-        ? { canvasInsertError: record.canvasInsertError }
-        : {}),
+      ...metadata,
       url: record.imageUrl,
-      ...(typeof record.assetId === "string"
-        ? { assetId: record.assetId }
-        : {}),
-      ...(typeof record.jobId === "string" ? { jobId: record.jobId } : {}),
       mimeType: record.mimeType,
       width: record.width,
       height: record.height,
@@ -643,16 +618,7 @@ function extractArtifacts(output: unknown): ToolArtifact[] | undefined {
   if (typeof record.videoUrl === "string" && record.videoUrl.length > 0) {
     const candidate: Record<string, unknown> = {
       type: "video" as const,
-      ...(typeof record.assetId === "string"
-        ? { assetId: record.assetId }
-        : {}),
-      ...(typeof record.jobId === "string" ? { jobId: record.jobId } : {}),
-      ...(typeof record.canvasNodeId === "string"
-        ? { canvasNodeId: record.canvasNodeId }
-        : {}),
-      ...(typeof record.canvasInsertError === "string"
-        ? { canvasInsertError: record.canvasInsertError }
-        : {}),
+      ...metadata,
       url: record.videoUrl,
       mimeType: (record.mimeType as string) ?? "video/mp4",
       width: typeof record.width === "number" ? record.width : 1280,

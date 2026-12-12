@@ -1,8 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
 import {
-  SEEDREAM_5_5_CUSTOM_SIZE_BOUNDS,
-  getOpenAIImageCapabilities,
+  IMAGE_ASPECT_RATIO_AUTO,
+  resolveImageCapabilitiesForProtocol,
 } from "@loomic/shared";
 import {
   cleanup,
@@ -34,12 +34,30 @@ describe("custom provider rules in settings", () => {
     provider: "relay",
     displayName: "premium",
     description: "",
-    optionsProvider: "openai",
-    supportsOutputFormat: true,
-    supportsGifAnimation: true,
-    imageCapabilities: getOpenAIImageCapabilities("gpt-image-2.6-flare")
-      .imageCapabilities,
+    protocol: "openai-image",
+
+    imageCapabilities: resolveImageCapabilitiesForProtocol(
+      "gpt-image-2.6-flare",
+      "openai",
+    ),
   };
+  it("recovers automatic framing for a saved node before the catalogue loads", () => {
+    const model = "relay/images:dall-e-3";
+    expect(
+      normalizeWorkflowImageSettings(
+        model,
+        undefined,
+        {
+          aspectRatio: IMAGE_ASPECT_RATIO_AUTO,
+          resolution: "2k",
+        },
+        "text-to-image",
+      ),
+    ).toMatchObject({ aspectRatio: IMAGE_ASPECT_RATIO_AUTO });
+    expect(
+      resolveImageOptionsForModel({ model, resolution: "1k" }).resolution,
+    ).toBe("1k");
+  });
   it("uses reference model capabilities throughout settings without replacing the alias", () => {
     expect(getImageParameterChoices(alias.id, alias).qualities).toContain(
       "max",
@@ -94,7 +112,6 @@ describe("custom provider rules in settings", () => {
       displayName: "Seedream 5.5",
       description: "",
       provider: "relay",
-      supportsOutputFormat: true,
     };
     expect(getImageParameterChoices(seedream.id, seedream).qualities).toEqual(
       [],
@@ -107,21 +124,12 @@ describe("custom provider rules in settings", () => {
       displayName: "Seedream 5.5",
       description: "",
       provider: "relay",
-      optionsProvider: "openai",
-      supportsOutputFormat: true,
-      imageCapabilities: {
-        outputFormats: ["png", "jpg"] as const,
-        qualities: [],
-        resolutions: ["1k", "1.5k", "2k", "auto"] as const,
-        defaultResolution: "2k",
-        inputModes: ["text-to-image", "image-to-image"] as const,
-        maxInputImages: 10,
-        maxOutputs: 1,
-        backgrounds: ["auto", "opaque", "transparent"] as const,
-        supportsOutputCompression: false,
-        supportsCustomSize: true,
-        customSize: SEEDREAM_5_5_CUSTOM_SIZE_BOUNDS,
-      },
+      protocol: "openai-image",
+
+      imageCapabilities: resolveImageCapabilitiesForProtocol(
+        "seedream-v5.5",
+        "openai",
+      ),
     } as const;
     expect(getImageParameterChoices(model.id, model)).toMatchObject({
       formats: ["png", "jpg"],
@@ -162,7 +170,7 @@ describe("custom provider rules in settings", () => {
       displayName: "Nano Banana 2.1",
       description: "",
       provider: "relay/image-gemini",
-      optionsProvider: "gemini",
+      protocol: "gemini",
       imageCapabilities: {
         outputFormats: ["png"],
         qualities: [],
@@ -186,7 +194,7 @@ describe("custom provider rules in settings", () => {
       displayName: "Nano Banana Pro",
       description: "",
       provider: "relay",
-      optionsProvider: "openai",
+      protocol: "openai-image",
       imageCapabilities: {
         outputFormats: [],
         qualities: ["auto", "low", "medium", "high"],
@@ -229,10 +237,7 @@ describe("custom provider rules in settings", () => {
       displayName: "G v2.6 Flare",
       description: "",
       provider: "zhenzhen",
-      optionsProvider: "zhenzhen",
-      supportsOutputFormat: true,
-      supportsGifAnimation: true,
-      supportsSvgOutput: true,
+      protocol: "openai-image",
     };
     expect(
       getImageParameterChoices(model.id, model, "text-to-image").formats,
@@ -259,6 +264,31 @@ describe("custom provider rules in settings", () => {
     expect(onChange).toHaveBeenLastCalledWith({ moderation: "low" });
     expect(screen.queryByLabelText("参考图保真度")).not.toBeInTheDocument();
   });
+  it("clears an invalid pixel-size draft on blur and applies output compression", () => {
+    const onChange = vi.fn();
+    render(
+      <CapabilityImageSettings
+        model={alias}
+        value={{ size: "1536x864", outputFormat: "webp" }}
+        onChange={onChange}
+      />,
+    );
+    const size = screen.getByLabelText("请求尺寸");
+    fireEvent.change(size, { target: { value: "1536x" } });
+    expect(size).toHaveValue("1536x");
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.blur(size);
+    expect(size).toHaveValue("1536x864");
+    fireEvent.change(screen.getByRole("slider", { name: "输出压缩" }), {
+      target: { value: "70" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith({
+      size: "1536x864",
+      outputFormat: "webp",
+      outputCompression: 70,
+    });
+  });
+
   it("keeps SVG model and reasoning settings in the shared output options", () => {
     const onChange = vi.fn();
     const { rerender } = render(
@@ -294,6 +324,41 @@ describe("custom provider rules in settings", () => {
       svg: { model: "gpt-5.4-mini", reasoning: { effort: "high" } },
     });
   });
+  it("applies complexity to still images and frame count to GIF", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <CapabilityImageSettings
+        model={alias}
+        value={{ outputFormat: "png" }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "复杂度" })).getByRole(
+        "button",
+        { name: "中" },
+      ),
+    );
+    expect(onChange).toHaveBeenLastCalledWith({
+      outputFormat: "png",
+      complexity: "medium",
+    });
+    rerender(
+      <CapabilityImageSettings
+        model={alias}
+        value={{ outputFormat: "gif" }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.change(screen.getByRole("slider", { name: "GIF 帧数" }), {
+      target: { value: "6" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith({
+      outputFormat: "gif",
+      frameCount: 6,
+    });
+  });
+
   it("allows replacing the GIF duration without restoring the previous value mid-edit", () => {
     const onChange = vi.fn();
     render(
@@ -343,11 +408,11 @@ it.each(["openai", "zhenzhen"] as const)(
       provider,
       displayName: native,
       description: "",
-      optionsProvider: provider,
-      imageCapabilities: (provider === "openai"
-        ? getOpenAIImageCapabilities(native)
-        : getZhenzhenImageCapabilities(native)
-      ).imageCapabilities,
+      protocol: "openai-image" as const,
+      imageCapabilities:
+        provider === "openai"
+          ? resolveImageCapabilitiesForProtocol(native, "openai")
+          : getZhenzhenImageCapabilities(native).imageCapabilities,
     };
     const update = vi.fn();
     function Harness() {
@@ -459,7 +524,7 @@ it.each(["openai", "zhenzhen"] as const)(
         : "zhenzhen-image-g-v2.6-flare";
     const imageCapabilities =
       provider === "openai"
-        ? getOpenAIImageCapabilities(native).imageCapabilities
+        ? resolveImageCapabilitiesForProtocol(native, "openai")
         : getZhenzhenImageCapabilities(native).imageCapabilities;
     const model = {
       id: native,

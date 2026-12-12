@@ -41,7 +41,6 @@ const SEEDREAM_WIRE: OpenAIImageWireSpec = {
   inputTransport: "generations-json",
   inputImageEncoding: "data-uri-array",
   omitAutoSize: true,
-  optionsProvider: "openai",
 };
 
 export const SEEDREAM_LAYER_DECOMPOSITION_PROFILE: ImageModelProfile = {
@@ -84,7 +83,6 @@ export const SEEDREAM_5_5_PROFILE: ImageModelProfile = {
     inputModes: ["text-to-image", "image-to-image"],
     maxInputImages: 10,
     maxOutputs: 1,
-    transparentBackground: true,
     backgrounds: ["auto", "opaque", "transparent"],
     supportsCustomSize: true,
     customSize: SEEDREAM_5_5_CUSTOM_SIZE_BOUNDS,

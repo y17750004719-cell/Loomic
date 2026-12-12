@@ -1,27 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { mockDbQuery } from "../../test/helpers/mock-db.js";
 
 import { loadWorkspaceSkills } from "./workspace-skills.js";
 
 function query(result: unknown, reject = false) {
-  // biome-ignore lint/suspicious/noExplicitAny: dynamic Supabase query test double
-  const q: Record<string, any> = {};
-  q.select = vi.fn(() => q);
-  q.eq = vi.fn(() => q);
-  q.in = vi.fn(() => q);
-  // biome-ignore lint/suspicious/noThenProperty: Supabase builders are thenable
-  q.then = (
-    resolve: (value: unknown) => unknown,
-    reject?: (reason: unknown) => unknown,
-  ) =>
-    Promise.resolve(reject ? (reject as never) : result).then(() =>
-      resolve(result),
-    );
-  q.maybeSingle = reject
-    ? vi.fn(async () => {
-        throw new Error("join unavailable");
-      })
-    : vi.fn(async () => result);
-  return q;
+  return mockDbQuery(
+    result,
+    reject ? new Error("join unavailable") : undefined,
+  );
 }
 
 describe("workspace skills loader", () => {

@@ -156,7 +156,7 @@ describe("generate_image schema", () => {
       provider: "ZHENZHEN/z-image",
       displayName: "Sunburst",
       description: "ZHENZHEN",
-      optionsProvider: "zhenzhen",
+      protocol: "openai-image",
     };
     const tool = createImageGenerateTool({
       submitImageJob: submit,
@@ -191,7 +191,6 @@ describe("generate_image schema", () => {
         provider: "relay",
         displayName: "Flare",
         description: "GIF model",
-        supportsGifAnimation: true,
       };
       registerImageProvider({
         name: model.provider,

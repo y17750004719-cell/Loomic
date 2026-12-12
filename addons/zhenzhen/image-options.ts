@@ -285,10 +285,6 @@ export function getZhenzhenImageCapabilities(model: string) {
       maxOutputs: 1,
     };
     return {
-      supportsOutputFormat: isLayerModel,
-      supportsGifAnimation: false,
-      supportsSvgOutput: false,
-      supportsComplexity: false,
       maxInputImages,
       resolutions,
       imageCapabilities,
@@ -296,10 +292,9 @@ export function getZhenzhenImageCapabilities(model: string) {
   }
   const is26 = /^zhenzhen-image-g-v2\.6-(flare|sunburst|lowprice)$/.test(id);
   const isOfficial = /^zhenzhen-image-g-v2\.[56]-(flare|sunburst)$/.test(id);
-  const supportsOutputFormat = is26 || isOfficial;
-  const supportsComplexity = /^zhenzhen-image-g-v2\.6-(flare|sunburst)$/.test(
-    id,
-  );
+  const hasOutputFormats = is26 || isOfficial;
+  const hasComplexityControls =
+    /^zhenzhen-image-g-v2\.6-(flare|sunburst)$/.test(id);
   const isImageG = id.startsWith("zhenzhen-image-g-");
   const isLowprice = isImageG && id.endsWith("-lowprice");
   const supportsExactSize = is26 || isOfficial;
@@ -324,7 +319,7 @@ export function getZhenzhenImageCapabilities(model: string) {
       : isImageG
         ? { providerAspectRatio: "size-auto" as const }
         : {}),
-    outputFormats: supportsOutputFormat
+    outputFormats: hasOutputFormats
       ? ["png", "jpg", "webp", ...(is26 ? (["gif", "svg"] as const) : [])]
       : [],
     qualities: isNanoBanana
@@ -345,9 +340,8 @@ export function getZhenzhenImageCapabilities(model: string) {
           ...(isOfficial ? { supportsCustomSize: true } : {}),
         }
       : {}),
-    ...(supportsOutputFormat
+    ...(hasOutputFormats
       ? {
-          transparentBackground: true,
           backgrounds: ["auto", "opaque", "transparent"],
           supportsOutputCompression: true,
           moderationLevels: ["auto", "low"],
@@ -371,14 +365,14 @@ export function getZhenzhenImageCapabilities(model: string) {
             "svg",
             "frame_count",
             "frame_duration_ms",
-            ...(supportsComplexity
+            ...(hasComplexityControls
               ? ["complexity", "mask_url", "markup_url"]
               : []),
           ],
-          ...(supportsComplexity ? { supportsEditMask: true } : {}),
+          ...(hasComplexityControls ? { supportsEditMask: true } : {}),
         }
       : {}),
-    ...(supportsComplexity
+    ...(hasComplexityControls
       ? { complexityLevels: ["low", "medium", "high"] as const }
       : {}),
     ...(is26
@@ -411,10 +405,6 @@ export function getZhenzhenImageCapabilities(model: string) {
       : {}),
   };
   return {
-    supportsOutputFormat,
-    supportsGifAnimation: is26,
-    supportsSvgOutput: is26,
-    supportsComplexity,
     maxInputImages,
     resolutions,
     imageCapabilities,

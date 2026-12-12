@@ -1,10 +1,15 @@
 import {
+  type DiscoveredModelMetadata,
+  type FetchModelsResponse,
   type ModelRules,
+  type ProviderSettingsConnection,
+  type ProviderSettingsResponse,
   classifyConnectionModel,
   classifyModel,
 } from "@loomic/shared";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { requireAuth } from "./route-helpers.js";
 
 import {
   classifyProviderModel,
@@ -227,23 +232,13 @@ async function fetchModelsFromProvider(
   }
 }
 
-type DiscoveredModelMetadata = {
-  id: string;
-  connectionId: string;
-  displayName?: string | undefined;
-  inputTokenLimit?: number | undefined;
-  outputTokenLimit?: number | undefined;
-  supportedGenerationMethods?: string[] | undefined;
-  thinking?: boolean | undefined;
-};
-
 function modelDiscoveryResponse(
   rawModels: string[],
   failures: Array<{ connectionId: string; message: string }>,
   metadata: DiscoveredModelMetadata[] = [],
   rules?: ModelRules,
   classify?: (model: string) => "chat" | "image" | "video",
-) {
+): FetchModelsResponse {
   const raw = [...new Set(rawModels)];
   const models = {
     chat: [] as string[],
@@ -274,7 +269,7 @@ export async function registerProviderSettingsRoutes(
 ) {
   function providerSettingsResponse(
     connections = options.store.getConnections(),
-  ) {
+  ): ProviderSettingsResponse {
     return {
       providers: connections
         .filter((connection) => options.store.isConnectionEnabled(connection))
@@ -290,15 +285,20 @@ export async function registerProviderSettingsRoutes(
     };
   }
 
+  const findConnection = (connectionId: string) =>
+    options.store
+      .getConnections()
+      .find((item) => item.connectionId === connectionId);
+
   app.get("/api/provider-settings", async (request, reply) => {
-    const user = await options.auth.authenticate(request);
-    if (!user) return sendUnauthorized(reply);
+    const user = await requireAuth(options.auth, request, reply);
+    if (!user) return reply;
     return reply.send(providerSettingsResponse());
   });
 
   app.get("/api/provider-settings/models", async (request, reply) => {
-    const user = await options.auth.authenticate(request);
-    if (!user) return sendUnauthorized(reply);
+    const user = await requireAuth(options.auth, request, reply);
+    if (!user) return reply;
     const parsedQuery = fetchModelsQuerySchema.safeParse(request.query);
     if (!parsedQuery.success) {
       return reply
@@ -385,8 +385,8 @@ export async function registerProviderSettingsRoutes(
   app.post<{ Body: unknown }>(
     "/api/provider-settings/models/preview",
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
       const parsed = temporaryConnectionSchema.safeParse(request.body);
       if (!parsed.success) {
         return reply
@@ -430,17 +430,15 @@ export async function registerProviderSettingsRoutes(
   app.patch<{ Params: { connectionId: string }; Body: unknown }>(
     "/api/provider-settings/connections/:connectionId",
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
       const parsed = importModelsSchema.safeParse(request.body);
       if (!parsed.success) {
         return reply
           .code(400)
           .send({ message: "Models must be a non-empty array of model IDs." });
       }
-      const connection = options.store
-        .getConnections()
-        .find((item) => item.connectionId === request.params.connectionId);
+      const connection = findConnection(request.params.connectionId);
       if (!connection || !options.store.isConnectionEnabled(connection)) {
         return reply
           .code(404)
@@ -492,8 +490,8 @@ export async function registerProviderSettingsRoutes(
   app.post<{ Body: unknown }>(
     "/api/provider-settings/connections",
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
       const parsed = createSchema.safeParse(request.body);
       if (!parsed.success || !isKnownProviderProtocol(parsed.data.protocol))
         return reply.code(400).send({ message: "Invalid provider settings." });
@@ -509,12 +507,8 @@ export async function registerProviderSettingsRoutes(
       } catch (error) {
         if (
           error instanceof Error &&
-          error.message.startsWith("Invalid provider settings")
-        )
-          return reply.code(400).send({ message: error.message });
-        if (
-          error instanceof Error &&
-          error.message.startsWith("Unknown provider ID")
+          (error.message.startsWith("Invalid provider settings") ||
+            error.message.startsWith("Unknown provider ID"))
         )
           return reply.code(400).send({ message: error.message });
         if (
@@ -539,8 +533,8 @@ export async function registerProviderSettingsRoutes(
   app.put<{ Body: unknown }>(
     "/api/provider-settings",
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const parsed = updateSchema.safeParse(request.body);
       if (!parsed.success) {
@@ -598,11 +592,9 @@ export async function registerProviderSettingsRoutes(
   app.delete<{ Params: { connectionId: string } }>(
     "/api/provider-settings/:connectionId",
     async (request, reply) => {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthorized(reply);
-      const connection = options.store
-        .getConnections()
-        .find((item) => item.connectionId === request.params.connectionId);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
+      const connection = findConnection(request.params.connectionId);
       if (connection && !options.store.isConnectionEnabled(connection))
         return reply
           .code(404)
@@ -634,7 +626,9 @@ export async function registerProviderSettingsRoutes(
   );
 }
 
-function publicProvider(provider: ProviderConnection) {
+function publicProvider(
+  provider: ProviderConnection,
+): ProviderSettingsConnection {
   const { apiKey, ...settings } = provider;
   return {
     ...settings,
@@ -680,13 +674,4 @@ function maskSecret(secret: string | undefined) {
   // Short keys must stay fully masked so the visible ends never reveal the whole key.
   if (secret.length <= 12) return "********";
   return `${secret.slice(0, 8)}********${secret.slice(-4)}`;
-}
-
-function sendUnauthorized(reply: FastifyReply) {
-  return reply.code(401).send({
-    error: {
-      code: "unauthorized",
-      message: "Missing or invalid bearer token.",
-    },
-  });
 }

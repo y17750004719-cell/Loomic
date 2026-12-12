@@ -11,19 +11,20 @@ import {
 } from "../../../storage/local-assets.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
-import { restoreJobMedia } from "../../uploads/inline-media.js";
-import {
-  localAssetUrl,
-  readLocalAsset,
-  writeLocalAsset,
-} from "../../uploads/upload-service.js";
+import { localAssetUrl } from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
-import { remoteCancellation } from "./remote-cancellation.js";
 import {
   readMp4FileMetadata,
   readMp4Metadata,
   resolveAsyncVideo,
 } from "./async-video.js";
+import {
+  executorHeartbeat,
+  findGeneratedAsset,
+  restoreExecutorMedia,
+  writeGeneratedBuffer,
+} from "./executor-shared.js";
+import { remoteCancellation } from "./remote-cancellation.js";
 
 registerExecutor(
   "video_generation",
@@ -73,48 +74,21 @@ registerExecutor(
     };
 
     if (payload.input_images?.length) {
-      payload.input_images = await restoreJobMedia(
+      payload.input_images = await restoreExecutorMedia(
+        ctx,
         payload.input_images,
-        ctx.env.localStorageRoot,
-        (id) => {
-          const row = ctx
-            .getAdminClient()
-            .database.sqlite.prepare(
-              "SELECT data FROM asset_objects WHERE id=?",
-            )
-            .get(id) as { data: string } | undefined;
-          return row ? JSON.parse(row.data) : undefined;
-        },
       );
     }
     if (payload.input_video) {
-      payload.input_video = await restoreJobMedia(
+      payload.input_video = await restoreExecutorMedia(
+        ctx,
         payload.input_video,
-        ctx.env.localStorageRoot,
-        (id) => {
-          const row = ctx
-            .getAdminClient()
-            .database.sqlite.prepare(
-              "SELECT data FROM asset_objects WHERE id=?",
-            )
-            .get(id) as { data: string } | undefined;
-          return row ? JSON.parse(row.data) : undefined;
-        },
       );
     }
     if (payload.provider_options)
-      payload.provider_options = await restoreJobMedia(
+      payload.provider_options = await restoreExecutorMedia(
+        ctx,
         payload.provider_options,
-        ctx.env.localStorageRoot,
-        (id) => {
-          const row = ctx
-            .getAdminClient()
-            .database.sqlite.prepare(
-              "SELECT data FROM asset_objects WHERE id=?",
-            )
-            .get(id) as { data: string } | undefined;
-          return row ? JSON.parse(row.data) : undefined;
-        },
       );
     if (typeof payload.prompt !== "string")
       throw new Error(`Job ${jobId} has no prompt in payload`);
@@ -167,9 +141,7 @@ registerExecutor(
     // Renew VT every 120s (roughly half of the 300s video queue VT) to prevent
     // the message from becoming visible during long video generation.
     const VIDEO_VT_SECONDS = 300;
-    const heartbeatTimer = setInterval(() => {
-      ctx.renewVt(VIDEO_VT_SECONDS);
-    }, 120_000);
+    const heartbeatTimer = executorHeartbeat(ctx, VIDEO_VT_SECONDS, 120_000);
 
     try {
       lap("replicate_call_start");
@@ -205,7 +177,6 @@ registerExecutor(
 
       const ext = generated.mimeType === "video/webm" ? "webm" : "mp4";
       const objectPath = `${workspaceId}/generated/${jobId}.${ext}`;
-      const localMode = ctx.env.authMode === "local";
       let bytes = 0;
       let buffer: Buffer | undefined;
       if (generated.url === stagedOutput) {
@@ -237,19 +208,13 @@ registerExecutor(
         }
         if (!response.body) throw new Error("Video download returned no body");
         const download = boundedVideoDownload(response.body, signal);
-        if (localMode) {
-          bytes = await writeClaimedAsset(
-            admin.database,
-            "project-assets",
-            objectPath,
-            download,
-            signal,
-          );
-        } else {
-          const chunks = [];
-          for await (const chunk of download) chunks.push(chunk);
-          buffer = Buffer.concat(chunks);
-        }
+        bytes = await writeClaimedAsset(
+          admin.database,
+          "project-assets",
+          objectPath,
+          download,
+          signal,
+        );
       }
       if (buffer) {
         bytes = buffer.length;
@@ -267,50 +232,13 @@ registerExecutor(
       await cancellation?.observe("succeeded");
       lap("video_download_done");
 
-      if (buffer && localMode) {
-        try {
-          await (ctx.assetStorage?.write(
-            "project-assets",
-            objectPath,
-            buffer,
-          ) ??
-            writeLocalAsset(
-              ctx.env.localStorageRoot,
-              "project-assets",
-              objectPath,
-              buffer,
-            ));
-        } catch (error) {
-          if (
-            (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-            !buffer.equals(
-              await readLocalAsset(
-                ctx.env.localStorageRoot,
-                "project-assets",
-                objectPath,
-              ),
-            )
-          )
-            throw error;
-        }
-      } else if (buffer) {
-        const { error: uploadError } = await admin.storage
-          .from("project-assets")
-          .upload(objectPath, buffer, {
-            contentType: generated.mimeType ?? "video/mp4",
-            upsert: true,
-          });
-        if (uploadError)
-          throw new Error(`Storage upload failed: ${uploadError.message}`);
+      if (buffer) {
+        await writeGeneratedBuffer(ctx, objectPath, buffer);
       }
       lap("storage_upload_done");
 
-      const { data: existingAsset, error: lookupError } = await admin
-        .from("asset_objects")
-        .select("id")
-        .eq("bucket", "project-assets")
-        .eq("object_path", objectPath)
-        .maybeSingle();
+      const { data: existingAsset, error: lookupError } =
+        await findGeneratedAsset(admin, objectPath);
       if (lookupError)
         throw new Error(
           `Failed to look up video asset: ${lookupError.message}`,
@@ -340,12 +268,10 @@ registerExecutor(
       }
       lap("asset_record_done");
 
-      const signedUrl = localMode
-        ? localAssetUrl(`http://localhost:${ctx.env.port}`, assetId)
-        : await createSignedUrl(admin, objectPath);
-      if (!signedUrl) {
-        throw new Error("Storage signed URL failed: no URL returned");
-      }
+      const signedUrl = localAssetUrl(
+        `http://localhost:${ctx.env.port}`,
+        assetId,
+      );
 
       lap("total");
       const mediaResult = {
@@ -388,21 +314,6 @@ registerExecutor(
     }
   },
 );
-
-async function createSignedUrl(
-  admin: ReturnType<ExecutorContext["getAdminClient"]>,
-  objectPath: string,
-): Promise<string> {
-  const { data, error } = await admin.storage
-    .from("project-assets")
-    .createSignedUrl(objectPath, 3600);
-  if (error || !data?.signedUrl) {
-    throw new Error(
-      `Storage signed URL failed: ${error?.message ?? "no URL returned"}`,
-    );
-  }
-  return data.signedUrl;
-}
 
 async function* boundedVideoDownload(
   body: ReadableStream<Uint8Array>,

@@ -2,18 +2,7 @@ export const CUSTOM_PROVIDER_ID_PATTERN = /^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/;
 export const CUSTOM_PROVIDER_ID_MAX_LENGTH = 64;
 
 const RESERVED_PROVIDER_IDS = new Set(
-  [
-    "deepseek",
-    "google",
-    "google-official",
-    "google-vertex",
-    "vertex",
-    "replicate",
-    "metaso",
-    "volces",
-    "builtin",
-    "custom",
-  ].map(normalizeProviderEnvKey),
+  ["deepseek", "google", "builtin", "custom"].map(normalizeProviderEnvKey),
 );
 
 export function normalizeProviderEnvKey(value: string) {

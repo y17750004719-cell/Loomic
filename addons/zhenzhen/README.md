@@ -11,7 +11,6 @@ addons/zhenzhen/
 ├── models.ts                # 自己的模型分类
 ├── image-types.ts           # 自己的图片能力与请求类型
 ├── image-options.ts         # 图片参数规则与尺寸计算
-├── legacy-image-options.ts  # 旧保存字段迁移
 ├── model-baseline.json      # 官方文档核验后的 149 个视频/超分 ID
 ├── server/
 │   ├── index.ts             # providerPlugin：供宿主装配的入口
@@ -22,7 +21,6 @@ addons/zhenzhen/
 │   ├── video-catalog.ts     # 新增型号、协议、能力、必填字段
 │   ├── video-request.ts     # 无网络的供应商参数校验和 payload 构造
 │   ├── video-adapter.ts     # 三类视频协议的提交/查询、素材上传
-│   ├── video-provider.ts    # 路由模型基本信息 + 不透明 details
 │   └── client.ts            # HTTP 响应解析、错误脱敏、引用素材上传
 └── web/
     ├── index.ts             # browser-safe providerPlugin

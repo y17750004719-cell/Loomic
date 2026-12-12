@@ -150,21 +150,16 @@ describe("GenerationModelsSection", () => {
     await waitFor(() => expect(fetchImageModels).toHaveBeenCalledTimes(2));
   });
 
-  it.each([
-    { flag: true, details: false },
-    { flag: false, details: true },
-    { flag: undefined, details: true },
-  ])(
-    "uses capabilities to show SVG/GIF details with legacy flags=$flag and details=$details",
-    async ({ flag, details }) => {
+  it.each([true, false])(
+    "uses capabilities to show SVG/GIF details (declared=%s)",
+    async (details) => {
       fetchImageModels.mockResolvedValue({
         models: [
           {
             id: "image-special",
             displayName: "Special Image",
             provider: "Provider",
-            supportsSvgOutput: flag,
-            supportsGifAnimation: flag,
+
             ...(details
               ? {
                   imageCapabilities: {

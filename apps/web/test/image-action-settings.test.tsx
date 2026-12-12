@@ -33,7 +33,7 @@ const imageModels: ImageModelInfo[] = [
     model: "gpt-image-2.6-flare",
     imageCapabilities: {
       supportsEditMask: true,
-      transparentBackground: true,
+      backgrounds: ["transparent"],
       outputFormats: ["png"],
       qualities: [],
       resolutions: [],
@@ -67,7 +67,7 @@ const imageModels: ImageModelInfo[] = [
     providerId: "relay",
     connectionId: "images",
     model: "seedream-v5.5",
-    optionsProvider: "openai",
+    protocol: "openai-image",
     imageCapabilities: {
       outputFormats: ["png", "jpg"],
       qualities: [],
@@ -75,7 +75,6 @@ const imageModels: ImageModelInfo[] = [
       inputModes: ["text-to-image", "image-to-image"],
       maxInputImages: 10,
       maxOutputs: 1,
-      transparentBackground: true,
       backgrounds: ["auto", "opaque", "transparent"],
       supportsCustomSize: true,
     },

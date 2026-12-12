@@ -12,11 +12,7 @@ import {
   resolveImageOptionsForModel,
 } from "@/providers/image-options";
 import { getZhenzhenImageCapabilities } from "@loomic/addon-zhenzhen/image-options";
-import {
-  getGeminiImageCapabilities,
-  getOpenAIImageCapabilities,
-  resolveImageCapabilitiesForProtocol,
-} from "@loomic/shared";
+import { resolveImageCapabilitiesForProtocol } from "@loomic/shared";
 import {
   cleanup,
   render,
@@ -42,21 +38,15 @@ function catalogModels(native: string, displayName: string) {
       ...catalogModel,
       id: `relay/images:vendor-${native}`,
       displayName: `OpenAI ${displayName}`,
-      optionsProvider: "openai",
-      imageCapabilities: getOpenAIImageCapabilities(native).imageCapabilities,
+      protocol: "openai-image",
+      imageCapabilities: resolveImageCapabilitiesForProtocol(native, "openai"),
     },
     gemini: {
       ...catalogModel,
       id: `relay/gemini:vendor-${native}`,
       displayName: `Gemini ${displayName}`,
-      optionsProvider: "gemini",
-      imageCapabilities: {
-        ...getGeminiImageCapabilities(native),
-        outputFormats: ["png"],
-        qualities: [],
-        inputModes: ["text-to-image", "image-to-image"],
-        maxOutputs: 1,
-      },
+      protocol: "gemini",
+      imageCapabilities: resolveImageCapabilitiesForProtocol(native, "gemini"),
     },
   } satisfies Record<string, ImageModelInfo>;
 }
@@ -70,8 +60,10 @@ const older = {
   model: "nano-banana-2",
   capabilityModel: "nano-banana-2",
   displayName: "OpenAI Nano 2",
-  imageCapabilities:
-    getOpenAIImageCapabilities("nano-banana-2").imageCapabilities,
+  imageCapabilities: resolveImageCapabilitiesForProtocol(
+    "nano-banana-2",
+    "openai",
+  ),
 };
 const preferenceKey = "loomic:image-model-preference";
 
@@ -255,7 +247,6 @@ it("renders both Nano 3 alias routes with server defaults and identical 8K dimen
   for (const route of [
     {
       protocol: "openai-image",
-      optionsProvider: "openai",
       defaultTier: "自动",
       defaultResolution: "auto",
       requestFields: [
@@ -269,7 +260,6 @@ it("renders both Nano 3 alias routes with server defaults and identical 8K dimen
     },
     {
       protocol: "gemini",
-      optionsProvider: "gemini",
       defaultTier: "1K",
       defaultResolution: "1k",
       requestFields: [
@@ -295,7 +285,7 @@ it("renders both Nano 3 alias routes with server defaults and identical 8K dimen
       imageCapabilities: {
         ...resolveImageCapabilitiesForProtocol(
           capabilityModel,
-          route.optionsProvider,
+          protocol === "gemini" ? "gemini" : "openai",
         ),
         defaultResolution,
         requestFields,

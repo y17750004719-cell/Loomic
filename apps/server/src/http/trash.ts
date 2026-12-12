@@ -7,6 +7,11 @@ import {
   DeletionError,
   createTrashService,
 } from "../features/cleanup/trash-service.js";
+import { requireAuth } from "./route-helpers.js";
+
+const unauthorizedBody = {
+  error: { code: "unauthorized", message: "Authentication required." },
+};
 
 export function registerTrashRoutes(
   app: FastifyInstance,
@@ -16,23 +21,16 @@ export function registerTrashRoutes(
   },
 ) {
   app.get("/api/trash", async (request, reply) => {
-    if (!(await options.auth.authenticate(request)))
-      return reply.code(401).send({
-        error: { code: "unauthorized", message: "Authentication required." },
-      });
+    if (!(await requireAuth(options.auth, request, reply, unauthorizedBody)))
+      return reply;
     return { items: await createTrashService(options.getAdminClient()).list() };
   });
 
   app.post<{ Params: { table: string; id: string } }>(
     "/api/trash/:table/:id/restore",
     async (request, reply) => {
-      if (!(await options.auth.authenticate(request)))
-        return reply.code(401).send({
-          error: {
-            code: "unauthorized",
-            message: "Authentication required.",
-          },
-        });
+      if (!(await requireAuth(options.auth, request, reply, unauthorizedBody)))
+        return reply;
       try {
         const table = z.enum(DELETABLE_TABLES).parse(request.params.table);
         await createTrashService(options.getAdminClient()).restore(
@@ -51,13 +49,8 @@ export function registerTrashRoutes(
     ["/api/messages/:id", "chat_messages"],
   ] as const) {
     app.delete<{ Params: { id: string } }>(url, async (request, reply) => {
-      if (!(await options.auth.authenticate(request)))
-        return reply.code(401).send({
-          error: {
-            code: "unauthorized",
-            message: "Authentication required.",
-          },
-        });
+      if (!(await requireAuth(options.auth, request, reply, unauthorizedBody)))
+        return reply;
       try {
         const query = z
           .object({ permanent: z.enum(["true", "false"]).optional() })

@@ -15,8 +15,8 @@ import {
   keySource,
   synchronizeZhenzhenKeys,
 } from "./settings.js";
+import { ZhenzhenVideoProvider } from "./video-adapter.js";
 import { getZhenzhenVideoModel } from "./video-models.js";
-import { ZhenzhenVideoProvider } from "./video-provider.js";
 export const zhenzhenServerPlugin = {
   ...zhenzhenPlugin,
   initializeConnections: initializeZhenzhenConnections,

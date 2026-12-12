@@ -7,10 +7,10 @@ import {
   prepareCanonicalVideoRequest,
   toVideoJobPayload,
 } from "../generation/video-request-service.js";
+import { isZodError, requireAuth, sendDomainError } from "./route-helpers.js";
 
 import type { BackgroundJobStatus, BackgroundJobType } from "@loomic/shared";
 import {
-  applicationErrorResponseSchema,
   createImageJobRequestSchema,
   createVideoJobRequestSchema,
   expandResolutionSupport,
@@ -19,7 +19,6 @@ import {
   jobListResponseSchema,
   jobResponseSchema,
   storedImageToolRequestSchema,
-  unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import type { ServerEnv } from "../config/env.js";
@@ -45,12 +44,7 @@ import {
   prepareCanonicalImageRequest,
   toImageJobPayload,
 } from "../generation/image-request-service.js";
-import { parseImageRequestOptions } from "../generation/image-request.js";
-import {
-  getDefaultImageModelId,
-  getImageProvider,
-  resolveImageProviderName,
-} from "../generation/providers/registry.js";
+import { getDefaultImageModelId } from "../generation/providers/registry.js";
 
 export async function registerJobRoutes(
   app: FastifyInstance,
@@ -73,8 +67,8 @@ export async function registerJobRoutes(
       reply: FastifyReply,
     ) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthenticated(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
         const payload =
           request.routeOptions.url === "/api/jobs/image-erase"
             ? {
@@ -268,8 +262,8 @@ export async function registerJobRoutes(
     { bodyLimit: 32 * 1024 * 1024 },
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthenticated(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const payload = createImageJobRequestSchema.parse(request.body);
         const model = payload.model ?? getDefaultImageModelId();
@@ -278,17 +272,11 @@ export async function registerJobRoutes(
           prepared = prepareCanonicalImageRequest({ ...payload, model });
         } catch (error) {
           if (isZodError(error)) throw error;
-          return reply.code(400).send(
-            applicationErrorResponseSchema.parse({
-              error: {
-                code: "invalid_request",
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Invalid image options.",
-              },
-            }),
-          );
+          return sendDomainError(reply, 400, {
+            code: "invalid_request",
+            message:
+              error instanceof Error ? error.message : "Invalid image options.",
+          });
         }
         const viewer = await options.viewerService.ensureViewer(user);
 
@@ -343,8 +331,8 @@ export async function registerJobRoutes(
     { bodyLimit: 32 * 1024 * 1024 },
     async (request, reply) => {
       try {
-        const user = await options.auth.authenticate(request);
-        if (!user) return sendUnauthenticated(reply);
+        const user = await requireAuth(options.auth, request, reply);
+        if (!user) return reply;
 
         const payload = createVideoJobRequestSchema.parse(request.body);
         const prepared = prepareCanonicalVideoRequest(
@@ -395,8 +383,8 @@ export async function registerJobRoutes(
   // GET /api/jobs/:jobId — get job status
   app.get("/api/jobs/:jobId", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { jobId } = request.params as { jobId: string };
       const job = await options.jobService.getJob(user, jobId);
@@ -410,8 +398,8 @@ export async function registerJobRoutes(
   // GET /api/jobs — list jobs
   app.get("/api/jobs", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const query = request.query as { status?: string; job_type?: string };
       const filters: {
@@ -431,8 +419,8 @@ export async function registerJobRoutes(
   // POST /api/jobs/:jobId/cancel — cancel job
   app.post("/api/jobs/:jobId/cancel", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { jobId } = request.params as { jobId: string };
       const job = await options.jobService.cancelJob(user, jobId);
@@ -442,17 +430,6 @@ export async function registerJobRoutes(
       return sendJobError(error, reply, "job_cancel_failed");
     }
   });
-}
-
-function sendUnauthenticated(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
 }
 
 type JobErrorFallbackCode =
@@ -467,29 +444,13 @@ function sendJobError(
   fallbackCode: JobErrorFallbackCode,
 ) {
   if (error instanceof JobServiceError) {
-    return reply.code(error.statusCode).send(
-      applicationErrorResponseSchema.parse({
-        error: { code: error.code, message: error.message },
-      }),
-    );
+    return sendDomainError(reply, error.statusCode, {
+      code: error.code,
+      message: error.message,
+    });
   }
-  return reply.code(500).send(
-    applicationErrorResponseSchema.parse({
-      error: {
-        code: fallbackCode,
-        message: "An unexpected error occurred.",
-      },
-    }),
-  );
-}
-
-function isZodError(
-  error: unknown,
-): error is { issues: unknown[]; name: string } {
-  return (
-    error instanceof Error &&
-    error.name === "ZodError" &&
-    "issues" in error &&
-    Array.isArray(error.issues)
-  );
+  return sendDomainError(reply, 500, {
+    code: fallbackCode,
+    message: "An unexpected error occurred.",
+  });
 }

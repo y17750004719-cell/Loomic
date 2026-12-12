@@ -29,8 +29,6 @@ import {
 import { structuredLogger } from "../utils/structured-logger.js";
 import type { ProviderConnection } from "./env.js";
 
-export { initializeAddonConnections as initializeZhenzhenConnections } from "../addons/registry.js";
-
 export const modelContextSettingSchema = z.custom<ModelContext>(
   (value) => modelContextSchema.safeParse(value).success,
 );
@@ -112,18 +110,9 @@ export function createRuntimeProviderConfigStore(
   const envFile = join(directory, ".env");
   let connections: ProviderConnection[] = [];
   let addonStates: Record<string, boolean> = {};
-  let addonWrite = Promise.resolve();
+  const writeAddonSettings = createSerialQueue();
   // The API server owns writes. Keep each read/modify/write together for concurrent requests.
-  let connectionWrite = Promise.resolve();
-
-  function writeConnectionSettings<T>(apply: () => Promise<T>) {
-    const write = connectionWrite.then(apply);
-    connectionWrite = write.then(
-      () => {},
-      () => {},
-    );
-    return write;
-  }
+  const writeConnectionSettings = createSerialQueue();
 
   async function readAddonStates() {
     try {
@@ -313,13 +302,11 @@ export function createRuntimeProviderConfigStore(
         typeof enabled !== "boolean"
       )
         return Promise.reject(new Error("Invalid add-on settings."));
-      const write = addonWrite.then(async () => {
+      return writeAddonSettings(async () => {
         const next = { ...addonStates, [id]: enabled };
         await atomicWrite(addonsFile, `${JSON.stringify(next, null, 2)}\n`);
         addonStates = next;
       });
-      addonWrite = write.catch(() => {});
-      return write;
     },
 
     getConnections() {
@@ -612,30 +599,52 @@ function validatePatch(patch: ProviderSettingsPatch) {
       .success
   )
     throw new Error("Invalid provider settings: model contexts.");
-  if (!isValidPatch(patch)) throw new Error("Invalid provider settings.");
+  if (!providerPatchSchema.safeParse(patch).success)
+    throw new Error("Invalid provider settings.");
 }
 
-function isValidPatch(patch: ProviderSettingsPatch) {
-  return (
-    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(patch.connectionId) &&
-    isHttpUrl(patch.baseUrl) &&
-    providerConnectionSchema.shape.displayName.safeParse(patch.displayName)
-      .success &&
-    (!patch.providerId ||
-      /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(patch.providerId)) &&
-    (!patch.protocol || isKnownProviderProtocol(patch.protocol)) &&
-    (!patch.capabilities ||
-      (patch.capabilities.length > 0 &&
-        patch.capabilities.every((capability) =>
-          ["chat", "image", "video", "workflow"].includes(capability),
-        ))) &&
-    (!patch.models || patch.models.every((model) => model.trim().length > 0)) &&
-    (patch.webToolsEnabled === undefined ||
-      typeof patch.webToolsEnabled === "boolean") &&
-    !(patch.clearApiKey && patch.apiKey !== undefined) &&
-    (patch.apiKey === undefined ||
-      (patch.apiKey.trim().length > 0 && !/[\r\n]/.test(patch.apiKey)))
-  );
+const providerPatchSchema = providerConnectionSchema
+  .pick({
+    connectionId: true,
+    displayName: true,
+    providerId: true,
+    capabilities: true,
+    models: true,
+    webToolsEnabled: true,
+  })
+  .partial()
+  .extend({
+    connectionId: providerConnectionSchema.shape.connectionId,
+    providerId: providerConnectionSchema.shape.providerId
+      .or(z.literal(""))
+      .optional(),
+    baseUrl: z.string().refine(isHttpUrl),
+    protocol: z
+      .string()
+      .refine((protocol) => !protocol || isKnownProviderProtocol(protocol))
+      .optional(),
+    capabilities: providerConnectionSchema.shape.capabilities.min(1).optional(),
+    models: z
+      .array(z.string().refine((model) => model.trim().length > 0))
+      .optional(),
+    apiKey: z
+      .string()
+      .refine((key) => key.trim().length > 0 && !/[\r\n]/.test(key))
+      .optional(),
+    clearApiKey: z.unknown().optional(),
+  })
+  .refine((patch) => !(patch.clearApiKey && patch.apiKey !== undefined));
+
+function createSerialQueue() {
+  let tail = Promise.resolve();
+  return function enqueue<T>(task: () => Promise<T>) {
+    const current = tail.then(task);
+    tail = current.then(
+      () => {},
+      () => {},
+    );
+    return current;
+  };
 }
 
 async function atomicWrite(filePath: string, contents: string, mode?: number) {

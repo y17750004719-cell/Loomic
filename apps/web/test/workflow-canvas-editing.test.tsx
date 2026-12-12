@@ -959,13 +959,11 @@ describe("workflow editing and persistence", () => {
     expect(flow.props.isValidConnection?.(connection)).toBe(true);
     act(() => flow.props.onConnect?.(connection));
     expect(flow.props.edges).toHaveLength(1);
-    expect(flow.props.isValidConnection?.(connection)).toBe(false);
-    act(() => flow.props.onConnect?.(connection));
-    expect(flow.props.edges).toHaveLength(1);
-    const invalid = { ...connection, source: "preview" };
-    expect(flow.props.isValidConnection?.(invalid)).toBe(false);
-    act(() => flow.props.onConnect?.(invalid));
-    expect(flow.props.edges).toHaveLength(1);
+    for (const invalid of [connection, { ...connection, source: "preview" }]) {
+      expect(flow.props.isValidConnection?.(invalid)).toBe(false);
+      act(() => flow.props.onConnect?.(invalid));
+      expect(flow.props.edges).toHaveLength(1);
+    }
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await waitFor(() => expect(api.saveWorkflowCanvas).toHaveBeenCalled());
     expect(api.saveWorkflowCanvas.mock.calls[0]?.[2].edges).toHaveLength(1);
@@ -1260,44 +1258,92 @@ describe("workflow editing and persistence", () => {
   it("keeps a divergent draft across reload and checks the new base version when explicitly saving it", async () => {
     window.localStorage.clear();
     const detail = canvas();
-    const remote = { ...detail, version: 2, content: {
-      ...detail.content,
-      nodes: detail.content.nodes.map((node) => node.id === "generator" ? { ...node, position: { x: 900, y: 12 } } : node),
-    } };
+    const remote = {
+      ...detail,
+      version: 2,
+      content: {
+        ...detail.content,
+        nodes: detail.content.nodes.map((node) =>
+          node.id === "generator"
+            ? { ...node, position: { x: 900, y: 12 } }
+            : node,
+        ),
+      },
+    };
     api.fetchWorkflowCanvas.mockResolvedValue({ canvas: remote });
-    api.saveWorkflowCanvas.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "canvas_version_conflict" }));
+    api.saveWorkflowCanvas.mockRejectedValueOnce(
+      Object.assign(new Error("conflict"), { code: "canvas_version_conflict" }),
+    );
     const first = show(detail);
-    act(() => flow.props.onNodesChange?.([{ type: "position", id: "generator", position: { x: 42, y: 91 } }]));
+    act(() =>
+      flow.props.onNodesChange?.([
+        { type: "position", id: "generator", position: { x: 42, y: 91 } },
+      ]),
+    );
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
     await screen.findByRole("button", { name: "恢复草稿" });
     expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
-    expect(remote.content.nodes.find((node) => node.id === "generator")?.position).toEqual({ x: 900, y: 12 });
+    expect(
+      remote.content.nodes.find((node) => node.id === "generator")?.position,
+    ).toEqual({ x: 900, y: 12 });
     first.unmount();
 
     show(remote);
     fireEvent.click(await screen.findByRole("button", { name: "恢复草稿" }));
-    await waitFor(() => expect(screen.getByText("已恢复到编辑区，等待保存画布。")).toBeInTheDocument());
-    expect(flow.props.nodes?.find((node) => node.id === "generator")?.position).toEqual({ x: 42, y: 91 });
+    await waitFor(() =>
+      expect(
+        screen.getByText("已恢复到编辑区，等待保存画布。"),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      flow.props.nodes?.find((node) => node.id === "generator")?.position,
+    ).toEqual({ x: 42, y: 91 });
     expect(api.saveWorkflowCanvas).toHaveBeenCalledTimes(1);
     api.saveWorkflowCanvas.mockResolvedValueOnce({ version: 3 });
     fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "恢复草稿" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "恢复草稿" })).toBeNull(),
+    );
     expect(api.saveWorkflowCanvas.mock.calls.at(-1)?.[3]).toBe(2);
   });
 
   it("offers immediate conflict download when browser storage is full", async () => {
     window.localStorage.clear();
-    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    const write = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
     try {
       const detail = canvas();
-      api.fetchWorkflowCanvas.mockResolvedValue({ canvas: { ...detail, version: 2, content: { ...detail.content, viewport: { x: 90, y: 40, zoom: 1 } } } });
-      api.saveWorkflowCanvas.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "canvas_version_conflict" }));
+      api.fetchWorkflowCanvas.mockResolvedValue({
+        canvas: {
+          ...detail,
+          version: 2,
+          content: { ...detail.content, viewport: { x: 90, y: 40, zoom: 1 } },
+        },
+      });
+      api.saveWorkflowCanvas.mockRejectedValueOnce(
+        Object.assign(new Error("conflict"), {
+          code: "canvas_version_conflict",
+        }),
+      );
       show(detail);
-      act(() => flow.props.onNodesChange?.([{ type: "position", id: "generator", position: { x: 31, y: 22 } }]));
+      act(() =>
+        flow.props.onNodesChange?.([
+          { type: "position", id: "generator", position: { x: 31, y: 22 } },
+        ]),
+      );
       fireEvent.click(screen.getByRole("button", { name: "保存画布" }));
-      expect(await screen.findByRole("button", { name: "下载草稿" })).toBeInTheDocument();
-      expect(screen.getByText("浏览器无法保存此草稿，请下载后再离开。")).toBeInTheDocument();
-      expect(flow.props.nodes?.find((node) => node.id === "generator")?.position).toEqual({ x: 31, y: 22 });
+      expect(
+        await screen.findByRole("button", { name: "下载草稿" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("浏览器无法保存此草稿，请下载后再离开。"),
+      ).toBeInTheDocument();
+      expect(
+        flow.props.nodes?.find((node) => node.id === "generator")?.position,
+      ).toEqual({ x: 31, y: 22 });
     } finally {
       write.mockRestore();
     }

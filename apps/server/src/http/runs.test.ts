@@ -1,18 +1,17 @@
-import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFastifyFixture } from "../../test/helpers/fastify-fixture.js";
 
 import type { AgentRunService } from "../agent/runtime.js";
 import { registerRunRoutes } from "./runs.js";
 
-const apps: Array<ReturnType<typeof Fastify>> = [];
+const fastify = createFastifyFixture();
 
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.close();
+  await fastify.close();
 });
 
 async function setup(options: Parameters<typeof registerRunRoutes>[2] = {}) {
-  const app = Fastify();
-  apps.push(app);
+  const app = fastify.open();
   const agentRuns = {
     cancelRun: vi.fn((runId: string) => ({
       runId,

@@ -1,10 +1,9 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { requireAuth, sendDomainError } from "./route-helpers.js";
 
 import {
-  applicationErrorResponseSchema,
   marketplaceInstallRequestSchema,
   skillDetailResponseSchema,
-  unauthenticatedErrorResponseSchema,
 } from "@loomic/shared";
 
 import {
@@ -29,8 +28,8 @@ export async function registerMarketplaceRoutes(
   // GET /api/skills/marketplace/search — search skills.sh via npm registry
   app.get("/api/skills/marketplace/search", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const {
         q = "",
@@ -64,19 +63,15 @@ export async function registerMarketplaceRoutes(
   // GET /api/skills/marketplace/detail — get package detail from npm registry
   app.get("/api/skills/marketplace/detail", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { name } = request.query as { name?: string };
       if (!name) {
-        return reply.code(400).send(
-          applicationErrorResponseSchema.parse({
-            error: {
-              code: "marketplace_detail_failed",
-              message: "Package name is required (use ?name=package-name)",
-            },
-          }),
-        );
+        return sendDomainError(reply, 400, {
+          code: "marketplace_detail_failed",
+          message: "Package name is required (use ?name=package-name)",
+        });
       }
       const detail = await getMarketplaceDetail(name);
       return reply.code(200).send(detail);
@@ -102,8 +97,8 @@ export async function registerMarketplaceRoutes(
   // POST /api/skills/marketplace/install — install a skill from skills.sh
   app.post("/api/skills/marketplace/install", async (request, reply) => {
     try {
-      const user = await options.auth.authenticate(request);
-      if (!user) return sendUnauthenticated(reply);
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
 
       const { packageName } = marketplaceInstallRequestSchema.parse(
         request.body,
@@ -151,26 +146,11 @@ export async function registerMarketplaceRoutes(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function sendUnauthenticated(reply: FastifyReply) {
-  return reply.code(401).send(
-    unauthenticatedErrorResponseSchema.parse({
-      error: {
-        code: "unauthorized",
-        message: "Missing or invalid bearer token.",
-      },
-    }),
-  );
-}
-
 function sendError(
   reply: FastifyReply,
   code: string,
   message: string,
   statusCode = 500,
 ) {
-  return reply.code(statusCode).send(
-    applicationErrorResponseSchema.parse({
-      error: { code, message },
-    }),
-  );
+  return sendDomainError(reply, statusCode, { code, message });
 }

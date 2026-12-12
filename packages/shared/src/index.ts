@@ -1,4 +1,4 @@
-// Cross-app contract barrel, including Supabase viewer/project HTTP schemas.
+// Cross-app contracts, including viewer and project HTTP schemas.
 export * from "./contracts.js";
 export * from "./context.js";
 export * from "./session-stats.js";
@@ -9,12 +9,7 @@ export * from "./image-aspect-ratio.js";
 export * from "./media-preferences.js";
 export * from "./media-generation-details.js";
 export * from "./video-request.js";
-export * from "./openai-images-schema.js";
 export * from "./models/image-catalog/index.js";
-export * from "./providers/openai-image.js";
-export * from "./providers/nano-image.js";
-export * from "./providers/seedream-image.js";
-export * from "./providers/gemini.js";
 export * from "./providers/model-rules.js";
 export * from "./providers/thinking.js";
 export * from "./provider-id.js";
@@ -24,7 +19,7 @@ export * from "./events.js";
 export * from "./http.js";
 export * from "./local-mode.js";
 export * from "./model-category.js";
-export * from "./supabase/database.js";
+export * from "./local-database.js";
 export * from "./brand-kit-contracts.js";
 export * from "./job-contracts.js";
 export * from "./skill-contracts.js";
@@ -33,4 +28,6 @@ export * from "./ws-protocol.js";
 export * from "./types/message-queue.js";
 export * from "./image-erase.js";
 export * from "./layer-frame.js";
-export * from "./providers/seedream-layer-decomposition.js";
+export * from "./media-models.js";
+export * from "./provider-settings.js";
+export * from "./image-option-fields.js";

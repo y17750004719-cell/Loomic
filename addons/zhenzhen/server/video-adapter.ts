@@ -1,4 +1,13 @@
-import { readZhenzhenResponse, uploadZhenzhenReference } from "./client.js";
+import type { ModelInfo } from "../image-types.js";
+import {
+  TASK_STATUS,
+  asRecord,
+  queryZhenzhenTask,
+  readTaskQuery,
+  readZhenzhenResponse,
+  submitZhenzhenTask,
+  uploadZhenzhenReference,
+} from "./client.js";
 import { ZhenzhenVideoError } from "./errors.js";
 import type { VideoProtocol } from "./video-catalog.js";
 import {
@@ -7,7 +16,10 @@ import {
   buildVideoRequest,
 } from "./video-request.js";
 export { ZhenzhenVideoError } from "./errors.js";
-import { getZhenzhenVideoModel } from "./video-models.js";
+import {
+  type ZhenzhenVideoModel,
+  getZhenzhenVideoModel,
+} from "./video-models.js";
 
 export type ZhenzhenVideoStatus =
   | "starting"
@@ -42,13 +54,8 @@ export interface ZhenzhenVideoPrediction {
 
 const VIDEO_API_BASE_URL = "https://api.seedance.nz/v1";
 
-const STATUS_MAP: Record<string, ZhenzhenVideoStatus> = {
-  NOT_START: "starting",
-  SUBMITTED: "starting",
-  QUEUED: "starting",
-  PENDING: "starting",
-  IN_PROGRESS: "processing",
-  PROCESSING: "processing",
+const VIDEO_TASK_STATUS: typeof TASK_STATUS = {
+  ...TASK_STATUS,
   RUNNING: "processing",
   STORYBOARDING: "processing",
   CODING: "processing",
@@ -56,13 +63,7 @@ const STATUS_MAP: Record<string, ZhenzhenVideoStatus> = {
   MEDIA_GENERATING: "processing",
   PREVIEW_READY: "processing",
   RENDERING: "processing",
-  SUCCESS: "succeeded",
-  SUCCEEDED: "succeeded",
   COMPLETED: "succeeded",
-  FAILURE: "failed",
-  FAILED: "failed",
-  CANCELED: "canceled",
-  CANCELLED: "canceled",
 };
 
 export class ZhenzhenVideoAdapter {
@@ -70,8 +71,8 @@ export class ZhenzhenVideoAdapter {
 
   constructor(
     private readonly apiKey: string,
-    private readonly name: string,
-    private readonly models: readonly { id: string; model: string }[],
+    readonly name: string,
+    private readonly nativeModels: readonly { id: string; model: string }[],
     fetchImpl: typeof fetch = fetch,
   ) {
     this.fetchImpl = fetchImpl;
@@ -79,7 +80,8 @@ export class ZhenzhenVideoAdapter {
 
   private nativeModel(model: string) {
     return (
-      this.models.find((candidate) => candidate.id === model)?.model ?? model
+      this.nativeModels.find((candidate) => candidate.id === model)?.model ??
+      model
     );
   }
 
@@ -126,19 +128,11 @@ export class ZhenzhenVideoAdapter {
         : buildVideoRequest(profile, params)
       : buildLegacyVideoRequest(profile, params);
     await this.uploadBodyMedia(body);
-    // Submission is paid; retries must resume a saved task, never repeat this POST.
-    const response = await this.fetchImpl(
-      `${new URL(submitPath(protocol), VIDEO_API_BASE_URL).href}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(60_000),
-        redirect: "error",
-      },
+    const response = await submitZhenzhenTask(
+      this.fetchImpl,
+      new URL(submitPath(protocol), VIDEO_API_BASE_URL).href,
+      this.apiKey,
+      body,
     );
     const recoveryId =
       protocol === "minimax-v2" &&
@@ -204,13 +198,10 @@ export class ZhenzhenVideoAdapter {
     const { protocol, id } = decodeTaskId(predictionId);
     let response: Response;
     try {
-      response = await this.fetchImpl(
+      response = await queryZhenzhenTask(
+        this.fetchImpl,
         new URL(queryPath(protocol, id), VIDEO_API_BASE_URL).href,
-        {
-          headers: { Authorization: `Bearer ${this.apiKey}` },
-          signal: AbortSignal.timeout(10_000),
-          redirect: "error",
-        },
+        this.apiKey,
       );
     } catch (error) {
       throw new ZhenzhenVideoError(
@@ -219,43 +210,21 @@ export class ZhenzhenVideoAdapter {
         `ZHENZHEN video query failed: ${(error instanceof Error ? error.message : String(error)).replaceAll(this.apiKey, "[redacted]")}`,
       );
     }
-    const body = await readZhenzhenResponse(
-      response,
-      this.apiKey,
-      this.name,
-      response.status === 429 || response.status >= 500
-        ? "provider_query_unavailable"
-        : "provider_query_failed",
-    );
+    const body = await readTaskQuery(response, this.apiKey, this.name);
     const task =
-      protocol === "minimax-v2" && body.task && typeof body.task === "object"
-        ? (body.task as Record<string, unknown>)
-        : body.data && typeof body.data === "object"
-          ? (body.data as Record<string, unknown>)
-          : body;
-    const status = STATUS_MAP[String(task.status).toUpperCase()];
+      (protocol === "minimax-v2" ? asRecord(body.task) : undefined) ??
+      asRecord(body.data) ??
+      body;
+    const status = VIDEO_TASK_STATUS[String(task.status).toUpperCase()];
     if (!status)
       throw new ZhenzhenVideoError(
         this.name,
         "provider_query_failed",
         `ZHENZHEN returned an unknown video task status: ${String(task.status)}`,
       );
-    const metadata =
-      task.metadata && typeof task.metadata === "object"
-        ? (task.metadata as Record<string, unknown>)
-        : {};
-    const content =
-      task.content && typeof task.content === "object"
-        ? (task.content as Record<string, unknown>)
-        : {};
-    const nestedData =
-      task.data && typeof task.data === "object"
-        ? (task.data as Record<string, unknown>)
-        : {};
-    const nestedContent =
-      nestedData.content && typeof nestedData.content === "object"
-        ? (nestedData.content as Record<string, unknown>)
-        : {};
+    const metadata = asRecord(task.metadata) ?? {};
+    const content = asRecord(task.content) ?? {};
+    const nestedContent = asRecord(asRecord(task.data)?.content) ?? {};
     const output =
       task.result_url ??
       task.video_url ??
@@ -318,4 +287,91 @@ function decodeTaskId(value: string): { protocol: VideoProtocol; id: string } {
     if (value.startsWith(`zz:${protocol}:`))
       return { protocol, id: value.slice(`zz:${protocol}:`.length) };
   return { protocol: "openai-video", id: value };
+}
+
+type GeneratedVideo = {
+  url: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  durationSeconds: number;
+};
+export class ZhenzhenVideoProvider extends ZhenzhenVideoAdapter {
+  readonly models: readonly ModelInfo[];
+  private readonly modelDetails: ReadonlyMap<string, ZhenzhenVideoModel>;
+
+  constructor(
+    apiKey: string,
+    options: {
+      name: string;
+      models: readonly (ZhenzhenVideoModel &
+        Pick<ModelInfo, "providerId" | "connectionId" | "protocol">)[];
+      fetch?: typeof fetch;
+    },
+  ) {
+    super(
+      apiKey,
+      options.name,
+      options.models.map(({ id, model }) => ({ id, model: model ?? id })),
+      options.fetch,
+    );
+    this.modelDetails = new Map(
+      options.models.map((model) => [model.id, model]),
+    );
+    this.models = options.models.map(
+      ({
+        id,
+        model,
+        displayName,
+        description,
+        providerId,
+        connectionId,
+        protocol,
+      }) => ({
+        id,
+        model,
+        displayName,
+        description,
+        ...(providerId ? { providerId } : {}),
+        ...(connectionId ? { connectionId } : {}),
+        ...(protocol ? { protocol } : {}),
+      }),
+    );
+  }
+
+  getModelDetails(modelId: string): unknown {
+    return this.modelDetails.get(modelId);
+  }
+
+  override validateParams(params: ZhenzhenVideoParams): void {
+    super.validateParams(toAddonParams(params));
+  }
+
+  override createPrediction(
+    params: ZhenzhenVideoParams,
+  ): Promise<ZhenzhenVideoPrediction> {
+    return super.createPrediction(toAddonParams(params));
+  }
+
+  async generate(_params: ZhenzhenVideoParams): Promise<GeneratedVideo> {
+    throw new ZhenzhenVideoError(
+      this.name,
+      "sync_not_supported",
+      "ZHENZHEN requires a background video job.",
+    );
+  }
+}
+
+function toAddonParams({
+  aspectRatio,
+  inputVideo,
+  resolution,
+  ...params
+}: ZhenzhenVideoParams): ZhenzhenVideoParams {
+  return {
+    ...params,
+    ...(resolution ? { resolution } : {}),
+    ...(aspectRatio ? { aspectRatio } : {}),
+    ...(inputVideo ? { inputVideo } : {}),
+  };
 }

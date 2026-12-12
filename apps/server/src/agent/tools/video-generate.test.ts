@@ -16,11 +16,11 @@ import {
 
 afterEach(clearProviders);
 
-const metasoModel = {
-  id: "metaso/minimax-h3",
-  displayName: "MiniMax H3 (Metaso)",
-  description: "Metaso H3",
-  provider: "metaso",
+const testVideoModel = {
+  id: "fixture/video-model",
+  displayName: "Fixture video model",
+  description: "Fixture video",
+  provider: "fixture",
   capabilities: {
     textToVideo: true,
     imageToVideo: true,
@@ -41,7 +41,7 @@ function input(
   return {
     title: "Test video",
     prompt: "A paper crane takes flight",
-    model: metasoModel.id,
+    model: testVideoModel.id,
     duration: 5,
     resolution: "720p",
     aspectRatio: "16:9",
@@ -55,9 +55,9 @@ describe("runVideoGenerate capability enforcement", () => {
       .fn<SubmitVideoJobFn>()
       .mockResolvedValue({ jobId: "job", pending: true });
     const model = {
-      ...metasoModel,
-      capabilities: { ...metasoModel.capabilities, videoToVideo: true },
-      limits: { ...metasoModel.limits, maxInputImages: 5 },
+      ...testVideoModel,
+      capabilities: { ...testVideoModel.capabilities, videoToVideo: true },
+      limits: { ...testVideoModel.limits, maxInputImages: 5 },
     };
     registerVideoProvider({
       name: model.provider,
@@ -102,15 +102,15 @@ describe("runVideoGenerate capability enforcement", () => {
     });
 
     registerVideoProvider({
-      name: metasoModel.provider,
-      models: [metasoModel],
+      name: testVideoModel.provider,
+      models: [testVideoModel],
       generate: vi.fn(),
     });
-    await runVideoGenerate(input(), submit, [metasoModel]);
+    await runVideoGenerate(input(), submit, [testVideoModel]);
     expect(
       (
         await runVideoGenerate(input({ enableAudio: true }), undefined, [
-          metasoModel,
+          testVideoModel,
         ])
       ).error,
     ).toContain("does not support audio");
@@ -123,15 +123,15 @@ describe("runVideoGenerate capability enforcement", () => {
   it("rejects unsupported reference video and excess images before calling the provider", async () => {
     const generate = vi.fn();
     registerVideoProvider({
-      name: metasoModel.provider,
-      models: [metasoModel],
+      name: testVideoModel.provider,
+      models: [testVideoModel],
       generate,
     });
 
     const videoResult = await runVideoGenerate(
       input({ inputVideo: "https://cdn.example/source.mp4" }),
       undefined,
-      [metasoModel],
+      [testVideoModel],
     );
     const imageResult = await runVideoGenerate(
       input({
@@ -142,7 +142,7 @@ describe("runVideoGenerate capability enforcement", () => {
         ],
       }),
       undefined,
-      [metasoModel],
+      [testVideoModel],
     );
 
     expect(videoResult.error).toContain("reference-video");

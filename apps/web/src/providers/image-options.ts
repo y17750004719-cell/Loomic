@@ -1,7 +1,6 @@
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   IMAGE_RATIOS,
-  type ImageCatalogProtocol,
   type ImageGenerationMode,
   type ImageGenerationOptions,
   type ImageModelCapabilities,
@@ -11,6 +10,7 @@ import {
   formatImageOutputSummary,
   getDefaultImageQuality,
   getImageOutputFormats,
+  imageCatalogProtocol,
   nearestImageAspectRatio,
   normalizeCanonicalAspectRatio,
   normalizeImageAspectRatioSelection,
@@ -166,28 +166,13 @@ export function normalizeWorkflowImageSettings(
 type ImageParameters = ImageGenerationOptions &
   ImageOutputOptions & { model?: string };
 
-function protocolHintFor(
-  info?: ImageModelInfo,
-): ImageCatalogProtocol | undefined {
-  if (info?.protocol === "gemini" || info?.optionsProvider === "gemini")
-    return "gemini";
-  if (
-    info?.protocol === "openai-image" ||
-    info?.protocol === "responses" ||
-    info?.protocol === "chat-completions" ||
-    info?.optionsProvider === "openai"
-  )
-    return "openai";
-  return undefined;
-}
-
 function catalogInputFor(input: ImageParameters, info?: ImageModelInfo) {
   const native = {
     ...input,
     model: info?.capabilityModel ?? info?.model ?? input.model,
   };
   const protocol =
-    protocolHintFor(info) ??
+    imageCatalogProtocol(info?.protocol) ??
     (info
       ? undefined
       : resolveImageModelProfile(native.model ?? "")?.defaultProtocol);
@@ -231,7 +216,10 @@ export function getImageModelCapabilities(
   const native = info?.capabilityModel ?? info?.model ?? model;
   const addon = getImageAddon(model);
   if (addon) return addon.getImageCapabilities(native).imageCapabilities;
-  return resolveImageCapabilitiesForProtocol(native, protocolHintFor(info));
+  return resolveImageCapabilitiesForProtocol(
+    native,
+    imageCatalogProtocol(info?.protocol),
+  );
 }
 
 export function getImageParameterChoices(

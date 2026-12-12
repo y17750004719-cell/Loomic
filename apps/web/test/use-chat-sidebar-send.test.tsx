@@ -6,6 +6,7 @@ import type { ChatInputHandle } from "../src/components/chat-input";
 import { useChatSidebarSend } from "../src/hooks/use-chat-sidebar-send";
 import { useMessageQueue } from "../src/hooks/use-message-queue";
 import type { WebSocketHandle } from "../src/hooks/use-websocket";
+import { createTestWebSocket } from "./helpers/mock-ws";
 
 const { saveMessage } = vi.hoisted(() => ({ saveMessage: vi.fn() }));
 vi.mock("../src/lib/server-api", () => ({ saveMessage }));
@@ -16,8 +17,7 @@ function setup(
 ) {
   const listeners = new Set<(event: StreamEvent) => void>();
   let run = 0;
-  const ws: WebSocketHandle = {
-    connected: true,
+  const ws = createTestWebSocket({
     startRun: vi.fn((_payload, ack) =>
       ack?.({
         type: "command.ack",
@@ -31,10 +31,7 @@ function setup(
         listeners.delete(listener);
       };
     },
-    cancelRun: vi.fn(),
-    registerRPC: vi.fn(() => () => {}),
-    resumeCanvas: vi.fn(),
-  };
+  });
   const showToast = vi.fn();
   const clearInput = vi.fn();
   const clearAttachments = vi.fn();

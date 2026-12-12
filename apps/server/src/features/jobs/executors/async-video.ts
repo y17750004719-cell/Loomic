@@ -5,11 +5,13 @@ import type {
   VideoGenerateParams,
   VideoProvider,
 } from "../../../generation/types.js";
+import { GenerationError, invokeProvider } from "../../../generation/utils.js";
 import {
-  GenerationError,
-  invokeProvider,
-  providerDelay,
-} from "../../../generation/utils.js";
+  PROVIDER_WAIT_MS,
+  pollProviderPrediction,
+  predictionFields,
+  submissionFields,
+} from "./executor-shared.js";
 
 import type { remoteCancellation } from "./remote-cancellation.js";
 
@@ -49,7 +51,10 @@ export async function resolveAsyncVideo(
         : {}),
     };
   }
-  if (!provider.createPrediction || !provider.getPrediction)
+  const createPrediction = provider.createPrediction?.bind(provider);
+  const getPrediction = provider.getPrediction?.bind(provider);
+  const cancelPrediction = provider.cancelPrediction?.bind(provider);
+  if (!createPrediction || !getPrediction)
     throw new GenerationError(
       provider.name,
       "provider_recovery_unavailable",
@@ -73,8 +78,7 @@ export async function resolveAsyncVideo(
     }
     provider.validateParams?.(params);
     await persist({
-      generation_started_at: new Date().toISOString(),
-      vendor_name: provider.name,
+      ...submissionFields(provider.name),
       ...(provider.recoveryKey
         ? { vendor_recovery_key: provider.recoveryKey }
         : {}),
@@ -82,7 +86,7 @@ export async function resolveAsyncVideo(
     let prediction: AsyncVideoPrediction;
     try {
       prediction = await invokeProvider(params.signal, () =>
-        provider.createPrediction!(params),
+        createPrediction(params),
       );
     } catch (error) {
       if (
@@ -100,8 +104,7 @@ export async function resolveAsyncVideo(
     id = prediction.id;
     dimensions = prediction;
     await persist({
-      vendor_prediction_id: id,
-      vendor_prediction_created_at: new Date().toISOString(),
+      ...predictionFields(id),
       vendor_prediction_context: {
         width: dimensions.width,
         height: dimensions.height,
@@ -116,32 +119,21 @@ export async function resolveAsyncVideo(
         new Date().toISOString(),
     ),
   );
-  const deadline =
-    (Number.isFinite(started) ? started : Date.now()) + 30 * 60_000;
-  while (Date.now() < deadline) {
-    if (provider.cancelPrediction)
-      await cancellation?.request(() =>
-        provider.cancelPrediction!(id, params.signal),
-      );
-    let prediction: AsyncVideoPrediction;
-    try {
-      prediction = await invokeProvider(params.signal, () =>
-        params.signal
-          ? provider.getPrediction!(id, params.signal)
-          : provider.getPrediction!(id),
-      );
-    } catch (error) {
-      if (
-        ![
-          "provider_query_network_error",
-          "provider_query_unavailable",
-        ].includes(String((error as { code?: string }).code))
-      )
-        throw error;
-      await providerDelay(5000, params.signal);
-      continue;
-    }
-    await cancellation?.observe(prediction.status);
+  const predictionId = id;
+  const prediction = await pollProviderPrediction({
+    deadline:
+      (Number.isFinite(started) ? started : Date.now()) + PROVIDER_WAIT_MS,
+    query: () =>
+      params.signal
+        ? getPrediction(predictionId, params.signal)
+        : getPrediction(predictionId),
+    signal: params.signal,
+    cancel: cancelPrediction
+      ? () => cancelPrediction(predictionId, params.signal)
+      : undefined,
+    cancellation,
+  });
+  if (prediction) {
     if (prediction.status === "failed" || prediction.status === "canceled")
       throw new GenerationError(
         provider.name,
@@ -201,7 +193,6 @@ export async function resolveAsyncVideo(
       });
       return generated;
     }
-    await providerDelay(5000, params.signal);
   }
   await cancellation?.stopWithoutConfirmation();
   throw new GenerationError(
