@@ -26,6 +26,8 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
   const root = await mkdtemp(join(tmpdir(), "loomic-layer-routes-"));
   const modelId = "seedream-v5.5/layer-decomposition";
   const nb3 = "zhenzhen-image-nb-3-layer-decomposition";
+  const genericAlias = "vendor-layer-alias";
+  const protocols = ["gemini", "openai-image"] as const;
   const env = loadServerEnv(
     {
       dataRoot: root,
@@ -50,6 +52,22 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
           capabilities: ["image"],
           models: [nb3, `${nb3}-lowprice`],
         },
+        ...protocols.map((protocol) => ({
+          enabled: true,
+          apiKey: "fixture",
+          providerId: "relay",
+          connectionId: protocol,
+          baseUrl: "https://relay.test",
+          protocol,
+          capabilities: ["image" as const],
+          models: [genericAlias],
+          modelRules: {
+            [genericAlias]: {
+              baseModel: "nano-banana-3",
+              category: "image" as const,
+            },
+          },
+        })),
       ],
     },
     {},
@@ -61,9 +79,62 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
     })
       .png()
       .toBuffer();
+    const layerBackground = await sharp({
+      create: { width: 4, height: 4, channels: 3, background: "#ffffff" },
+    })
+      .png()
+      .toBuffer();
+    const isolated = async (x: number, y: number, color: readonly number[]) => {
+      const pixels = Buffer.alloc(4 * 4 * 4);
+      pixels.set(color, (y * 4 + x) * 4);
+      return sharp(pixels, { raw: { width: 4, height: 4, channels: 4 } })
+        .png()
+        .toBuffer();
+    };
+    const fixtureLayers = [
+      layerBackground,
+      await isolated(1, 2, [255, 0, 0, 255]),
+      await isolated(2, 1, [0, 0, 255, 255]),
+    ].map((layer) => layer.toString("base64"));
     const upstream = vi.fn(
       async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        expect(await new Request(url, init).json()).toMatchObject({
+        if (url === "data:,") return new Response("");
+        const request = new Request(url, init);
+        const pathname = new URL(request.url).pathname;
+        if (pathname.endsWith(":generateContent")) {
+          expect(pathname).toBe(
+            `/v1beta/models/${genericAlias}:generateContent`,
+          );
+          expect(await request.json()).toMatchObject({
+            generationConfig: {
+              responseModalities: ["IMAGE"],
+              imageConfig: { imageSize: "1K", aspectRatio: "1:1" },
+              thinkingConfig: { thinkingLevel: "HIGH" },
+            },
+          });
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: fixtureLayers.map((data) => ({
+                    inlineData: { data, mimeType: "image/png" },
+                  })),
+                },
+              },
+            ],
+          });
+        }
+        if (pathname === "/v1/images/edits") {
+          const form = await request.formData();
+          expect(form.get("model")).toBe(genericAlias);
+          expect(form.get("aspect_ratio")).toBe("1:1");
+          expect(form.get("image_size")).toBe("1K");
+          return Response.json({
+            data: fixtureLayers.map((b64_json) => ({ b64_json })),
+          });
+        }
+        expect(pathname).toBe("/v1/images/generations");
+        expect(await request.json()).toMatchObject({
           prompt: "只拆人物和背景",
         });
         return Response.json({
@@ -74,13 +145,24 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
         });
       },
     );
+    const providerPosts = () =>
+      upstream.mock.calls.filter(([, init]) => init?.method === "POST").length;
     vi.stubGlobal("fetch", upstream);
     registerAllProviders(env);
     expect(
       (await app.inject("/api/image-models"))
         .json()
         .models.map(({ model }: { model: string }) => model),
-    ).toEqual(["seedream-v5.5", "doubao-seedream-5-5"]);
+    ).toEqual(
+      expect.arrayContaining([
+        "seedream-v5.5",
+        "doubao-seedream-5-5",
+        genericAlias,
+      ]),
+    );
+    expect((await app.inject("/api/image-models")).json().models).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ model: modelId })]),
+    );
     expect(
       (await app.inject("/api/image-models?imageTools=true"))
         .json()
@@ -365,6 +447,96 @@ it("queues, recovers and composites a decomposed frame with idempotent asset wri
     const seedRejected = await submit(lowprice);
     expect(seedRejected.statusCode, seedRejected.body).toBe(400);
     expect(seedRejected.json().error.message).toContain("不支持随机种子");
+
+    for (const protocol of protocols) {
+      const binding = {
+        connectionId: `relay/${protocol}`,
+        modelId: genericAlias,
+      };
+      expect((await bindAdvanced(binding)).statusCode).toBe(200);
+      const visitsBefore = providerPosts();
+      const generic = {
+        ...request,
+        binding,
+        options: {
+          numLayers: 3,
+          layers: ["背景", "红色", "蓝色"],
+          resolution: "1k",
+          aspectRatio: "1:1",
+        },
+      };
+      for (const [options, diagnostic] of [
+        [{ seed: 0 }, "随机种子"],
+        [{ resolution: "8k" }, "清晰度"],
+        [{ numLayers: 2 }, "3 到 6"],
+        [{ numLayers: 7 }, "3 到 6"],
+      ] as const) {
+        const invalid = { ...generic, options, requestId: crypto.randomUUID() };
+        expect((await savePending(invalid)).statusCode).toBe(200);
+        const rejected = await submit(invalid);
+        expect(rejected.statusCode, rejected.body).toBe(400);
+        expect(rejected.json().error.message).toContain(diagnostic);
+      }
+      const genericRequest = { ...generic, requestId: crypto.randomUUID() };
+      expect((await savePending(genericRequest)).statusCode).toBe(200);
+      const submitted = await submit(genericRequest);
+      expect(submitted.statusCode, submitted.body).toBe(201);
+      const job = submitted.json().job;
+      expect((await submit(genericRequest)).json().job.id).toBe(job.id);
+      expect(providerPosts()).toBe(visitsBefore);
+      await jobService.markRunning(job.id);
+      const output = layerDecompositionJobResultSchema.parse(
+        await run(job.id, job.payload, {
+          jobService,
+          env,
+          queueClient: createFileQueue(root),
+          getAdminClient: () => admin,
+          queue: "image_generation_jobs",
+          msgId: 2,
+          renewVt: async () => {},
+          signal: new AbortController().signal,
+        }),
+      );
+      expect(providerPosts()).toBe(visitsBefore + 1);
+      expect(output).toMatchObject({ canvasWidth: 4, canvasHeight: 4 });
+      expect(output.layers).toMatchObject([
+        {
+          name: "背景层",
+          description: "背景",
+          x: 0,
+          y: 0,
+          width: 4,
+          height: 4,
+        },
+        {
+          name: "图层 1",
+          description: "红色",
+          x: 1,
+          y: 2,
+          width: 1,
+          height: 1,
+        },
+        {
+          name: "图层 2",
+          description: "蓝色",
+          x: 2,
+          y: 1,
+          width: 1,
+          height: 1,
+        },
+      ]);
+      const assets = layerFrameAssets(admin, env, {
+        workspaceId: job.workspace_id,
+        userId: job.created_by,
+      });
+      const merged = await assets.read(output.composite_asset_id);
+      const { data: pixels } = await sharp(merged)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect([...pixels.subarray(36, 40)]).toEqual([255, 0, 0, 255]);
+      expect([...pixels.subarray(24, 28)]).toEqual([0, 0, 255, 255]);
+    }
   } finally {
     vi.unstubAllGlobals();
     await app.close();

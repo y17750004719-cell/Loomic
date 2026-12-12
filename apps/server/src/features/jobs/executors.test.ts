@@ -686,13 +686,15 @@ describe("layer decomposition job executor", () => {
           return result;
         },
       );
+      const signal = new AbortController().signal;
       await expect(
-        executor(jobId, {}, context(adminClient(payload), env)),
+        executor(jobId, {}, context(adminClient(payload), env, signal)),
       ).resolves.toEqual(result);
       expect(decompose).toHaveBeenCalledExactlyOnceWith({
         model,
         image: "data:image/png;base64,AAAA",
         prompt: note,
+        signal,
       });
       const retry = fixture(modelId, false);
       await expect(

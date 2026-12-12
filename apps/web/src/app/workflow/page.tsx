@@ -14,6 +14,7 @@ import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
 import { useWebSocket } from "@/hooks/use-websocket";
 import { useAuth } from "@/lib/auth-context";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
 import {
   type ImageModelInfo,
   type VideoModelInfo,
@@ -45,24 +46,50 @@ function WorkflowPageContent() {
   const [videoModels, setVideoModels] = useState<VideoModelInfo[]>([]);
   const [imageActions, setImageActions] = useState<WorkflowActions>();
   const refreshSequence = useRef(0);
+  const modelsRefreshSequence = useRef(0);
+  const appliedSettingsSequence = useRef(0);
+  const appliedModelSequences = useRef({ images: 0, videos: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
 
-  const refreshImageActions = useCallback(async () => {
+  const refreshModelDirectory = useCallback(async () => {
+    const sequence = ++modelsRefreshSequence.current;
+    const [images, videos] = await Promise.allSettled([
+      fetchImageModels(true),
+      fetchVideoModels(),
+    ]);
+    if (sequence !== modelsRefreshSequence.current) return;
+    if (images.status === "fulfilled") {
+      appliedModelSequences.current.images = sequence;
+      setImageModels(images.value.models);
+    }
+    if (videos.status === "fulfilled") {
+      appliedModelSequences.current.videos = sequence;
+      setVideoModels(videos.value.models);
+    }
+  }, []);
+
+  const refreshImageActionSettings = useCallback(async () => {
     if (!accessToken) return;
     const sequence = ++refreshSequence.current;
     try {
       const { settings } = await fetchWorkspaceSettings(accessToken);
-      if (sequence === refreshSequence.current)
+      if (sequence === refreshSequence.current) {
+        appliedSettingsSequence.current = sequence;
         setImageActions(settings.imageActions);
+      }
     } catch {
       // A failed background refresh leaves the last settings available.
     }
   }, [accessToken]);
 
+  const refreshImageActions = useCallback(async () => {
+    await Promise.all([refreshImageActionSettings(), refreshModelDirectory()]);
+  }, [refreshImageActionSettings, refreshModelDirectory]);
+
   useEffect(() => {
-    if (!accessToken || loading) return;
+    if (authLoading || !accessToken || !canvasId) return;
     const refresh = () => {
       if (document.visibilityState === "visible") void refreshImageActions();
     };
@@ -70,16 +97,24 @@ function WorkflowPageContent() {
       typeof BroadcastChannel === "undefined"
         ? undefined
         : new BroadcastChannel(imageActionsChannel);
-    channel?.addEventListener("message", refreshImageActions);
-    window.addEventListener("focus", refreshImageActions);
-    document.addEventListener("visibilitychange", refresh);
+    channel?.addEventListener("message", refreshImageActionSettings);
+    const unsubscribe = subscribeModelDirectoryChanges(refreshModelDirectory);
+    window.addEventListener("focus", refresh);
     return () => {
       refreshSequence.current++;
+      modelsRefreshSequence.current++;
+      unsubscribe();
       channel?.close();
-      window.removeEventListener("focus", refreshImageActions);
-      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
     };
-  }, [accessToken, loading, refreshImageActions]);
+  }, [
+    accessToken,
+    authLoading,
+    canvasId,
+    refreshImageActionSettings,
+    refreshImageActions,
+    refreshModelDirectory,
+  ]);
 
   const openImageTools = useCallback(
     async (action?: ImageAction) => {
@@ -103,6 +138,8 @@ function WorkflowPageContent() {
     }
 
     let cancelled = false;
+    const settingsSequence = ++refreshSequence.current;
+    const modelsSequence = ++modelsRefreshSequence.current;
     setLoading(true);
     setError(null);
     Promise.all([
@@ -121,9 +158,13 @@ function WorkflowPageContent() {
           if (cancelled) return;
           setCanvas(detail);
           setProjectName(detail.name);
-          setImageModels(models);
-          setVideoModels(videos);
-          setImageActions(settings.imageActions);
+          // Background failures must not discard a usable initial result.
+          if (modelsSequence > appliedModelSequences.current.images)
+            setImageModels(models);
+          if (modelsSequence > appliedModelSequences.current.videos)
+            setVideoModels(videos);
+          if (settingsSequence > appliedSettingsSequence.current)
+            setImageActions(settings.imageActions);
           void fetchProject(accessToken, detail.projectId)
             .then(({ project }) => {
               if (!cancelled) setProjectName(project.name);

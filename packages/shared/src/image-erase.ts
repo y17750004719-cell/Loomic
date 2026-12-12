@@ -51,10 +51,7 @@ export function imageToolModelBindingFor(
       ? imageToolConnection(model)
       : undefined;
   if (operation === "decompose") {
-    if (
-      model.protocol === "openai-image" &&
-      model.imageCapabilities?.layerDecomposition
-    )
+    if (model.imageCapabilities?.layerDecomposition)
       return imageToolConnection(model);
     return;
   }

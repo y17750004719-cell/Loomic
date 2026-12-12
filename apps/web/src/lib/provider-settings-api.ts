@@ -1,6 +1,7 @@
 import type { AddonManifest } from "@loomic/addon-sdk";
 import type { ModelContext, ModelRules } from "@loomic/shared";
 import { getServerBaseUrl } from "./env";
+import { notifyModelDirectoryChanged } from "./model-directory-sync";
 
 import type {
   FetchModelsResponse,
@@ -33,7 +34,7 @@ export function updateAddonSettings(
   id: string,
   enabled: boolean,
 ) {
-  return requestProviderSettings<{ addons: AddonSettings[] }>(
+  return mutateProviderSettings<{ addons: AddonSettings[] }>(
     accessToken,
     {
       method: "PATCH",
@@ -70,6 +71,16 @@ async function requestProviderSettings<T = ProviderSettingsResponse>(
     );
   }
   return (await response.json()) as T;
+}
+
+async function mutateProviderSettings<T = ProviderSettingsResponse>(
+  accessToken: string,
+  init: RequestInit,
+  path?: string,
+): Promise<T> {
+  const result = await requestProviderSettings<T>(accessToken, init, path);
+  notifyModelDirectoryChanged();
+  return result;
 }
 
 export function fetchAvailableModels(
@@ -111,7 +122,7 @@ export function updateProviderConnection(
     modelContexts?: Record<string, ModelContext>;
   },
 ) {
-  return requestProviderSettings(
+  return mutateProviderSettings(
     accessToken,
     {
       method: "PATCH",
@@ -130,7 +141,7 @@ export function createProviderConnection(
   accessToken: string,
   connection: NewProviderConnection,
 ) {
-  return requestProviderSettings<
+  return mutateProviderSettings<
     ProviderSettingsResponse & { connection: ProviderSettingsConnection }
   >(
     accessToken,
@@ -147,7 +158,7 @@ export function updateProviderSettings(
   accessToken: string,
   providers: ProviderSettingsPatch[],
 ) {
-  return requestProviderSettings(accessToken, {
+  return mutateProviderSettings(accessToken, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ providers }),
@@ -158,7 +169,7 @@ export function deleteProviderConnection(
   accessToken: string,
   connectionId: string,
 ) {
-  return requestProviderSettings(
+  return mutateProviderSettings(
     accessToken,
     {
       method: "DELETE",

@@ -1,4 +1,9 @@
-import { GoogleGenAI, type HttpOptions, ThinkingLevel } from "@google/genai";
+import {
+  type GenerateContentResponse,
+  GoogleGenAI,
+  type HttpOptions,
+  ThinkingLevel,
+} from "@google/genai";
 import {
   calculateImageModelSize,
   resolveGeminiWireSpec,
@@ -22,6 +27,14 @@ import {
   fetchAsBase64,
   formatProviderHttpError,
 } from "../utils.js";
+import {
+  type LayerDecompositionProviderParams,
+  type RawDecomposedLayer,
+  applyRequestedLayerMetadata,
+  assertDecomposedLayerCount,
+  buildPromptLayerDecompositionInstruction,
+  validatePromptLayerDecompositionParams,
+} from "./layer-decomposition.js";
 
 // ── Constants ────────────────────────────────────────────────────────────
 
@@ -100,6 +113,161 @@ export class GoogleImageProvider implements ImageProvider {
     });
   }
 
+  async decomposeLayers(
+    params: LayerDecompositionProviderParams<AbortSignal>,
+  ): Promise<RawDecomposedLayer[]> {
+    const entry = this.models.find(({ id }) => id === params.model);
+    const capabilities = entry?.imageCapabilities;
+    if (capabilities?.layerDecomposition !== "prompt-multi-image")
+      throw new GenerationError(
+        this.name,
+        "unsupported_option",
+        "所选接口不支持拆图层。",
+      );
+    validatePromptLayerDecompositionParams(params, capabilities, this.name);
+    const { signal } = params;
+    const options = capabilities.layerDecompositionOptions;
+    const apiModel =
+      this.modelMap[params.model] ?? entry?.model ?? params.model;
+    const imageSize = (
+      params.resolution ??
+      options?.defaultResolution ??
+      "2k"
+    ).toUpperCase();
+    const aspectRatio =
+      params.aspectRatio === "auto" ? undefined : params.aspectRatio;
+    try {
+      const imageParts = await this.prepareInputImageParts(
+        [params.image],
+        signal,
+      );
+      signal?.throwIfAborted();
+      structuredLogger.info("gemini_layer_decomposition_request", {
+        provider: this.name,
+        apiModel,
+        requestedLayers:
+          params.layers?.length ??
+          params.numLayers ??
+          options?.defaultNumLayers ??
+          4,
+        imageSize,
+        aspectRatio: aspectRatio ?? "auto",
+        hasNamedLayers: Boolean(params.layers),
+      });
+      const response = await this.client.models.generateContent({
+        model: apiModel,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              ...imageParts,
+              {
+                text: buildPromptLayerDecompositionInstruction(params, options),
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["IMAGE"],
+          ...(signal ? { abortSignal: signal } : {}),
+          imageConfig: { imageSize, ...(aspectRatio ? { aspectRatio } : {}) },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+        },
+      });
+      signal?.throwIfAborted();
+      const candidate = this.assertCandidateSafe(response);
+      const images = (candidate?.content?.parts ?? []).flatMap((part) => {
+        if (part.thought || !part.inlineData?.data || !part.inlineData.mimeType)
+          return [];
+        const mime = normalizeMimeType(part.inlineData.mimeType);
+        if (mime === SVG_MIME || !mime.startsWith("image/")) return [];
+        const b64Json = part.inlineData.data.replace(/\s+/g, "");
+        return b64Json ? [b64Json] : [];
+      });
+      assertDecomposedLayerCount(images.length, this.name);
+      structuredLogger.info("gemini_layer_decomposition_response", {
+        provider: this.name,
+        apiModel,
+        returnedLayers: images.length,
+      });
+      return applyRequestedLayerMetadata(
+        images.map((b64Json, zIndex) => ({
+          b64Json,
+          zIndex,
+          url: undefined,
+          name: undefined,
+          description: undefined,
+          size: undefined,
+          outputFormat: undefined,
+          boundingBox: undefined,
+        })),
+        params.layers,
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof GenerationError) throw error;
+      throw new GenerationError(
+        this.name,
+        "api_error",
+        formatProviderHttpError("Gemini", error, this.apiKey),
+      );
+    }
+  }
+
+  private async prepareInputImageParts(
+    urls: readonly string[],
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    return Promise.all(
+      urls.map(async (url) => {
+        const { mimeType, data } = await fetchAsBase64(
+          this.name,
+          url.replace(/^(data:[^;,]+)(?:;[^;,]+)+(?=;base64,)/i, "$1"),
+          signal,
+        );
+        const normalized = normalizeMimeType(mimeType);
+        const prefix = Buffer.from(
+          data.slice(0, Math.ceil(IMAGE_SIGNATURE_BYTES / 3) * 4),
+          "base64",
+        ).subarray(0, IMAGE_SIGNATURE_BYTES);
+        if (
+          !GENERATE_CONTENT_IMAGE_MIME_TYPES.includes(normalized) ||
+          (await detectImageMimeType(
+            prefix,
+            GENERATE_CONTENT_IMAGE_MIME_TYPES,
+          )) !== normalized
+        )
+          throw new GenerationError(
+            this.name,
+            "unsupported_input",
+            "Gemini generateContent requires a supported raster image with a matching MIME type.",
+          );
+        return { inlineData: { mimeType: normalized, data } };
+      }),
+    );
+  }
+
+  private assertCandidateSafe(response: GenerateContentResponse) {
+    const candidate = response.candidates?.[0];
+    if (
+      candidate?.finishReason &&
+      SAFETY_FINISH_REASONS.has(candidate.finishReason)
+    )
+      throw new GenerationError(
+        this.name,
+        "safety_filter",
+        `Image generation blocked by safety filter (reason: ${candidate.finishReason})`,
+      );
+    if (response.promptFeedback?.blockReason)
+      throw new GenerationError(
+        this.name,
+        "safety_filter",
+        `Prompt blocked by safety filter (reason: ${response.promptFeedback.blockReason})`,
+      );
+    return candidate;
+  }
+
   validateParams(params: ImageGenerateParams): void {
     const entry = this.models.find((item) => item.id === params.model);
     const caps = entry?.imageCapabilities;
@@ -167,16 +335,7 @@ export class GoogleImageProvider implements ImageProvider {
         : (wire.imageSizeMap?.[options.resolution] ??
           options.resolution.toUpperCase());
 
-    params.signal?.throwIfAborted();
-    const images = await Promise.all(
-      (params.inputImages ?? []).map((url) =>
-        fetchAsBase64(
-          this.name,
-          url.replace(/^(data:[^;,]+)(?:;[^;,]+)+(?=;base64,)/i, "$1"),
-          params.signal,
-        ),
-      ),
-    );
+    const inputImages = params.inputImages ?? [];
     structuredLogger.debug("gemini_image_request", {
       provider: this.name,
       apiModel,
@@ -184,33 +343,14 @@ export class GoogleImageProvider implements ImageProvider {
       aspectRatioMode: params.aspectRatioMode ?? null,
       hasAspectRatio: !params.aspectRatioMode && !upscale,
       imageSize: imageSize ?? null,
-      inputImageCount: images.length,
+      inputImageCount: inputImages.length,
       ...(upscale ? { task: "UPSCALE" } : svg ? { task: "SVG_LAYERING" } : {}),
     });
     let inlineData: { data?: string; mimeType?: string } | undefined;
     try {
-      params.signal?.throwIfAborted();
-      const parts = await Promise.all(
-        images.map(async ({ mimeType, data }) => {
-          const normalized = normalizeMimeType(mimeType);
-          const prefix = Buffer.from(
-            data.slice(0, Math.ceil(IMAGE_SIGNATURE_BYTES / 3) * 4),
-            "base64",
-          ).subarray(0, IMAGE_SIGNATURE_BYTES);
-          if (
-            !GENERATE_CONTENT_IMAGE_MIME_TYPES.includes(normalized) ||
-            (await detectImageMimeType(
-              prefix,
-              GENERATE_CONTENT_IMAGE_MIME_TYPES,
-            )) !== normalized
-          )
-            throw new GenerationError(
-              this.name,
-              "unsupported_input",
-              "Gemini generateContent requires a supported raster image with a matching MIME type.",
-            );
-          return { inlineData: { mimeType: normalized, data } };
-        }),
+      const parts = await this.prepareInputImageParts(
+        inputImages,
+        params.signal,
       );
       params.signal?.throwIfAborted();
       const sendAspectRatio = !upscale && !params.aspectRatioMode;
@@ -269,27 +409,7 @@ export class GoogleImageProvider implements ImageProvider {
       });
       params.signal?.throwIfAborted();
 
-      // Check for safety blocks.
-      const candidate = response.candidates?.[0];
-      if (
-        candidate?.finishReason &&
-        SAFETY_FINISH_REASONS.has(candidate.finishReason)
-      ) {
-        throw new GenerationError(
-          this.name,
-          "safety_filter",
-          `Image generation blocked by safety filter (reason: ${candidate.finishReason})`,
-        );
-      }
-
-      if (response.promptFeedback?.blockReason) {
-        throw new GenerationError(
-          this.name,
-          "safety_filter",
-          `Prompt blocked by safety filter (reason: ${response.promptFeedback.blockReason})`,
-        );
-      }
-
+      const candidate = this.assertCandidateSafe(response);
       const outputParts = candidate?.content?.parts?.filter(
         (part) => !part.thought,
       );

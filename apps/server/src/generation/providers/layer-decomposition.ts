@@ -6,7 +6,13 @@ export type {
   LayerDecompositionProviderParams,
   RawDecomposedLayer,
 } from "@loomic/addon-sdk";
-import { MAX_LAYERS_PER_FRAME } from "@loomic/shared";
+import {
+  type ImageModelCapabilities,
+  type LayerDecompositionCapabilities,
+  MAX_LAYERS_PER_FRAME,
+  layerDecompositionOptionsSchema,
+  validateLayerDecompositionRequestForCapabilities,
+} from "@loomic/shared";
 import type OpenAI from "openai";
 import { z } from "zod";
 import { GenerationError } from "../utils.js";
@@ -26,7 +32,10 @@ const normalizedBounds = bounds.transform(
 );
 const layerSchema = z.object({
   url: z.string().min(1).optional(),
-  b64_json: z.string().min(1).optional(),
+  b64_json: z
+    .string()
+    .transform((value) => value.replace(/\s+/g, "") || undefined)
+    .optional(),
   z_index: z.number().int().optional(),
   zindex: z.number().int().optional(),
   name: z.string().optional(),
@@ -37,6 +46,104 @@ const layerSchema = z.object({
   bounding_box: z.unknown(),
   boundingBox: z.unknown(),
 });
+
+export function validatePromptLayerDecompositionParams(
+  params: LayerDecompositionProviderParams<AbortSignal>,
+  capabilities: ImageModelCapabilities,
+  provider: string,
+) {
+  const { numLayers, layers, resolution, aspectRatio, seed } = params;
+  const fields = {
+    numLayers,
+    layers: layers ? [...layers] : undefined,
+    resolution,
+    aspectRatio,
+    seed,
+  };
+  const options = Object.values(fields).some((value) => value !== undefined)
+    ? fields
+    : undefined;
+  const invalid = validateLayerDecompositionRequestForCapabilities(
+    { note: params.prompt ?? "", options },
+    capabilities,
+  );
+  if (invalid) throw new GenerationError(provider, "invalid_input", invalid);
+  const parsed = layerDecompositionOptionsSchema.optional().safeParse(options);
+  if (!parsed.success)
+    throw new GenerationError(
+      provider,
+      "invalid_input",
+      parsed.error.issues.find((issue) => issue.code === "custom")?.message ??
+        "拆图层进阶参数无效。",
+    );
+  if (!params.image.trim())
+    throw new GenerationError(
+      provider,
+      "invalid_input",
+      "拆图层需要输入图片。",
+    );
+}
+
+export function buildPromptLayerDecompositionInstruction(
+  params: LayerDecompositionProviderParams<AbortSignal>,
+  options?: LayerDecompositionCapabilities,
+): string {
+  const count =
+    params.layers?.length ?? params.numLayers ?? options?.defaultNumLayers ?? 4;
+  const prompt = [
+    `Decompose this image into exactly ${count} separate, full-canvas PNG layers with identical dimensions. Return one image per layer in back-to-front order, with no collage or text.`,
+    "Keep every element at its EXACT original pixel coordinates and scale. Do not re-center, enlarge, shift, or crop any layer.",
+    "Layer 1 is the fully opaque background. Remove the foreground and seamlessly inpaint the areas it covered. Each subsequent layer isolates distinct foreground elements at their original positions on a transparent RGBA canvas.",
+    ...(params.layers
+      ? params.layers.map(
+          (description, index) =>
+            `(${index + 1}) ${description} ${
+              index === 0
+                ? "(clean, fully inpainted opaque background)"
+                : "(isolated at its exact original position and scale on a transparent background)"
+            }`,
+        )
+      : [
+          "Choose coherent foreground groups and order them from farthest to nearest.",
+        ]),
+  ];
+  const note = params.prompt?.trim();
+  if (note) prompt.push(`Additional decomposition instructions: ${note}`);
+  return prompt.join("\n");
+}
+
+export function applyRequestedLayerMetadata(
+  layers: RawDecomposedLayer[],
+  requestedDescriptions?: readonly string[],
+): RawDecomposedLayer[] {
+  return layers.map((layer, index) => ({
+    ...layer,
+    name: layer.name || (index === 0 ? "背景层" : `图层 ${index}`),
+    description:
+      layer.description ?? requestedDescriptions?.[index]?.slice(0, 500),
+  }));
+}
+
+export function assertDecomposedLayerCount(count: number, provider: string) {
+  if (!count)
+    throw new GenerationError(
+      provider,
+      "no_output",
+      "拆图层未返回任何图层数据。",
+    );
+  if (count === 1)
+    throw new GenerationError(
+      provider,
+      "invalid_output",
+      "模型仅返回 1 张图，请确认接口支持拆图层。",
+    );
+  if (count > MAX_LAYERS_PER_FRAME)
+    throw new GenerationError(
+      provider,
+      "invalid_output",
+      "模型返回的图层数量超过上限。",
+    );
+}
 
 export function parseDecomposedLayersResponse(
   response: unknown,
@@ -52,24 +159,7 @@ export function parseDecomposedLayersResponse(
       "模型返回了无法识别的图层数据。",
     );
   const layers = result.data.data ?? [];
-  if (!layers.length)
-    throw new GenerationError(
-      provider,
-      "no_output",
-      "拆图层未返回任何图层数据。",
-    );
-  if (layers.length === 1)
-    throw new GenerationError(
-      provider,
-      "invalid_output",
-      "模型仅返回 1 张图，请确认接口支持拆图层。",
-    );
-  if (layers.length > MAX_LAYERS_PER_FRAME)
-    throw new GenerationError(
-      provider,
-      "invalid_output",
-      "模型返回的图层数量超过上限。",
-    );
+  assertDecomposedLayerCount(layers.length, provider);
   return layers
     .map((layer, index) => {
       const parsed = layerSchema.safeParse(layer);
@@ -126,11 +216,12 @@ export async function requestLayerDecomposition(
   client: OpenAI,
   provider: string,
   mode: "parameter" | "dedicated-model",
-  params: LayerDecompositionProviderParams,
+  params: LayerDecompositionProviderParams<AbortSignal>,
   formatError: (error: unknown) => string,
 ): Promise<RawDecomposedLayer[]> {
+  const { signal, ...paramsBody } = params;
   const body = {
-    ...params,
+    ...paramsBody,
     prompt:
       params.prompt?.trim() ||
       "Decompose the image into separate transparent layers.",
@@ -143,9 +234,11 @@ export async function requestLayerDecomposition(
     const response = await client.post("/images/generations", {
       body,
       maxRetries: 0,
+      ...(signal ? { signal } : {}),
     });
     return parseDecomposedLayersResponse(response, provider);
   } catch (error) {
+    signal?.throwIfAborted();
     if (error instanceof GenerationError) throw error;
     throw new GenerationError(provider, "api_error", formatError(error));
   }

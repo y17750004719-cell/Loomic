@@ -1,8 +1,10 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { ImageActionSettings } from "@/components/workflow/nodes/image-action-settings";
 import { actionLabels } from "@/components/workflow/utils/image-action";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
 import { saveGlobalImageAction } from "@/lib/save-image-action";
 import {
   type ImageModelInfo,
@@ -29,53 +31,74 @@ export function ImageToolsSection({
   action,
 }: { token: string; action: string | null }) {
   const [saved, setSaved] = useState<WorkflowActions>();
-  const [models, setModels] = useState<ImageModelInfo[]>([]);
-  const [error, setError] = useState("");
-  const sequence = useRef(0);
+  const [models, setModels] = useState<ImageModelInfo[]>();
+  const [settingsError, setSettingsError] = useState("");
+  const [modelsError, setModelsError] = useState("");
+  const [loadVersion, setLoadVersion] = useState(0);
+  const error = settingsError || modelsError;
+  const settingsSequence = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadVersion retries both reads.
   useEffect(() => {
-    let cancelled = false;
-    void fetchImageModels(true)
-      .then(({ models }) => {
-        if (!cancelled) setModels(models);
-      })
-      .catch((error) => {
-        if (!cancelled)
-          setError(sanitizeErrorMessage(error, "无法加载工具来源，请重试。"));
-      });
-    const refresh = () => {
-      const request = ++sequence.current;
-      void fetchWorkspaceSettings(token)
-        .then(({ settings }) => {
-          if (sequence.current === request)
-            setSaved(settings.imageActions ?? {});
+    let modelsSequence = 0;
+    const refreshModels = () => {
+      const request = ++modelsSequence;
+      void fetchImageModels(true)
+        .then(({ models }) => {
+          if (modelsSequence !== request) return;
+          setModels(models);
+          setModelsError("");
         })
         .catch((error) => {
-          if (sequence.current === request)
-            setError(sanitizeErrorMessage(error, "无法加载工具来源，请重试。"));
+          if (modelsSequence === request)
+            setModelsError(
+              sanitizeErrorMessage(error, "无法加载工具来源，请重试。"),
+            );
         });
     };
-    refresh();
+    const refreshSettings = () => {
+      const request = ++settingsSequence.current;
+      void fetchWorkspaceSettings(token)
+        .then(({ settings }) => {
+          if (settingsSequence.current !== request) return;
+          setSaved(settings.imageActions ?? {});
+          setSettingsError("");
+        })
+        .catch((error) => {
+          if (settingsSequence.current === request)
+            setSettingsError(
+              sanitizeErrorMessage(error, "无法加载工具来源，请重试。"),
+            );
+        });
+    };
+    const refreshAll = () => {
+      refreshSettings();
+      refreshModels();
+    };
+    refreshAll();
     const channel =
       typeof BroadcastChannel === "undefined"
         ? undefined
         : new BroadcastChannel(imageActionsChannel);
-    channel?.addEventListener("message", refresh);
-    window.addEventListener("focus", refresh);
+    channel?.addEventListener("message", refreshAll);
+    const unsubscribe = subscribeModelDirectoryChanges(refreshModels);
+    window.addEventListener("focus", refreshAll);
     return () => {
-      cancelled = true;
-      sequence.current++;
+      modelsSequence++;
+      settingsSequence.current++;
+      unsubscribe();
       channel?.close();
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", refreshAll);
     };
-  }, [token]);
+  }, [token, loadVersion]);
 
   async function save(
     action: Action,
     source: WorkflowActionSource | undefined,
   ) {
     const updated = await saveGlobalImageAction(token, action, source);
-    sequence.current++;
+    settingsSequence.current++;
     setSaved(updated);
+    setSettingsError("");
   }
 
   const initialAction = actions.find((value) => value === action) ?? "cutout";
@@ -85,11 +108,23 @@ export function ImageToolsSection({
       <p className="text-sm text-muted-foreground">
         配置对当前工作区的所有画布生效。
       </p>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !saved ? (
-        <output>正在加载…</output>
-      ) : (
+      {error && (
+        <div className="flex items-center gap-2 text-sm">
+          <p role="alert" className="text-muted-foreground">
+            {error}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setLoadVersion((value) => value + 1)}
+          >
+            重试
+          </Button>
+        </div>
+      )}
+      {!error && (!saved || !models) && <output>正在加载…</output>}
+      {saved && models && (
         <Tabs.Root
           key={initialAction}
           defaultValue={initialAction}

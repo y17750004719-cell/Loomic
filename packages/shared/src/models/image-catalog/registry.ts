@@ -10,6 +10,7 @@ import type {
   ImageCatalogResolveOptions,
   ImageModelProfile,
   NormalizedModelRef,
+  OpenAIImageWireSpec,
 } from "./types.js";
 
 export { GENERIC_GEMINI_IMAGE_FALLBACK };
@@ -132,7 +133,7 @@ export function resolveImageCapabilitiesForProtocol(
     : view.capabilities;
 }
 
-export function resolveOpenAIWireSpec(model: string) {
+export function resolveOpenAIWireSpec(model: string): OpenAIImageWireSpec {
   return resolveImageModelView(model, "openai").openaiWire;
 }
 

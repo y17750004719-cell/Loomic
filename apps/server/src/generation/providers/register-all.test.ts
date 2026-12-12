@@ -1097,6 +1097,19 @@ describe("registerAllProviders OpenAI connections", () => {
               requestFields: expect.arrayContaining([sizeField]),
             },
           });
+          if (nano3) {
+            expect(model?.imageCapabilities).toMatchObject({
+              layerDecomposition: "prompt-multi-image",
+              layerDecompositionOptions: {
+                resolutions: ["1k", "2k", "4k"],
+                supportsSeed: false,
+              },
+            });
+          } else {
+            expect(
+              model?.imageCapabilities?.layerDecomposition,
+            ).toBeUndefined();
+          }
           if (nano3 && protocol === "openai-image")
             expect(model).toMatchObject({
               imageCapabilities: {

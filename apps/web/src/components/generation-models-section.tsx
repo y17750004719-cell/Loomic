@@ -3,9 +3,16 @@
 import { ProviderModelLogo } from "@/components/ui/motif/provider-model-logo";
 import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import { RefreshCw } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
+import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
 import {
   type ImageModelInfo,
   type VideoModelInfo,
@@ -33,10 +40,13 @@ function useModelDirectory<T extends { id: string }>(
 ) {
   const [directory, setDirectory] = useState<DirectoryState<T>>(emptyDirectory);
   const [selectedId, setSelectedId] = useState("");
+  const sequence = useRef(0);
   const load = useCallback(async () => {
+    const request = ++sequence.current;
     setDirectory((current) => ({ models: current.models, status: "loading" }));
     try {
       const { models } = await fetchModels();
+      if (sequence.current !== request) return;
       setDirectory({ models, status: "success" });
       setSelectedId((current) =>
         models.some(({ id }) => id === current)
@@ -44,6 +54,7 @@ function useModelDirectory<T extends { id: string }>(
           : (models[0]?.id ?? ""),
       );
     } catch (error) {
+      if (sequence.current !== request) return;
       setDirectory((current) => ({
         ...current,
         status: "error",
@@ -54,6 +65,15 @@ function useModelDirectory<T extends { id: string }>(
       }));
     }
   }, [fetchModels, kind]);
+  useEffect(() => {
+    const unsubscribe = subscribeModelDirectoryChanges(() => {
+      if (sequence.current > 0) void load();
+    });
+    return () => {
+      if (sequence.current > 0) sequence.current++;
+      unsubscribe();
+    };
+  }, [load]);
   return { directory, selectedId, setSelectedId, load };
 }
 

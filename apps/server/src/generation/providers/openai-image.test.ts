@@ -4,6 +4,7 @@ import { openAIImageProviderFixture } from "../../../test/helpers/provider-fixtu
 import sharp from "sharp";
 
 import { buildRegionEditGenerateParams } from "../../features/jobs/region-edit-request.js";
+import { structuredLogger } from "../../utils/structured-logger.js";
 import { assertCapabilities } from "../image-capabilities.js";
 import type { ImageGenerateParams } from "../types.js";
 import type { GenerationError } from "../utils.js";
@@ -101,7 +102,7 @@ describe("OpenAIImageProvider", () => {
             caps?.layerDecomposition,
           ]),
         ).toEqual([
-          [true, undefined, undefined],
+          [true, undefined, "prompt-multi-image"],
           [undefined, true, undefined],
           [undefined, undefined, "parameter"],
         ]);
@@ -117,6 +118,7 @@ describe("OpenAIImageProvider", () => {
             "supportsEditMask",
             "nativeUpscale",
             "layerDecomposition",
+            "layerDecompositionOptions",
             "providerAspectRatio",
           ])
             expect(caps).not.toHaveProperty(field);
@@ -1977,7 +1979,7 @@ describe("OpenAIImageProvider", () => {
   );
 });
 
-describe("Seedream layer decomposition", () => {
+describe("OpenAI Images layer decomposition", () => {
   const modelId = "relay/images:alias";
   const original = async () => {
     const image = await sharp({
@@ -2011,6 +2013,207 @@ describe("Seedream layer decomposition", () => {
       },
     );
   }
+
+  it.each([
+    {
+      model: "nano-banana-3",
+      aspectRatio: undefined,
+      resolution: undefined,
+      ratio: "auto",
+      size: "2K",
+    },
+    {
+      model: "nano-banana-3-8k",
+      aspectRatio: "3:4",
+      resolution: "4k",
+      ratio: "3:4",
+      size: "4K",
+    },
+  ])(
+    "edits $model with multipart and parses all returned layers",
+    async (fixture) => {
+      const image = await original();
+      const transport = vi.fn<typeof fetch>(async (url, init) => {
+        if (url === "data:,") return new Response("");
+        const request = new Request(url, init);
+        expect(new URL(request.url).pathname).toBe("/v1/images/edits");
+        expect(request.method).toBe("POST");
+        const form = await request.formData();
+        const file = form.get("image[]") as File;
+        expect(file.type).toBe("image/png");
+        expect(Buffer.from(await file.arrayBuffer()).toString("base64")).toBe(
+          image.split(",")[1],
+        );
+        expect(form.get("model")).toBe("alias");
+        expect(form.get("aspect_ratio")).toBe(fixture.ratio);
+        expect(form.get("image_size")).toBe(fixture.size);
+        expect(form.get("thinking_level")).toBe("HIGH");
+        expect(form.get("prompt")).toEqual(
+          expect.stringContaining("exactly 3 separate"),
+        );
+        expect(form.get("prompt")).toEqual(expect.stringContaining("(2) 人物"));
+        expect(form.get("prompt")).toEqual(expect.stringContaining("保持阴影"));
+        for (const name of ["size", "background", "output_format", "seed"])
+          expect(form.has(name)).toBe(false);
+        return Response.json({
+          data: [
+            { b64_json: " Zm9v\n", z_index: 1 },
+            { b64_json: "YmFy", name: "Relay background", z_index: 0 },
+            {
+              url: "https://fixture.test/layer.png",
+              description: "Relay detail",
+              z_index: 2,
+            },
+          ],
+        });
+      });
+      const instance = provider(fixture.model, "openai-image", transport);
+      expect(instance.models[0]?.imageCapabilities).toMatchObject({
+        layerDecomposition: "prompt-multi-image",
+        layerDecompositionOptions: {
+          defaultResolution: "2k",
+          supportsSeed: false,
+        },
+      });
+      await expect(
+        instance.decomposeLayers({
+          model: modelId,
+          image,
+          prompt: "保持阴影",
+          layers: ["背景", "人物", "道具"],
+          aspectRatio: fixture.aspectRatio,
+          resolution: fixture.resolution,
+        }),
+      ).resolves.toMatchObject([
+        {
+          name: "Relay background",
+          description: "背景",
+          b64Json: "YmFy",
+          zIndex: 0,
+        },
+        { name: "图层 1", description: "人物", b64Json: "Zm9v", zIndex: 1 },
+        {
+          name: "图层 2",
+          description: "Relay detail",
+          url: "https://fixture.test/layer.png",
+          zIndex: 2,
+        },
+      ]);
+      expect(
+        transport.mock.calls.filter(([, init]) => init?.method === "POST"),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(["responses", "chat-completions"] as const)(
+    "strips both Nano Banana 3 decomposition fields from %s",
+    async (protocol) => {
+      const transport = vi.fn<typeof fetch>();
+      const instance = provider("nano-banana-3", protocol, transport);
+      expect(instance.models[0]?.imageCapabilities).not.toHaveProperty(
+        "layerDecomposition",
+      );
+      expect(instance.models[0]?.imageCapabilities).not.toHaveProperty(
+        "layerDecompositionOptions",
+      );
+      await expect(
+        instance.decomposeLayers({ model: modelId, image: await original() }),
+      ).rejects.toMatchObject({ code: "unsupported_option" });
+      expect(transport).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects invalid NB3 parameters without contacting the relay", async () => {
+    const transport = vi.fn<typeof fetch>();
+    const instance = provider("nano-banana-3", "openai-image", transport);
+    await expect(
+      instance.decomposeLayers({
+        model: modelId,
+        image: await original(),
+        resolution: "8k",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("rejects direct NB3 SVG input before contacting the relay", async () => {
+    const transport = vi.fn<typeof fetch>();
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await expect(
+      provider("nano-banana-3", "openai-image", transport).decomposeLayers({
+        model: modelId,
+        image: `data:image/svg+xml;base64,${svg.toString("base64")}`,
+      }),
+    ).rejects.toMatchObject({ code: "unsupported_input" });
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("logs NB3 decomposition metadata without any payloads", async () => {
+    const transport = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ b64_json: "Zm9v" }, { b64_json: "YmFy" }] }),
+    );
+    const log = vi.spyOn(structuredLogger, "info");
+    try {
+      await provider(
+        "nano-banana-3",
+        "openai-image",
+        transport,
+      ).decomposeLayers({
+        model: modelId,
+        image: await original(),
+        prompt: "private note",
+      });
+      expect(
+        log.mock.calls.filter(([event]) =>
+          event.startsWith("openai_layer_decomposition_"),
+        ),
+      ).toEqual([
+        [
+          "openai_layer_decomposition_request",
+          {
+            provider: "openai",
+            apiModel: "alias",
+            requestedLayers: 4,
+            imageSize: "2K",
+            aspectRatio: "auto",
+            hasNamedLayers: false,
+          },
+        ],
+        [
+          "openai_layer_decomposition_response",
+          { provider: "openai", apiModel: "alias", returnedLayers: 2 },
+        ],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("aborts the in-flight multipart request", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("fixture cancellation", "AbortError");
+    const transport = vi.fn<typeof fetch>(async (url, init) => {
+      if (url === "data:,") return new Response("");
+      expect(init?.signal).toBeDefined();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(init.signal?.reason),
+          { once: true },
+        );
+        controller.abort(reason);
+      });
+    });
+    const instance = provider("nano-banana-3", "openai-image", transport);
+    await expect(
+      instance.decomposeLayers({
+        model: modelId,
+        image: await original(),
+        signal: controller.signal,
+      }),
+    ).rejects.toBe(reason);
+    expect(transport.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+  });
   it.each([
     [
       "doubao-seedream-5-5",
@@ -2030,7 +2233,7 @@ describe("Seedream layer decomposition", () => {
           expect(new URL(request.url).pathname).toBe("/v1/images/generations");
           return Response.json({
             data: [
-              { b64_json: "Zm9v", z_index: 2 },
+              { b64_json: " Zm\n9v\t", z_index: 2 },
               { b64_json: "YmFy", z_index: 0 },
             ],
           });
@@ -2048,6 +2251,7 @@ describe("Seedream layer decomposition", () => {
           prompt,
         });
         expect(layers.map((layer) => layer.zIndex)).toEqual([0, 2]);
+        expect(layers.map((layer) => layer.b64Json)).toEqual(["YmFy", "Zm9v"]);
         const [url, init] = transport.mock.lastCall ?? [];
         if (!url) throw new Error("Missing provider request");
         expect(await new Request(url, init).json()).toEqual({
@@ -2101,17 +2305,41 @@ describe("Seedream layer decomposition", () => {
     });
   });
 
-  it("rejects a silent single-image response", async () => {
-    const transport = vi.fn(async () =>
-      Response.json({ data: [{ b64_json: "Zm9v" }] }),
+  it.each(["doubao-seedream-5-5", "nano-banana-3"])(
+    "rejects a silent single-image response for %s",
+    async (model) => {
+      const transport = vi.fn(async () =>
+        Response.json({ data: [{ b64_json: "Zm9v" }] }),
+      );
+      await expect(
+        provider(model, "openai-image", transport).decomposeLayers({
+          model: modelId,
+          image: await original(),
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_output",
+        message: "模型仅返回 1 张图，请确认接口支持拆图层。",
+      });
+    },
+  );
+
+  it.each([
+    "nano-banana-3",
+    "doubao-seedream-5-5",
+    "seedream-v5.5/layer-decomposition",
+  ])("rejects a whitespace-only layer without a URL for %s", async (model) => {
+    const transport = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ b64_json: "Zm9v" }, { b64_json: " \t\n " }] }),
     );
     await expect(
-      provider(
-        "doubao-seedream-5-5",
-        "openai-image",
-        transport,
-      ).decomposeLayers({ model: modelId, image: await original() }),
-    ).rejects.toMatchObject({ code: "invalid_output" });
+      provider(model, "openai-image", transport).decomposeLayers({
+        model: modelId,
+        image: await original(),
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_output",
+      message: "模型返回的图层缺少有效图片。",
+    });
   });
 
   it("redacts proxy and WebSocket URLs from aggregate connection errors", async () => {

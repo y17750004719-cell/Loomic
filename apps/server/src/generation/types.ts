@@ -19,10 +19,10 @@ export type ImageGenerateParams = SdkImageGenerateParams<Buffer, AbortSignal>;
 
 export interface ImageProvider {
   decomposeLayers?(
-    params: LayerDecompositionProviderParams,
+    params: LayerDecompositionProviderParams<AbortSignal>,
   ): Promise<RawDecomposedLayer[]>;
   createLayerDecompositionPrediction?(
-    params: LayerDecompositionProviderParams,
+    params: LayerDecompositionProviderParams<AbortSignal>,
   ): Promise<AsyncLayerDecompositionPrediction>;
   getLayerDecompositionPrediction?(
     predictionId: string,

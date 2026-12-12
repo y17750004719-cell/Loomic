@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CapabilityImageSettings } from "../src/components/canvas/capability-image-settings";
 import { ImageModelPreferencePopover } from "../src/components/image-model-preference";
 import { useImageModelPreference } from "../src/hooks/use-image-model-preference";
+import { notifyModelDirectoryChanged } from "../src/lib/model-directory-sync";
 import type { ImageModelInfo } from "../src/lib/server-api";
 
 const catalogs = vi.hoisted(() => ({
@@ -117,6 +118,24 @@ async function selectModel(
 }
 
 describe("media preference popover", () => {
+  it("reloads the image preferences directory while open", async () => {
+    const { result, rerender } = renderHook(
+      ({ open }) => useImageModelPreference(open),
+      {
+        initialProps: { open: false },
+      },
+    );
+    act(notifyModelDirectoryChanged);
+    expect(catalogs.fetchImageModels).not.toHaveBeenCalled();
+    rerender({ open: true });
+    await waitFor(() =>
+      expect(result.current.models).toEqual([imageA, imageB]),
+    );
+    catalogs.fetchImageModels.mockResolvedValue({ models: [imageB] });
+    act(notifyModelDirectoryChanged);
+    await waitFor(() => expect(result.current.models).toEqual([imageB]));
+  });
+
   it("persists auto resolution when 2.6 preferences switch from PNG to GIF", async () => {
     const user = userEvent.setup();
     const native = "gpt-image-2.6-flare";

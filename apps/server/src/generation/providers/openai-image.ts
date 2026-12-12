@@ -28,7 +28,11 @@ import {
 } from "../utils.js";
 import {
   type LayerDecompositionProviderParams,
+  applyRequestedLayerMetadata,
+  buildPromptLayerDecompositionInstruction,
+  parseDecomposedLayersResponse,
   requestLayerDecomposition,
+  validatePromptLayerDecompositionParams,
 } from "./layer-decomposition.js";
 import {
   buildOpenAIRequestFields,
@@ -81,23 +85,38 @@ export class OpenAIImageProvider implements ImageProvider {
     });
   }
 
-  async decomposeLayers(params: LayerDecompositionProviderParams) {
+  async decomposeLayers(params: LayerDecompositionProviderParams<AbortSignal>) {
     const entry = this.models.find(({ id }) => id === params.model);
-    const mode = entry?.imageCapabilities?.layerDecomposition;
-    if (entry?.protocol !== "openai-image" || !mode)
+    const capabilities = entry?.imageCapabilities;
+    const mode = capabilities?.layerDecomposition;
+    if (entry?.protocol !== "openai-image" || !capabilities || !mode)
       throw new GenerationError(
         this.name,
         "unsupported_option",
         "所选接口不支持拆图层。",
       );
+    const model = this.modelMap[params.model] ?? entry.model ?? params.model;
+    params.signal?.throwIfAborted();
+    if (mode === "prompt-multi-image")
+      return this.decomposePromptLayers(
+        { ...params, model },
+        capabilities,
+        resolveOpenAIWireSpec(entry.capabilityModel ?? model),
+      );
+
     return requestLayerDecomposition(
       this.client,
       this.name,
       mode,
       {
-        model: this.modelMap[params.model] ?? entry.model ?? params.model,
-        image: await normalizeSeedreamInputImage(params.image, this.name),
+        model,
+        image: await normalizeSeedreamInputImage(
+          params.image,
+          this.name,
+          params.signal,
+        ),
         prompt: params.prompt,
+        signal: params.signal,
       },
       (error) =>
         formatProviderHttpError(
@@ -107,6 +126,77 @@ export class OpenAIImageProvider implements ImageProvider {
           describeOpenAIError,
         ),
     );
+  }
+
+  private async decomposePromptLayers(
+    params: LayerDecompositionProviderParams<AbortSignal>,
+    capabilities: ImageModelCapabilities,
+    wire: OpenAIImageWireSpec,
+  ) {
+    validatePromptLayerDecompositionParams(params, capabilities, this.name);
+    const { signal } = params;
+    const options = capabilities.layerDecompositionOptions;
+    const thinking = wire.thinkingLevelField;
+    try {
+      const image = await this.prepareEditImages(
+        [params.image],
+        signal,
+        wire.rejectSvgInput,
+      );
+      signal?.throwIfAborted();
+      const body = {
+        model: params.model,
+        image,
+        prompt: buildPromptLayerDecompositionInstruction(params, options),
+        aspect_ratio: params.aspectRatio ?? "auto",
+        image_size: (
+          params.resolution ??
+          options?.defaultResolution ??
+          "2k"
+        ).toUpperCase(),
+        ...(thinking
+          ? { [thinking.name]: thinking.casing === "upper" ? "HIGH" : "high" }
+          : {}),
+      };
+      // Keep the backdrop opaque and leave the optional relay output format unset.
+      structuredLogger.info("openai_layer_decomposition_request", {
+        provider: this.name,
+        apiModel: params.model,
+        requestedLayers:
+          params.layers?.length ??
+          params.numLayers ??
+          options?.defaultNumLayers ??
+          4,
+        imageSize: body.image_size,
+        aspectRatio: body.aspect_ratio,
+        hasNamedLayers: Boolean(params.layers),
+      });
+      const response = await this.client.images.edit(
+        body,
+        signal ? { signal } : undefined,
+      );
+      signal?.throwIfAborted();
+      const layers = parseDecomposedLayersResponse(response, this.name);
+      structuredLogger.info("openai_layer_decomposition_response", {
+        provider: this.name,
+        apiModel: params.model,
+        returnedLayers: layers.length,
+      });
+      return applyRequestedLayerMetadata(layers, params.layers);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof GenerationError) throw error;
+      throw new GenerationError(
+        this.name,
+        "api_error",
+        formatProviderHttpError(
+          "OpenAI",
+          error,
+          this.apiKey,
+          describeOpenAIError,
+        ),
+      );
+    }
   }
 
   validateParams(params: ImageGenerateParams): void {
@@ -394,6 +484,7 @@ function buildOpenAIProtocolCapabilities(
     supportsEditMask,
     nativeUpscale,
     layerDecomposition,
+    layerDecompositionOptions,
     ...caps
   } = baseCaps;
   if (protocol !== "openai-image" && protocol !== undefined)
@@ -408,8 +499,14 @@ function buildOpenAIProtocolCapabilities(
     ...caps,
     ...(supportsEditMask ? { supportsEditMask } : {}),
     ...(nativeUpscale ? { nativeUpscale } : {}),
-    ...(layerDecomposition && protocol === "openai-image"
-      ? { layerDecomposition }
+    ...(protocol === "openai-image" &&
+    layerDecomposition &&
+    (layerDecomposition !== "prompt-multi-image" ||
+      wire.supportsPromptMultiImageDecomposition)
+      ? {
+          layerDecomposition,
+          ...(layerDecompositionOptions ? { layerDecompositionOptions } : {}),
+        }
       : {}),
     ...(wire.providerAspectRatio !== "none" &&
     (wire.inputTransport === "generations-json" ||
@@ -441,6 +538,7 @@ function normalizeOpenAIImageBaseURL(baseURL: string): string {
 export async function normalizeSeedreamInputImage(
   imageUrl: string,
   providerName: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   let buffer: Buffer;
   let declaredMime: string | undefined;
@@ -466,6 +564,7 @@ export async function normalizeSeedreamInputImage(
     buffer = await downloadImageBuffer(
       imageUrl,
       `${providerName}: failed to download input image for Seedream`,
+      signal,
     );
   }
   const detected = await fileTypeFromBuffer(buffer);

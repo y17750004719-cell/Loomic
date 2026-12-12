@@ -64,9 +64,12 @@ export function SelectionToolbarSettings({
     setTab(entry === "layout" ? "layout" : "sources");
     if (entry !== "layout") setAction(entry);
   }, [entry, open]);
+  useEffect(() => {
+    if (open && tab === "sources") void refreshImageActions?.();
+  }, [open, tab, refreshImageActions]);
   const saveSource = async (source: WorkflowActionSource | undefined) => {
     await saveGlobalImageAction(token, action, source);
-    await refreshImageActions?.();
+    if (typeof BroadcastChannel === "undefined") await refreshImageActions?.();
   };
   return (
     <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
