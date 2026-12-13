@@ -10,8 +10,14 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import WorkflowPage from "@/app/workflow/page";
+import { BeforeLeaveContext } from "@/components/app-shell";
+import {
+  AGENT_AVATAR_CHANNEL,
+  readCachedAgentAvatar,
+} from "@/lib/agent-avatar-sync";
 import { notifyModelDirectoryChanged } from "@/lib/model-directory-sync";
 import { imageActionsChannel } from "@/lib/server-api";
+import { DEFAULT_AGENT_AVATAR_CONFIG } from "@loomic/shared";
 
 const api = vi.hoisted(() => ({
   fetchImageModels: vi.fn(),
@@ -24,6 +30,7 @@ const api = vi.hoisted(() => ({
 const view = vi.hoisted(() =>
   vi.fn((_props: unknown) => <div data-testid="canvas-view" />),
 );
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@/lib/server-api", () => ({
   ...api,
   imageActionsChannel: "image-actions",
@@ -31,12 +38,21 @@ vi.mock("@/lib/server-api", () => ({
 vi.mock("@/components/workflow/workflow-canvas", () => ({
   WorkflowCanvasView: view,
 }));
+vi.mock("@/components/toast", () => ({ useToast: () => toast }));
+vi.mock("@/components/app-shell", async () => {
+  const { createContext } = await import("react");
+  return {
+    BeforeLeaveContext: createContext<{
+      current: (() => Promise<void>) | null;
+    } | null>(null),
+  };
+});
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ session: { access_token: "fixture" }, loading: false }),
 }));
 vi.mock("@/hooks/use-websocket", () => ({ useWebSocket: () => undefined }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({}),
+  useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams({ id: "canvas" }),
 }));
 
@@ -67,7 +83,19 @@ beforeEach(() => {
   api.fetchImageModels.mockResolvedValue({ models: images });
   api.fetchVideoModels.mockResolvedValue({ models: videos });
   api.fetchModels.mockResolvedValue({ models: [] });
-  api.fetchWorkspaceSettings.mockResolvedValue({ settings: { imageActions } });
+  api.fetchWorkspaceSettings.mockResolvedValue({
+    settings: {
+      imageActions,
+      agentAvatar: {
+        type: "ghost",
+        shading: "fabric",
+        color: null,
+        face: "eyes",
+        hat: "none",
+        glasses: "none",
+      },
+    },
+  });
 });
 
 afterEach(() => {
@@ -154,4 +182,87 @@ it("applies the latest chat catalog and default while the initial model request 
     chatModels: latest.models,
     defaultChatModel: latest.defaultModel,
   });
+});
+
+it("passes the initial avatar and applies same-page avatar broadcasts", async () => {
+  render(<WorkflowPage />);
+  await screen.findByTestId("canvas-view");
+  expect(view.mock.lastCall?.[0]).toMatchObject({
+    agentAvatar: { type: "ghost" },
+  });
+  await act(async () =>
+    window.dispatchEvent(
+      new CustomEvent(AGENT_AVATAR_CHANNEL, {
+        detail: {
+          kind: "avatar",
+          config: {
+            type: "cat",
+            shading: "flat",
+            color: null,
+            face: "mouth",
+            hat: "crown",
+            glasses: "round",
+          },
+        },
+      }),
+    ),
+  );
+  expect(view.mock.lastCall?.[0]).toMatchObject({
+    agentAvatar: { type: "cat", shading: "flat" },
+  });
+});
+
+it("does not let an older settings response overwrite a newer avatar broadcast", async () => {
+  let resolveSettings!: (value: {
+    settings: {
+      imageActions: typeof imageActions;
+      agentAvatar: typeof DEFAULT_AGENT_AVATAR_CONFIG;
+    };
+  }) => void;
+  api.fetchWorkspaceSettings.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveSettings = resolve;
+    }),
+  );
+  render(<WorkflowPage />);
+  const broadcast = {
+    ...DEFAULT_AGENT_AVATAR_CONFIG,
+    type: "cat" as const,
+    hat: "crown" as const,
+  };
+  await act(async () =>
+    window.dispatchEvent(
+      new CustomEvent(AGENT_AVATAR_CHANNEL, {
+        detail: { kind: "avatar", config: broadcast },
+      }),
+    ),
+  );
+  await act(async () =>
+    resolveSettings({
+      settings: {
+        imageActions,
+        agentAvatar: DEFAULT_AGENT_AVATAR_CONFIG,
+      },
+    }),
+  );
+  await screen.findByTestId("canvas-view");
+  expect(view.mock.lastCall?.[0]).toMatchObject({ agentAvatar: broadcast });
+  expect(readCachedAgentAvatar()).toEqual(broadcast);
+});
+
+it("reports a navigation error when the canvas leave guard rejects", async () => {
+  const rejectLeave = async () => {
+    throw new Error("Canvas save was rejected");
+  };
+  render(
+    <BeforeLeaveContext.Provider value={{ current: rejectLeave }}>
+      <WorkflowPage />
+    </BeforeLeaveContext.Provider>,
+  );
+  await screen.findByTestId("canvas-view");
+  const props = view.mock.lastCall?.[0] as {
+    openAgentAvatarSettings: () => Promise<void>;
+  };
+  await act(async () => props.openAgentAvatarSettings());
+  expect(toast.error).toHaveBeenCalledWith("Canvas save was rejected");
 });

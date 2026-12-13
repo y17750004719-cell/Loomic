@@ -1,4 +1,8 @@
-import { workflowActionsSchema } from "@loomic/shared";
+import {
+  DEFAULT_AGENT_AVATAR_CONFIG,
+  normalizeAgentAvatarConfig,
+  workflowActionsSchema,
+} from "@loomic/shared";
 import type {
   Json,
   WorkspaceSettings,
@@ -62,7 +66,7 @@ export function createSettingsService(options: {
     const read = () =>
       client
         .from("workspace_settings")
-        .select("default_model, image_actions")
+        .select("default_model, image_actions, agent_avatar")
         .eq("workspace_id", workspaceId)
         .maybeSingle();
     const { data, error } = await read();
@@ -82,6 +86,7 @@ export function createSettingsService(options: {
               workspace_id: workspaceId,
               default_model: defaultModel,
               image_actions,
+              agent_avatar: DEFAULT_AGENT_AVATAR_CONFIG,
             },
             { onConflict: "workspace_id", ignoreDuplicates: true },
           );
@@ -93,6 +98,7 @@ export function createSettingsService(options: {
     return {
       defaultModel: row?.default_model || defaultModel,
       imageActions: workflowActionsSchema.parse(row?.image_actions ?? {}),
+      agentAvatar: normalizeAgentAvatarConfig(row?.agent_avatar),
     };
   }
 
@@ -110,9 +116,12 @@ export function createSettingsService(options: {
           ...(settings.imageActions !== undefined
             ? { image_actions: settings.imageActions }
             : {}),
+          ...(settings.agentAvatar !== undefined
+            ? { agent_avatar: normalizeAgentAvatarConfig(settings.agentAvatar) }
+            : {}),
         })
         .eq("workspace_id", workspaceId)
-        .select("default_model, image_actions")
+        .select("default_model, image_actions, agent_avatar")
         .single();
       if (error) {
         throw new SettingsServiceError(
@@ -124,6 +133,7 @@ export function createSettingsService(options: {
       return {
         defaultModel: data.default_model || defaultModel,
         imageActions: workflowActionsSchema.parse(data.image_actions ?? {}),
+        agentAvatar: normalizeAgentAvatarConfig(data.agent_avatar),
       };
     },
   };

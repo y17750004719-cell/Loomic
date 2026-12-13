@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import type { Ref } from "react";
 import { CanvasBackgroundPicker } from "./canvas-background-picker";
 import { CanvasPopover } from "./canvas-popover";
 
@@ -72,6 +73,7 @@ const btnClass =
    ================================================================ */
 export function CanvasBottomBarControls({
   zoom,
+  controlsRef,
   backgroundColor,
   onZoomChange,
   onFitAll,
@@ -85,6 +87,7 @@ export function CanvasBottomBarControls({
   leftPanelOpen = false,
 }: {
   zoom: number;
+  controlsRef?: Ref<HTMLDivElement>;
   backgroundColor: string;
   onZoomChange: (zoom: number) => void;
   onFitAll: () => void;
@@ -134,6 +137,7 @@ export function CanvasBottomBarControls({
 
   return (
     <div
+      ref={controlsRef}
       className="canvas-bottom-bar absolute bottom-4 z-20 transition-[left] duration-200"
       style={{ left: leftPanelOpen ? 296 : 16 }}
       onKeyDown={(e) => e.stopPropagation()}

@@ -44,6 +44,27 @@ async function tick(ms = 5000) {
 }
 
 describe("useJobFallbackPolling", () => {
+  it("tracks only the active-job boundary and clears it at a terminal state", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchJob).mockResolvedValue({ job: job({ status: "canceled" }) });
+    const { result, unmount } = renderHook(() =>
+      useJobFallbackPolling({
+        canvasId: "canvas-1",
+        onJobSucceeded: vi.fn(),
+        onJobFailed: vi.fn(),
+        accessTokenRef: { current: "token" } as RefObject<string | undefined>,
+      }),
+    );
+    expect(result.current.hasActiveJobs).toBe(false);
+    act(() =>
+      result.current.startPolling("job-1", "image_generation", "session-1"),
+    );
+    expect(result.current.hasActiveJobs).toBe(true);
+    await tick();
+    expect(result.current.hasActiveJobs).toBe(false);
+    unmount();
+  });
+
   it("recovers a pending video tool with its artifact after the worker inserts it", async () => {
     vi.useFakeTimers();
     vi.mocked(fetchJob).mockResolvedValue({

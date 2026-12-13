@@ -56,6 +56,7 @@ type ChatSidebarProps = {
   canvasId: string;
   open: boolean;
   onToggle: () => void;
+  onAgentBusyChange?: (busy: boolean) => void;
   onImageGenerated?: (artifact: ImageArtifact) => void | Promise<void>;
   onVideoGenerated?: (artifact: VideoArtifact) => void | Promise<void>;
   getCanvasVisibleBounds?: (() => CanvasVisibleBounds | undefined) | undefined;
@@ -100,6 +101,7 @@ export function ChatSidebar({
   canvasId,
   open,
   onToggle,
+  onAgentBusyChange,
   onImageGenerated,
   onVideoGenerated,
   getCanvasVisibleBounds,
@@ -286,108 +288,122 @@ export function ChatSidebar({
     [updateSessionMessages],
   );
 
-  const { checkForTimedOutJobs, startPolling } = useJobFallbackPolling({
-    canvasId,
-    accessTokenRef,
-    onJobSucceeded: async (jobId, jobType, artifact, sessionId) => {
-      // Await insertion so a download failure remains recoverable on the next poll.
-      if (jobType === "image_generation" && artifact?.type === "image")
-        await onImageGenerated?.(artifact);
-      else if (jobType === "video_generation" && artifact?.type === "video")
-        await onVideoGenerated?.(artifact);
-      else await onCanvasSync?.();
-      updateJobTool(sessionId, jobId, (block) => ({
-        ...patchJobToolOutput(
-          block,
+  const { checkForTimedOutJobs, startPolling, hasActiveJobs } =
+    useJobFallbackPolling({
+      canvasId,
+      accessTokenRef,
+      onJobSucceeded: async (jobId, jobType, artifact, sessionId) => {
+        // Await insertion so a download failure remains recoverable on the next poll.
+        if (jobType === "image_generation" && artifact?.type === "image")
+          await onImageGenerated?.(artifact);
+        else if (jobType === "video_generation" && artifact?.type === "video")
+          await onVideoGenerated?.(artifact);
+        else await onCanvasSync?.();
+        updateJobTool(sessionId, jobId, (block) => ({
+          ...patchJobToolOutput(
+            block,
+            {
+              error: undefined,
+              success: true,
+              jobStatus: "succeeded",
+              jobPending: false,
+            },
+            artifact?.canvasInsertError ?? "生成完成",
+          ),
+          ...(artifact ? { artifacts: [artifact] } : {}),
+        }));
+      },
+      onJobFailed: (job, sessionId) => {
+        const error =
+          job.status === "canceled"
+            ? (job.error_message ?? "生成任务已取消。")
+            : formatJobError(job.error_code, job.error_message);
+        updateJobTool(sessionId, job.id, (block) =>
+          patchJobToolOutput(
+            block,
+            {
+              error,
+              errorCode: job.error_code,
+              success: false,
+              jobStatus: job.status,
+              jobPending: false,
+            },
+            `生成失败：${error}`,
+          ),
+        );
+        const burst = failureBurstRef.current;
+        if (Date.now() - burst.startedAt >= 5000) {
+          burst.count = 0;
+          burst.startedAt = Date.now();
+        }
+        burst.count += 1;
+        showToast(
+          burst.count <= 3
+            ? `生成失败：${error}`
+            : `${burst.count} 个任务失败，请查看聊天消息。`,
+          "error",
           {
-            error: undefined,
-            success: true,
-            jobStatus: "succeeded",
-            jobPending: false,
+            duration: 5000,
+            ...(burst.count > 3 ? { id: `job-failures-${canvasId}` } : {}),
           },
-          artifact?.canvasInsertError ?? "生成完成",
-        ),
-        ...(artifact ? { artifacts: [artifact] } : {}),
-      }));
-    },
-    onJobFailed: (job, sessionId) => {
-      const error =
-        job.status === "canceled"
-          ? (job.error_message ?? "生成任务已取消。")
-          : formatJobError(job.error_code, job.error_message);
-      updateJobTool(sessionId, job.id, (block) =>
-        patchJobToolOutput(
-          block,
-          {
-            error,
-            errorCode: job.error_code,
-            success: false,
-            jobStatus: job.status,
-            jobPending: false,
-          },
-          `生成失败：${error}`,
-        ),
-      );
-      const burst = failureBurstRef.current;
-      if (Date.now() - burst.startedAt >= 5000) {
-        burst.count = 0;
-        burst.startedAt = Date.now();
-      }
-      burst.count += 1;
-      showToast(
-        burst.count <= 3
-          ? `生成失败：${error}`
-          : `${burst.count} 个任务失败，请查看聊天消息。`,
-        "error",
-        {
-          duration: 5000,
-          ...(burst.count > 3 ? { id: `job-failures-${canvasId}` } : {}),
-        },
-      );
-    },
-    onJobProgress: (job, sessionId) => {
-      const summary =
-        job.status === "failed"
-          ? job.job_type === "image_generation"
-            ? "图片任务已结束，正在同步最终状态..."
-            : `第 ${job.attempt_count}/${job.max_attempts} 次尝试失败，等待重试...`
-          : job.attempt_count > 1
+        );
+      },
+      onJobProgress: (job, sessionId) => {
+        const summary =
+          job.status === "failed"
             ? job.job_type === "image_generation"
-              ? "后台任务已恢复，正在继续同步结果..."
-              : `正在重试 ${job.attempt_count}/${job.max_attempts}...`
-            : job.download_completed_at
-              ? "图片已下载，正在存储..."
-              : job.generation_completed_at
-                ? "供应商已出图，正在下载..."
-                : "后台仍在生成，正在同步结果...";
-      updateJobTool(sessionId, job.id, (block) =>
-        patchJobToolOutput(
-          block,
-          {
-            error: undefined,
-            success: undefined,
-            jobStatus: job.status,
-            jobPending: true,
-          },
-          summary,
-        ),
-      );
-    },
-    onPollingStopped: (jobId, sessionId) => {
-      updateJobTool(sessionId, jobId, (block) =>
-        patchJobToolOutput(
-          block,
-          {
-            error: undefined,
-            success: undefined,
-            jobStatus: "unconfirmed",
-            jobPending: false,
-          },
-          "暂未确认生成结果，同步已暂停，请刷新画布查看。",
-        ),
-      );
-    },
-  });
+              ? "图片任务已结束，正在同步最终状态..."
+              : `第 ${job.attempt_count}/${job.max_attempts} 次尝试失败，等待重试...`
+            : job.attempt_count > 1
+              ? job.job_type === "image_generation"
+                ? "后台任务已恢复，正在继续同步结果..."
+                : `正在重试 ${job.attempt_count}/${job.max_attempts}...`
+              : job.download_completed_at
+                ? "图片已下载，正在存储..."
+                : job.generation_completed_at
+                  ? "供应商已出图，正在下载..."
+                  : "后台仍在生成，正在同步结果...";
+        updateJobTool(sessionId, job.id, (block) =>
+          patchJobToolOutput(
+            block,
+            {
+              error: undefined,
+              success: undefined,
+              jobStatus: job.status,
+              jobPending: true,
+            },
+            summary,
+          ),
+        );
+      },
+      onPollingStopped: (jobId, sessionId) => {
+        updateJobTool(sessionId, jobId, (block) =>
+          patchJobToolOutput(
+            block,
+            {
+              error: undefined,
+              success: undefined,
+              jobStatus: "unconfirmed",
+              jobPending: false,
+            },
+            "暂未确认生成结果，同步已暂停，请刷新画布查看。",
+          ),
+        );
+      },
+    });
+  const agentBusy = (streaming && ws.connected) || hasActiveJobs;
+  useEffect(() => {
+    onAgentBusyChange?.(agentBusy);
+  }, [agentBusy, onAgentBusyChange]);
+  const currentCanvasIdRef = useRef(canvasId);
+  const busyChangeRef = useRef(onAgentBusyChange);
+  busyChangeRef.current = onAgentBusyChange;
+  useEffect(() => {
+    if (currentCanvasIdRef.current === canvasId) return;
+    currentCanvasIdRef.current = canvasId;
+    onAgentBusyChange?.(false);
+  }, [canvasId, onAgentBusyChange]);
+  useEffect(() => () => busyChangeRef.current?.(false), []);
   useEffect(() => {
     if (!activeSessionId) return;
     for (const message of messages) {

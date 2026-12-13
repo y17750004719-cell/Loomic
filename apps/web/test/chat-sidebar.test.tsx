@@ -454,6 +454,7 @@ describe("ChatSidebar", () => {
   async function renderTimedOutJobs(
     count = 1,
     onImageGenerated?: (artifact: ImageArtifact) => Promise<void>,
+    onAgentBusyChange?: (busy: boolean) => void,
   ) {
     const listeners = new Set<(event: StreamEvent) => void>();
     vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
@@ -476,6 +477,7 @@ describe("ChatSidebar", () => {
           onToggle={() => {}}
           ws={mockWs}
           {...(onImageGenerated ? { onImageGenerated } : {})}
+          {...(onAgentBusyChange ? { onAgentBusyChange } : {})}
         />
       </ToastProvider>,
     );
@@ -548,12 +550,14 @@ describe("ChatSidebar", () => {
   }
 
   it("replaces completed timeout cards with resumed progress and the final upstream failure", async () => {
+    const onAgentBusyChange = vi.fn();
     fetchJobMock
       .mockResolvedValueOnce({
         job: backgroundJob({ status: "running", attempt_count: 2 }),
       })
       .mockResolvedValue({ job: backgroundJob() });
-    const emit = await renderTimedOutJobs();
+    const emit = await renderTimedOutJobs(1, undefined, onAgentBusyChange);
+    expect(onAgentBusyChange.mock.calls).toEqual([[false], [true]]);
     expect(screen.getByText("Job timed out after 240s")).toBeVisible();
     await pollJobs();
     expect(
@@ -575,6 +579,7 @@ describe("ChatSidebar", () => {
       screen.getByText("后台任务已恢复，正在继续同步结果..."),
     ).toBeVisible();
     await pollJobs();
+    expect(onAgentBusyChange.mock.calls).toEqual([[false], [true], [false]]);
     expect(screen.getByText("图片生成失败")).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "上游供应商拒绝了此请求（HTTP 451）",
@@ -1569,6 +1574,7 @@ describe("ChatSidebar", () => {
   it("resumes an active run after reconnect and forwards its completion", async () => {
     const listeners = new Set<(event: StreamEvent) => void>();
     const onStreamEvent = vi.fn();
+    const onAgentBusyChange = vi.fn();
     vi.mocked(mockWs.onEvent).mockImplementation((listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -1581,7 +1587,7 @@ describe("ChatSidebar", () => {
       });
     });
 
-    render(
+    const sidebar = (connected: boolean) => (
       <ToastProvider>
         <ChatSidebar
           accessToken="token"
@@ -1589,10 +1595,12 @@ describe("ChatSidebar", () => {
           open
           onToggle={() => {}}
           onStreamEvent={onStreamEvent}
-          ws={mockWs}
+          onAgentBusyChange={onAgentBusyChange}
+          ws={connected ? mockWs : { ...mockWs, connected: false }}
         />
-      </ToastProvider>,
+      </ToastProvider>
     );
+    const { rerender, unmount } = render(sidebar(true));
 
     await waitFor(() =>
       expect(mockWs.resumeCanvas).toHaveBeenCalledWith(
@@ -1600,6 +1608,31 @@ describe("ChatSidebar", () => {
         expect.any(Function),
         "session-real",
       ),
+    );
+    await waitFor(() =>
+      expect(onAgentBusyChange.mock.calls).toEqual([[false], [true]]),
+    );
+    await act(async () => {
+      for (const listener of listeners)
+        for (const type of [
+          "thinking.delta",
+          "message.delta",
+          "message.delta",
+        ] as const)
+          listener({
+            type,
+            runId: "run-resumed",
+            messageId: "message-1",
+            delta: "test",
+            timestamp: new Date().toISOString(),
+          });
+    });
+    expect(onAgentBusyChange.mock.calls).toEqual([[false], [true]]);
+    rerender(sidebar(false));
+    expect(onAgentBusyChange.mock.calls).toEqual([[false], [true], [false]]);
+    rerender(sidebar(true));
+    await waitFor(() =>
+      expect(onAgentBusyChange).toHaveBeenLastCalledWith(true),
     );
     await act(async () => {
       for (const listener of listeners) {
@@ -1613,6 +1646,22 @@ describe("ChatSidebar", () => {
     expect(onStreamEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "run.completed", runId: "run-resumed" }),
     );
+    expect(onAgentBusyChange.mock.calls).toEqual([
+      [false],
+      [true],
+      [false],
+      [true],
+      [false],
+    ]);
+    unmount();
+    expect(onAgentBusyChange.mock.calls).toEqual([
+      [false],
+      [true],
+      [false],
+      [true],
+      [false],
+      [false],
+    ]);
   });
 
   it("stops a resumed task and shows that it was canceled", async () => {
@@ -1664,6 +1713,52 @@ describe("ChatSidebar", () => {
     expect(
       screen.queryByRole("button", { name: "Stop current task" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("clears the busy state when the canvas id changes in place", async () => {
+    const onAgentBusyChange = vi.fn();
+    fetchSessionsMock.mockResolvedValue({
+      sessions: ["first", "second"].map((id) => ({
+        id,
+        title: id,
+        updatedAt: "2026-03-24T00:00:00.000Z",
+      })),
+    });
+    vi.mocked(mockWs.resumeCanvas).mockImplementation(
+      (_canvasId, onAck, sessionId) => {
+        onAck?.({
+          type: "command.ack",
+          action: "canvas.resume",
+          payload: sessionId === "first" ? { activeRunId: "run-first" } : {},
+        });
+      },
+    );
+    const sidebar = (sessionId: string, canvasId = "canvas-1") => (
+      <ToastProvider>
+        <ChatSidebar
+          accessToken="token"
+          canvasId={canvasId}
+          initialSessionId={sessionId}
+          open
+          onToggle={() => {}}
+          onAgentBusyChange={onAgentBusyChange}
+          ws={mockWs}
+        />
+      </ToastProvider>
+    );
+    const { rerender } = render(sidebar("first"));
+    await waitFor(() =>
+      expect(onAgentBusyChange.mock.calls).toEqual([[false], [true]]),
+    );
+    rerender(sidebar("first", "canvas-2"));
+    await waitFor(() =>
+      expect(mockWs.resumeCanvas).toHaveBeenLastCalledWith(
+        "canvas-2",
+        expect.any(Function),
+        "first",
+      ),
+    );
+    expect(onAgentBusyChange.mock.calls).toEqual([[false], [true], [false]]);
   });
 
   it("opens an empty asset picker for @", async () => {

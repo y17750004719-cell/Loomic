@@ -17,9 +17,15 @@ import {
 
 import { BeforeLeaveContext } from "@/components/app-shell";
 import { LoadingScreen } from "@/components/loading-screen";
+import { useToast } from "@/components/toast";
 import type { ImageAction } from "@/components/workflow/utils/image-action";
 import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
 import { useWebSocket } from "@/hooks/use-websocket";
+import {
+  readCachedAgentAvatar,
+  subscribeAgentAvatarChanges,
+  writeCachedAgentAvatar,
+} from "@/lib/agent-avatar-sync";
 import { useAuth } from "@/lib/auth-context";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
@@ -35,10 +41,12 @@ import {
   imageActionsChannel,
 } from "@/lib/server-api";
 import type {
+  AgentAvatarConfig,
   ModelListResponse,
   WorkflowActions,
   WorkflowCanvasDetail,
 } from "@loomic/shared";
+import { normalizeAgentAvatarConfig } from "@loomic/shared";
 
 function WorkflowPageContent() {
   const searchParams = useSearchParams();
@@ -48,6 +56,7 @@ function WorkflowPageContent() {
     () => searchParams.get("prompt") ?? undefined,
   );
   const router = useRouter();
+  const toast = useToast(true);
   const localBeforeLeaveRef = useRef<(() => Promise<void>) | null>(null);
   const beforeLeaveRef = useContext(BeforeLeaveContext) ?? localBeforeLeaveRef;
   const { session, loading: authLoading } = useAuth();
@@ -62,7 +71,11 @@ function WorkflowPageContent() {
     models: [],
   });
   const [imageActions, setImageActions] = useState<WorkflowActions>();
+  const [agentAvatar, setAgentAvatar] = useState<AgentAvatarConfig>(() =>
+    readCachedAgentAvatar(),
+  );
   const refreshSequence = useRef(0);
+  const avatarSequence = useRef(0);
   const modelsRefreshSequence = useRef(0);
   const appliedSettingsSequence = useRef(0);
   const appliedModelSequences = useRef({ images: 0, videos: 0, chat: 0 });
@@ -95,16 +108,33 @@ function WorkflowPageContent() {
   const refreshImageActionSettings = useCallback(async () => {
     if (!accessToken) return;
     const sequence = ++refreshSequence.current;
+    const avatarVersion = avatarSequence.current;
     try {
       const { settings } = await fetchWorkspaceSettings(accessToken);
       if (sequence === refreshSequence.current) {
         appliedSettingsSequence.current = sequence;
         setImageActions(settings.imageActions);
+        if (avatarVersion === avatarSequence.current) {
+          const avatar = normalizeAgentAvatarConfig(settings.agentAvatar);
+          setAgentAvatar(avatar);
+          writeCachedAgentAvatar(avatar);
+        }
       }
     } catch {
       // A failed background refresh leaves the last settings available.
     }
   }, [accessToken]);
+
+  useEffect(
+    () =>
+      subscribeAgentAvatarChanges({
+        onAvatar: (avatar) => {
+          avatarSequence.current++;
+          setAgentAvatar(avatar);
+        },
+      }),
+    [],
+  );
 
   const refreshImageActions = useCallback(async () => {
     await Promise.all([refreshImageActionSettings(), refreshModelDirectory()]);
@@ -149,6 +179,18 @@ function WorkflowPageContent() {
     await beforeLeaveRef.current?.();
     router.push("/settings?tab=providers");
   }, [router, beforeLeaveRef]);
+  const openAgentAvatarSettings = useCallback(async () => {
+    try {
+      await beforeLeaveRef.current?.();
+      router.push("/settings?tab=agent");
+    } catch (error) {
+      toast?.error(
+        error instanceof Error
+          ? error.message
+          : "无法打开 Agent 设置，请重试。",
+      );
+    }
+  }, [router, beforeLeaveRef, toast]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadVersion retries the same canvas after a failed load.
   useEffect(() => {
@@ -165,6 +207,7 @@ function WorkflowPageContent() {
 
     let cancelled = false;
     const settingsSequence = ++refreshSequence.current;
+    const avatarVersion = avatarSequence.current;
     const modelsSequence = ++modelsRefreshSequence.current;
     setLoading(true);
     setError(null);
@@ -193,8 +236,14 @@ function WorkflowPageContent() {
             setVideoModels(videos);
           if (modelsSequence > appliedModelSequences.current.chat)
             setChatDirectory(chat);
-          if (settingsSequence > appliedSettingsSequence.current)
+          if (settingsSequence > appliedSettingsSequence.current) {
             setImageActions(settings.imageActions);
+            if (avatarVersion === avatarSequence.current) {
+              const avatar = normalizeAgentAvatarConfig(settings.agentAvatar);
+              setAgentAvatar(avatar);
+              writeCachedAgentAvatar(avatar);
+            }
+          }
           void fetchProject(accessToken, detail.projectId)
             .then(({ project }) => {
               if (!cancelled) setProjectName(project.name);
@@ -246,6 +295,8 @@ function WorkflowPageContent() {
           openProviderSettings={openProviderSettings}
           beforeLeaveRef={beforeLeaveRef}
           ws={ws}
+          agentAvatar={agentAvatar}
+          openAgentAvatarSettings={openAgentAvatarSettings}
           initialPrompt={initialPrompt}
           initialSessionId={initialSessionId}
           onSessionChange={(sessionId) =>

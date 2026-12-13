@@ -1,4 +1,5 @@
 "use client";
+import { resolveCanvasSurfaceTheme } from "@/components/agent-bot-avatar";
 import { CanvasEmptyHint } from "@/components/canvas-empty-hint";
 import { CanvasNodeMenu } from "@/components/canvas/canvas-node-menu";
 import {
@@ -32,6 +33,7 @@ import {
 } from "@xyflow/react";
 import { useReducedMotion } from "framer-motion";
 import { FileText, ImageUp, Sparkles, Video, X } from "lucide-react";
+import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEdgeBoxSelection } from "./hooks/use-edge-box-selection";
 import { useImageAction } from "./hooks/use-image-action";
@@ -93,6 +95,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   } = props;
   const breakpoint = useBreakpoint();
   const reducedMotion = useReducedMotion();
+  const { resolvedTheme } = useTheme();
   const [chatOpen, setChatOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 1024,
   );
@@ -106,6 +109,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const closeNodeMenu = useCallback(() => setNodeMenu(null), []);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const composerBoundaryRef = useRef<HTMLDivElement>(null);
+  const canvasViewportRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const bottomBarControlsRef = useRef<HTMLDivElement>(null);
+  const topLeftChromeRef = useRef<HTMLDivElement>(null);
   const canvasPasteTargetRef = useRef<HTMLElement>(null);
   const [imageImportError, setImageImportError] = useState<string | null>(null);
   const [referenceSelection, setReferenceSelection] = useState<{
@@ -701,7 +708,10 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   );
   return (
     <WorkflowCanvasContext.Provider value={contextValue}>
-      <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-background">
+      <div
+        ref={canvasViewportRef}
+        className="relative flex h-full min-h-0 w-full overflow-hidden bg-background"
+      >
         <section
           ref={canvasPasteTargetRef}
           aria-label="工作流画布"
@@ -872,6 +882,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
         )}
         <WorkflowViewportControls
           rightInset={rightInset}
+          controlsRef={bottomBarControlsRef}
           backgroundColor={backgroundColor}
           onBackgroundColorChange={setBackgroundColor}
         />
@@ -902,8 +913,19 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
             return replacements;
           }}
           syncRemote={syncRemote}
+          rightInset={rightInset}
+          canvasViewportRef={canvasViewportRef}
+          toolbarRef={toolbarRef}
+          bottomBarControlsRef={bottomBarControlsRef}
+          topLeftChromeRef={topLeftChromeRef}
+          overlayBlocked={chatOpen && breakpoint !== "desktop"}
+          canvasSurfaceTheme={resolveCanvasSurfaceTheme(
+            backgroundColor,
+            resolvedTheme,
+          )}
         />
         <CanvasToolbar
+          toolbarRef={toolbarRef}
           activeTool={activeTool}
           onToolChange={onToolChange}
           onCreateImage={() => createToolbarNode("image-generator")}
