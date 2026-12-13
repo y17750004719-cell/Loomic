@@ -9,7 +9,13 @@ import { ImageToolsSection } from "@/components/image-tools-section";
 import { PluginsSection } from "@/components/plugins-section";
 import { ProfileSection } from "@/components/profile-section";
 import { ProviderSection } from "@/components/provider-section";
+import { AgentAvatarSettingsSection } from "@/components/settings/agent-avatar-settings-section";
 import { SettingsSkeleton } from "@/components/skeletons/settings-skeleton";
+import { Separator } from "@/components/ui/separator";
+import {
+  subscribeAgentAvatarChanges,
+  writeCachedAgentAvatar,
+} from "@/lib/agent-avatar-sync";
 import { useAuth } from "@/lib/auth-context";
 import {
   fetchModels,
@@ -18,6 +24,7 @@ import {
   updateProfile,
   updateWorkspaceSettings,
 } from "@/lib/server-api";
+import { normalizeAgentAvatarConfig } from "@loomic/shared";
 
 type SettingsTab =
   | "profile"
@@ -49,7 +56,21 @@ function SettingsPageContent() {
     email: string;
   } | null>(null);
   const [defaultModel, setDefaultModel] = useState<string>("gpt-5.4-mini");
+  const [agentAvatar, setAgentAvatar] = useState(() =>
+    normalizeAgentAvatarConfig(undefined),
+  );
   const [pageLoading, setPageLoading] = useState(true);
+  const avatarSequence = useRef(0);
+  useEffect(
+    () =>
+      subscribeAgentAvatarChanges({
+        onAvatar: (avatar) => {
+          avatarSequence.current++;
+          setAgentAvatar(avatar);
+        },
+      }),
+    [],
+  );
   const tabRefs = useRef<
     Partial<Record<SettingsTab, HTMLButtonElement | null>>
   >({});
@@ -73,6 +94,7 @@ function SettingsPageContent() {
     const token = getToken();
     if (!token) return;
     setPageLoading(true);
+    const avatarVersion = avatarSequence.current;
 
     try {
       const [viewer, settings] = await Promise.all([
@@ -85,6 +107,13 @@ function SettingsPageContent() {
         email: viewer.profile.email,
       });
       setDefaultModel(settings.settings.defaultModel);
+      if (avatarVersion === avatarSequence.current) {
+        const avatar = normalizeAgentAvatarConfig(
+          settings.settings.agentAvatar,
+        );
+        setAgentAvatar(avatar);
+        writeCachedAgentAvatar(avatar);
+      }
     } catch (err) {
       console.warn("Failed to load local settings", err);
     } finally {
@@ -172,7 +201,9 @@ function SettingsPageContent() {
             ? "max-w-6xl"
             : activeTab === "providers"
               ? "max-w-4xl"
-              : "max-w-xl"
+              : activeTab === "agent"
+                ? "max-w-3xl"
+                : "max-w-xl"
         }
       >
         {activeTab === "profile" ? (
@@ -182,11 +213,14 @@ function SettingsPageContent() {
             onSave={handleProfileSave}
           />
         ) : activeTab === "agent" ? (
-          <AgentSection
-            defaultModel={defaultModel}
-            onSave={handleAgentSave}
-            fetchModels={stableFetchModels}
-          />
+          <>
+            <AgentSection
+              defaultModel={defaultModel}
+              onSave={handleAgentSave}
+              fetchModels={stableFetchModels}
+            />
+            <Separator className="my-8" />
+          </>
         ) : activeTab === "providers" ? (
           <ProviderSection />
         ) : activeTab === "models" ? (
@@ -199,6 +233,14 @@ function SettingsPageContent() {
         ) : activeTab === "plugins" ? (
           <PluginsSection />
         ) : null}
+        {session?.access_token && (
+          <div hidden={activeTab !== "agent"}>
+            <AgentAvatarSettingsSection
+              initialConfig={agentAvatar}
+              accessToken={session.access_token}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

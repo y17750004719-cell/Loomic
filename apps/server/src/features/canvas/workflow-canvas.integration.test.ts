@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_AGENT_AVATAR_CONFIG } from "@loomic/shared";
 import { expect, it } from "vitest";
 
 import { buildApp } from "../../app.js";
@@ -437,14 +438,17 @@ it("round-trips canvas overrides, image options and chat content blocks", async 
     expect(await update({ defaultModel: "new-agent" })).toEqual({
       defaultModel: "new-agent",
       imageActions,
+      agentAvatar: DEFAULT_AGENT_AVATAR_CONFIG,
     });
     expect(await update({ imageActions: {} })).toEqual({
       defaultModel: "new-agent",
       imageActions: {},
+      agentAvatar: DEFAULT_AGENT_AVATAR_CONFIG,
     });
     expect((await app.inject({ url: settingsUrl })).json().settings).toEqual({
       defaultModel: "new-agent",
       imageActions: {},
+      agentAvatar: DEFAULT_AGENT_AVATAR_CONFIG,
     });
   } finally {
     await app.close();

@@ -10,3 +10,6 @@ allowBuilds:
   msw: false
   protobufjs: false
   sharp: true
+
+patchedDependencies:
+  bot-avatars@0.2.2: patches/bot-avatars@0.2.2.patch

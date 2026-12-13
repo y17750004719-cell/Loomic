@@ -31,3 +31,4 @@ export * from "./layer-frame.js";
 export * from "./media-models.js";
 export * from "./provider-settings.js";
 export * from "./image-option-fields.js";
+export * from "./agent-avatar.js";

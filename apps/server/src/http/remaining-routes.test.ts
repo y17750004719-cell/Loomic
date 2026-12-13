@@ -220,6 +220,15 @@ describe("remaining HTTP routes", () => {
         })
       ).statusCode,
     ).toBe(200);
+    expect(
+      (
+        await instance.inject({
+          method: "PUT",
+          url: "/api/workspace/settings",
+          payload: { agentAvatar: { type: "cat", color: "not-hex" } },
+        })
+      ).statusCode,
+    ).toBe(400);
 
     expect(
       (await instance.inject({ method: "GET", url: "/api/viewer" })).statusCode,

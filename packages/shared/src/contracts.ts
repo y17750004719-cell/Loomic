@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentAvatarConfigSchema } from "./agent-avatar.js";
 import {
   compactionDetailsSchema,
   contextStatusSchema,
@@ -696,6 +697,7 @@ export const profileUpdateRequestSchema = z.object({
 export const workspaceSettingsSchema = z.object({
   defaultModel: z.string().min(1),
   imageActions: workflowActionsSchema.optional(),
+  agentAvatar: agentAvatarConfigSchema.optional(),
 });
 
 export const modelInfoSchema = z.object({

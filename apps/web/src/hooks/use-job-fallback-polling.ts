@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   type BackgroundJob,
@@ -119,6 +119,7 @@ export function useJobFallbackPolling({
   // Track active polls by jobId to avoid duplicates
   const activePollsRef = useRef<Map<string, ActivePoll>>(new Map());
   const settledJobsRef = useRef(new Set<string>());
+  const [hasActiveJobs, setHasActiveJobs] = useState(false);
 
   // Keep callback ref current to avoid stale closures in intervals
   const callbacksRef = useRef({
@@ -144,6 +145,7 @@ export function useJobFallbackPolling({
         clientLogger.debug("job_fallback_polling_stopped", { jobId });
       }
       activePollsRef.current.clear();
+      setHasActiveJobs(false);
     };
   }, [canvasId]);
 
@@ -155,6 +157,7 @@ export function useJobFallbackPolling({
     if (poll) {
       clearInterval(poll.intervalId);
       activePollsRef.current.delete(jobId);
+      if (activePollsRef.current.size === 0) setHasActiveJobs(false);
     }
   }, []);
 
@@ -306,6 +309,7 @@ export function useJobFallbackPolling({
       activePollsRef.current.set(jobId, {
         intervalId,
       });
+      setHasActiveJobs(true);
     },
     [accessTokenRef, canvasId, stopPolling],
   );
@@ -348,5 +352,5 @@ export function useJobFallbackPolling({
     [startPolling],
   );
 
-  return { checkForTimedOutJobs, startPolling };
+  return { checkForTimedOutJobs, startPolling, hasActiveJobs };
 }

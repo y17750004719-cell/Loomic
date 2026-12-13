@@ -185,7 +185,9 @@ export const workspaceSettingsUpdateRequestSchema = workspaceSettingsSchema
   .partial()
   .refine(
     (value) =>
-      value.defaultModel !== undefined || value.imageActions !== undefined,
+      value.defaultModel !== undefined ||
+      value.imageActions !== undefined ||
+      value.agentAvatar !== undefined,
     {
       message: "At least one workspace setting must be provided.",
     },

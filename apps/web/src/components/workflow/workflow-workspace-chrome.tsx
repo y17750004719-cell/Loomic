@@ -13,7 +13,9 @@ import type {
   ImageArtifact,
   VideoArtifact,
 } from "@loomic/shared";
-import { useCallback, useEffect } from "react";
+import { DEFAULT_AGENT_AVATAR_CONFIG } from "@loomic/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { RefObject } from "react";
 import type { WorkflowCanvasProps } from "./types";
 
 export function WorkflowWorkspaceChrome({
@@ -28,6 +30,13 @@ export function WorkflowWorkspaceChrome({
   flush,
   beforeSend,
   syncRemote,
+  rightInset,
+  canvasViewportRef,
+  toolbarRef,
+  bottomBarControlsRef,
+  topLeftChromeRef,
+  overlayBlocked,
+  canvasSurfaceTheme,
 }: {
   props: WorkflowCanvasProps;
   actions: CanvasMenuActions;
@@ -42,9 +51,21 @@ export function WorkflowWorkspaceChrome({
     | Promise<void>
     | Promise<ReadonlyMap<string, string | null>>;
   syncRemote: () => Promise<void>;
+  rightInset: number;
+  canvasViewportRef: RefObject<HTMLDivElement | null>;
+  toolbarRef: RefObject<HTMLDivElement | null>;
+  bottomBarControlsRef: RefObject<HTMLDivElement | null>;
+  topLeftChromeRef: RefObject<HTMLDivElement | null>;
+  overlayBlocked: boolean;
+  canvasSurfaceTheme: "light" | "dark";
 }) {
   const { canvas, accessToken, projectName, ws } = props;
   const { error: toastError } = useToast();
+  const [agentBusy, setAgentBusy] = useState(false);
+  const exclusionRefs = useMemo(
+    () => [toolbarRef, topLeftChromeRef, bottomBarControlsRef],
+    [toolbarRef, topLeftChromeRef, bottomBarControlsRef],
+  );
   const sync = useCallback(async () => {
     try {
       await syncRemote();
@@ -77,7 +98,10 @@ export function WorkflowWorkspaceChrome({
   }, [ws?.connected, sync]);
   return (
     <>
-      <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+      <div
+        ref={topLeftChromeRef}
+        className="absolute top-3 left-3 z-20 flex items-center gap-2"
+      >
         <CanvasProjectMenu
           accessToken={accessToken}
           projectId={canvas.projectId}
@@ -90,13 +114,27 @@ export function WorkflowWorkspaceChrome({
           initialName={projectName}
         />
       </div>
-      <AgentOpenButton open={chatOpen} onOpen={() => setChatOpen(true)} />
+      <AgentOpenButton
+        open={chatOpen}
+        onToggle={() => setChatOpen(!chatOpen)}
+        avatarConfig={props.agentAvatar ?? DEFAULT_AGENT_AVATAR_CONFIG}
+        busy={ws ? agentBusy : false}
+        rightInset={rightInset}
+        overlayBlocked={overlayBlocked}
+        canvasSurfaceTheme={canvasSurfaceTheme}
+        containerRef={canvasViewportRef}
+        exclusionRefs={exclusionRefs}
+        {...(props.openAgentAvatarSettings
+          ? { onOpenAppearanceSettings: props.openAgentAvatarSettings }
+          : {})}
+      />
       {ws && (
         <ChatSidebar
           accessToken={accessToken}
           canvasId={canvas.id}
           open={chatOpen}
           onToggle={() => setChatOpen(!chatOpen)}
+          onAgentBusyChange={setAgentBusy}
           ws={ws}
           onWidthChange={onWidthChange}
           getCanvasVisibleBounds={getCanvasVisibleBounds}

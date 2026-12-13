@@ -8,6 +8,7 @@ import {
   Sparkles,
   Video,
 } from "lucide-react";
+import type { Ref } from "react";
 
 export type CanvasTool = "hand" | "selection" | "image";
 type ToolGroup =
@@ -45,6 +46,7 @@ export function CanvasToolbar({
   workflowTools,
   chatOpen = false,
   sidebarWidth = 400,
+  toolbarRef,
 }: {
   activeTool: Exclude<CanvasTool, "image">;
   onToolChange: (tool: CanvasTool) => void;
@@ -59,9 +61,11 @@ export function CanvasToolbar({
   }[];
   chatOpen?: boolean;
   sidebarWidth?: number;
+  toolbarRef?: Ref<HTMLDivElement>;
 }) {
   return (
     <div
+      ref={toolbarRef}
       className="absolute bottom-5 z-30 flex items-center gap-0.5 rounded-xl border border-border bg-card/75 p-1 shadow-card backdrop-blur-lg transition-[left,transform] duration-200"
       style={{
         left: "50%",

@@ -2,6 +2,7 @@ import type { ImageModelInfo, VideoModelInfo } from "@/lib/server-api";
 import type { imageActionAdapters } from "@/providers/addons";
 import type { WorkflowImageSettings } from "@/providers/image-options";
 import type {
+  AgentAvatarConfig,
   ImageOutputOptions,
   LayerDecompositionOptions,
   LayerFrameItem,
@@ -204,4 +205,6 @@ export type WorkflowCanvasProps = {
   onSessionChange?: ((sessionId: string) => void) | undefined;
   ws?: import("@/hooks/use-websocket").WebSocketHandle;
   beforeLeaveRef?: RefObject<(() => Promise<void>) | null>;
+  agentAvatar?: AgentAvatarConfig;
+  openAgentAvatarSettings?: () => Promise<void>;
 };
