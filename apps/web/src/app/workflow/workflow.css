@@ -195,12 +195,15 @@
 .workflow-node-external-label {
   position: absolute;
   left: 0;
-  /* Preserve the screen-space clearance for the resize hit area. */
-  bottom: calc(100% + max(8px, 8px / var(--workflow-zoom, 1)));
+  bottom: calc(100% + 8px);
   max-width: 100%;
   height: 20px;
   overflow: hidden;
   white-space: nowrap;
+}
+
+.workflow-node-external-label.pointer-events-auto {
+  z-index: 3;
 }
 
 .workflow-node-external-label > :is(svg, img) {

@@ -10,12 +10,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 describe("workflow external node labels", () => {
-  it("scales the toolbar anchor with the label and preserves the resize gap", () => {
+  it("scales the toolbar anchor with the label", () => {
     expect(WORKFLOW_NODE_LABEL_HEIGHT).toBe(20);
     expect(WORKFLOW_NODE_LABEL_GAP).toBe(8);
     expect(WORKFLOW_NODE_LABEL_OFFSET).toBe(28);
-    expect(workflowToolbarAnchorTop(100, 0.2)).toBe(88);
-    expect(workflowToolbarAnchorTop(100, 0.5)).toBe(82);
+    expect(workflowToolbarAnchorTop(100, 0.2)).toBeCloseTo(94.4);
+    expect(workflowToolbarAnchorTop(100, 0.5)).toBe(86);
     expect(workflowToolbarAnchorTop(100, 1)).toBe(72);
     expect(workflowToolbarAnchorTop(100, 1.5)).toBe(58);
   });

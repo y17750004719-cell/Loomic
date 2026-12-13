@@ -1,0 +1,71 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import {
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  createContext,
+  useRef,
+} from "react";
+
+import { AppSidebar } from "@/components/app-sidebar";
+import { useToast } from "@/components/toast";
+
+export const BeforeLeaveContext = createContext<RefObject<
+  (() => Promise<void>) | null
+> | null>(null);
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const beforeLeaveRef = useRef<(() => Promise<void>) | null>(null);
+  const router = useRouter();
+  const { error: toastError } = useToast();
+  const navigate = (event: MouseEvent<HTMLDivElement>) => {
+    if (
+      !beforeLeaveRef.current ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const link = (event.target as Element).closest("a");
+    if (!link || link.target === "_blank") return;
+    event.preventDefault();
+    const href = link.getAttribute("href");
+    if (!href) return;
+    // Global navigation must honor the canvas's existing save/upload guard.
+    void beforeLeaveRef
+      .current()
+      .then(() => router.push(href))
+      .catch((error: unknown) =>
+        toastError(
+          error instanceof Error ? error.message : "操作失败，请重试。",
+        ),
+      );
+  };
+
+  return (
+    <BeforeLeaveContext.Provider value={beforeLeaveRef}>
+      <div className="flex h-[100dvh] flex-col overflow-hidden pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0 md:pl-[60px]">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-foreground focus:shadow-lg"
+        >
+          跳到主内容
+        </a>
+        <div onClickCapture={navigate}>
+          <AppSidebar />
+        </div>
+        <main
+          id="main"
+          tabIndex={-1}
+          className="relative min-h-0 min-w-0 flex-1 overflow-auto"
+        >
+          {children}
+        </main>
+      </div>
+    </BeforeLeaveContext.Provider>
+  );
+}
