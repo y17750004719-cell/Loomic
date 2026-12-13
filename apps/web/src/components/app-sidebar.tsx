@@ -69,6 +69,7 @@ function NavButton({
       href={item.href}
       title={item.label}
       aria-label={item.label}
+      aria-current={active ? "page" : undefined}
       className="relative flex h-11 w-11 items-center justify-center rounded-full md:h-9 md:w-9"
     >
       {/* Animated active background */}
@@ -107,11 +108,13 @@ function MobileBottomBar() {
   const pathname = usePathname();
 
   const isActive = (href: string) =>
-    pathname === href || pathname.startsWith(`${href}/`);
+    pathname === href ||
+    pathname.startsWith(`${href}/`) ||
+    (href === "/projects" && pathname === "/workflow");
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-border bg-card/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 flex min-h-[calc(56px+env(safe-area-inset-bottom))] items-center justify-around border-t border-border bg-card/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)] md:hidden"
       aria-label="Main navigation"
     >
       {TOP_NAV_ITEMS.map((item) => {
@@ -122,6 +125,7 @@ function MobileBottomBar() {
             key={item.href}
             href={item.href}
             aria-label={item.label}
+            aria-current={active ? "page" : undefined}
             className={cn(
               "flex min-h-[48px] min-w-[48px] flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors",
               active ? "text-foreground" : "text-muted-foreground",
@@ -149,6 +153,7 @@ function MobileBottomBar() {
       <Link
         href={SETTINGS_ITEM.href}
         aria-label={SETTINGS_ITEM.label}
+        aria-current={isActive(SETTINGS_ITEM.href) ? "page" : undefined}
         className={cn(
           "flex min-h-[48px] min-w-[48px] flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors",
           isActive(SETTINGS_ITEM.href)
@@ -181,12 +186,17 @@ export function AppSidebar() {
   const pathname = usePathname();
 
   const isActive = (href: string) =>
-    pathname === href || pathname.startsWith(`${href}/`);
+    pathname === href ||
+    pathname.startsWith(`${href}/`) ||
+    (href === "/projects" && pathname === "/workflow");
 
   return (
     <>
       {/* Desktop sidebar rail -- hidden below md */}
-      <aside className="hidden md:flex h-screen w-[60px] flex-col items-center border-r border-border bg-card py-3 gap-1 dark:bg-sidebar">
+      <aside
+        aria-label="Sidebar"
+        className="fixed inset-y-0 left-0 z-40 hidden w-[60px] flex-col items-center gap-1 overflow-y-auto border-r border-border bg-card py-3 dark:bg-sidebar md:flex [&>a]:shrink-0 [&>button]:shrink-0"
+      >
         {/* Logo */}
         <Link
           href="/home"

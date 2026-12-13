@@ -6,8 +6,16 @@ import "./workflow.css";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
+import { BeforeLeaveContext } from "@/components/app-shell";
 import { LoadingScreen } from "@/components/loading-screen";
 import type { ImageAction } from "@/components/workflow/utils/image-action";
 import { WorkflowCanvasView } from "@/components/workflow/workflow-canvas";
@@ -40,7 +48,8 @@ function WorkflowPageContent() {
     () => searchParams.get("prompt") ?? undefined,
   );
   const router = useRouter();
-  const beforeLeaveRef = useRef<(() => Promise<void>) | null>(null);
+  const localBeforeLeaveRef = useRef<(() => Promise<void>) | null>(null);
+  const beforeLeaveRef = useContext(BeforeLeaveContext) ?? localBeforeLeaveRef;
   const { session, loading: authLoading } = useAuth();
   const accessToken = session?.access_token;
   const getToken = useCallback(() => accessToken ?? null, [accessToken]);
@@ -134,12 +143,12 @@ function WorkflowPageContent() {
       await beforeLeaveRef.current?.();
       router.push(`/settings?tab=tools${action ? `&action=${action}` : ""}`);
     },
-    [router],
+    [router, beforeLeaveRef],
   );
   const openProviderSettings = useCallback(async () => {
     await beforeLeaveRef.current?.();
     router.push("/settings?tab=providers");
-  }, [router]);
+  }, [router, beforeLeaveRef]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadVersion retries the same canvas after a failed load.
   useEffect(() => {
@@ -220,8 +229,8 @@ function WorkflowPageContent() {
   if (!canvas || !accessToken) return null;
 
   return (
-    <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background">
-      <main className="min-h-0 flex-1">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      <div className="min-h-0 flex-1">
         <WorkflowCanvasView
           key={canvas.id}
           canvas={canvas}
@@ -245,7 +254,7 @@ function WorkflowPageContent() {
             })
           }
         />
-      </main>
+      </div>
     </div>
   );
 }
@@ -255,7 +264,7 @@ function WorkflowMessage({
   onRetry,
 }: { message: string; onRetry?: () => void }) {
   return (
-    <main className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-background px-4 text-center">
+    <div className="flex h-full flex-col items-center justify-center gap-4 bg-background px-4 text-center">
       <p className="text-sm text-muted-foreground">{message}</p>
       {onRetry && (
         <button
@@ -273,7 +282,7 @@ function WorkflowMessage({
         <ArrowLeft size={15} aria-hidden="true" />
         返回项目
       </Link>
-    </main>
+    </div>
   );
 }
 

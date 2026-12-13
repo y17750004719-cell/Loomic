@@ -7,8 +7,7 @@ export const WORKFLOW_NODE_LABEL_OFFSET =
 export const WORKFLOW_TOOLBAR_GAP = 8;
 
 export function workflowToolbarAnchorTop(nodeTop: number, zoom: number) {
-  const resizeClearance = WORKFLOW_NODE_LABEL_GAP * Math.max(0, 1 - zoom);
-  return nodeTop - WORKFLOW_NODE_LABEL_OFFSET * zoom - resizeClearance;
+  return nodeTop - WORKFLOW_NODE_LABEL_OFFSET * zoom;
 }
 
 export function WorkflowNodeLabel({
