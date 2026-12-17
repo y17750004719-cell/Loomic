@@ -5,6 +5,100 @@ import * as api from "@/lib/server-api";
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+it.each([
+  {
+    job: {
+      status: "running",
+      result: { stage: "downloading", progress: "下载中" },
+    },
+    recovery: false,
+  },
+  {
+    job: {
+      status: "running",
+      generation_completed_at: "2026-12-17T00:00:00Z",
+      result: { progress: "97%" },
+    },
+    recovery: false,
+  },
+  {
+    job: {
+      status: "failed",
+      error_code: "asset_download_failed",
+      has_saved_output: true,
+    },
+    recovery: true,
+  },
+  {
+    job: {
+      status: "failed",
+      error_code: "asset_download_failed",
+      has_saved_output: false,
+    },
+    recovery: false,
+  },
+  {
+    job: {
+      status: "failed",
+      error_code: "asset_download_expired",
+      has_saved_output: true,
+    },
+    recovery: false,
+  },
+])(
+  "settles the Midjourney download state for $job",
+  async ({ job, recovery }) => {
+    const node: WorkflowNode = {
+      id: "mj",
+      type: "midjourney-generator",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "MJ",
+        status: "running",
+        jobId: "saved-job",
+        mjProgress: "97%",
+      },
+    };
+    const fetchJob = vi.spyOn(api, "fetchJob").mockResolvedValue({
+      job: {
+        id: "saved-job",
+        job_type: "midjourney_generation",
+        attempt_count: 1,
+        max_attempts: 1,
+        generation_completed_at: "2026-12-17T00:00:00Z",
+        ...job,
+      },
+    } as never);
+    const graph = {
+      nodes: [node],
+      nodesRef: { current: [node] },
+      updateNodeData: (_id: string, patch: object) =>
+        Object.assign(node.data, patch),
+    } as unknown as WorkflowGraph;
+    const hook = renderHook(() => useJobPolling("token", graph, {}));
+    try {
+      await act(async () => {});
+      expect(node.data).toMatchObject(
+        job.status === "running"
+          ? { status: "running", jobId: "saved-job", mjProgress: "下载中" }
+          : {
+              status: "failed",
+              jobId: undefined,
+              mjProgress: undefined,
+            },
+      );
+      expect(node.data.recoverableDownloadJobId).toBe(
+        recovery ? "saved-job" : undefined,
+      );
+      expect(node.data.uncertainJobId).toBeUndefined();
+      if (recovery) expect(node.data.error).toContain("出站代理");
+    } finally {
+      hook.unmount();
+      fetchJob.mockRestore();
+    }
+  },
+);
+
 it("keeps a recovered image action polling through a retry and applies its result once", async () => {
   vi.useFakeTimers();
   const job = {
@@ -151,6 +245,91 @@ it.each(["succeeded", "failed"] as const)(
     } finally {
       hook.unmount();
       fetchJob.mockRestore();
+    }
+  },
+);
+
+it("leaves deterministic provider generation failures directly retryable", async () => {
+  const node: WorkflowNode = {
+    id: "image",
+    type: "video-generator",
+    position: { x: 0, y: 0 },
+    data: { label: "视频", jobId: "failed-job", status: "running" },
+  };
+  vi.spyOn(api, "fetchJob").mockResolvedValue({
+    job: {
+      id: "failed-job",
+      job_type: "video_generation",
+      status: "failed",
+      error_code: "provider_generation_failed",
+      error_message: "供应商拒绝请求",
+      attempt_count: 1,
+      max_attempts: 1,
+    },
+  } as never);
+  const graph = {
+    nodes: [node],
+    nodesRef: { current: [node] },
+    updateNodeData: (_id: string, patch: object) =>
+      Object.assign(node.data, patch),
+  } as unknown as WorkflowGraph;
+  const hook = renderHook(() => useJobPolling("token", graph, {}));
+  try {
+    await act(async () => {});
+    expect(node.data).toMatchObject({
+      status: "failed",
+      jobId: undefined,
+      error: "供应商拒绝请求",
+    });
+    expect(node.data.uncertainJobId).toBeUndefined();
+  } finally {
+    hook.unmount();
+    vi.restoreAllMocks();
+  }
+});
+
+it.each([
+  "provider_recovery_unavailable",
+  "provider_submit_failed",
+  "erase_provider_failed",
+])(
+  "preserves %s submissions as a non-replayable canvas state",
+  async (errorCode) => {
+    const node: WorkflowNode = {
+      id: "image",
+      type: "video-generator",
+      position: { x: 0, y: 0 },
+      data: { label: "视频", jobId: "unknown-job", status: "running" },
+    };
+    vi.spyOn(api, "fetchJob").mockResolvedValue({
+      job: {
+        id: "unknown-job",
+        job_type: "video_generation",
+        status: "failed",
+        error_code: errorCode,
+        error_message: "任务可能已受理并扣费",
+        attempt_count: 1,
+        max_attempts: 1,
+      },
+    } as never);
+    const graph = {
+      nodes: [node],
+      nodesRef: { current: [node] },
+      updateNodeData: (_id: string, patch: object) =>
+        Object.assign(node.data, patch),
+    } as unknown as WorkflowGraph;
+    const hook = renderHook(() => useJobPolling("token", graph, {}));
+    try {
+      await act(async () => {});
+      expect(node.data).toMatchObject({
+        status: "failed",
+        jobId: undefined,
+        uncertainJobId: "unknown-job",
+        error: "任务可能已受理并扣费",
+      });
+    } finally {
+      hook.unmount();
+      vi.restoreAllMocks();
     }
   },
 );

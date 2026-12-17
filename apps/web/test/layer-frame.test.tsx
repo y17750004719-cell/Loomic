@@ -978,7 +978,7 @@ it.each([
           protocol: "openai-image",
           imageCapabilities: {
             inputModes: ["image-to-image"],
-            resolutions: [],
+            resolutions: ["2k"],
             outputFormats: ["png"],
             qualities: [],
             maxOutputs: 1,
@@ -1006,6 +1006,8 @@ it.each([
             name: mode === "upscale" ? "高清" : /下载/,
           }),
         );
+        if (mode === "upscale")
+          fireEvent.click(await view.findByRole("menuitem", { name: "2K" }));
         await waitFor(() =>
           expect(view.getByRole("alert").textContent).toContain("没有可见图层"),
         );
@@ -1020,6 +1022,8 @@ it.each([
       if (target === "generator")
         expect(view.getByPlaceholderText("今天我们要创作什么")).toBeTruthy();
       fireEvent.click(control);
+      if (tool === "高清")
+        fireEvent.click(await view.findByRole("menuitem", { name: "2K" }));
       if (mode === "unbound" || mode === "disabled-binding") {
         expect(view.getByRole("dialog", { name: "自定义工具栏" })).toBeTruthy();
         expect(view.queryByRole("region", { name: "拆图层执行栏" })).toBeNull();
@@ -1489,5 +1493,65 @@ it.each<{ note?: string; options?: LayerDecompositionOptions }>([
     } finally {
       vi.unstubAllGlobals();
     }
+  },
+);
+
+it.each(["success", "failure"])(
+  "ignores a late MJ recovery %s after a new run starts",
+  async (outcome) => {
+    const node: WorkflowNode = {
+      id: "mj",
+      type: "image-generator",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "MJ",
+        model: "midjourney:v7",
+        status: "queued",
+        mjRunKey: "old",
+      },
+    };
+    const nodesRef = { current: [node] };
+    const updateNodeData = vi.fn();
+    let finish!: (value: Response) => void;
+    let fail!: (error: Error) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValue(
+        new Promise<Response>((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+      ),
+    );
+    const hook = renderHook(() =>
+      useWorkflowRecovery(
+        {
+          accessToken: "token",
+          canvas: { id: "canvas", content: { nodes: [node] } },
+        } as never,
+        { nodesRef, updateNodeData } as unknown as WorkflowGraph,
+      ),
+    );
+    nodesRef.current = [{ ...node, data: { ...node.data, mjRunKey: "new" } }];
+    await act(async () => {
+      if (outcome === "success")
+        finish(
+          new Response(
+            JSON.stringify({
+              canvas: {
+                content: {
+                  nodes: [
+                    { ...node, data: { ...node.data, jobId: "old-job" } },
+                  ],
+                },
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      else fail(new Error("fixture failure"));
+    });
+    expect(updateNodeData).not.toHaveBeenCalled();
+    hook.unmount();
   },
 );

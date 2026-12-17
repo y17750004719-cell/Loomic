@@ -40,6 +40,8 @@ import {
   resolveOrderedNodeTextReferences,
 } from "../utils/reference-order";
 
+import { normalizeWorkflowEdges } from "../utils/sync";
+
 export const groupedImageHandle = "__canvas_image_input__";
 
 export function connectWorkflowImageReference(
@@ -51,7 +53,9 @@ export function connectWorkflowImageReference(
 ): Edge[] | undefined {
   const targetType = nodes.find((node) => node.id === target)?.type;
   const otherEdges =
-    targetType === "text" || targetType === "image-generator"
+    targetType === "text" ||
+    targetType === "image-generator" ||
+    targetType === "midjourney-generator"
       ? edges
       : edges.filter(
           (edge) => edge.target !== target || edge.targetHandle !== portId,
@@ -89,7 +93,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
     [nodeState],
   );
   const [edges, setEdges, applyEdgeStateChanges] = useEdgesState<Edge>(
-    canvas.content.edges as Edge[],
+    normalizeWorkflowEdges(canvas.content.edges as Edge[], initialNodes),
   );
   const [viewport, setViewport] = useState<Viewport>(canvas.content.viewport);
   const [backgroundColor, setBackgroundColor] = useState(
@@ -360,6 +364,7 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         target &&
         (target.type === "image-generator" ||
           target.type === "video-generator" ||
+          target.type === "midjourney-generator" ||
           target.type === "text" ||
           getAddonNode(target.type)?.canvasFrame === "generation")
       ) {
@@ -410,15 +415,33 @@ export function useWorkflowGraph(canvas: WorkflowCanvasDetail, rightInset = 0) {
         .find((n) => n.type === type)
         ?.initialData() ?? {
         label:
-          type === "image-input"
-            ? "图片素材"
-            : type === "image-generator"
-              ? "图片生成"
-              : type === "video-generator"
-                ? "视频生成"
-                : type === "text"
-                  ? "文本"
-                  : "图片预览",
+          type === "midjourney-generator" || type === "midjourney-result"
+            ? "Midjourney"
+            : type === "image-input"
+              ? "图片素材"
+              : type === "image-generator"
+                ? "图片生成"
+                : type === "video-generator"
+                  ? "视频生成"
+                  : type === "text"
+                    ? "文本"
+                    : "图片预览",
+        ...(type === "midjourney-generator"
+          ? {
+              mjParams: {
+                version: "v7" as const,
+                raw: true,
+                aspectRatio: "1:1",
+                speedMode: "default" as const,
+                imageRefs: [],
+                srefItems: [],
+                consistencyRefs: [],
+              },
+              prompt: "",
+              outputs: [],
+              status: "idle" as const,
+            }
+          : {}),
         ...(type === "text" ? { text: "", prompt: "" } : {}),
         ...(type === "image-generator" || type === "video-generator"
           ? {

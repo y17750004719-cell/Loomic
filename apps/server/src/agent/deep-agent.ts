@@ -31,6 +31,10 @@ import {
   resolveChatConnection,
 } from "../config/env.js";
 import type { LocalClient } from "../database/user.js";
+import {
+  resolveConnectionFetch,
+  runWithOutboundProxy,
+} from "../net/outbound-proxy.js";
 import { createDeepSeekChatModel } from "../providers/deepseek/deepseek-adapter.js";
 import { isDeepSeekConnection } from "../providers/deepseek/deepseek-config.js";
 import { structuredLogger } from "../utils/structured-logger.js";
@@ -341,6 +345,7 @@ export function createStreamingChatModel(
       apiKey: connection.apiKey,
       modelName,
       maxTokens: outputReserve,
+      fetchImpl: resolveConnectionFetch(connection.proxy),
     }) as BaseLanguageModel;
   }
 
@@ -355,6 +360,7 @@ export function createStreamingChatModel(
         apiKey: connection.apiKey,
         modelName,
         maxTokens: outputReserve,
+        fetchImpl: resolveConnectionFetch(connection.proxy),
       });
     }
   }
@@ -422,6 +428,7 @@ export function createStreamingChatModel(
           maxRetries: 0,
           fetch: createResponsesFetch({
             connectionId: connection.connectionId,
+            fetchImpl: resolveConnectionFetch(connection.proxy),
             model: modelName,
             retry: maxRetries === undefined,
           }),
@@ -442,7 +449,11 @@ export function createStreamingChatModel(
         ...(reasoningEffort
           ? { modelKwargs: { reasoning_effort: reasoningEffort } }
           : {}),
-        configuration: { baseURL: connection.baseUrl, ...retryOptions },
+        configuration: {
+          baseURL: connection.baseUrl,
+          ...retryOptions,
+          fetch: resolveConnectionFetch(connection.proxy),
+        },
       });
     case "gemini":
       if (!connection?.apiKey) {
@@ -450,7 +461,33 @@ export function createStreamingChatModel(
           `Provider connection is not configured: ${connection?.connectionId ?? "change2pro/chat-gemini"}`,
         );
       }
-      return new ChatGoogleGenerativeAI({
+      return new (class extends ChatGoogleGenerativeAI {
+        override _generate(
+          ...args: Parameters<ChatGoogleGenerativeAI["_generate"]>
+        ) {
+          return runWithOutboundProxy(connection?.proxy, () =>
+            super._generate(...args),
+          );
+        }
+        override async *_streamResponseChunks(
+          ...args: Parameters<ChatGoogleGenerativeAI["_streamResponseChunks"]>
+        ) {
+          const stream = super._streamResponseChunks(...args);
+          try {
+            while (true) {
+              const next = await runWithOutboundProxy(connection?.proxy, () =>
+                stream.next(),
+              );
+              if (next.done) return;
+              yield next.value;
+            }
+          } finally {
+            await runWithOutboundProxy(connection?.proxy, () =>
+              stream.return(undefined),
+            );
+          }
+        }
+      })({
         ...retryOptions,
         model: modelName,
         apiKey: connection.apiKey,

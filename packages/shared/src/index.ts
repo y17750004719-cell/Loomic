@@ -11,6 +11,7 @@ export * from "./media-generation-details.js";
 export * from "./video-request.js";
 export * from "./models/image-catalog/index.js";
 export * from "./providers/model-rules.js";
+export * from "./providers/proxy.js";
 export * from "./providers/thinking.js";
 export * from "./provider-id.js";
 export * from "./credits.js";
@@ -32,3 +33,5 @@ export * from "./media-models.js";
 export * from "./provider-settings.js";
 export * from "./image-option-fields.js";
 export * from "./agent-avatar.js";
+
+export * from "./midjourney/index.js";

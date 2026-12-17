@@ -1,5 +1,6 @@
 import { SelectionToolbar } from "@/components/workflow/nodes/selection-toolbar";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(cleanup);
@@ -66,3 +67,43 @@ it.each([
     ).toBe(disabled);
   },
 );
+
+it("shows resolution choices in the pinned API menu and disables unsupported tiers", async () => {
+  const onSelect = vi.fn();
+  render(
+    <SelectionToolbar
+      {...position}
+      {...callbacks}
+      preference={{ pinned: ["upscale"], showNames: false }}
+      upscaleApiMenu={{
+        support: { supports2k: true, supports4k: false, supports8k: false },
+        onSelect,
+        onOpenSettings: vi.fn(),
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "高清" }));
+  const twoK = await screen.findByRole("menuitem", { name: "2K" });
+  const fourK = screen.getByRole("menuitem", { name: "4K，当前模型不支持" });
+  expect(twoK.getAttribute("aria-disabled")).not.toBe("true");
+  expect(fourK.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(twoK);
+  expect(onSelect).toHaveBeenCalledWith("2k", expect.any(HTMLElement));
+});
+
+it("server-renders the API resolution submenu without browser globals", () => {
+  expect(() =>
+    renderToString(
+      <SelectionToolbar
+        {...position}
+        {...callbacks}
+        preference={{ pinned: [], showNames: false }}
+        upscaleApiMenu={{
+          support: { supports2k: true, supports4k: true, supports8k: true },
+          onSelect: vi.fn(),
+          onOpenSettings: vi.fn(),
+        }}
+      />,
+    ),
+  ).not.toThrow();
+});

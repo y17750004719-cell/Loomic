@@ -12,8 +12,11 @@ import { inspectGraph, overrides } from "./server/client.js";
 import { mapWorkflowFields } from "./web/workflow-draft.js";
 import {
   DEFAULT_EXPAND_PROMPT,
+  adjustableUpscaleFields,
   fieldSchema,
+  initialUpscaleParams,
   mappedActionInputs,
+  validateUpscaleParams,
   workflowId,
 } from "./workflow.js";
 
@@ -572,6 +575,36 @@ it.each(["workflow", "app"] as const)(
       original: id,
       scale: 4,
     });
+    expect(
+      mappedActionInputs(
+        "upscale",
+        source,
+        definition,
+        id,
+        undefined,
+        undefined,
+        { scale: 2 },
+      ),
+    ).toEqual({ original: id, scale: 2 });
+    expect(adjustableUpscaleFields(definition, source)).toMatchObject([
+      { slotId: "scale", kind: "number" },
+    ]);
+    expect(initialUpscaleParams(definition, source)).toEqual({ scale: 4 });
+    expect(
+      validateUpscaleParams(definition, source, { scale: 2 }),
+    ).toBeUndefined();
+    expect(source.map.params).toEqual({ scale: 4 });
+    expect(() =>
+      mappedActionInputs(
+        "upscale",
+        source,
+        definition,
+        id,
+        undefined,
+        undefined,
+        { original: id },
+      ),
+    ).toThrow();
     expect(() =>
       mappedActionInputs("upscale", source, { ...definition, revision: 2 }, id),
     ).toThrow();

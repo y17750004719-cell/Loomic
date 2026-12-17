@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type LayerFrameItem, MAX_LAYER_FRAME_EDGE } from "@loomic/shared";
+import type { ProviderProxyConfig } from "@loomic/shared";
 import sharp from "sharp";
 import type { RawDecomposedLayer } from "../../generation/providers/layer-decomposition.js";
 import { detectImageMimeType } from "../../lib/file-validation.js";
@@ -19,6 +20,7 @@ import {
 async function readLayer(
   layer: RawDecomposedLayer,
   signal?: AbortSignal,
+  proxy?: ProviderProxyConfig | undefined,
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   if (layer.b64Json) {
@@ -33,7 +35,7 @@ async function readLayer(
       throw new Error("图层文件超过大小限制。");
     return buffer;
   }
-  return downloadLayerImage(layer.url ?? "", signal);
+  return downloadLayerImage(layer.url ?? "", signal, proxy);
 }
 
 type Rectangle = { left: number; top: number; width: number; height: number };
@@ -250,13 +252,14 @@ export async function finalizeLayerDecompositionJob(
   },
   raw: RawDecomposedLayer[],
   signal?: AbortSignal,
+  proxy?: ProviderProxyConfig | undefined,
 ) {
   const start = Date.now();
   const layers: LayerFrameItem[] = [];
   const firstLayer = raw[0];
   let firstBuffer: Buffer | undefined;
   if (firstLayer && raw.every((layer) => !layer.boundingBox)) {
-    firstBuffer = await readLayer(firstLayer, signal);
+    firstBuffer = await readLayer(firstLayer, signal, proxy);
     if (!(await detectImageMimeType(firstBuffer)))
       throw new Error("模型返回了非图片图层。");
     const {
@@ -299,7 +302,7 @@ export async function finalizeLayerDecompositionJob(
             : layer;
         const normalized = await normalizeDecomposedLayer(
           (offset === 0 && index === 0 ? firstBuffer : undefined) ??
-            (await readLayer(layer, signal)),
+            (await readLayer(layer, signal, proxy)),
           mappedLayer,
           canvasWidth,
           canvasHeight,
@@ -359,6 +362,7 @@ export async function executeLayerDecompositionJob(
   options?: {
     targetResolution?: string | undefined;
     aspectRatio?: string | undefined;
+    proxy?: ProviderProxyConfig | undefined;
   },
 ) {
   const input = await prepareLayerDecompositionInput(assets, sourceId, options);
@@ -369,5 +373,6 @@ export async function executeLayerDecompositionJob(
     { ...input, aspectRatio: options?.aspectRatio },
     layers,
     signal,
+    options?.proxy,
   );
 }

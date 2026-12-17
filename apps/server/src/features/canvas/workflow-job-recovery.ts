@@ -22,19 +22,29 @@ export async function recoverWorkflowJobs(
     const descriptor = descriptors.find((item) => item.type === node.type);
     const { imageAction: action } = node.data;
     const data = node.data as Record<string, unknown>;
+    const midjourneyRun =
+      !action &&
+      node.type === "image-generator" &&
+      typeof data.mjRunKey === "string";
     return (
-      (data.imageAction || descriptor?.jobType) &&
+      (data.imageAction || descriptor?.jobType || midjourneyRun) &&
       !data.jobId &&
       (["queued", "running"].includes(String(data.status)) ||
         (data.status === "failed" &&
-          Boolean(recoveryLabel(action?.kind)) &&
-          (action?.kind !== "upscale" ||
-            action.requestId ||
-            imageActionDescriptors.some(
-              ({ idempotencyField }) =>
-                typeof action[idempotencyField] === "string",
-            ))) ||
-        Boolean(descriptor?.pendingField && data[descriptor.pendingField]))
+          (((action?.kind === "expand" || action?.kind === "decompose") &&
+            (Boolean(action.requestId) ||
+              imageActionDescriptors.some(
+                ({ idempotencyField }) =>
+                  typeof action[idempotencyField] === "string",
+              ))) ||
+            (action?.kind === "upscale" &&
+              (Boolean(action.requestId) ||
+                imageActionDescriptors.some(
+                  ({ idempotencyField }) =>
+                    typeof action[idempotencyField] === "string",
+                ))))) ||
+        Boolean(descriptor?.pendingField && data[descriptor.pendingField]) ||
+        midjourneyRun)
     );
   });
   if (!unresolved.length) return;
@@ -59,20 +69,30 @@ export async function recoverWorkflowJobs(
       );
     const label = recoveryLabel(action?.kind);
     const modelRequest = label && action?.requestId;
+    const data = node.data as Record<string, unknown>;
+    const midjourneyRun =
+      !action &&
+      node.type === "image-generator" &&
+      typeof data.mjRunKey === "string"
+        ? data.mjRunKey
+        : undefined;
     const jobType = modelRequest
       ? "image_generation"
-      : action
-        ? actionDescriptor?.jobType
-        : descriptor?.jobType;
+      : midjourneyRun
+        ? "midjourney_generation"
+        : action
+          ? actionDescriptor?.jobType
+          : descriptor?.jobType;
 
-    const data = node.data as Record<string, unknown>;
     const idempotencyKey = modelRequest
       ? `${action?.kind}:${modelRequest}`
-      : action && actionDescriptor
-        ? action[actionDescriptor.idempotencyField]
-        : descriptor?.idempotencyField
-          ? data[descriptor.idempotencyField]
-          : null;
+      : midjourneyRun
+        ? midjourneyRun
+        : action && actionDescriptor
+          ? action[actionDescriptor.idempotencyField]
+          : descriptor?.idempotencyField
+            ? data[descriptor.idempotencyField]
+            : null;
     const canLookup =
       jobType && (!action || typeof idempotencyKey === "string");
     if (!canLookup && action?.kind !== "upscale") continue;
@@ -86,7 +106,12 @@ export async function recoverWorkflowJobs(
         ) as { id: string } | undefined)
       : undefined;
     const outputs = node.data.outputs as { jobId: string }[] | undefined;
-    if (latest && !outputs?.some((output) => output.jobId === latest.id))
+    if (
+      latest &&
+      node.data.uncertainJobId !== latest.id &&
+      !(node.data.status === "failed" && !canLookup) &&
+      !outputs?.some((output) => output.jobId === latest.id)
+    )
       node.data.jobId = latest.id;
     else if (action && label) {
       if (!latest) {

@@ -123,6 +123,56 @@ export type ImageExpandPadding = z.infer<typeof expandPaddingSchema>;
 export const expandResolutionSchema = z.enum(["2k", "4k"]);
 export type ImageExpandResolution = z.infer<typeof expandResolutionSchema>;
 
+export const upscaleResolutionSchema = z.enum(["2k", "4k", "8k"]);
+export type ImageUpscaleResolution = z.infer<typeof upscaleResolutionSchema>;
+export const IMAGE_UPSCALE_RESOLUTIONS = upscaleResolutionSchema.options;
+
+export function upscaleResolutionSupport(
+  capabilities?: ImageModelCapabilities,
+) {
+  const unsupported = {
+    supports2k: false,
+    supports4k: false,
+    supports8k: false,
+  };
+  if (!supportsImageUpscale(capabilities)) return unsupported;
+  const tiers = capabilities.resolutions
+    .filter((value) => /^\d+(?:\.\d+)?k$/i.test(value))
+    .map((value) => value.toLowerCase());
+  if (tiers.length)
+    return {
+      supports2k: tiers.includes("2k"),
+      supports4k: tiers.includes("4k"),
+      supports8k: tiers.includes("8k"),
+    };
+  if (capabilities.customSize) {
+    const { maxEdge, maxArea } = capabilities.customSize;
+    return {
+      supports2k: maxEdge >= 2048 && maxArea >= 2_097_152,
+      supports4k: maxEdge >= 3840 && maxArea >= 8_294_400,
+      supports8k: maxEdge >= 7680 && maxArea >= 33_177_600,
+    };
+  }
+  const edges =
+    capabilities.exactSizes?.flatMap((size) => {
+      const match = /^(\d+)x(\d+)$/i.exec(size);
+      return match ? [Math.max(Number(match[1]), Number(match[2]))] : [];
+    }) ?? [];
+  const maxExactEdge = Math.max(0, ...edges);
+  return {
+    supports2k: maxExactEdge >= 2048,
+    supports4k: maxExactEdge >= 3072,
+    supports8k: maxExactEdge >= 6144,
+  };
+}
+
+export function isUpscaleResolutionSupported(
+  capabilities: ImageModelCapabilities | undefined,
+  resolution: ImageUpscaleResolution,
+) {
+  return upscaleResolutionSupport(capabilities)[`supports${resolution}`];
+}
+
 export function expandResolutionSupport(capabilities?: ImageModelCapabilities) {
   const tiers = capabilities?.resolutions.filter((value) =>
     /^\d+(?:\.\d+)?k$/i.test(value),
@@ -155,6 +205,7 @@ export const imageUpscaleRequestSchema = imageEraseRequestSchema
   .omit({ selectionAssetId: true })
   .extend({
     operation: z.literal("upscale"),
+    resolution: upscaleResolutionSchema.optional(),
     nodeId: z.string().min(1).max(512).optional(),
   });
 export type ImageUpscaleRequest = z.infer<typeof imageUpscaleRequestSchema>;

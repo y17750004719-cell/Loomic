@@ -116,6 +116,7 @@ export function ModelSelectPanel({
   selected,
   emptyLabel,
   warning,
+  footer,
   search,
   onSelect,
 }: {
@@ -124,6 +125,7 @@ export function ModelSelectPanel({
   selected: string | null | undefined;
   emptyLabel: string;
   warning: ReactNode;
+  footer?: ReactNode;
   search: RefObject<HTMLInputElement | null>;
   onSelect: (id: string) => void;
 }) {
@@ -313,6 +315,7 @@ export function ModelSelectPanel({
           </fieldset>
         )}
       </div>
+      {footer}
     </ModelSelectContext.Provider>
   );
 }

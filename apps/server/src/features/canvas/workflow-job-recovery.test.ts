@@ -14,6 +14,57 @@ it.each(["expand", "upscale"] as const)(
   verifyRecovery,
 );
 
+it("restores only the matching Midjourney run on an image generator", async () => {
+  const root = await mkdtemp(join(tmpdir(), "loomic-mj-recovery-"));
+  try {
+    const client = createLocalClient(
+      loadServerEnv(
+        { dataRoot: root, localStorageRoot: join(root, "storage") },
+        {},
+      ),
+    );
+    const insert = client.database.sqlite.prepare(
+      "INSERT INTO background_jobs(_key, data) VALUES (?, ?)",
+    );
+    const mjRunKey = "00000000-0000-4000-8000-000000000001";
+    for (const [id, type, key] of [
+      ["mj-current", "midjourney_generation", mjRunKey],
+      ["mj-other", "midjourney_generation", "other"],
+      ["ordinary", "image_generation", mjRunKey],
+    ]) {
+      insert.run(
+        id,
+        JSON.stringify({
+          id,
+          canvas_id: "canvas",
+          job_type: type,
+          idempotency_key: key,
+          payload: { node_id: "image" },
+        }),
+      );
+    }
+    const content: WorkflowCanvasContent = {
+      format: "loomic-workflow",
+      version: 1,
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      nodes: [
+        {
+          id: "image",
+          type: "image-generator",
+          position: { x: 0, y: 0 },
+          data: { label: "image", status: "queued", mjRunKey },
+        },
+      ],
+    };
+    await recoverWorkflowJobs(client, "canvas", content);
+    expect(content.nodes[0]?.data.jobId).toBe("mj-current");
+  } finally {
+    closeSqlite(root);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function verifyRecovery(kind: "expand" | "upscale") {
   const root = await mkdtemp(join(tmpdir(), "loomic-recovery-"));
   try {
@@ -291,3 +342,54 @@ async function verifyRecovery(kind: "expand" | "upscale") {
     await rm(root, { recursive: true, force: true });
   }
 }
+it.each(["midjourney-generator", "midjourney-result"])(
+  "recovers only the persisted MJ run for %s",
+  async (type) => {
+    const root = await mkdtemp(join(tmpdir(), "mj-recovery-"));
+    try {
+      const client = createLocalClient(
+        loadServerEnv(
+          { dataRoot: root, localStorageRoot: join(root, "storage") },
+          {},
+        ),
+      );
+      const insert = client.database.sqlite.prepare(
+        "INSERT INTO background_jobs(_key,data) VALUES(?,?)",
+      );
+      for (const [id, key] of [
+        ["saved-task", "current"],
+        ["other-task", "other"],
+      ])
+        insert.run(
+          id,
+          JSON.stringify({
+            id,
+            canvas_id: "canvas",
+            job_type: "midjourney_generation",
+            idempotency_key: key,
+            created_at: "2026-12-14",
+            payload: { node_id: "mj" },
+          }),
+        );
+      const content: WorkflowCanvasContent = {
+        format: "loomic-workflow",
+        version: 1,
+        nodes: [
+          {
+            id: "mj",
+            type,
+            position: { x: 0, y: 0 },
+            data: { label: "MJ", status: "queued", mjRunKey: "current" },
+          },
+        ],
+        edges: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
+      };
+      await recoverWorkflowJobs(client, "canvas", content);
+      expect(content.nodes[0]?.data.jobId).toBe("saved-task");
+    } finally {
+      closeSqlite(root);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

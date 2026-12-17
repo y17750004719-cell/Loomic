@@ -96,6 +96,7 @@ export class ZhenzhenImageProvider {
   readonly models: readonly ModelInfo[];
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
+  private readonly preparedEditMasks = new WeakMap<object, string>();
 
   constructor(
     private readonly apiKey: string,
@@ -317,6 +318,7 @@ export class ZhenzhenImageProvider {
       metadata: _metadata,
       editMask: _editMask,
       aspectRatioMode: _aspectRatioMode,
+      signal: _signal,
       ...options
     } = params;
     return zhenzhenImageRequestSchema.parse({ ...options, model });
@@ -392,6 +394,32 @@ export class ZhenzhenImageProvider {
     return this.submitPrediction(params);
   }
 
+  async preparePrediction(params: ImageGenerateParams) {
+    this.validateParams(params);
+    const maxBytes =
+      getZhenzhenNb3Variant(this.nativeModel(params.model)) === "lowprice"
+        ? 10 * 1024 * 1024
+        : undefined;
+    const inputImages = params.inputImages
+      ? await Promise.all(
+          params.inputImages.map((source) =>
+            this.uploadReference(source, maxBytes, params.signal),
+          ),
+        )
+      : undefined;
+    const prepared = { ...params, ...(inputImages ? { inputImages } : {}) };
+    if (params.editMask)
+      this.preparedEditMasks.set(
+        prepared,
+        await this.uploadReference(
+          `data:image/png;base64,${params.editMask.toString("base64")}`,
+          undefined,
+          params.signal,
+        ),
+      );
+    return prepared;
+  }
+
   private async submitPrediction(
     initialParams: ImageGenerateParams,
   ): Promise<AsyncImagePrediction> {
@@ -411,19 +439,25 @@ export class ZhenzhenImageProvider {
           ? 10 * 1024 * 1024
           : undefined;
       body.images = await Promise.all(
-        body.images.map((source) => this.uploadReference(source, maxBytes)),
+        body.images.map((source) =>
+          this.uploadReference(source, maxBytes, initialParams.signal),
+        ),
       );
     }
     if (params.editMask)
-      body.mask_url = await this.uploadReference(
-        `data:image/png;base64,${params.editMask.toString("base64")}`,
-      );
-    return this.submitImageRequest(body);
+      body.mask_url =
+        this.preparedEditMasks.get(initialParams) ??
+        (await this.uploadReference(
+          `data:image/png;base64,${params.editMask.toString("base64")}`,
+          undefined,
+          initialParams.signal,
+        ));
+    return this.submitImageRequest(body, initialParams.signal);
   }
 
-  async createLayerDecompositionPrediction(
+  private parseLayerDecompositionParams(
     params: LayerDecompositionProviderParams,
-  ): Promise<AsyncLayerDecompositionPrediction> {
+  ) {
     const model = this.nativeModel(params.model);
     const { layerDecompositionOptions: options } =
       getZhenzhenImageCapabilities(model).imageCapabilities;
@@ -436,7 +470,7 @@ export class ZhenzhenImageProvider {
         "unsupported_option",
         `Unsupported ZHENZHEN layer model: ${model}.`,
       );
-    const { numLayers, seed } = params;
+    const { numLayers, seed, signal } = params;
     const layers = params.layers?.map((layer) => layer.trim());
     const prompt = params.prompt?.trim();
     const resolution = params.resolution ?? options.defaultResolution ?? "2k";
@@ -487,40 +521,84 @@ export class ZhenzhenImageProvider {
         "invalid_input",
         "ZHENZHEN layer decomposition requires one image.",
       );
-    const uploaded = await this.uploadReference(params.image);
+    return {
+      model,
+      options,
+      numLayers,
+      seed,
+      signal,
+      layers,
+      prompt,
+      resolution,
+      aspectRatio,
+      image: params.image,
+    };
+  }
+
+  async createLayerDecompositionPrediction(
+    params: LayerDecompositionProviderParams,
+  ): Promise<AsyncLayerDecompositionPrediction> {
+    const {
+      model,
+      options,
+      numLayers,
+      seed,
+      signal,
+      layers,
+      prompt,
+      resolution,
+      aspectRatio,
+      image,
+    } = this.parseLayerDecompositionParams(params);
+    const uploaded = await this.uploadReference(image, undefined, signal);
     const url = imageUrl(uploaded, true);
     if (!url)
       this.fail(
         "invalid_input",
         "ZHENZHEN layer decomposition requires a public HTTPS image URL.",
       );
-    return this.submitImageRequest({
-      model,
-      images: [url],
-      n: 1,
-      metadata: {
-        resolution: resolution.toUpperCase(),
-        aspect_ratio: aspectRatio,
-        ...(layers
-          ? {
-              layers,
-              ...(numLayers !== undefined ? { num_layers: numLayers } : {}),
-            }
-          : { num_layers: numLayers ?? options.defaultNumLayers ?? 4 }),
+    return this.submitImageRequest(
+      {
+        model,
+        images: [url],
+        n: 1,
+        metadata: {
+          resolution: resolution.toUpperCase(),
+          aspect_ratio: aspectRatio,
+          ...(layers
+            ? {
+                layers,
+                ...(numLayers !== undefined ? { num_layers: numLayers } : {}),
+              }
+            : { num_layers: numLayers ?? options.defaultNumLayers ?? 4 }),
+        },
+        ...(prompt ? { prompt } : {}),
+        ...(seed !== undefined ? { seed } : {}),
       },
-      ...(prompt ? { prompt } : {}),
-      ...(seed !== undefined ? { seed } : {}),
-    });
+      signal,
+    );
+  }
+
+  async prepareLayerDecompositionPrediction(
+    params: LayerDecompositionProviderParams,
+  ) {
+    const parsed = this.parseLayerDecompositionParams(params);
+    return {
+      ...params,
+      image: await this.uploadReference(parsed.image, undefined, parsed.signal),
+    };
   }
 
   private async submitImageRequest(
     body: ZhenzhenImageRequest,
+    signal?: AbortSignal,
   ): Promise<{ id: string; status: "starting" }> {
     const response = await submitZhenzhenTask(
       this.fetchImpl,
       `${this.baseUrl}/image/generations`,
       this.apiKey,
       body,
+      signal,
     );
     const data = await readZhenzhenResponse(
       response,
@@ -535,17 +613,28 @@ export class ZhenzhenImageProvider {
     return { id, status: "starting" };
   }
 
-  private uploadReference(source: string, maxBytes?: number): Promise<string> {
+  private uploadReference(
+    source: string,
+    maxBytes?: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     return uploadZhenzhenReference(source, {
       apiKey: this.apiKey,
       provider: this.name,
       fetchImpl: this.fetchImpl,
       maxBytes,
+      signal,
     });
   }
 
-  async getPrediction(predictionId: string): Promise<AsyncImagePrediction> {
-    const { task, status, error } = await this.getImageTask(predictionId);
+  async getPrediction(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<AsyncImagePrediction> {
+    const { task, status, error } = await this.getImageTask(
+      predictionId,
+      signal,
+    );
     return {
       id: predictionId,
       status,

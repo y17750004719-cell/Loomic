@@ -7,19 +7,23 @@ import { resolveDataRoot } from "./data-root.js";
 import {
   type ModelContext,
   type ModelRules,
+  hasProxyUrlCredentials,
+  midjourneyConnectionConfigSchema,
   modelContextSchema,
   modelRulesSchema,
   normalizeProviderEnvKey,
+  stripProxyUrlCredentials,
   validateCustomProviderId,
+  validateProxyUrl,
 } from "@loomic/shared";
 import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
 
 import {
-  getProtocolDescriptor,
   getProviderAddon,
   initializeAddonConnections,
   isKnownProviderProtocol,
+  protocolRequiresModels,
   providerAddons,
 } from "../addons/registry.js";
 import {
@@ -38,6 +42,19 @@ export const modelRulesSettingSchema = z
   .transform((value) => modelRulesSchema.parse(value));
 
 const providerConnectionSchema = z.object({
+  proxy: z
+    .object({
+      mode: z.enum(["inherit", "direct", "custom"]),
+      url: z.string().optional(),
+      hasAuth: z.boolean().optional(),
+    })
+    .optional(),
+  midjourneyConfig: z
+    .custom<import("@loomic/shared").MidjourneyConnectionConfig>(
+      (value) => midjourneyConnectionConfigSchema.safeParse(value).success,
+    )
+    .transform((value) => midjourneyConnectionConfigSchema.parse(value))
+    .optional(),
   displayName: z.string().max(120).optional(),
   modelRules: modelRulesSettingSchema.optional(),
   modelContexts: z.record(z.string(), modelContextSettingSchema).optional(),
@@ -62,6 +79,8 @@ const providerConnectionSchema = z.object({
 const storedConnectionsSchema = z.array(providerConnectionSchema);
 
 export type ProviderSettingsPatch = {
+  midjourneyConfig?: ProviderConnection["midjourneyConfig"];
+  proxy?: import("@loomic/shared").ProviderProxyConfig | undefined;
   displayName?: string | undefined;
   modelRules?: ProviderConnection["modelRules"];
   modelContexts?: ProviderConnection["modelContexts"];
@@ -184,7 +203,22 @@ export function createRuntimeProviderConfigStore(
           )
           .filter((source) => source !== undefined)
           .map((source) => envKeys[apiKeyEnvName(source)])[0];
-      return { ...connection, ...(apiKey ? { apiKey } : {}) };
+      const proxyUrl = envKeys[proxyEnvName(connection)];
+      return {
+        ...connection,
+        ...(apiKey ? { apiKey } : {}),
+        ...(connection.proxy?.mode === "custom" &&
+        proxyUrl &&
+        stripProxyUrlCredentials(proxyUrl) === connection.proxy.url
+          ? {
+              proxy: {
+                ...connection.proxy,
+                url: proxyUrl,
+                hasAuth: hasProxyUrlCredentials(proxyUrl),
+              },
+            }
+          : {}),
+      };
     });
   }
 
@@ -207,19 +241,43 @@ export function createRuntimeProviderConfigStore(
       );
     }
     const stored = storedConnectionsSchema.parse(
-      next.map(({ apiKey: _apiKey, ...connection }) => connection),
+      next.map(({ apiKey: _apiKey, proxy, ...connection }) => ({
+        ...connection,
+        ...(proxy
+          ? {
+              proxy: {
+                ...proxy,
+                ...(proxy.url
+                  ? {
+                      url: stripProxyUrlCredentials(
+                        validateProxyUrl(proxy.url),
+                      ),
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+      })),
     );
-    const allConnections = new Map(
-      [...connections, ...next].map((connection) => [
+    const allConnections = new Set(
+      [...connections, ...next].flatMap((connection) => [
         apiKeyEnvName(connection),
-        connection,
+        proxyEnvName(connection),
       ]),
     );
     const nextByKey = new Map(
-      next.map((connection) => [apiKeyEnvName(connection), connection]),
+      next.flatMap((connection) => [
+        [apiKeyEnvName(connection), connection.apiKey] as const,
+        [
+          proxyEnvName(connection),
+          connection.proxy?.url && hasProxyUrlCredentials(connection.proxy.url)
+            ? connection.proxy.url
+            : undefined,
+        ] as const,
+      ]),
     );
     const keyUpdates = Object.fromEntries(
-      [...allConnections].map(([key]) => [key, nextByKey.get(key)?.apiKey]),
+      [...allConnections].map((key) => [key, nextByKey.get(key)]),
     );
     await fs.mkdir(directory, { recursive: true });
     const previousEnv = await readEnv();
@@ -230,6 +288,37 @@ export function createRuntimeProviderConfigStore(
       await atomicWrite(envFile, previousEnv, 0o600);
       throw error;
     }
+  }
+
+  const globalProxyFile = join(directory, "outbound_proxy.json");
+  let globalProxy: import("@loomic/shared").GlobalOutboundProxyConfig = {
+    managed: false,
+    enabled: false,
+  };
+  async function readGlobalProxy() {
+    try {
+      const stored = z
+        .object({
+          managed: z.literal(true),
+          enabled: z.boolean(),
+          url: z.string().optional(),
+          hasAuth: z.boolean().optional(),
+        })
+        .parse(JSON.parse(await fs.readFile(globalProxyFile, "utf8")));
+      const secret = parseDotenv(
+        await readEnv(),
+      ).LOOMIC_GLOBAL_OUTBOUND_PROXY_URL;
+      globalProxy = {
+        ...stored,
+        ...(secret && stripProxyUrlCredentials(secret) === stored.url
+          ? { url: secret, hasAuth: hasProxyUrlCredentials(secret) }
+          : {}),
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      globalProxy = { managed: false, enabled: false };
+    }
+    return globalProxy;
   }
 
   return {
@@ -262,6 +351,7 @@ export function createRuntimeProviderConfigStore(
           if (error.code !== "EEXIST") throw error;
         });
       connections = await readConnections();
+      await readGlobalProxy();
       addonStates = await readAddonStates();
       const expanded = initializeAddonConnections(connections);
       if (expanded.length !== connections.length) {
@@ -283,6 +373,7 @@ export function createRuntimeProviderConfigStore(
       ]);
       connections = nextConnections;
       addonStates = nextAddonStates;
+      await readGlobalProxy();
       return this.getConnections();
     },
 
@@ -320,6 +411,47 @@ export function createRuntimeProviderConfigStore(
       }));
     },
 
+    getGlobalOutboundProxy() {
+      return { ...globalProxy };
+    },
+
+    setGlobalOutboundProxy(input: {
+      enabled: boolean;
+      url?: string | undefined;
+      clearAuth?: boolean | undefined;
+    }) {
+      return writeConnectionSettings(async () => {
+        const prior = globalProxy;
+        const url = mergeProxyUrl(prior.url, input.url, input.clearAuth);
+        if (input.enabled && !url)
+          throw new Error("开启全局代理前请填写代理地址。");
+        const next = {
+          managed: true,
+          enabled: input.enabled,
+          ...(url ? { url, hasAuth: hasProxyUrlCredentials(url) } : {}),
+        };
+        const previousEnv = await readEnv();
+        await writeEnv(
+          {
+            LOOMIC_GLOBAL_OUTBOUND_PROXY_URL:
+              url && hasProxyUrlCredentials(url) ? url : undefined,
+          },
+          previousEnv,
+        );
+        try {
+          await atomicWrite(
+            globalProxyFile,
+            `${JSON.stringify({ ...next, ...(url ? { url: stripProxyUrlCredentials(url) } : {}) }, null, 2)}\n`,
+          );
+        } catch (error) {
+          await atomicWrite(envFile, previousEnv, 0o600);
+          throw error;
+        }
+        globalProxy = next;
+        return this.getGlobalOutboundProxy();
+      });
+    },
+
     getActiveConnections(includeDisabledAddons = false) {
       return this.getConnections().filter(
         (connection) =>
@@ -329,8 +461,7 @@ export function createRuntimeProviderConfigStore(
           connection.apiKey &&
           ((connection.enabled &&
             (connection.models.length > 0 ||
-              getProtocolDescriptor(connection.protocol)?.requiresModels ===
-                false)) ||
+              !protocolRequiresModels(connection.protocol))) ||
             connection.webToolsEnabled),
       );
     },
@@ -375,8 +506,23 @@ export function createRuntimeProviderConfigStore(
             throw new Error(
               "Invalid provider settings: provider ID cannot be changed.",
             );
+          if (
+            patch.midjourneyConfig &&
+            (patch.protocol ?? current.protocol) !== "midjourney-proxy"
+          )
+            throw new Error(
+              "Invalid provider settings: Midjourney config requires midjourney-proxy.",
+            );
           const updated = {
             ...current,
+            ...(patch.proxy
+              ? { proxy: resolveProxyPatch(current.proxy, patch.proxy) }
+              : {}),
+            ...(patch.protocol && patch.protocol !== "midjourney-proxy"
+              ? { midjourneyConfig: undefined }
+              : patch.midjourneyConfig
+                ? { midjourneyConfig: patch.midjourneyConfig }
+                : {}),
             baseUrl: patch.baseUrl,
             ...(patch.displayName !== undefined
               ? { displayName: patch.displayName.trim() }
@@ -552,6 +698,49 @@ function apiKeyEnvName(
   return `LOOMIC_PROVIDER_${provider}_${id}_API_KEY`;
 }
 
+function proxyEnvName(
+  connection: Pick<ProviderConnection, "providerId" | "connectionId">,
+) {
+  const provider = connection.providerId
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_");
+  const id = connection.connectionId.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+  return `LOOMIC_PROVIDER_${provider}_${id}_PROXY_URL`;
+}
+
+export function resolveProxyPatch(
+  previous: ProviderConnection["proxy"],
+  patch: NonNullable<ProviderSettingsPatch["proxy"]>,
+): ProviderConnection["proxy"] {
+  if (patch.mode !== "custom") return { mode: patch.mode };
+  const url = mergeProxyUrl(previous?.url, patch.url, patch.clearAuth);
+  if (!url)
+    throw new Error("Invalid provider settings: 单独代理需要有效的代理地址。");
+  return { mode: "custom", url, hasAuth: hasProxyUrlCredentials(url) };
+}
+
+function mergeProxyUrl(
+  previous: string | undefined,
+  input: string | undefined,
+  clearAuth?: boolean,
+) {
+  const next =
+    input === undefined
+      ? previous
+      : input.trim()
+        ? validateProxyUrl(input)
+        : undefined;
+  if (!next) return undefined;
+  if (clearAuth) return stripProxyUrlCredentials(next);
+  if (
+    previous &&
+    !hasProxyUrlCredentials(next) &&
+    stripProxyUrlCredentials(previous) === stripProxyUrlCredentials(next)
+  )
+    return previous;
+  return next;
+}
+
 function defaultCapabilities(
   protocol: ProviderSettingsPatch["protocol"],
 ): ProviderConnection["capabilities"] {
@@ -571,6 +760,12 @@ function newConnection(
     providerId: settings.providerId,
     connectionId: settings.connectionId,
     protocol: settings.protocol,
+    ...(settings.midjourneyConfig
+      ? { midjourneyConfig: settings.midjourneyConfig }
+      : {}),
+    ...(settings.proxy
+      ? { proxy: resolveProxyPatch(undefined, settings.proxy) }
+      : {}),
     baseUrl: settings.baseUrl,
     capabilities:
       settings.capabilities ?? defaultCapabilities(settings.protocol),
@@ -590,6 +785,14 @@ function newConnection(
 
 function validatePatch(patch: ProviderSettingsPatch) {
   if (
+    patch.midjourneyConfig &&
+    patch.protocol &&
+    patch.protocol !== "midjourney-proxy"
+  )
+    throw new Error(
+      "Invalid provider settings: Midjourney config requires midjourney-proxy.",
+    );
+  if (
     !providerConnectionSchema.shape.modelRules.safeParse(patch.modelRules)
       .success
   )
@@ -607,6 +810,8 @@ const providerPatchSchema = providerConnectionSchema
   .pick({
     connectionId: true,
     displayName: true,
+    midjourneyConfig: true,
+    proxy: true,
     providerId: true,
     capabilities: true,
     models: true,

@@ -1,5 +1,6 @@
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { supportedResolutions } from "@/lib/media-display-dimensions";
+import { submitMidjourney } from "@/lib/midjourney-api";
 import {
   createImageGenerationJob,
   createVideoGenerationJob,
@@ -7,15 +8,18 @@ import {
 import { getAddonNode } from "@/providers/addon-nodes";
 import { getVideoAddon } from "@/providers/addons";
 import { normalizeWorkflowImageSettings } from "@/providers/image-options";
+import { mjParamsSchema } from "@loomic/shared";
 import {
   IMAGE_ASPECT_RATIO_AUTO,
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
   composeWorkflowPrompt,
   imageModelSupportsAspectRatio,
+  isMidjourneyModelId,
   isWorkflowTextEdge,
   resolveImageAspectRatioSubmission,
 } from "@loomic/shared";
 import { useCallback, useRef } from "react";
+import { midjourneySubmissionParams } from "../midjourney/midjourney-param-helpers";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
 import {
@@ -25,7 +29,13 @@ import {
 import type { WorkflowGraph } from "./use-workflow-graph";
 
 export function useNodeExecution(
-  { accessToken, canvas, imageModels, videoModels = [] }: WorkflowCanvasProps,
+  {
+    accessToken,
+    canvas,
+    imageModels,
+    videoModels = [],
+    midjourneyConnections = [],
+  }: WorkflowCanvasProps,
   graph: WorkflowGraph,
   persistNow: () => Promise<void>,
   addonHost: unknown,
@@ -36,6 +46,110 @@ export function useNodeExecution(
   const runNode = useCallback(
     async (nodeId: string) => {
       const initialNode = nodesRef.current.find((item) => item.id === nodeId);
+      if (
+        initialNode?.data.uncertainJobId ||
+        initialNode?.data.recoverableDownloadJobId
+      )
+        return;
+      if (
+        initialNode?.type?.startsWith("midjourney-") ||
+        (initialNode?.type === "image-generator" &&
+          isMidjourneyModelId(initialNode.data.model))
+      ) {
+        if (
+          activeRunsRef.current.has(nodeId) ||
+          initialNode.data.jobId ||
+          ["queued", "running"].includes(initialNode.data.status ?? "")
+        )
+          return;
+        activeRunsRef.current.add(nodeId);
+        const mjRunKey = initialNode.data.mjRunKey ?? crypto.randomUUID();
+        updateNodeData(nodeId, {
+          status: "queued",
+          mjRunKey: mjRunKey,
+          error: undefined,
+        });
+        try {
+          await Promise.all(
+            edgesRef.current
+              .filter(
+                (e) =>
+                  e.target === nodeId &&
+                  nodesRef.current.some(
+                    (n) => n.id === e.source && n.type === "layer-frame",
+                  ),
+              )
+              .map((e) => ensureFresh?.(e.source)),
+          );
+          await persistNow();
+          const node = nodesRef.current.find((n) => n.id === nodeId);
+          if (!node) throw new Error("Midjourney 节点已移除。");
+          const params = mjParamsSchema.parse(node.data.mjParams ?? {});
+          if (!params.connectionId && midjourneyConnections.length === 1)
+            params.connectionId = midjourneyConnections[0]?.connectionId;
+          const refs = resolveOrderedNodeReferences(
+            node,
+            nodesRef.current,
+            edgesRef.current,
+          );
+          params.imageRefs = [
+            ...new Set([...refs.map((r) => r.assetId), ...params.imageRefs]),
+          ];
+          if (node.type !== "midjourney-result")
+            assertReadyImageReferences(
+              nodeId,
+              nodesRef.current,
+              edgesRef.current,
+              refs,
+            );
+          if (refs.length > 5 || params.imageRefs.length > 5)
+            throw new Error("Midjourney 最多接收 5 张垫图。");
+          const savedAction = node.data.mjAction as
+            | {
+                sourceNodeId: string;
+                sourceJobId?: string;
+                customId: string;
+                remixPrompt?: string;
+              }
+            | undefined;
+          if (node.type === "midjourney-result" && !savedAction?.sourceJobId)
+            throw new Error("Midjourney 来源无法确认，请从原结果重新发起。");
+          const { job } = await submitMidjourney(
+            accessToken,
+            savedAction ? "action" : "imagine",
+            {
+              canvasId: canvas.id,
+              nodeId,
+              mjRunKey,
+              ...(savedAction ?? {
+                prompt: composeWorkflowPrompt(
+                  resolveOrderedNodeTextReferences(
+                    nodeId,
+                    nodesRef.current,
+                    edgesRef.current,
+                  ),
+                  node.data.prompt,
+                ).replace(/[\r\n\t]+/g, " "),
+                params: midjourneySubmissionParams(params),
+              }),
+            },
+          );
+          updateNodeData(nodeId, {
+            jobId: job.id,
+            status: "queued",
+            mjRunKey: undefined,
+          });
+          await persistNow();
+        } catch (error) {
+          updateNodeData(nodeId, {
+            status: "failed",
+            error: sanitizeErrorMessage(error, "Midjourney 提交失败。"),
+          });
+        } finally {
+          activeRunsRef.current.delete(nodeId);
+        }
+        return;
+      }
       const refreshUpstream = () =>
         Promise.all(
           edgesRef.current
@@ -135,19 +249,8 @@ export function useNodeExecution(
         const references = useImages
           ? resolveOrderedNodeReferences(node, nodes, edges)
           : [];
-        const nodesById = new Map(nodes.map((source) => [source.id, source]));
-        if (
-          useImages &&
-          references.filter((image) => image.edgeId).length !==
-            edges.filter(
-              (edge) =>
-                edge.target === nodeId && !isWorkflowTextEdge(edge, nodesById),
-            ).length
-        ) {
-          throw new Error(
-            "有上游节点尚未提供图片，请先上传素材或运行上游节点。",
-          );
-        }
+        if (useImages)
+          assertReadyImageReferences(nodeId, nodes, edges, references);
         if (isVideo && !videoModel)
           throw new Error("尚未配置可用的视频模型，请先配置视频 Provider。");
         const imageModel = imageModels.find((item) => item.id === imageModelId);
@@ -330,8 +433,25 @@ export function useNodeExecution(
       updateNodeData,
       imageModels,
       videoModels,
+      midjourneyConnections,
     ],
   );
 
   return runNode;
+}
+
+function assertReadyImageReferences(
+  nodeId: string,
+  nodes: Parameters<typeof resolveOrderedNodeReferences>[1],
+  edges: Parameters<typeof resolveOrderedNodeReferences>[2],
+  references: ReturnType<typeof resolveOrderedNodeReferences>,
+) {
+  const nodesById = new Map(nodes.map((source) => [source.id, source]));
+  if (
+    references.filter((image) => image.edgeId).length !==
+    edges.filter(
+      (edge) => edge.target === nodeId && !isWorkflowTextEdge(edge, nodesById),
+    ).length
+  )
+    throw new Error("有上游节点尚未提供图片，请先上传素材或运行上游节点。");
 }

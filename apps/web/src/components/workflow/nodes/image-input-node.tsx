@@ -65,7 +65,7 @@ export function ImageInputNode({
               void runImageAction?.(action, id);
             }}
           >
-            重试
+            {data.uncertainJobId ? "核对后重新生成" : "重试"}
           </button>
         </div>
       )}

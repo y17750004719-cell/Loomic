@@ -6,6 +6,8 @@ import {
 } from "./generated-addons";
 
 const types = new Set([
+  "midjourney-generator",
+  "midjourney-result",
   "image-input",
   "image-generator",
   "video-generator",
@@ -57,6 +59,16 @@ export const nodeDescriptors: readonly NodeDescriptor[] = [
     produces: "video",
     maxInputs: 2,
   },
+  ...["midjourney-generator", "midjourney-result"].map(
+    (type): NodeDescriptor => ({
+      type,
+      produces: "image",
+      jobType: "midjourney_generation",
+      pendingField: "mjRunKey",
+      idempotencyField: "mjRunKey",
+      maxInputs: type === "midjourney-generator" ? 5 : 1,
+    }),
+  ),
   { type: "layer-frame", produces: "image", maxInputs: 0 },
   { type: "image-preview", produces: "none", maxInputs: 1 },
   ...addonNodes.flatMap((node) => (node.descriptor ? [node.descriptor] : [])),

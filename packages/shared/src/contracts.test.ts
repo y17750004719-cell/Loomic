@@ -6,6 +6,7 @@ import type { ZodType } from "zod";
 import {
   DEFAULT_RUN_FAILED_MESSAGE,
   type Database,
+  backgroundJobSchema,
   canvasVisibleBoundsSchema,
   composeWorkflowPrompt,
   connectedWorkflowImages,
@@ -44,6 +45,31 @@ import {
 import * as sharedExports from "./index.js";
 
 describe("@loomic/shared contracts", () => {
+  it("validates the saved output marker and persisted download receipt", () => {
+    const marker = backgroundJobSchema.pick({ has_saved_output: true });
+    for (const value of [true, false, undefined]) {
+      expect(marker.parse({ has_saved_output: value })).toEqual({
+        has_saved_output: value,
+      });
+    }
+    expect(marker.safeParse({ has_saved_output: "true" }).success).toBe(false);
+    const node = (id: string) => ({
+      id: "mj",
+      type: "midjourney-generator",
+      position: { x: 0, y: 0 },
+      data: { recoverableDownloadJobId: id },
+    });
+    const id = "00000000-0000-4000-8000-000000000001";
+    expect(
+      workflowCanvasNodeSchema.parse(node(id)).data.recoverableDownloadJobId,
+    ).toBe(id);
+    for (const invalid of ["invalid", id.repeat(100)]) {
+      expect(workflowCanvasNodeSchema.safeParse(node(invalid)).success).toBe(
+        false,
+      );
+    }
+  });
+
   it("validates finite visible bounds and passes them through run requests", () => {
     const bounds = { x: -400, y: 20, width: 800, height: 600 };
     expect(canvasVisibleBoundsSchema.parse(bounds)).toEqual(bounds);
@@ -405,6 +431,66 @@ describe("@loomic/shared contracts", () => {
         target: "a",
       }),
     ).toBe(false);
+  });
+
+  it("accepts text via the common image input and keeps legacy text links", () => {
+    for (const type of ["image-generator", "midjourney-generator"]) {
+      const nodes = [
+        { id: "src", type: "text" },
+        { id: "target", type },
+      ];
+      for (const targetHandle of ["image", "text"]) {
+        expect(
+          isValidWorkflowConnection(nodes, [], {
+            source: "src",
+            sourceHandle: "text",
+            target: "target",
+            targetHandle,
+          }),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("allows a regular image generator to produce a Midjourney lineage result", () => {
+    const nodes = [
+      { id: "image", type: "image-generator" },
+      { id: "result", type: "midjourney-result" },
+    ];
+    expect(
+      isValidWorkflowConnection(nodes, [], {
+        source: "image",
+        sourceHandle: "image",
+        target: "result",
+        targetHandle: "lineage",
+      }),
+    ).toBe(true);
+  });
+
+  it("preserves provider receipt-unknown state through workflow serialization", () => {
+    const content = workflowCanvasContentSchema.parse({
+      format: "loomic-workflow",
+      version: 1,
+      nodes: [
+        {
+          id: "image",
+          type: "image-generator",
+          position: { x: 0, y: 0 },
+          data: {
+            status: "failed",
+            uncertainJobId: "job-unknown",
+            error: "可能已提交",
+          },
+        },
+      ],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    });
+    expect(content.nodes[0]?.data).toMatchObject({
+      status: "failed",
+      uncertainJobId: "job-unknown",
+      error: "可能已提交",
+    });
   });
 
   it("accepts distinct plugin input handles from the same source", () => {

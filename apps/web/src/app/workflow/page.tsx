@@ -28,6 +28,10 @@ import {
 } from "@/lib/agent-avatar-sync";
 import { useAuth } from "@/lib/auth-context";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import {
+  type MjConnectionSummary,
+  midjourneyRequest,
+} from "@/lib/midjourney-api";
 import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
 import {
   type ImageModelInfo,
@@ -66,6 +70,9 @@ function WorkflowPageContent() {
   const [canvas, setCanvas] = useState<WorkflowCanvasDetail | null>(null);
   const [projectName, setProjectName] = useState("");
   const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
+  const [midjourneyConnections, setMidjourneyConnections] = useState<
+    MjConnectionSummary[]
+  >([]);
   const [videoModels, setVideoModels] = useState<VideoModelInfo[]>([]);
   const [chatDirectory, setChatDirectory] = useState<ModelListResponse>({
     models: [],
@@ -78,13 +85,35 @@ function WorkflowPageContent() {
   const avatarSequence = useRef(0);
   const modelsRefreshSequence = useRef(0);
   const appliedSettingsSequence = useRef(0);
-  const appliedModelSequences = useRef({ images: 0, videos: 0, chat: 0 });
+  const appliedModelSequences = useRef({
+    images: 0,
+    videos: 0,
+    chat: 0,
+    midjourney: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
 
+  const refreshMidjourneyConnections = useCallback(
+    (token: string, sequence: number, cancelled?: () => boolean) => {
+      void midjourneyRequest<{ connections: MjConnectionSummary[] }>(
+        token,
+        "connections",
+      )
+        .then(({ connections }) => {
+          if (cancelled?.() || sequence !== modelsRefreshSequence.current)
+            return;
+          appliedModelSequences.current.midjourney = sequence;
+          setMidjourneyConnections(connections);
+        })
+        .catch(() => {});
+    },
+    [],
+  );
   const refreshModelDirectory = useCallback(async () => {
     const sequence = ++modelsRefreshSequence.current;
+    if (accessToken) refreshMidjourneyConnections(accessToken, sequence);
     const [images, videos, chat] = await Promise.allSettled([
       fetchImageModels(true),
       fetchVideoModels(),
@@ -103,7 +132,7 @@ function WorkflowPageContent() {
       appliedModelSequences.current.chat = sequence;
       setChatDirectory(chat.value);
     }
-  }, [accessToken]);
+  }, [accessToken, refreshMidjourneyConnections]);
 
   const refreshImageActionSettings = useCallback(async () => {
     if (!accessToken) return;
@@ -211,6 +240,7 @@ function WorkflowPageContent() {
     const modelsSequence = ++modelsRefreshSequence.current;
     setLoading(true);
     setError(null);
+    refreshMidjourneyConnections(accessToken, modelsSequence, () => cancelled);
     Promise.all([
       fetchWorkflowCanvas(accessToken, canvasId),
       fetchImageModels(true).catch(() => ({ models: [] })),
@@ -262,7 +292,13 @@ function WorkflowPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, authLoading, canvasId, loadVersion]);
+  }, [
+    accessToken,
+    authLoading,
+    canvasId,
+    loadVersion,
+    refreshMidjourneyConnections,
+  ]);
 
   if (!canvasId) {
     return <WorkflowMessage message="没有指定画布。" />;
@@ -286,6 +322,7 @@ function WorkflowPageContent() {
           accessToken={accessToken}
           projectName={projectName || canvas.name}
           imageModels={imageModels}
+          midjourneyConnections={midjourneyConnections}
           videoModels={videoModels}
           chatModels={chatDirectory.models}
           defaultChatModel={chatDirectory.defaultModel}

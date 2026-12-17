@@ -7,9 +7,11 @@ import {
   CanvasToolbar,
 } from "@/components/canvas/canvas-toolbar";
 import { useToast } from "@/components/toast";
+import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useBreakpoint } from "@/hooks/use-breakpoint";
 import { SIDEBAR_MAX } from "@/hooks/use-sidebar-resize";
 import { sanitizeErrorMessage } from "@/lib/error-message";
+import { retryMidjourneyDownload } from "@/lib/midjourney-api";
 import { cancelJob as cancelBackgroundJob } from "@/lib/server-api";
 import {
   addonNodes,
@@ -85,6 +87,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     canvas,
     accessToken,
     imageModels,
+    midjourneyConnections = [],
     videoModels = [],
     chatModels,
     defaultChatModel,
@@ -96,6 +99,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
   const breakpoint = useBreakpoint();
   const reducedMotion = useReducedMotion();
   const { resolvedTheme } = useTheme();
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [chatOpen, setChatOpen] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 1024,
   );
@@ -246,12 +250,179 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     graph,
     history.commit,
   );
-  const runImageAction = useImageAction(
+  const runImageActionBase = useImageAction(
     { ...props, syncRemote },
     graph,
     actions,
     appendImage,
     persistNow,
+  );
+  const activeRedownloadsRef = useRef(new Set<string>());
+  const retrySavedDownload = useCallback(
+    async (nodeId: string) => {
+      const node = graph.nodesRef.current.find((item) => item.id === nodeId);
+      const recoveryId = node?.data.recoverableDownloadJobId;
+      if (
+        !recoveryId ||
+        node.data.jobId ||
+        node.data.status === "queued" ||
+        node.data.status === "running" ||
+        activeRedownloadsRef.current.has(nodeId)
+      )
+        return;
+      activeRedownloadsRef.current.add(nodeId);
+      try {
+        const { job } = await retryMidjourneyDownload(accessToken, recoveryId, {
+          canvasId: canvas.id,
+          nodeId,
+        });
+        updateNodeData(nodeId, {
+          jobId: job.id,
+          status: job.status === "running" ? "running" : "queued",
+          mjProgress: "下载中",
+          recoverableDownloadJobId: undefined,
+          uncertainJobId: undefined,
+          error: undefined,
+        });
+        try {
+          await persistNow();
+        } catch (error) {
+          toast?.(
+            sanitizeErrorMessage(error, "重新下载已启动，但保存画布失败。"),
+            "error",
+          );
+        }
+      } catch (error) {
+        updateNodeData(nodeId, {
+          status: "failed",
+          jobId: undefined,
+          mjProgress: undefined,
+          error: sanitizeErrorMessage(
+            error,
+            "无法重新下载图片，请检查连接的出站代理设置。",
+          ),
+        });
+      } finally {
+        activeRedownloadsRef.current.delete(nodeId);
+      }
+    },
+    [accessToken, canvas.id, graph.nodesRef, persistNow, toast, updateNodeData],
+  );
+
+  const runWithUncertainConfirmation = useCallback(
+    async (nodeId: string, run: () => Promise<void>) => {
+      const node = graph.nodesRef.current.find((item) => item.id === nodeId);
+      const uncertainJobId = node?.data.uncertainJobId;
+      const recoverableDownloadJobId = node?.data.recoverableDownloadJobId;
+      const previousError = node?.data.error;
+      if (activeRedownloadsRef.current.has(nodeId)) return;
+      if (recoverableDownloadJobId) {
+        activeRedownloadsRef.current.add(nodeId);
+        try {
+          if (
+            !(await confirm({
+              title: "已有已生成的图片",
+              description:
+                "该任务已在供应商侧出图，只是本地下载未完成。放弃旧图并重新生成会发起新任务并可能再次扣费，建议优先使用「重新下载图片（不扣费）」。",
+              confirmLabel: "放弃旧图并重新生成",
+              destructive: true,
+            }))
+          )
+            return;
+          updateNodeData(nodeId, { recoverableDownloadJobId: undefined });
+          try {
+            await persistNow();
+          } catch {
+            updateNodeData(nodeId, {
+              recoverableDownloadJobId,
+              error: previousError ?? "保存画布状态失败，原图仍可重新下载。",
+            });
+            return;
+          }
+          try {
+            await run();
+          } finally {
+            const current = graph.nodesRef.current.find(
+              (item) => item.id === nodeId,
+            );
+            if (current?.data.status === "failed" && !current.data.jobId) {
+              updateNodeData(nodeId, {
+                recoverableDownloadJobId,
+                mjRunKey: undefined,
+              });
+              try {
+                await persistNow();
+              } catch (error) {
+                toast?.(
+                  sanitizeErrorMessage(
+                    error,
+                    "原图仍可重新下载，但保存画布失败。",
+                  ),
+                  "error",
+                );
+              }
+            }
+          }
+        } finally {
+          activeRedownloadsRef.current.delete(nodeId);
+        }
+        return;
+      }
+      if (uncertainJobId) {
+        const confirmed = await confirm({
+          title: "供应商回执未知",
+          description:
+            "原任务可能已提交并扣费。确认忽略待核对状态并重新生成后，可能再次扣费。",
+          confirmLabel: "确认重新生成",
+          destructive: true,
+        });
+        if (!confirmed) return;
+        updateNodeData(nodeId, { uncertainJobId: undefined });
+        try {
+          await persistNow();
+        } catch {
+          updateNodeData(nodeId, {
+            uncertainJobId,
+            error:
+              previousError ?? "保存画布状态失败，原任务仍待核对，请稍后再试。",
+          });
+          return;
+        }
+      }
+      try {
+        await run();
+      } finally {
+        const current = graph.nodesRef.current.find(
+          (item) => item.id === nodeId,
+        );
+        if (
+          uncertainJobId &&
+          current &&
+          !current.data.jobId &&
+          !current.data.uncertainJobId &&
+          current.data.status === "failed"
+        ) {
+          updateNodeData(nodeId, {
+            uncertainJobId,
+            error: `新的提交回执也无法确认。${current.data.error ?? "原任务仍待核对，请避免直接重试。"}`,
+          });
+          await persistNow().catch(() => undefined);
+        }
+      }
+    },
+    [confirm, graph.nodesRef, persistNow, toast, updateNodeData],
+  );
+  const runImageAction = useCallback<
+    NonNullable<WorkflowCanvasContextValue["runImageAction"]>
+  >(
+    async (action, retryId, options) => {
+      if (retryId)
+        return runWithUncertainConfirmation(retryId, () =>
+          runImageActionBase(action, retryId, options),
+        );
+      await runImageActionBase(action, retryId, options);
+    },
+    [runWithUncertainConfirmation, runImageActionBase],
   );
   const runLayerDecomposition = useLayerDecomposition(runImageAction);
   const runNodeRef = useRef<(nodeId: string) => void | Promise<void>>(() => {});
@@ -313,7 +484,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     const context = addonCanvasContexts[node.manifest.id];
     return !node.isEnabled || node.isEnabled(context);
   });
-  const runNode = useNodeExecution(
+  const runNodeBase = useNodeExecution(
     {
       ...props,
       imageModels: imageModels.filter(
@@ -324,6 +495,12 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
     persistNow,
     addonHost,
     ensureFresh,
+  );
+  const runNode = useCallback(
+    async (nodeId: string) => {
+      await runWithUncertainConfirmation(nodeId, () => runNodeBase(nodeId));
+    },
+    [runWithUncertainConfirmation, runNodeBase],
   );
   runNodeRef.current = runNode;
   useWorkflowRecovery(props, graph);
@@ -616,6 +793,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       setEdges: graph.setEdges,
       cancelJob: addonHost.cancelJob,
       imageModels,
+      midjourneyConnections,
       videoModels,
       chatModels,
       defaultChatModel,
@@ -643,6 +821,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       reorderNodeTextReferences,
       removeNodeTextReference,
       runNode,
+      retrySavedDownload,
       selectOutput,
       addonHost,
       addonCanvasContexts,
@@ -669,6 +848,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       graph.imageConnection,
       isValidConnection,
       imageModels,
+      midjourneyConnections,
       videoModels,
       chatModels,
       defaultChatModel,
@@ -696,6 +876,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
       reorderNodeTextReferences,
       removeNodeTextReference,
       runNode,
+      retrySavedDownload,
       selectOutput,
       chatOpen,
       breakpoint,
@@ -1012,6 +1193,7 @@ function WorkflowCanvasEditor(props: WorkflowCanvasProps) {
           </div>
         )}
       </div>
+      {confirmDialog}
     </WorkflowCanvasContext.Provider>
   );
 }

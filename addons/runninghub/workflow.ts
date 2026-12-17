@@ -163,6 +163,46 @@ export function isMedia(f: Pick<Field, "kind">) {
   return f.kind === "image" || f.kind === "image-url";
 }
 
+export function adjustableUpscaleFields(
+  definition: Definition,
+  binding: RunningHubSource,
+) {
+  return definition.fields.filter(
+    (field) => field.slotId !== binding.map.image && !isMedia(field),
+  );
+}
+
+export function initialUpscaleParams(
+  definition: Definition,
+  binding: RunningHubSource,
+): Values {
+  return Object.fromEntries(
+    adjustableUpscaleFields(definition, binding).flatMap((field) => {
+      const value = binding.map.params?.[field.slotId] ?? field.defaultValue;
+      return value === undefined ? [] : [[field.slotId, value]];
+    }),
+  );
+}
+
+export function validateUpscaleParams(
+  definition: Definition,
+  binding: RunningHubSource,
+  values: Values,
+): string | undefined {
+  const fields = adjustableUpscaleFields(definition, binding);
+  if (
+    Object.keys(values).some(
+      (key) => !fields.some((field) => field.slotId === key),
+    )
+  )
+    return "参数字段已变更，请重新绑定。";
+  try {
+    for (const field of fields) validateFieldValue(field, values[field.slotId]);
+  } catch (error) {
+    return error instanceof Error ? error.message : "参数无效。";
+  }
+}
+
 export const imageActionSourceSchema = z.object({
   type: z.literal("runninghub"),
   variant: sourceType.optional(),
@@ -202,6 +242,7 @@ export function mappedActionInputs(
   image: string,
   mask?: string,
   note?: string,
+  paramOverrides?: Values,
 ): Values {
   const source = imageActionSourceSchema.safeParse(rawSource).data;
   if (
@@ -233,6 +274,8 @@ export function mappedActionInputs(
         : "请选择独立的蒙版图像字段。",
     );
   const params = map.params ?? {};
+  if (paramOverrides !== undefined && action !== "upscale")
+    throw new Error("仅高清任务支持临时参数。");
   if (
     Object.keys(params).some(
       (slot) =>
@@ -242,7 +285,10 @@ export function mappedActionInputs(
     )
   )
     throw new Error("参数字段已变更，请重新绑定。");
-  const values = { ...params, [map.image]: image };
+  const values = {
+    ...(paramOverrides ?? params),
+    [map.image]: image,
+  };
   if (!isSingleImageAction(action) && action !== "expand" && map.mask && mask)
     values[map.mask] = mask;
   if (action === "repaint" || (action === "expand" && map.prompt)) {
@@ -257,10 +303,16 @@ export function mappedActionInputs(
       throw new Error("请输入重绘描述。");
     values[map.prompt] = note?.trim() || DEFAULT_EXPAND_PROMPT;
   }
-  validateValues(
-    definition.fields,
-    values,
-    action === "expand" && map.mask ? new Set([map.mask]) : undefined,
-  );
+  if (paramOverrides !== undefined) {
+    const error = validateUpscaleParams(definition, source, paramOverrides);
+    if (error) throw new Error(error);
+    for (const field of definition.fields)
+      validateFieldValue(field, values[field.slotId]);
+  } else
+    validateValues(
+      definition.fields,
+      values,
+      action === "expand" && map.mask ? new Set([map.mask]) : undefined,
+    );
   return values;
 }

@@ -5,6 +5,8 @@ import {
   ProviderApiKeyField,
   ProviderModelsField,
 } from "@/components/providers/provider-fields";
+import { MidjourneySettings } from "./midjourney-settings";
+import { ProviderProxyFields } from "./provider-proxy-fields";
 
 import {
   type ModelContext,
@@ -34,6 +36,10 @@ type Protocol = ProviderSettingsConnection["protocol"];
 type Capability = ProviderSettingsConnection["capabilities"][number];
 
 export type ProviderFormData = {
+  proxy?: import("@loomic/shared").ProviderProxyConfig | undefined;
+  midjourneyConfig?:
+    | import("@loomic/shared").MidjourneyConnectionConfig
+    | undefined;
   modelRules?: ModelRules;
   modelContexts?: Record<string, ModelContext>;
   connectionId: string;
@@ -261,242 +267,270 @@ export function ConnectionForm({
           <option value="responses">Responses / OpenAI chat</option>
           <option value="chat-completions">OpenAI Chat Completions</option>
           <option value="openai-image">OpenAI image</option>
+          <option value="midjourney-proxy">Midjourney（Proxy 兼容）</option>
           <option value="gemini">Gemini</option>
         </select>
         <p className="text-xs text-muted-foreground">
           {protocolDescription(data.protocol)}
         </p>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="capabilities">Capabilities</Label>
-        <select
-          id="capabilities"
-          value={data.capabilities.join(",")}
-          onChange={(event) =>
-            set("capabilities", event.target.value.split(",") as Capability[])
-          }
-          className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <option value="chat">Chat</option>
-          <option value="image">Image</option>
-          <option value="video">Video</option>
-          <option value="chat,image">Chat and image</option>
-          <option value="chat,video">Chat and video</option>
-          <option value="image,video">Image and video</option>
-          <option value="chat,image,video">Chat, image and video</option>
-        </select>
-        <p className="text-xs text-muted-foreground">
-          API capabilities. Model categories can be overridden below.
-        </p>
-      </div>
-      <section aria-labelledby="models-heading" className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <h3 id="models-heading" className="text-sm font-medium">
-            Models
-          </h3>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Clear all models"
-              title="Clear all models"
-              disabled={saving || fetchingModels || models.length === 0}
-              onClick={() => set("models", "")}
-            >
-              <Trash2 aria-hidden="true" />
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={fetchModels}
-              disabled={
-                saving ||
-                fetchingModels ||
-                !token ||
-                (mode === "create"
-                  ? missingPreviewFields ||
-                    !data.providerId.trim() ||
-                    Boolean(providerIdError)
-                  : !editingConnectionId || !keyPreview || data.clearApiKey)
+      {data.protocol !== "midjourney-proxy" && (
+        <>
+          <div className="space-y-2">
+            <Label htmlFor="capabilities">Capabilities</Label>
+            <select
+              id="capabilities"
+              value={data.capabilities.join(",")}
+              onChange={(event) =>
+                set(
+                  "capabilities",
+                  event.target.value.split(",") as Capability[],
+                )
               }
-              title={
-                mode === "create"
-                  ? missingPreviewFields
-                    ? "Please fill in Base URL and API Key"
-                    : "Test this connection and fetch available models"
-                  : !editingConnectionId
-                    ? "Please save this connection first"
-                    : !keyPreview || data.clearApiKey
-                      ? "Save an API key before fetching models"
-                      : "Fetch available models from this saved connection"
-              }
+              className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
-              {fetchingModels ? (
-                <Loader2
-                  aria-hidden="true"
-                  className="animate-spin motion-reduce:animate-none"
-                />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-              {fetchingModels
-                ? "Fetching..."
-                : mode === "create"
-                  ? "Test & Fetch Models"
-                  : "Fetch Models"}
-            </Button>
+              <option value="chat">Chat</option>
+              <option value="image">Image</option>
+              <option value="video">Video</option>
+              <option value="chat,image">Chat and image</option>
+              <option value="chat,video">Chat and video</option>
+              <option value="image,video">Image and video</option>
+              <option value="chat,image,video">Chat, image and video</option>
+            </select>
+            <p className="text-xs text-muted-foreground">
+              API capabilities. Model categories can be overridden below.
+            </p>
           </div>
-        </div>
-        <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3">
-          <ModelsList models={models} modelRules={data.modelRules} />
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {mode === "create"
-            ? "Test with the current connection details. Selected models are saved when you save this connection."
-            : "Fetch uses this connection's saved URL and API key."}
-        </p>
-        <ProviderModelsField
-          id="models-raw"
-          value={data.models}
-          onChange={(event) => set("models", event.target.value)}
-          placeholder="gpt-6-sol, gpt-image-2"
-        />
-        <details>
-          <summary className="cursor-pointer text-xs text-muted-foreground">
-            模型规则与别名
-          </summary>
-          <p className="my-2 text-xs text-muted-foreground">
-            参考模型决定参数能力，请求仍发送原始模型 ID。留空使用自动识别。
-          </p>
-          <div className="space-y-3">
-            {models.map((id) => (
-              <div
-                key={id}
-                className="space-y-1 rounded-lg border border-border p-2"
-              >
-                <p className="break-all font-mono text-xs">{id}</p>
-                <div className="grid gap-2">
-                  <SegmentedPlatePicker
-                    aria-label={`${id} 模型类别`}
-                    value={data.modelRules?.[id]?.category ?? ""}
-                    options={[
-                      { value: "", label: "自动分类" },
-                      { value: "chat", label: "聊天" },
-                      { value: "image", label: "图片" },
-                      { value: "video", label: "视频" },
-                    ]}
-                    size="sm"
-                    onChange={(category) =>
-                      set("modelRules", {
-                        ...data.modelRules,
-                        [id]: {
-                          ...data.modelRules?.[id],
-                          category: category || undefined,
-                        },
-                      })
-                    }
-                  />
-                  <Input
-                    aria-label={`${id} 参考模型`}
-                    value={data.modelRules?.[id]?.baseModel ?? ""}
-                    placeholder="如 gpt-image-2.6-flare、seedream-v5.5"
-                    list={baseModelListId}
-                    onChange={(event) =>
-                      set("modelRules", {
-                        ...data.modelRules,
-                        [id]: {
-                          ...data.modelRules?.[id],
-                          baseModel: event.target.value || undefined,
-                        },
-                      })
-                    }
-                    className="h-8 min-w-0 flex-1 font-mono text-xs"
-                  />
-                </div>
-                {[
-                  "gemini",
-                  "responses",
-                  "chat-completions",
-                  "openai-image",
-                ].includes(data.protocol) && (
-                  <fieldset>
-                    <legend className="mb-1 text-xs">思考能力</legend>
-                    <SegmentedPlatePicker
-                      aria-label={`${id} 思考能力`}
-                      value={
-                        data.modelRules?.[id]?.supportsThinking === undefined
-                          ? ""
-                          : String(data.modelRules[id]?.supportsThinking)
-                      }
-                      size="sm"
-                      options={[
-                        { value: "", label: "自动识别" },
-                        { value: "true", label: "支持" },
-                        { value: "false", label: "不支持" },
-                      ]}
-                      onChange={(choice) =>
-                        set("modelRules", {
-                          ...data.modelRules,
-                          [id]: {
-                            ...data.modelRules?.[id],
-                            supportsThinking:
-                              choice === "" ? undefined : choice === "true",
-                          },
-                        })
-                      }
+          <section aria-labelledby="models-heading" className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="models-heading" className="text-sm font-medium">
+                Models
+              </h3>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Clear all models"
+                  title="Clear all models"
+                  disabled={saving || fetchingModels || models.length === 0}
+                  onClick={() => set("models", "")}
+                >
+                  <Trash2 aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={fetchModels}
+                  disabled={
+                    saving ||
+                    fetchingModels ||
+                    !token ||
+                    (mode === "create"
+                      ? missingPreviewFields ||
+                        !data.providerId.trim() ||
+                        Boolean(providerIdError)
+                      : !editingConnectionId || !keyPreview || data.clearApiKey)
+                  }
+                  title={
+                    mode === "create"
+                      ? missingPreviewFields
+                        ? "Please fill in Base URL and API Key"
+                        : "Test this connection and fetch available models"
+                      : !editingConnectionId
+                        ? "Please save this connection first"
+                        : !keyPreview || data.clearApiKey
+                          ? "Save an API key before fetching models"
+                          : "Fetch available models from this saved connection"
+                  }
+                >
+                  {fetchingModels ? (
+                    <Loader2
+                      aria-hidden="true"
+                      className="animate-spin motion-reduce:animate-none"
                     />
-                  </fieldset>
-                )}
+                  ) : (
+                    <RefreshCw aria-hidden="true" />
+                  )}
+                  {fetchingModels
+                    ? "Fetching..."
+                    : mode === "create"
+                      ? "Test & Fetch Models"
+                      : "Fetch Models"}
+                </Button>
               </div>
-            ))}
-          </div>
-        </details>
-        <datalist id={baseModelListId}>
-          {[
-            "gpt-image-2.6-flare",
-            "gpt-image-2",
-            "gpt-image-1.5",
-            "seedream-v5.5",
-            "doubao-seedream-5-5",
-            "nano-banana-pro",
-          ].map((template) => (
-            <option key={template} value={template} />
-          ))}
-        </datalist>
-        {fetchedModels?.metadata?.length ? (
-          <details>
-            <summary className="cursor-pointer text-xs text-muted-foreground">
-              供应商返回的模型信息
-            </summary>
-            <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
-              {fetchedModels.metadata.map((item) => (
-                <li key={`${item.connectionId}:${item.id}`}>
-                  <span className="font-mono">{item.id}</span>
-                  {item.inputTokenLimit
-                    ? ` · 输入 ${item.inputTokenLimit.toLocaleString()} tokens`
-                    : ""}
-                  {item.outputTokenLimit
-                    ? ` · 输出 ${item.outputTokenLimit.toLocaleString()} tokens`
-                    : ""}
-                  {item.thinking !== undefined
-                    ? ` · ${item.thinking ? "支持思考" : "不支持思考"}`
-                    : ""}
-                  {item.supportedGenerationMethods?.length
-                    ? ` · ${item.supportedGenerationMethods.join(", ")}`
-                    : ""}
-                </li>
+            </div>
+            <div className="max-h-80 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3">
+              <ModelsList models={models} modelRules={data.modelRules} />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {mode === "create"
+                ? "Test with the current connection details. Selected models are saved when you save this connection."
+                : "Fetch uses this connection's saved URL and API key."}
+            </p>
+            <ProviderModelsField
+              id="models-raw"
+              value={data.models}
+              onChange={(event) => set("models", event.target.value)}
+              placeholder="gpt-6-sol, gpt-image-2"
+            />
+            <details>
+              <summary className="cursor-pointer text-xs text-muted-foreground">
+                模型规则与别名
+              </summary>
+              <p className="my-2 text-xs text-muted-foreground">
+                参考模型决定参数能力，请求仍发送原始模型 ID。留空使用自动识别。
+              </p>
+              <div className="space-y-3">
+                {models.map((id) => (
+                  <div
+                    key={id}
+                    className="space-y-1 rounded-lg border border-border p-2"
+                  >
+                    <p className="break-all font-mono text-xs">{id}</p>
+                    <div className="grid gap-2">
+                      <SegmentedPlatePicker
+                        aria-label={`${id} 模型类别`}
+                        value={data.modelRules?.[id]?.category ?? ""}
+                        options={[
+                          { value: "", label: "自动分类" },
+                          { value: "chat", label: "聊天" },
+                          { value: "image", label: "图片" },
+                          { value: "video", label: "视频" },
+                        ]}
+                        size="sm"
+                        onChange={(category) =>
+                          set("modelRules", {
+                            ...data.modelRules,
+                            [id]: {
+                              ...data.modelRules?.[id],
+                              category: category || undefined,
+                            },
+                          })
+                        }
+                      />
+                      <Input
+                        aria-label={`${id} 参考模型`}
+                        value={data.modelRules?.[id]?.baseModel ?? ""}
+                        placeholder="如 gpt-image-2.6-flare、seedream-v5.5"
+                        list={baseModelListId}
+                        onChange={(event) =>
+                          set("modelRules", {
+                            ...data.modelRules,
+                            [id]: {
+                              ...data.modelRules?.[id],
+                              baseModel: event.target.value || undefined,
+                            },
+                          })
+                        }
+                        className="h-8 min-w-0 flex-1 font-mono text-xs"
+                      />
+                    </div>
+                    {[
+                      "gemini",
+                      "responses",
+                      "chat-completions",
+                      "openai-image",
+                    ].includes(data.protocol) && (
+                      <fieldset>
+                        <legend className="mb-1 text-xs">思考能力</legend>
+                        <SegmentedPlatePicker
+                          aria-label={`${id} 思考能力`}
+                          value={
+                            data.modelRules?.[id]?.supportsThinking ===
+                            undefined
+                              ? ""
+                              : String(data.modelRules[id]?.supportsThinking)
+                          }
+                          size="sm"
+                          options={[
+                            { value: "", label: "自动识别" },
+                            { value: "true", label: "支持" },
+                            { value: "false", label: "不支持" },
+                          ]}
+                          onChange={(choice) =>
+                            set("modelRules", {
+                              ...data.modelRules,
+                              [id]: {
+                                ...data.modelRules?.[id],
+                                supportsThinking:
+                                  choice === "" ? undefined : choice === "true",
+                              },
+                            })
+                          }
+                        />
+                      </fieldset>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </details>
+            <datalist id={baseModelListId}>
+              {[
+                "gpt-image-2.6-flare",
+                "gpt-image-2",
+                "gpt-image-1.5",
+                "seedream-v5.5",
+                "doubao-seedream-5-5",
+                "nano-banana-pro",
+              ].map((template) => (
+                <option key={template} value={template} />
               ))}
-            </ul>
-          </details>
-        ) : null}
-        {fetchError && (
-          <p role="alert" className="text-sm text-destructive">
-            {fetchError}
-          </p>
-        )}
-      </section>
+            </datalist>
+            {fetchedModels?.metadata?.length ? (
+              <details>
+                <summary className="cursor-pointer text-xs text-muted-foreground">
+                  供应商返回的模型信息
+                </summary>
+                <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
+                  {fetchedModels.metadata.map((item) => (
+                    <li key={`${item.connectionId}:${item.id}`}>
+                      <span className="font-mono">{item.id}</span>
+                      {item.inputTokenLimit
+                        ? ` · 输入 ${item.inputTokenLimit.toLocaleString()} tokens`
+                        : ""}
+                      {item.outputTokenLimit
+                        ? ` · 输出 ${item.outputTokenLimit.toLocaleString()} tokens`
+                        : ""}
+                      {item.thinking !== undefined
+                        ? ` · ${item.thinking ? "支持思考" : "不支持思考"}`
+                        : ""}
+                      {item.supportedGenerationMethods?.length
+                        ? ` · ${item.supportedGenerationMethods.join(", ")}`
+                        : ""}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {fetchError && (
+              <p role="alert" className="text-sm text-destructive">
+                {fetchError}
+              </p>
+            )}
+          </section>
+        </>
+      )}
+      {data.protocol === "midjourney-proxy" && (
+        <MidjourneySettings
+          value={data.midjourneyConfig}
+          onChange={(value) => set("midjourneyConfig", value)}
+        />
+      )}
+      <ProviderProxyFields
+        isNewConnection={mode === "create"}
+        connection={{
+          connectionId: data.connectionId,
+          providerId: data.providerId,
+          protocol: data.protocol,
+          baseUrl: data.baseUrl,
+          proxy: data.proxy,
+          midjourneyConfig: data.midjourneyConfig,
+          apiKey: data.apiKey,
+        }}
+        onChange={(proxy) => set("proxy", proxy)}
+      />
       <div className="space-y-2">
         <Label htmlFor="base-url">Base URL</Label>
         <Input
@@ -579,6 +613,8 @@ export function ConnectionForm({
 }
 
 function protocolDescription(protocol: Protocol) {
+  if (protocol === "midjourney-proxy")
+    return "Midjourney Proxy 使用独立异步任务，支持默认及 Fast / Relax / Turbo 路径。";
   if (protocol === "responses")
     return "Streaming chat route compatible with OpenAI responses.";
   if (protocol === "chat-completions")

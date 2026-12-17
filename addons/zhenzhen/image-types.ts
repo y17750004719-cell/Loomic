@@ -1,4 +1,7 @@
-import type { ImageGenerateParams as SdkImageGenerateParams } from "@loomic/addon-sdk";
+import type {
+  ImageGenerateParams as SdkImageGenerateParams,
+  LayerDecompositionProviderParams as SdkLayerDecompositionProviderParams,
+} from "@loomic/addon-sdk";
 
 export type {
   ImageOutputFormat,
@@ -18,9 +21,11 @@ export type {
   GeneratedImage,
   ImageGenerationOptions,
   ImageOutputOptions,
-  LayerDecompositionProviderParams,
   ModelInfo,
   RawDecomposedLayer,
 } from "@loomic/addon-sdk";
+
+export type LayerDecompositionProviderParams =
+  SdkLayerDecompositionProviderParams<AbortSignal>;
 
 export type ImageGenerateParams = SdkImageGenerateParams<Buffer, AbortSignal>;

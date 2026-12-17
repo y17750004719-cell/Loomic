@@ -35,6 +35,10 @@ export interface ImageProvider {
     signal?: AbortSignal,
   ): Promise<boolean>;
   validateParams?(params: ImageGenerateParams): void;
+  preparePrediction?(params: ImageGenerateParams): Promise<ImageGenerateParams>;
+  prepareLayerDecompositionPrediction?(
+    params: LayerDecompositionProviderParams<AbortSignal>,
+  ): Promise<LayerDecompositionProviderParams<AbortSignal>>;
   generate(params: ImageGenerateParams): Promise<GeneratedImage>;
   createPrediction?(params: ImageGenerateParams): Promise<AsyncImagePrediction>;
   getPrediction?(

@@ -18,6 +18,7 @@ import {
   fetchAvailableModels,
   fetchModelsFromTemporaryConnection,
 } from "@/lib/provider-settings-api";
+import type { ProviderProxyConfig } from "@loomic/shared";
 import { DEEPSEEK_BUILTIN_KEY } from "../builtin-providers";
 import { DeepSeekWebToolsSettings } from "./deepseek-web-tools-settings";
 
@@ -30,10 +31,16 @@ export function DeepSeekSettingsForm({
   connection,
   token,
   onSave,
+  ProxyFields,
 }: {
   connection: ProviderSettingsConnection | undefined;
   token: string | undefined;
+  ProxyFields: React.ComponentType<{
+    connection: ProviderSettingsConnection & { apiKey?: string | undefined };
+    onChange(proxy: NonNullable<ProviderProxyConfig>): void;
+  }>;
   onSave: (values: {
+    proxy?: ProviderProxyConfig | undefined;
     apiKey?: string;
     clearApiKey?: boolean;
     protocol: ChatProtocol;
@@ -54,6 +61,9 @@ export function DeepSeekSettingsForm({
   );
   const models = [...new Set(parseModelListText(modelText))];
   const [enabled, setEnabled] = useState(connection?.enabled ?? true);
+  const [proxy, setProxy] = useState(
+    connection?.proxy ?? { mode: "inherit" as const },
+  );
   const [webToolsEnabled, setWebToolsEnabled] = useState(
     connection?.webToolsEnabled ?? false,
   );
@@ -123,6 +133,7 @@ export function DeepSeekSettingsForm({
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         ...(clearApiKey && !apiKey.trim() ? { clearApiKey: true } : {}),
         protocol,
+        ...(proxy.mode !== "inherit" || connection?.proxy ? { proxy } : {}),
         models,
         enabled: clearApiKey && !apiKey.trim() ? false : enabled,
         webToolsEnabled,
@@ -267,6 +278,25 @@ export function DeepSeekSettingsForm({
         />
         Enable DeepSeek for chat
       </label>
+
+      <ProxyFields
+        connection={{
+          ...(connection ?? {
+            connectionId: "deepseek-official",
+            providerId: "deepseek",
+            protocol,
+            baseUrl: API_BASE_URL,
+            capabilities: ["chat"],
+            models: [],
+            enabled,
+            hasKey: false,
+            keyPreview: "",
+          }),
+          proxy,
+          apiKey,
+        }}
+        onChange={setProxy}
+      />
 
       <DeepSeekWebToolsSettings
         enabled={webToolsEnabled}

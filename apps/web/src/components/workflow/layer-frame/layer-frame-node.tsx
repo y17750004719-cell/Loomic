@@ -259,7 +259,7 @@ export function LayerFrameNode({
                         void runImageAction?.(data.imageAction, id);
                     }}
                   >
-                    重试
+                    {data.uncertainJobId ? "核对后重新生成" : "重试"}
                   </button>
                 </div>
               ) : null

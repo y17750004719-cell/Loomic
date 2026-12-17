@@ -123,7 +123,12 @@ for (const [scenario, status, signals, conflict] of [
   });
 }
 
-for (const scenario of ["own", "peer", "changes-during-cleanup"]) {
+for (const scenario of [
+  "own",
+  "peer",
+  "changes-during-cleanup",
+  "build-failure",
+]) {
   test(`launcher exit checks child cwd: ${scenario}`, (t) => {
     const { root, peer } = roots(t);
     for (const dir of ["node_modules", "scripts", "packages/shared/dist"])
@@ -148,12 +153,26 @@ loomic_stop_ports() {
 `}`,
     );
     const mocks = join(root, "mocks.sh");
-    writeFileSync(mocks, String.raw`
+    writeFileSync(
+      mocks,
+      String.raw`
 LOOMIC_LAUNCHER_PARENT=""
 child_cwd="$ROOT_FIXTURE"
 [[ "$SCENARIO" != peer ]] || child_cwd="$PEER"
-corepack() { [[ "$1" != pnpm || "$2" != dev ]] || printf 'DEV\n'; }
-node() { :; }
+corepack() {
+  case "$*" in
+    "pnpm --filter @loomic/shared build")
+      printf 'BUILD\n'
+      [[ "$SCENARIO" != build-failure ]] || return 1
+      printf 'fresh\n' > "$ROOT_FIXTURE/packages/shared/dist/index.js" ;;
+    "pnpm dev") printf 'DEV\n' ;;
+  esac
+}
+node() {
+  [[ "$*" == *scripts/check-agent-provider.ts &&
+    "$(cat "$ROOT_FIXTURE/packages/shared/dist/index.js")" == fresh ]] || return 1
+  printf 'PREFLIGHT\n'
+}
 curl() { :; }
 open() { :; }
 ps() {
@@ -172,7 +191,8 @@ kill() {
   [[ "$2" == "$DEV_PID" ]] || return 1
   [[ "$1" == -0 ]] || printf 'SIGNAL %s %s\n' "$1" "$2"
 }
-`);
+`,
+    );
     const result = spawnSync("bash", [launcher], {
       encoding: "utf8",
       env: {
@@ -185,8 +205,18 @@ kill() {
       },
       timeout: 5000,
     });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /^DEV$/m);
+    assert.equal(
+      result.status,
+      scenario === "build-failure" ? 1 : 0,
+      result.stdout + result.stderr,
+    );
+    const phases = result.stdout.match(/^(BUILD|PREFLIGHT|DEV)$/gm);
+    if (scenario === "build-failure") {
+      assert.deepEqual(phases, ["BUILD"]);
+      assert.match(result.stdout, /无法构建启动检查所需的共享模块/);
+      return;
+    }
+    assert.deepEqual(phases, ["BUILD", "PREFLIGHT", "DEV"]);
     const cleanup = result.stdout.match(/^CLEANUP_PORTS (\d+)$/m);
     assert.equal(Boolean(cleanup), scenario !== "peer");
     assert.equal(

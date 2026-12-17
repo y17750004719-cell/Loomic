@@ -185,6 +185,20 @@ describe("ZHENZHEN layer decomposition", () => {
     expect(fetchFixture).not.toHaveBeenCalled();
   });
 
+  it("validates layer options during preparation before uploading", async () => {
+    const { provider, fetchFixture } = fixture();
+    const prepare = provider.prepareLayerDecompositionPrediction;
+    if (!prepare) throw new Error("layer preparation is unavailable");
+    await expect(
+      prepare.call(provider, {
+        model: id,
+        image: "data:image/png;base64,ZmFrZQ==",
+        numLayers: 2,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(fetchFixture).not.toHaveBeenCalled();
+  });
+
   it("rejects even seed zero on the low-price model before fetching", async () => {
     const { provider, fetchFixture } = fixture();
     await expect(
@@ -409,6 +423,44 @@ describe("ZHENZHEN Nano Banana 3", () => {
     expect(fetchFixture.mock.lastCall?.[0]).toBe(
       "https://api.seedance.nz/v1/image/generations/nb3-task",
     );
+  });
+
+  it("keeps the cancellation signal out of the strict request body and aborts the submission", async () => {
+    const controller = new AbortController();
+    const fetchFixture = vi.fn<typeof fetch>(async (_url, init) => {
+      await new Promise<void>((resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(init.signal?.reason),
+          { once: true },
+        );
+      });
+      return Response.json({ task_id: "unreachable" });
+    });
+    const provider = new ZhenzhenImageProvider("fixture", {
+      name: "ZHENZHEN/z-image",
+      models: [
+        {
+          id: `ZHENZHEN/z-image:${standard}`,
+          model: standard,
+          displayName: standard,
+          description: "",
+        },
+      ],
+      fetch: fetchFixture,
+    });
+    const pending = provider.createPrediction({
+      model: `ZHENZHEN/z-image:${standard}`,
+      prompt: "Draw",
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(fetchFixture).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(String(fetchFixture.mock.calls[0]?.[1]?.body)),
+    ).not.toHaveProperty("signal");
+    controller.abort(new Error("canceled"));
+    await expect(pending).rejects.toThrow("canceled");
+    expect(fetchFixture).toHaveBeenCalledOnce();
   });
 
   it("allows provider framing only for the lowprice variant", async () => {
@@ -1241,3 +1293,96 @@ describe("ZHENZHEN asynchronous images", () => {
     });
   });
 });
+
+it("prepares ZHENZHEN image references before the paid prediction call", async () => {
+  const reference = "https://fixture.test/reference.png";
+  const model = "zhenzhen-image-nb-3";
+  const id = `ZHENZHEN/z-image:${model}`;
+  const fetchFixture = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ url: reference }))
+    .mockResolvedValueOnce(Response.json({ task_id: "prepared-task" }));
+  const provider = new ZhenzhenImageProvider("fixture", {
+    name: "ZHENZHEN/z-image",
+    models: [{ id, model, displayName: model, description: "" }],
+    fetch: fetchFixture,
+  });
+  const params: ImageGenerateParams = {
+    model: id,
+    prompt: "make an image",
+    inputImages: ["data:image/png;base64,ZmFrZQ=="],
+  };
+  const prepared = await provider.preparePrediction(params);
+  expect(fetchFixture).toHaveBeenCalledTimes(1);
+  expect(prepared.inputImages).toEqual([reference]);
+  await provider.createPrediction(prepared);
+  expect(fetchFixture).toHaveBeenCalledTimes(2);
+  expect(fetchFixture.mock.calls[0]?.[0]).toBe(
+    "https://api.seedance.nz/v1/files/upload",
+  );
+  expect(fetchFixture.mock.calls[1]?.[0]).toBe(
+    "https://api.seedance.nz/v1/image/generations",
+  );
+});
+
+it("prepares ZHENZHEN layer references before the paid prediction call", async () => {
+  const reference = "https://fixture.test/background.png";
+  const model = ZHENZHEN_NB3_LAYER_MODEL;
+  const id = `ZHENZHEN/z-image:${model}`;
+  const fetchFixture = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ url: reference }))
+    .mockResolvedValueOnce(Response.json({ task_id: "prepared-layer-task" }));
+  const provider = new ZhenzhenImageProvider("fixture", {
+    name: "ZHENZHEN/z-image",
+    models: [{ id, model, displayName: model, description: "" }],
+    fetch: fetchFixture,
+  });
+  const prepare = provider.prepareLayerDecompositionPrediction;
+  if (!prepare) throw new Error("layer preparation is unavailable");
+  const prepared = await prepare.call(provider, {
+    model: id,
+    image: "data:image/png;base64,ZmFrZQ==",
+  });
+  expect(fetchFixture).toHaveBeenCalledTimes(1);
+  expect(prepared.image).toBe(reference);
+  await provider.createLayerDecompositionPrediction(prepared);
+  expect(fetchFixture).toHaveBeenCalledTimes(2);
+  expect(fetchFixture.mock.calls[0]?.[0]).toBe(
+    "https://api.seedance.nz/v1/files/upload",
+  );
+  expect(fetchFixture.mock.calls[1]?.[0]).toBe(
+    "https://api.seedance.nz/v1/image/generations",
+  );
+});
+
+it.each(["prepare", "create"] as const)(
+  "validates layer parameters before upload in the %s path",
+  async (phase) => {
+    const model = ZHENZHEN_NB3_LAYER_MODEL;
+    const id = `ZHENZHEN/z-image:${model}`;
+    const fetchFixture = vi.fn<typeof fetch>();
+    const provider = new ZhenzhenImageProvider("fixture", {
+      name: "ZHENZHEN/z-image",
+      models: [{ id, model, displayName: model, description: "" }],
+      fetch: fetchFixture,
+    });
+    const params = {
+      model: id,
+      image: "data:image/png;base64,ZmFrZQ==",
+      numLayers: 2,
+    };
+    if (phase === "prepare") {
+      const prepare = provider.prepareLayerDecompositionPrediction;
+      if (!prepare) throw new Error("layer preparation is unavailable");
+      await expect(prepare.call(provider, params)).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    } else {
+      await expect(
+        provider.createLayerDecompositionPrediction(params),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    expect(fetchFixture).not.toHaveBeenCalled();
+  },
+);

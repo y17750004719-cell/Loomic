@@ -5,6 +5,7 @@ import type {
   Json,
 } from "@loomic/shared";
 import { tableRows } from "../../database/file-store.js";
+import { enqueue } from "../../database/operations.js";
 import { type QueueClaim, withQueueClaim } from "../../queue/file-queue.js";
 import { structuredLogger } from "../../utils/structured-logger.js";
 import { getExecutorRegistration } from "./job-executor.js";
@@ -18,7 +19,8 @@ export class JobServiceError extends Error {
     | "job_not_found"
     | "job_create_failed"
     | "job_query_failed"
-    | "job_cancel_failed";
+    | "job_cancel_failed"
+    | "job_retry_download_failed";
 
   constructor(
     code: JobServiceError["code"],
@@ -67,6 +69,17 @@ export type JobService = {
     filters?: { status?: BackgroundJobStatus; jobType?: BackgroundJobType },
   ): Promise<BackgroundJob[]>;
   cancelJob(user: AuthenticatedUser, jobId: string): Promise<BackgroundJob>;
+  retrySavedOutputDownload(
+    user: AuthenticatedUser,
+    jobId: string,
+    scope: {
+      workspaceId: string;
+      canvasId: string;
+      nodeId: string;
+      jobType: BackgroundJobType;
+      validateJob?: (job: Record<string, unknown>) => void;
+    },
+  ): Promise<BackgroundJob>;
   getJobAdmin(jobId: string): Promise<BackgroundJob>;
 
   claimJobForExecution(
@@ -144,11 +157,14 @@ export function createJobService(options: {
         : {}),
       generation_completed_at: (row.generation_completed_at as string) ?? null,
       download_completed_at: (row.download_completed_at as string) ?? null,
+      has_saved_output: Boolean(
+        row.vendor_output && !row.download_completed_at,
+      ),
     };
   }
 
   const SELECT_COLS =
-    "id, workspace_id, project_id, canvas_id, session_id, thread_id, queue_name, job_type, status, payload, result, error_code, error_message, attempt_count, max_attempts, created_by, created_at, updated_at, started_at, completed_at, failed_at, canceled_at, vendor_prediction_id, vendor_name, generation_completed_at, download_completed_at, remote_cancel_status";
+    "id, workspace_id, project_id, canvas_id, session_id, thread_id, queue_name, job_type, status, payload, result, error_code, error_message, attempt_count, max_attempts, created_by, created_at, updated_at, started_at, completed_at, failed_at, canceled_at, vendor_prediction_id, vendor_name, generation_completed_at, download_completed_at, remote_cancel_status, vendor_output";
 
   return {
     async createJob(user, input) {
@@ -262,6 +278,89 @@ export function createJobService(options: {
       }
       return (jobs ?? []).map((row) =>
         mapJobRow(row as unknown as Record<string, unknown>),
+      );
+    },
+
+    async retrySavedOutputDownload(user, jobId, scope) {
+      const database = options.createUserClient(user.accessToken).database;
+      return database.transaction(
+        (state) => {
+          const job = tableRows(state, "background_jobs")[0];
+          if (
+            !job ||
+            job.created_by !== user.id ||
+            job.workspace_id !== scope.workspaceId ||
+            job.canvas_id !== scope.canvasId ||
+            job.job_type !== scope.jobType ||
+            (job.payload as { node_id?: unknown } | undefined)?.node_id !==
+              scope.nodeId
+          )
+            throw new JobServiceError(
+              "job_not_found",
+              "任务不存在或无权操作。",
+              404,
+            );
+          if (job.status === "succeeded") return mapJobRow(job);
+          if (job.status === "canceled" || job.cancel_requested)
+            throw new JobServiceError(
+              "job_retry_download_failed",
+              "已取消的任务不支持重新下载。",
+              409,
+            );
+          const output = job.vendor_output as { url?: unknown } | undefined;
+          if (
+            typeof output?.url !== "string" ||
+            !output.url.trim() ||
+            job.download_completed_at != null
+          )
+            throw new JobServiceError(
+              "job_retry_download_failed",
+              "该任务没有可恢复的已生成图片。",
+              409,
+            );
+          scope.validateJob?.(job);
+          if (job.status === "queued" || job.status === "running")
+            return mapJobRow(job);
+          if (job.status !== "failed" && job.status !== "dead_letter")
+            throw new JobServiceError(
+              "job_retry_download_failed",
+              "该任务当前无法重新下载。",
+              409,
+            );
+          const queue = getExecutorRegistration(scope.jobType)?.policy.queue;
+          if (!queue || job.queue_name !== queue)
+            throw new JobServiceError(
+              "job_retry_download_failed",
+              "该任务的下载队列不可用。",
+              409,
+            );
+          Object.assign(job, {
+            status: "queued",
+            failed_at: null,
+            error_code: null,
+            error_message: null,
+            result: { progress: "下载中", stage: "downloading" },
+            updated_at: new Date().toISOString(),
+          });
+          if (
+            !tableRows(state, "queue_messages").some(
+              (entry) =>
+                entry.queue === queue &&
+                (entry.message as { job_id?: unknown } | undefined)?.job_id ===
+                  jobId,
+            )
+          )
+            enqueue(state, queue, {
+              job_id: jobId,
+              job_type: job.job_type,
+              workspace_id: job.workspace_id,
+              canvas_id: job.canvas_id,
+              session_id: job.session_id,
+            });
+          return mapJobRow(job);
+        },
+        ["background_jobs", "queue_messages"],
+        { table: "background_jobs", ids: [jobId] },
       );
     },
 

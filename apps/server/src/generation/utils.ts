@@ -189,14 +189,30 @@ export async function downloadImageBuffer(
   }
 }
 
+export function extractProviderErrorStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  if ("status" in error && typeof error.status === "number")
+    return error.status;
+  if ("statusCode" in error && typeof error.statusCode === "number")
+    return error.statusCode;
+  return undefined;
+}
+
 export class GenerationError extends Error {
+  readonly statusCode?: number;
+
   constructor(
     public readonly provider: string,
     public readonly code: string,
     message: string,
+    options?: { cause?: unknown; statusCode?: number },
   ) {
-    super(message);
+    super(
+      message,
+      options?.cause !== undefined ? { cause: options.cause } : undefined,
+    );
     this.name = "GenerationError";
+    if (options?.statusCode !== undefined) this.statusCode = options.statusCode;
   }
 }
 
@@ -250,13 +266,7 @@ export function formatProviderHttpError(
   apiKey: string,
   describe?: (error: unknown, status: number | undefined) => string,
 ): string {
-  const status =
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof error.status === "number"
-      ? error.status
-      : undefined;
+  const status = extractProviderErrorStatus(error);
 
   if (status === 401 || status === 403) {
     return `${provider} image API rejected the credentials (HTTP ${status}).`;

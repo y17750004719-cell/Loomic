@@ -3,6 +3,10 @@ import { ZHENZHEN_CONFIG } from "../config.js";
 import { ZhenzhenVideoError } from "./errors.js";
 const VIDEO_API_BASE_URL = ZHENZHEN_CONFIG.baseUrl;
 const MAX_REFERENCE_BYTES = 50 * 1024 * 1024;
+function mergeTimeoutSignal(timeoutMs: number, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 export async function readZhenzhenResponse(
   response: Response,
   apiKey: string,
@@ -36,8 +40,10 @@ export async function uploadZhenzhenReference(
     provider: string;
     fetchImpl: typeof fetch;
     maxBytes?: number | undefined;
+    signal?: AbortSignal | undefined;
   },
 ): Promise<string> {
+  options.signal?.throwIfAborted();
   if (!source.startsWith("data:")) return source;
   const match = /^data:([^;,]+);base64,([a-z0-9+/]+={0,2})$/i.exec(source);
   const mimeType = match?.[1];
@@ -92,7 +98,7 @@ export async function uploadZhenzhenReference(
       method: "POST",
       headers: { Authorization: `Bearer ${options.apiKey}` },
       body: form,
-      signal: AbortSignal.timeout(30_000),
+      signal: mergeTimeoutSignal(30_000, options.signal),
       redirect: "error",
     },
   );
@@ -139,7 +145,9 @@ export function submitZhenzhenTask(
   url: string,
   apiKey: string,
   body: unknown,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   return fetchImpl(url, {
     method: "POST",
     headers: {
@@ -147,7 +155,7 @@ export function submitZhenzhenTask(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60_000),
+    signal: mergeTimeoutSignal(60_000, signal),
     redirect: "error",
   });
 }
@@ -158,10 +166,10 @@ export function queryZhenzhenTask(
   apiKey: string,
   signal?: AbortSignal,
 ) {
-  const timeout = AbortSignal.timeout(10_000);
+  signal?.throwIfAborted();
   return fetchImpl(url, {
     headers: { Authorization: `Bearer ${apiKey}` },
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: mergeTimeoutSignal(10_000, signal),
     redirect: "error",
   });
 }

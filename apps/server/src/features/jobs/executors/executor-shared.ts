@@ -1,5 +1,7 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { LocalClient } from "../../../database/user.js";
 import { invokeProvider, providerDelay } from "../../../generation/utils.js";
+import { structuredLogger } from "../../../utils/structured-logger.js";
 import { restoreJobMedia } from "../../uploads/inline-media.js";
 import {
   readLocalAsset,
@@ -9,6 +11,72 @@ import type { ExecutorContext } from "../job-executor.js";
 import type { remoteCancellation } from "./remote-cancellation.js";
 
 export const PROVIDER_WAIT_MS = 30 * 60_000;
+
+export async function retryTransientDownload<T>(
+  download: (attempt: number) => Promise<T>,
+  signal?: AbortSignal,
+  options?: {
+    maxRetries?: number;
+    logContext?: { jobId?: string; jobType?: string };
+  },
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await download(attempt);
+    } catch (error) {
+      const statusCode = Number((error as { statusCode?: number })?.statusCode);
+      const code = String((error as { code?: string })?.code ?? "");
+      const name = String((error as { name?: string })?.name ?? "");
+      const causeCode = String(
+        (error as { cause?: { code?: string } })?.cause?.code ?? "",
+      );
+      if (
+        code === "download_total_timeout" ||
+        code === "download_too_large" ||
+        (statusCode >= 400 &&
+          statusCode < 500 &&
+          statusCode !== 408 &&
+          statusCode !== 429)
+      )
+        throw error;
+      const transient =
+        statusCode === 408 ||
+        statusCode === 429 ||
+        statusCode >= 500 ||
+        [
+          "download_headers_timeout",
+          "download_idle_timeout",
+          "download_stream_reset",
+          "AbortError",
+          "TimeoutError",
+          "ECONNRESET",
+          "ETIMEDOUT",
+          "UND_ERR_CONNECT_TIMEOUT",
+          "UND_ERR_SOCKET",
+          "provider_query_network_error",
+        ].includes(code) ||
+        ["AbortError", "TimeoutError"].includes(name) ||
+        [
+          "ECONNRESET",
+          "ETIMEDOUT",
+          "UND_ERR_CONNECT_TIMEOUT",
+          "UND_ERR_SOCKET",
+        ].includes(causeCode);
+      if (!transient || attempt > (options?.maxRetries ?? 2) || signal?.aborted)
+        throw error;
+      const delayMs = 300 * attempt;
+      structuredLogger.warn("remote_asset_download_retry", {
+        ...options?.logContext,
+        attempt,
+        nextAttempt: attempt + 1,
+        delayMs,
+        errorCode: code || name || "download_network_error",
+      });
+      await delay(delayMs, undefined, signal ? { signal } : {});
+    }
+  }
+}
 
 export async function pollProviderPrediction<
   T extends { status: string },

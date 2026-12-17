@@ -6,6 +6,8 @@ import { createMediaTaskAdapterFactory } from "./agent/media-task-adapter.js";
 import { clearVisionSupportCache } from "./agent/visual-critic.js";
 import { readImageToolAsset } from "./features/jobs/image-erase.js";
 import { createSkillService } from "./features/skills/skill-service.js";
+import { registerMidjourneyRoutes } from "./http/midjourney.js";
+import { resolveConnectionFetch } from "./net/outbound-proxy.js";
 
 import {
   registerProviderAddonExecutors,
@@ -285,6 +287,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       registerAllProviders(env);
     };
     registerProviderAddonRoutes(app, {
+      connectionFetch: (
+        connection: import("./config/env.js").ProviderConnection,
+      ) => resolveConnectionFetch(connection.proxy),
       auth,
       store,
       getAdminClient,
@@ -303,6 +308,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     registerProviderAddonExecutors();
     void registerAddonRoutes(app, { auth, store, onChange });
     void registerProviderSettingsRoutes(app, {
+      localPort: env.port,
       auth,
       store,
       onChange,
@@ -369,6 +375,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     createUserClient,
   });
   if (jobService) {
+    if (options.providerSettingsStore)
+      registerMidjourneyRoutes(app, {
+        auth,
+        env,
+        store: options.providerSettingsStore,
+        canvasService: workflowCanvasService,
+        viewerService,
+        jobService,
+        createUserClient,
+      });
     void registerLayerDecompositionRoutes(app, {
       auth,
       jobService,

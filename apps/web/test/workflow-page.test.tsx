@@ -21,6 +21,7 @@ import { DEFAULT_AGENT_AVATAR_CONFIG } from "@loomic/shared";
 
 const api = vi.hoisted(() => ({
   fetchImageModels: vi.fn(),
+  midjourneyRequest: vi.fn(),
   fetchModels: vi.fn(),
   fetchVideoModels: vi.fn(),
   fetchWorkspaceSettings: vi.fn(),
@@ -31,6 +32,9 @@ const view = vi.hoisted(() =>
   vi.fn((_props: unknown) => <div data-testid="canvas-view" />),
 );
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("@/lib/midjourney-api", () => ({
+  midjourneyRequest: api.midjourneyRequest,
+}));
 vi.mock("@/lib/server-api", () => ({
   ...api,
   imageActionsChannel: "image-actions",
@@ -82,6 +86,7 @@ beforeEach(() => {
   api.fetchProject.mockResolvedValue({ project: { name: "Project" } });
   api.fetchImageModels.mockResolvedValue({ models: images });
   api.fetchVideoModels.mockResolvedValue({ models: videos });
+  api.midjourneyRequest.mockResolvedValue({ connections: [] });
   api.fetchModels.mockResolvedValue({ models: [] });
   api.fetchWorkspaceSettings.mockResolvedValue({
     settings: {
@@ -165,6 +170,8 @@ it("refreshes once on focus and only reads the changed domain on broadcast", asy
 it("applies the latest chat catalog and default while the initial model request is pending", async () => {
   const stale = { models: [{ id: "stale" }], defaultModel: "stale" };
   const latest = { models: [{ id: "latest" }], defaultModel: "latest" };
+  api.midjourneyRequest.mockResolvedValueOnce({ connections: [] });
+  api.midjourneyRequest.mockImplementationOnce(() => new Promise(() => {}));
   let resolveStale: (catalog: typeof stale) => void = () => {};
   api.fetchModels
     .mockReturnValueOnce(
@@ -265,4 +272,42 @@ it("reports a navigation error when the canvas leave guard rejects", async () =>
   };
   await act(async () => props.openAgentAvatarSettings());
   expect(toast.error).toHaveBeenCalledWith("Canvas save was rejected");
+});
+
+it("opens a usable canvas while optional MJ connections hang and ignores a late initial response", async () => {
+  let resolveInitial!: (value: {
+    connections: {
+      connectionId: string;
+      displayName: string;
+      defaultSpeedMode: string;
+    }[];
+  }) => void;
+  api.midjourneyRequest.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveInitial = resolve;
+    }),
+  );
+  render(<WorkflowPage />);
+  await screen.findByTestId("canvas-view");
+  api.midjourneyRequest.mockResolvedValueOnce({
+    connections: [
+      { connectionId: "new", displayName: "new", defaultSpeedMode: "fast" },
+    ],
+  });
+  await act(async () => {
+    notifyModelDirectoryChanged();
+  });
+  await act(async () => {
+    resolveInitial({
+      connections: [
+        { connectionId: "old", displayName: "old", defaultSpeedMode: "fast" },
+      ],
+    });
+  });
+  const props = view.mock.lastCall?.[0] as {
+    midjourneyConnections?: { connectionId: string }[];
+  };
+  expect(props.midjourneyConnections).toEqual([
+    { connectionId: "new", displayName: "new", defaultSpeedMode: "fast" },
+  ]);
 });

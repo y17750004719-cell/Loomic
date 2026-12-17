@@ -1,9 +1,20 @@
-import type { ImageActionAdapter } from "@loomic/addon-sdk";
+import type {
+  ImageActionAdapter,
+  ImageActionParamsFormProps,
+} from "@loomic/addon-sdk";
+import type { ComponentType } from "react";
 import { imageActionDescriptor } from "../addon.js";
-import { imageActionSourceSchema, mappedActionInputs } from "../workflow.js";
+import {
+  adjustableUpscaleFields,
+  imageActionSourceSchema,
+  initialUpscaleParams,
+  mappedActionInputs,
+  validateUpscaleParams,
+} from "../workflow.js";
 import { requestWorkflow } from "./api.js";
 import { paintMask } from "./brush-mask.js";
 import { ImageActionSettings } from "./image-action-settings.js";
+import { createUpscaleParamsForm } from "./upscale-params-form.js";
 
 import {
   bindingError,
@@ -12,7 +23,8 @@ import {
 
 export const imageActions: ImageActionAdapter<
   typeof ImageActionSettings,
-  HTMLCanvasElement
+  HTMLCanvasElement,
+  ComponentType<ImageActionParamsFormProps>
 > = {
   ...imageActionDescriptor,
   variants: [
@@ -35,6 +47,20 @@ export const imageActions: ImageActionAdapter<
       kind === "repaint" ? "binary-white-brush" : binding.map.maskFormat;
     return {
       label: definition?.name ?? "RunningHub",
+      ...(kind === "upscale" &&
+      definition &&
+      adjustableUpscaleFields(definition, binding).length
+        ? {
+            paramsPanel: {
+              initialValues: initialUpscaleParams(definition, binding),
+              Form: createUpscaleParamsForm(
+                adjustableUpscaleFields(definition, binding),
+              ),
+              validate: (values) =>
+                validateUpscaleParams(definition, binding, values),
+            },
+          }
+        : {}),
       ...((kind === "erase" || kind === "repaint") && maskFormat
         ? {
             createMask(selection: HTMLCanvasElement) {
@@ -56,6 +82,7 @@ export const imageActions: ImageActionAdapter<
           input.imageAssetId,
           input.maskAssetId,
           input.note,
+          kind === "upscale" ? input.params : undefined,
         );
         const { job } = await requestWorkflow<{ job: { id: string } }>(
           token,

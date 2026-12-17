@@ -53,6 +53,7 @@ export type ImageGeneratorControlsProps = {
   loading: boolean;
   canSubmit: boolean;
   models: ImageModelInfo[];
+  groups?: ReturnType<typeof mediaModelGroups>;
   currentModel: ImageModelInfo | undefined;
   choices: ReturnType<typeof getImageParameterChoices>;
   handleAspectRatioChange: (ratio: string, resolution?: string) => void;
@@ -82,6 +83,7 @@ export function ImageGeneratorControls({
   loading,
   canSubmit,
   models,
+  groups,
   currentModel,
   choices,
   handleAspectRatioChange,
@@ -178,7 +180,7 @@ export function ImageGeneratorControls({
       <div className="flex min-w-0 items-center gap-1">
         <ModelSelect
           ariaLabel="选择图像模型"
-          groups={mediaModelGroups(models)}
+          groups={groups ?? mediaModelGroups(models)}
           value={model}
           onValueChange={handleModelChange}
           placeholder={

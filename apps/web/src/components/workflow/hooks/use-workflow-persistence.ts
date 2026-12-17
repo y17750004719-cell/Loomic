@@ -18,6 +18,7 @@ import type { GraphSnapshot } from "../utils/history";
 import { serializeGraph } from "../utils/serialization";
 import {
   mergeWorkflowRemote,
+  normalizeWorkflowEdges,
   reconcileWorkflowNodes,
   workflowContentKey,
 } from "../utils/sync";
@@ -85,7 +86,10 @@ export function useWorkflowPersistence(
       : dirty
         ? "dirty"
         : "saved";
-  const baseRef = useRef(canvas.content);
+  const baseRef = useRef({
+    ...canvas.content,
+    edges: normalizeWorkflowEdges(canvas.content.edges, canvas.content.nodes),
+  });
   const versionRef = useRef(canvas.version);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const mounted = useRef(true);
@@ -149,10 +153,14 @@ export function useWorkflowPersistence(
       canvas.id,
     );
     if (!mounted.current || remote.version <= versionRef.current) return;
+    const remoteContent = {
+      ...remote.content,
+      edges: normalizeWorkflowEdges(remote.content.edges, remote.content.nodes),
+    };
     const content = mergeWorkflowRemote(
       baseRef.current,
       snapshot(),
-      remote.content,
+      remoteContent,
     );
     const previousIds = new Set(nodesRef.current.map((node) => node.id));
     const nextNodes = reconcileWorkflowNodes(content.nodes, nodesRef.current);
@@ -174,9 +182,9 @@ export function useWorkflowPersistence(
       setViewport(content.viewport);
     }
     setBackgroundColor(content.backgroundColor);
-    baseRef.current = remote.content;
+    baseRef.current = remoteContent;
     versionRef.current = remote.version;
-    setSavedSnapshot(workflowContentKey(remote.content));
+    setSavedSnapshot(workflowContentKey(remoteContent));
     if (addedAgentNodes.length) onAgentNodesAddedRef.current?.(addedAgentNodes);
   }, [
     accessToken,
@@ -234,7 +242,10 @@ export function useWorkflowPersistence(
           draft.content.nodes,
           nodesRef.current,
         );
-        const nextEdges = draft.content.edges as Edge[];
+        const nextEdges = normalizeWorkflowEdges(
+          draft.content.edges as Edge[],
+          nextNodes,
+        );
         acceptExternal?.({ nodes: nextNodes, edges: nextEdges });
         nodesRef.current = nextNodes;
         edgesRef.current = nextEdges;
@@ -244,9 +255,15 @@ export function useWorkflowPersistence(
         setEdges(nextEdges);
         setViewport(draft.content.viewport);
         setBackgroundColor(draft.content.backgroundColor);
-        baseRef.current = remote.content;
+        baseRef.current = {
+          ...remote.content,
+          edges: normalizeWorkflowEdges(
+            remote.content.edges,
+            remote.content.nodes,
+          ),
+        };
         versionRef.current = remote.version;
-        setSavedSnapshot(workflowContentKey(remote.content));
+        setSavedSnapshot(workflowContentKey(baseRef.current));
         restoredRef.current = draft.id;
         setRestoredDraft(draft.id);
       }),

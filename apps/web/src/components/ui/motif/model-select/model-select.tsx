@@ -28,6 +28,7 @@ type ModelSelectProps = Pick<
   placeholder?: string;
   emptyLabel?: string;
   warning?: ReactNode;
+  footer?: ReactNode;
 };
 
 export function ModelSelect({
@@ -48,6 +49,7 @@ export function ModelSelect({
   placeholder = "选择模型",
   emptyLabel = "没有匹配的模型",
   warning,
+  footer,
   collisionBoundary,
   positionMethod,
   side = "bottom",
@@ -117,6 +119,7 @@ export function ModelSelect({
                 selected,
                 emptyLabel,
                 warning,
+                footer,
                 search,
               }}
               onSelect={(id) => {

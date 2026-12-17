@@ -14,6 +14,10 @@ import { insertGeneratedMedia } from "../../canvas/generated-media-writer.js";
 import { localAssetUrl } from "../../uploads/upload-service.js";
 import { type ExecutorContext, registerExecutor } from "../job-executor.js";
 import {
+  RemoteDownloadError,
+  openRemoteAsset,
+} from "../safe-image-download.js";
+import {
   readMp4FileMetadata,
   readMp4Metadata,
   resolveAsyncVideo,
@@ -22,6 +26,7 @@ import {
   executorHeartbeat,
   findGeneratedAsset,
   restoreExecutorMedia,
+  retryTransientDownload,
   writeGeneratedBuffer,
 } from "./executor-shared.js";
 import { remoteCancellation } from "./remote-cancellation.js";
@@ -101,6 +106,10 @@ registerExecutor(
       undefined,
       (jobRow.vendor_name as string | null) ?? undefined,
     );
+    const providerConnection = ctx.env.providerConnections?.find(
+      (connection) =>
+        `${connection.providerId}/${connection.connectionId}` === providerName,
+    );
     if (ctx.signal) params.signal = ctx.signal;
     const { model } = params;
     const stagePath = `${workspaceId}/generated/${jobId}.mp4`;
@@ -172,7 +181,22 @@ registerExecutor(
             )
           : await invokeProvider(ctx.signal, () =>
               generateVideo(providerName, params),
-            );
+            ).catch((error) => {
+              if (
+                [
+                  "invalid_input",
+                  "model_not_found",
+                  "provider_not_found",
+                  "safety_filter",
+                ].includes(String((error as { code?: string }).code ?? ""))
+              )
+                throw error;
+              throw new GenerationError(
+                providerName,
+                "provider_recovery_unavailable",
+                `同步视频请求结果未知，任务可能已受理并扣费。请核对供应商记录，避免自动重试。${error instanceof Error ? ` ${error.message}` : ""}`,
+              );
+            });
       lap("replicate_call_done");
 
       const ext = generated.mimeType === "video/webm" ? "webm" : "mp4";
@@ -188,32 +212,81 @@ registerExecutor(
           throw new Error("Invalid data URI: no comma separator");
         buffer = Buffer.from(generated.url.slice(commaIdx + 1), "base64");
       } else {
-        const timeout = AbortSignal.timeout(60_000);
-        const signal = ctx.signal
-          ? AbortSignal.any([ctx.signal, timeout])
-          : timeout;
-        const response = provider.downloadPrediction
-          ? await provider.downloadPrediction(generated.url, signal)
-          : await fetch(generated.url, { signal });
-        if (!response.ok) {
-          void response.body?.cancel().catch(() => {});
-          if (
-            [401, 403, 404, 410].includes(response.status) &&
-            jobRow.vendor_prediction_id
-          )
-            await persist({ vendor_output: null });
-          throw new Error(
-            `Failed to download video: ${response.status} ${response.statusText}`,
-          );
-        }
-        if (!response.body) throw new Error("Video download returned no body");
-        const download = boundedVideoDownload(response.body, signal);
-        bytes = await writeClaimedAsset(
-          admin.database,
-          "project-assets",
-          objectPath,
-          download,
-          signal,
+        const totalTimeoutMs = 600_000;
+        bytes = await retryTransientDownload(
+          async (attempt) => {
+            let signal = ctx.signal;
+            let response: Response;
+            if (provider.downloadPrediction) {
+              const timeout = AbortSignal.timeout(totalTimeoutMs);
+              signal = ctx.signal
+                ? AbortSignal.any([ctx.signal, timeout])
+                : timeout;
+              try {
+                response = await provider.downloadPrediction(
+                  generated.url,
+                  signal,
+                );
+                signal.throwIfAborted();
+              } catch (error) {
+                ctx.signal?.throwIfAborted();
+                if (timeout.aborted)
+                  throw new RemoteDownloadError(
+                    "download_total_timeout",
+                    "远端视频下载超过总时长上限。",
+                    { cause: error },
+                  );
+                throw error;
+              }
+            } else {
+              response = await (ctx.openRemoteAsset ?? openRemoteAsset)(
+                generated.url,
+                {
+                  proxy: providerConnection?.proxy,
+                  ...(signal ? { signal } : {}),
+                  headersTimeoutMs: 30_000,
+                  idleTimeoutMs: 60_000,
+                  totalTimeoutMs,
+                  logContext: { jobId, jobType: "video_generation", attempt },
+                },
+              );
+            }
+            if (!response.ok) {
+              void response.body?.cancel().catch(() => {});
+              if (
+                [401, 403, 404, 410].includes(response.status) &&
+                jobRow.vendor_prediction_id
+              )
+                await persist({ vendor_output: null });
+              throw Object.assign(
+                new Error(
+                  `Failed to download video: ${response.status} ${response.statusText}`,
+                ),
+                { statusCode: response.status },
+              );
+            }
+            if (
+              Number(response.headers.get("content-length")) >
+              500 * 1024 * 1024
+            ) {
+              void response.body?.cancel().catch(() => {});
+              throw new RemoteDownloadError(
+                "download_too_large",
+                "Video download exceeds 500MB",
+              );
+            }
+            if (!response.body)
+              throw new Error("Video download returned no body");
+            return writeClaimedAsset(
+              admin.database,
+              "project-assets",
+              objectPath,
+              boundedVideoDownload(response.body, signal),
+              signal,
+            );
+          },
+          ctx.signal,
+          { logContext: { jobId, jobType: "video_generation" } },
         );
       }
       if (buffer) {
@@ -317,27 +390,33 @@ registerExecutor(
 
 async function* boundedVideoDownload(
   body: ReadableStream<Uint8Array>,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ) {
   const reader = body.getReader();
   const cancel = () => {
-    void reader.cancel().catch(() => {});
+    void reader.cancel().catch(() => {
+      // A failed remote stream already reported its failure.
+      structuredLogger.debug("video_download_stream_cancel_failed");
+    });
   };
-  signal.addEventListener("abort", cancel, { once: true });
+  signal?.addEventListener("abort", cancel, { once: true });
   let bytes = 0;
   try {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     while (true) {
       const { value, done } = await reader.read();
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       if (done) return;
       bytes += value.length;
       if (bytes > 500 * 1024 * 1024)
-        throw new Error("Video download exceeds 500MB");
+        throw new RemoteDownloadError(
+          "download_too_large",
+          "Video download exceeds 500MB",
+        );
       yield value;
     }
   } finally {
-    signal.removeEventListener("abort", cancel);
+    signal?.removeEventListener("abort", cancel);
     cancel();
     reader.releaseLock();
   }

@@ -16,6 +16,7 @@ import {
   expandResolutionSupport,
   imageEraseRequestSchema,
   imageToolRequestSchema,
+  isUpscaleResolutionSupported,
   jobListResponseSchema,
   jobResponseSchema,
   storedImageToolRequestSchema,
@@ -171,7 +172,7 @@ export async function registerJobRoutes(
               (pending.id === payload.sourceNodeId ||
                 action.maskAssetId !== undefined ||
                 action.expand !== undefined ||
-                action.resolution !== undefined ||
+                action.resolution !== payload.resolution ||
                 (action.source !== undefined &&
                   (action.source.type !== "model" ||
                     action.source.connectionId !==
@@ -206,6 +207,19 @@ export async function registerJobRoutes(
           throw new JobServiceError(
             "job_create_failed",
             "当前扩图模型不支持 4K 清晰度。",
+            400,
+          );
+        if (
+          payload.operation === "upscale" &&
+          payload.resolution &&
+          !isUpscaleResolutionSupported(
+            modelInfo.imageCapabilities,
+            payload.resolution,
+          )
+        )
+          throw new JobServiceError(
+            "job_create_failed",
+            `当前高清模型不支持 ${payload.resolution.toUpperCase()} 清晰度。`,
             400,
           );
         const scope = { workspaceId: workspace.id, userId: user.id };

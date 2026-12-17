@@ -8,9 +8,13 @@ import { sanitizeErrorMessage } from "@/lib/error-message";
 import { assetDownloadUrl } from "@/lib/local-media-url";
 import { imageActionAdapters } from "@/providers/addons";
 import type { CanvasNodeUi, NodeDescriptor } from "@loomic/addon-sdk";
+import type { ImageActionSource } from "@loomic/addon-sdk";
 import {
   imageEraseBindingSchema,
   imageToolModelBindingFor,
+  isMidjourneyModelId,
+  upscaleResolutionSupport,
+  workflowMidjourneyOutput,
 } from "@loomic/shared";
 import {
   type InternalNode,
@@ -27,6 +31,7 @@ import {
   type ReactNode,
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -36,6 +41,8 @@ import { LayerDecompositionPanel } from "../layer-frame/layer-decomposition-pane
 import { LayerFrameNode } from "../layer-frame/layer-frame-node";
 import { LayerFrameToolbar } from "../layer-frame/layer-frame-toolbar";
 import { ensurePersistedLayerFrame } from "../layer-frame/use-layer-frame-composite";
+import { MidjourneyActionBar } from "../midjourney/midjourney-action-bar";
+import { MidjourneyNode } from "../midjourney/midjourney-node";
 import {
   AddonGenerationComposer,
   AddonGenerationFrame,
@@ -47,6 +54,7 @@ import { ImageExpandEditor } from "../nodes/image-expand-editor";
 import { ImageInputNode } from "../nodes/image-input-node";
 import { ImagePreviewNode } from "../nodes/image-preview-node";
 import { ImageRegionEditor, pngFile } from "../nodes/image-region-editor";
+import { ImageUpscaleParamsPanel } from "../nodes/image-upscale-params-panel";
 import { SelectionToolbar } from "../nodes/selection-toolbar";
 import { SelectionToolbarSettings } from "../nodes/selection-toolbar-settings";
 import { TextGeneratorComposer } from "../nodes/text-generator-composer";
@@ -67,7 +75,9 @@ import { stableKey } from "./sync";
 
 import { addonNodes } from "@/providers/addon-nodes";
 import type { WorkflowNode } from "../types";
+import type { PreparedImageAction } from "../types";
 import { useWorkflowCanvas } from "../workflow-context";
+import { useLastUpscaleResolution } from "./upscale-resolution";
 
 const PortContext = createContext<{
   inputs: ReadonlySet<string>;
@@ -254,6 +264,8 @@ function UnknownWorkflowNode({ id, type }: NodeProps<WorkflowNode>) {
 
 const knownNodeTypes: NodeTypes = {
   ...addonNodeTypes,
+  "midjourney-generator": MidjourneyNode,
+  "midjourney-result": MidjourneyNode,
   "image-input": ImageInputNode,
   "layer-frame": LayerFrameNode,
   "image-generator": GenerationNode,
@@ -407,7 +419,22 @@ function GenerationComposerOverlay({
     );
   };
   const [decompositionAssetId, setDecompositionAssetId] = useState<string>();
+  const [upscalePanelState, setUpscalePanel] = useState<{
+    assetId: string;
+    source: ImageActionSource;
+    prepared: PreparedImageAction;
+    nodeId: string;
+    error?: string;
+  }>();
+  const upscalePanel =
+    upscalePanelState?.nodeId === node.id ? upscalePanelState : undefined;
+  const { lastResolution, saveLastResolution } = useLastUpscaleResolution();
   const [editor, setEditor] = useState<{ assetId: string }>();
+  const [mjMenuOpen, setMjMenuOpen] = useState(false);
+  const [mjEditing, setMjEditing] = useState(false);
+  // Reset the local editor when selection or its submitted job changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: These identity changes invalidate the editor session.
+  useEffect(() => setMjEditing(false), [node.id, node.data.jobId]);
   const [comparison, setComparison] = useState<ImageComparePair>();
   const [regionEdit, setRegionEdit] = useState<{
     operation: Exclude<ImageAction, "decompose" | "upscale">;
@@ -452,6 +479,48 @@ function GenerationComposerOverlay({
   useLayoutEffect(() => {
     setPortalTarget(composerBoundaryRef?.current ?? null);
   }, [composerBoundaryRef]);
+  useEffect(() => {
+    const currentSource = actions?.upscale;
+    if (
+      !upscalePanel ||
+      stableKey([upscalePanel.source, accessToken]) ===
+        stableKey([currentSource, accessToken])
+    )
+      return;
+    const adapter = imageActionAdapters.find(
+      (item) => item.sourceType === currentSource?.type,
+    );
+    if (!currentSource || !adapter) {
+      setUpscalePanel(undefined);
+      return;
+    }
+    let stale = false;
+    void adapter
+      .prepare(accessToken, "upscale", currentSource)
+      .then((prepared) => {
+        if (stale) return;
+        if (prepared.paramsPanel)
+          setUpscalePanel({
+            assetId: upscalePanel.assetId,
+            source: currentSource,
+            prepared,
+            nodeId: node.id,
+          });
+        else setUpscalePanel(undefined);
+      })
+      .catch((error) => {
+        if (stale) return;
+        setUpscalePanel({
+          ...upscalePanel,
+          source: currentSource,
+          nodeId: node.id,
+          error: sanitizeErrorMessage(error, "高清参数无法加载。"),
+        });
+      });
+    return () => {
+      stale = true;
+    };
+  }, [actions?.upscale, accessToken, node.id, upscalePanel]);
   const viewport = useViewport();
   const activeSource =
     regionEdit && regionEdit.operation !== "expand"
@@ -505,13 +574,20 @@ function GenerationComposerOverlay({
   if (composerBoundaryRef && !portalTarget) return null;
 
   const isVideo = node.type === "video-generator";
-  const generation =
-    isVideo ||
-    node.type === "image-generator" ||
-    generationAddonTypes.has(node.type);
   const output = node.data.outputs?.find(
     (item) => item.id === node.data.currentOutputId,
   );
+  const activeMjOutput = workflowMidjourneyOutput(node.data);
+  const mjGenerator =
+    node.type === "midjourney-generator" ||
+    (node.type === "image-generator" && isMidjourneyModelId(node.data.model));
+  const isMidjourney =
+    mjGenerator || node.type === "midjourney-result" || activeMjOutput;
+  const generation =
+    isMidjourney ||
+    isVideo ||
+    node.type === "image-generator" ||
+    generationAddonTypes.has(node.type);
   const frameReady =
     node.type === "layer-frame" && node.data.status === "succeeded";
   const isEditingFrame = frameReady && layerFrames?.editingFrameId === node.id;
@@ -599,6 +675,7 @@ function GenerationComposerOverlay({
     !editor &&
     !regionEdit &&
     !decompositionAssetId &&
+    !upscalePanel &&
     !hideToolbar &&
     !dragging &&
     !node.resizing &&
@@ -622,6 +699,25 @@ function GenerationComposerOverlay({
             imageToolModelBindingFor(item, "decompose"),
         )
       : undefined;
+  const upscaleModel =
+    actions?.upscale?.type === "model"
+      ? imageModels?.find((item) => {
+          const binding = imageEraseBindingSchema.safeParse(
+            actions.upscale,
+          ).data;
+          return (
+            binding &&
+            item.id === `${binding.connectionId}:${binding.modelId}` &&
+            imageToolModelBindingFor(item, "upscale")
+          );
+        })
+      : undefined;
+  const upscaleApiMenu = upscaleModel
+    ? {
+        support: upscaleResolutionSupport(upscaleModel.imageCapabilities),
+        lastResolution,
+      }
+    : undefined;
   const AddonNode = addonNodeTypes[node.type];
   return createPortal(
     <ComposerBoundaryContext.Provider
@@ -699,10 +795,44 @@ function GenerationComposerOverlay({
               : undefined
           }
           video={video}
+          minimal={activeMjOutput?.result.resultKind === "grid"}
+          onMenuOpenChange={setMjMenuOpen}
           preference={preference}
           blocked={nodeBlock.blocked}
           busy={preparingAction !== null}
           disabledActions={activeImageActions}
+          {...(upscaleApiMenu
+            ? {
+                upscaleApiMenu: {
+                  support: upscaleApiMenu.support,
+                  ...(lastResolution ? { lastResolution } : {}),
+                  onOpenSettings: (trigger) => openSettings("upscale", trigger),
+                  onSelect: (resolution) => {
+                    saveLastResolution(resolution);
+                    void withFreshAsset((assetId) => {
+                      const targetAspectRatio =
+                        node.data.aspectRatio ??
+                        [size.width, size.height]
+                          .map((dimension) =>
+                            Math.max(1, Math.round(dimension)),
+                          )
+                          .join(":");
+                      void runImageAction?.(
+                        {
+                          kind: "upscale",
+                          sourceNodeId: node.id,
+                          imageAssetId: assetId,
+                          resolution,
+                          source: actions?.upscale,
+                        },
+                        undefined,
+                        { targetAspectRatio },
+                      );
+                    });
+                  },
+                },
+              }
+            : {})}
           outputs={node.data.outputs}
           currentOutputId={node.data.currentOutputId}
           onSelectOutput={(id) => {
@@ -797,6 +927,18 @@ function GenerationComposerOverlay({
                   );
                   preparingSource = false;
                   if (action === "upscale") {
+                    if (prepared?.paramsPanel) {
+                      setEditor(undefined);
+                      setRegionEdit(undefined);
+                      setDecompositionAssetId(undefined);
+                      setUpscalePanel({
+                        assetId,
+                        source,
+                        prepared,
+                        nodeId: node.id,
+                      });
+                      return;
+                    }
                     const targetAspectRatio =
                       node.data.aspectRatio ??
                       [size.width, size.height]
@@ -864,6 +1006,44 @@ function GenerationComposerOverlay({
               options,
             ).catch((error) =>
               setActionError(sanitizeErrorMessage(error, "拆图层失败。")),
+            );
+          }}
+        />
+      )}
+      {portalTarget && upscalePanel?.prepared.paramsPanel && (
+        <ImageUpscaleParamsPanel
+          left={position.x}
+          top={bottom + 8}
+          label={upscalePanel.prepared.label}
+          key={stableKey([upscalePanel.source])}
+          paramsPanel={upscalePanel.prepared.paramsPanel}
+          loading={false}
+          settingsOpen={settings?.open === true}
+          {...(upscalePanel.error ? { sourceError: upscalePanel.error } : {})}
+          submitting={preparingAction === "upscale"}
+          onSettings={(trigger) => openSettings("upscale", trigger)}
+          onClose={() => setUpscalePanel(undefined)}
+          onSubmit={(params) => {
+            if (!runImageAction) return;
+            const panel = upscalePanel;
+            setUpscalePanel(undefined);
+            void runImageAction(
+              {
+                kind: "upscale",
+                sourceNodeId: node.id,
+                imageAssetId: panel.assetId,
+                source: panel.source,
+                params,
+              },
+              undefined,
+              {
+                prepared: panel.prepared,
+                targetAspectRatio:
+                  node.data.aspectRatio ??
+                  [size.width, size.height]
+                    .map((dimension) => Math.max(1, Math.round(dimension)))
+                    .join(":"),
+              },
             );
           }}
         />
@@ -953,34 +1133,68 @@ function GenerationComposerOverlay({
           />
         )
       )}
-      {generation && !regionEdit && !decompositionAssetId && (
-        <div hidden={dragging}>
-          {AddonNode ? (
-            <ComposerPositionContext.Provider value={position}>
-              <AddonNode
-                {...node}
-                {...size}
-                selected
-                dragging={node.dragging ?? false}
-                draggable={node.draggable ?? true}
-                selectable={node.selectable ?? true}
-                deletable={node.deletable ?? true}
-                isConnectable={node.connectable ?? true}
-                zIndex={node.internals.z}
-                positionAbsoluteX={x}
-                positionAbsoluteY={y}
+      {isMidjourney &&
+        !regionEdit &&
+        !decompositionAssetId &&
+        !editor &&
+        !upscalePanel &&
+        !settings?.open &&
+        !mjMenuOpen &&
+        !dragging &&
+        !hideToolbar &&
+        !node.resizing &&
+        (activeMjOutput &&
+        !mjEditing &&
+        !["queued", "running"].includes(node.data.status ?? "") ? (
+          <MidjourneyActionBar
+            node={node}
+            position={position}
+            {...(mjGenerator ? { onEdit: () => setMjEditing(true) } : {})}
+          />
+        ) : mjGenerator || node.type === "image-generator" ? (
+          <GenerationComposer
+            id={node.id}
+            data={node.data}
+            isVideo={false}
+            position={position}
+            forceMidjourney={node.type === "midjourney-generator"}
+            {...(activeMjOutput
+              ? { onCloseMjEditor: () => setMjEditing(false) }
+              : {})}
+          />
+        ) : null)}
+      {generation &&
+        !isMidjourney &&
+        !upscalePanel &&
+        !regionEdit &&
+        !decompositionAssetId && (
+          <div hidden={dragging}>
+            {AddonNode ? (
+              <ComposerPositionContext.Provider value={position}>
+                <AddonNode
+                  {...node}
+                  {...size}
+                  selected
+                  dragging={node.dragging ?? false}
+                  draggable={node.draggable ?? true}
+                  selectable={node.selectable ?? true}
+                  deletable={node.deletable ?? true}
+                  isConnectable={node.connectable ?? true}
+                  zIndex={node.internals.z}
+                  positionAbsoluteX={x}
+                  positionAbsoluteY={y}
+                />
+              </ComposerPositionContext.Provider>
+            ) : (
+              <GenerationComposer
+                id={node.id}
+                data={node.data}
+                isVideo={isVideo}
+                position={position}
               />
-            </ComposerPositionContext.Provider>
-          ) : (
-            <GenerationComposer
-              id={node.id}
-              data={node.data}
-              isVideo={isVideo}
-              position={position}
-            />
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
     </ComposerBoundaryContext.Provider>,
     portalTarget ?? document.body,
   );

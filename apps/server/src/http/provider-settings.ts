@@ -6,10 +6,31 @@ import {
   type ProviderSettingsResponse,
   classifyConnectionModel,
   classifyModel,
+  midjourneyConnectionConfigSchema,
+  providerProxyConfigSchema,
+  redactProxyUrl,
+  stripProxyUrlCredentials,
+  validateProxyUrl,
 } from "@loomic/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireAuth } from "./route-helpers.js";
+
+function sameEffectiveProxy(
+  saved: ProviderConnection["proxy"],
+  next: ProviderConnection["proxy"],
+) {
+  const savedMode = saved?.mode ?? "inherit";
+  const nextMode = next?.mode ?? "inherit";
+  if (savedMode !== nextMode) return false;
+  if (savedMode !== "custom") return true;
+  if (!saved?.url || !next?.url) return false;
+  try {
+    return validateProxyUrl(saved.url) === validateProxyUrl(next.url);
+  } catch {
+    return false;
+  }
+}
 
 import {
   classifyProviderModel,
@@ -23,8 +44,14 @@ import {
   isHttpUrl,
   modelContextSettingSchema,
   modelRulesSettingSchema,
+  resolveProxyPatch,
 } from "../config/runtime-provider-config.js";
 import type { RequestAuthenticator } from "../database/user.js";
+import {
+  environmentProxyLabel,
+  resolveConnectionFetch,
+  setRuntimeGlobalOutboundProxy,
+} from "../net/outbound-proxy.js";
 import {
   getBuiltinProviders,
   isBuiltinConnection,
@@ -34,9 +61,21 @@ import {
   DEEPSEEK_CONFIG,
   isDeepSeekConnection,
 } from "../providers/deepseek/deepseek-config.js";
+import { testProviderConnection } from "./provider-connection-test.js";
 
 const connectionSettingsSchema = z
   .object({
+    midjourneyConfig: z
+      .custom<import("@loomic/shared").MidjourneyConnectionConfig>(
+        (value) => midjourneyConnectionConfigSchema.safeParse(value).success,
+      )
+      .transform((value) => midjourneyConnectionConfigSchema.parse(value))
+      .optional(),
+    proxy: z
+      .custom<import("@loomic/shared").ProviderProxyConfig>(
+        (value) => providerProxyConfigSchema.strict().safeParse(value).success,
+      )
+      .optional(),
     displayName: z.string().trim().max(120).optional(),
     modelContexts: z.record(z.string(), modelContextSettingSchema).optional(),
     connectionId: z
@@ -110,6 +149,7 @@ const temporaryConnectionSchema = z
       .max(4096)
       .regex(/^[^\r\n]+$/),
   })
+  .extend({ proxy: connectionSettingsSchema.shape.proxy })
   .strict();
 
 type ModelDiscoveryResult = {
@@ -119,7 +159,10 @@ type ModelDiscoveryResult = {
 };
 
 async function fetchModelsFromProvider(
-  connection: Pick<ProviderConnection, "protocol" | "baseUrl" | "apiKey"> & {
+  connection: Pick<
+    ProviderConnection,
+    "protocol" | "baseUrl" | "apiKey" | "proxy"
+  > & {
     providerId?: string | undefined;
     connectionId?: string;
   },
@@ -130,7 +173,10 @@ async function fetchModelsFromProvider(
       connection.baseUrl.replace(/\/+$/, "") === DEEPSEEK_CONFIG.baseUrl)
   ) {
     return connection.apiKey
-      ? fetchDeepSeekModels(connection.apiKey)
+      ? fetchDeepSeekModels(
+          connection.apiKey,
+          resolveConnectionFetch(connection.proxy),
+        )
       : { models: [], error: "API key is required." };
   }
   const baseUrl = connection.baseUrl.replace(/\/+$/, "");
@@ -143,9 +189,10 @@ async function fetchModelsFromProvider(
   const metadata: DiscoveredModelMetadata[] = [];
   const tokens = new Set<string>();
   let pageUrl = url;
+  const transport = resolveConnectionFetch(connection.proxy);
   try {
     for (let page = 0; page < 100; page++) {
-      const response = await fetch(pageUrl, {
+      const response = await transport(pageUrl, {
         headers: {
           Authorization: `Bearer ${connection.apiKey}`,
           ...(isGemini ? { "x-goog-api-key": connection.apiKey ?? "" } : {}),
@@ -265,11 +312,13 @@ export async function registerProviderSettingsRoutes(
     auth: RequestAuthenticator;
     store: RuntimeProviderConfigStore;
     onChange: (connections: ProviderConnection[]) => void;
+    localPort?: number;
   },
 ) {
   function providerSettingsResponse(
     connections = options.store.getConnections(),
   ): ProviderSettingsResponse {
+    const envProxyLabel = environmentProxyLabel();
     return {
       providers: connections
         .filter((connection) => options.store.isConnectionEnabled(connection))
@@ -282,6 +331,9 @@ export async function registerProviderSettingsRoutes(
           return !addon || options.store.isAddonEnabled(addon.manifest.id);
         })
         .map((provider) => provider.providerId),
+      globalProxy: publicGlobalProxy(options.store.getGlobalOutboundProxy()),
+      envProxyConfigured: Boolean(envProxyLabel),
+      ...(envProxyLabel ? { envProxyLabel } : {}),
     };
   }
 
@@ -294,6 +346,132 @@ export async function registerProviderSettingsRoutes(
     const user = await requireAuth(options.auth, request, reply);
     if (!user) return reply;
     return reply.send(providerSettingsResponse());
+  });
+
+  app.put<{ Body: unknown }>(
+    "/api/provider-settings/global-proxy",
+    async (request, reply) => {
+      const user = await requireAuth(options.auth, request, reply);
+      if (!user) return reply;
+      const parsed = z
+        .object({
+          enabled: z.boolean(),
+          url: z.string().optional(),
+          clearAuth: z.boolean().optional(),
+        })
+        .strict()
+        .safeParse(request.body);
+      if (!parsed.success)
+        return reply
+          .code(400)
+          .send({ message: "Invalid global proxy settings." });
+      try {
+        const updated = await options.store.setGlobalOutboundProxy(parsed.data);
+        setRuntimeGlobalOutboundProxy(updated, options.localPort);
+        return reply.send({ globalProxy: publicGlobalProxy(updated) });
+      } catch (error) {
+        return reply.code(400).send({
+          message:
+            error instanceof Error
+              ? error.message
+              : "Invalid global proxy settings.",
+        });
+      }
+    },
+  );
+
+  app.post("/api/provider-settings/test-connection", async (request, reply) => {
+    if (!(await requireAuth(options.auth, request, reply))) return reply;
+    const parsed = connectionSettingsSchema
+      .pick({
+        connectionId: true,
+        providerId: true,
+        newProvider: true,
+        baseUrl: true,
+        apiKey: true,
+        protocol: true,
+        proxy: true,
+        midjourneyConfig: true,
+      })
+      .partial()
+      .safeParse(request.body);
+    if (!parsed.success)
+      return reply.code(400).send({ message: "测试连接参数无效。" });
+    const draft = parsed.data;
+    const saved = draft.connectionId
+      ? findConnection(draft.connectionId)
+      : undefined;
+    const isNewConnection =
+      !saved && draft.newProvider === true && !!draft.providerId;
+    if (draft.connectionId && !saved && !isNewConnection)
+      return reply.code(404).send({ message: "连接不存在。" });
+    if (saved && !options.store.isConnectionEnabled(saved))
+      return reply.code(404).send({ message: "连接不存在。" });
+    if (
+      saved &&
+      draft.apiKey === undefined &&
+      ((draft.baseUrl !== undefined && draft.baseUrl !== saved.baseUrl) ||
+        (draft.protocol !== undefined && draft.protocol !== saved.protocol) ||
+        (draft.midjourneyConfig?.authMode !== undefined &&
+          (draft.midjourneyConfig.authMode ?? "bearer") !==
+            (saved.midjourneyConfig?.authMode ?? "bearer")))
+    )
+      return reply.code(400).send({
+        message: "修改地址、协议或认证方式后，请重新输入 API Key 再测试。",
+      });
+    const baseUrl = draft.baseUrl ?? saved?.baseUrl;
+    const apiKey = draft.apiKey ?? saved?.apiKey;
+    const protocol = draft.protocol ?? saved?.protocol;
+    if (
+      !baseUrl ||
+      !apiKey ||
+      /[\r\n]/.test(apiKey) ||
+      !protocol ||
+      !isKnownProviderProtocol(protocol)
+    )
+      return reply
+        .code(400)
+        .send({ message: "请填写有效的协议、地址和 API Key。" });
+    if (
+      saved &&
+      isBuiltinConnection(saved) &&
+      (baseUrl !== saved.baseUrl || protocol !== saved.protocol)
+    )
+      return reply.code(400).send({ message: "内置连接的地址和协议固定。" });
+    try {
+      const proxy = draft.proxy
+        ? resolveProxyPatch(saved?.proxy, draft.proxy)
+        : saved?.proxy;
+      if (
+        saved &&
+        draft.apiKey === undefined &&
+        draft.proxy &&
+        !sameEffectiveProxy(saved.proxy, proxy)
+      )
+        return reply.code(400).send({
+          message: "修改代理后，请重新输入 API Key 再测试。",
+        });
+      return reply.send(
+        await testProviderConnection(
+          {
+            providerId: saved?.providerId ?? draft.providerId ?? "temporary",
+            connectionId:
+              saved?.connectionId ?? draft.connectionId ?? "temporary",
+            enabled: true,
+            models: [],
+            capabilities: [],
+            baseUrl,
+            apiKey,
+            protocol,
+            proxy,
+            midjourneyConfig: draft.midjourneyConfig ?? saved?.midjourneyConfig,
+          },
+          saved?.baseUrl === baseUrl ? new URL(baseUrl).origin : undefined,
+        ),
+      );
+    } catch {
+      return reply.code(400).send({ message: "测试连接配置无效。" });
+    }
   });
 
   app.get("/api/provider-settings/models", async (request, reply) => {
@@ -310,6 +488,7 @@ export async function registerProviderSettingsRoutes(
       .getConnections()
       .filter(
         (connection) =>
+          connection.protocol !== "midjourney-proxy" &&
           options.store.isConnectionEnabled(connection) &&
           (connection.enabled || isBuiltinConnection(connection)) &&
           connection.apiKey &&
@@ -629,12 +808,42 @@ export async function registerProviderSettingsRoutes(
 function publicProvider(
   provider: ProviderConnection,
 ): ProviderSettingsConnection {
-  const { apiKey, ...settings } = provider;
+  const { apiKey, proxy, ...settings } = provider;
   return {
     ...settings,
+    ...(proxy
+      ? {
+          proxy: {
+            mode: proxy.mode,
+            ...(proxy.url
+              ? {
+                  url: stripProxyUrlCredentials(proxy.url),
+                  displayUrl: redactProxyUrl(proxy.url),
+                }
+              : {}),
+            hasAuth: proxy.hasAuth,
+          },
+        }
+      : {}),
     hasKey: Boolean(apiKey),
     keyPreview: maskSecret(apiKey),
     isBuiltin: isBuiltinConnection(provider),
+  };
+}
+
+function publicGlobalProxy(
+  proxy: import("@loomic/shared").GlobalOutboundProxyConfig,
+) {
+  return {
+    managed: proxy.managed,
+    enabled: proxy.enabled,
+    ...(proxy.url
+      ? {
+          url: stripProxyUrlCredentials(proxy.url),
+          displayUrl: redactProxyUrl(proxy.url),
+        }
+      : {}),
+    hasAuth: proxy.hasAuth,
   };
 }
 

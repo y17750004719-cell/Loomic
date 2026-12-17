@@ -1,8 +1,21 @@
 import type { ModelContext } from "./context.js";
+import type { MidjourneyConnectionConfig } from "./midjourney/types.js";
 import type { ModelRules } from "./providers/model-rules.js";
+import type {
+  GlobalOutboundProxyConfig,
+  ProviderProxyConfig,
+} from "./providers/proxy.js";
+
+export type {
+  ProviderProxyConfig,
+  GlobalOutboundProxyConfig,
+  ProviderConnectionTestResult,
+} from "./providers/proxy.js";
 
 export type ProviderSettingsConnection = {
   /** Retained for reading older responses; never used as a provider label. */
+  midjourneyConfig?: MidjourneyConnectionConfig | undefined;
+  proxy?: Omit<ProviderProxyConfig, "clearAuth"> | undefined;
   displayName?: string | undefined;
   modelRules?: ModelRules | undefined;
   modelContexts?: Record<string, ModelContext> | undefined;
@@ -23,9 +36,14 @@ export type ProviderSettingsConnection = {
 export type ProviderSettingsResponse = {
   providers: ProviderSettingsConnection[];
   builtinProviderIds: string[];
+  globalProxy?: GlobalOutboundProxyConfig;
+  envProxyConfigured?: boolean;
+  envProxyLabel?: string;
 };
 
 export type ProviderSettingsPatch = {
+  midjourneyConfig?: MidjourneyConnectionConfig | undefined;
+  proxy?: ProviderProxyConfig | undefined;
   displayName?: string | undefined;
   modelRules?: ModelRules | undefined;
   modelContexts?: Record<string, ModelContext> | undefined;
@@ -60,6 +78,7 @@ export type FetchModelsResponse = {
 export type DiscoveredModelMetadata = {
   id: string;
   connectionId: string;
+  midjourneyConfig?: MidjourneyConnectionConfig | undefined;
   displayName?: string | undefined;
   inputTokenLimit?: number | undefined;
   outputTokenLimit?: number | undefined;

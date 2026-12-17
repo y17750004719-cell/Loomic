@@ -651,10 +651,9 @@ it("rejects mixed public and private DNS results before connecting", async () =>
 it.each([
   [undefined, ["198.18.0.54", "198.19.0.12"]],
   ["http://proxy.example.test:8080", ["198.18.0.54"]],
-  [undefined, ["93.184.216.34", "8.8.8.8"]],
 ] as const)(
-  "pins the first allowed DNS result (proxy: %s, addresses: %j)",
-  async (proxy, addresses) => {
+  "rejects reserved DNS results before direct or proxied requests (%s, %j)",
+  async (proxy, _addresses) => {
     const { downloadLayerImage } = await import("./layer-image-download.js");
     vi.stubEnv("GLOBAL_AGENT_HTTP_PROXY", proxy);
     const lookupAll: (
@@ -662,46 +661,66 @@ it.each([
       options: LookupAllOptions,
     ) => Promise<LookupAddress[]> = lookup;
     vi.mocked(lookupAll).mockResolvedValueOnce(
-      addresses.map((address) => ({ address, family: 4 })),
+      ["198.18.0.54", "198.19.0.12"].map((address) => ({
+        address,
+        family: 4,
+      })),
     );
-    const bytes = Buffer.from("image bytes");
-    const get = vi
-      .mocked(httpsGet)
-      .mockImplementationOnce((...args: unknown[]) => {
-        const [, options, callback] = args as [
-          URL,
-          {
-            agent?: false;
-            lookup: (
-              host: string,
-              options: object,
-              cb: ReturnType<typeof vi.fn>,
-            ) => void;
-          },
-          (response: Readable) => void,
-        ];
-        expect(options.agent).toBe(proxy ? undefined : false);
-        const resolved = vi.fn();
-        options.lookup("cdn.example.test", {}, resolved);
-        expect(resolved).toHaveBeenCalledWith(null, addresses[0], 4);
-        callback(
-          Object.assign(Readable.from([bytes]), {
-            statusCode: 200,
-            headers: {},
-          }),
-        );
-        return { on: vi.fn() } as unknown as ReturnType<typeof httpsGet>;
-      });
     try {
+      const requests = vi.mocked(httpsGet).mock.calls.length;
       await expect(
         downloadLayerImage("https://cdn.example.test/image.png"),
-      ).resolves.toEqual(bytes);
+      ).rejects.toThrow("不可访问");
+      expect(httpsGet).toHaveBeenCalledTimes(requests);
     } finally {
-      get.mockClear();
       vi.unstubAllEnvs();
     }
   },
 );
+
+it("pins public DNS results before a direct asset request", async () => {
+  const { downloadLayerImage } = await import("./layer-image-download.js");
+  const lookupAll: (
+    host: string,
+    options: LookupAllOptions,
+  ) => Promise<LookupAddress[]> = lookup;
+  vi.mocked(lookupAll).mockResolvedValueOnce([
+    { address: "93.184.216.34", family: 4 },
+    { address: "8.8.8.8", family: 4 },
+  ]);
+  const bytes = Buffer.from("image bytes");
+  const get = vi
+    .mocked(httpsGet)
+    .mockImplementationOnce((...args: unknown[]) => {
+      const [, options, callback] = args as [
+        URL,
+        {
+          agent?: false;
+          lookup: (
+            host: string,
+            options: object,
+            cb: ReturnType<typeof vi.fn>,
+          ) => void;
+        },
+        (response: Readable) => void,
+      ];
+      expect(options.agent).toBe(false);
+      const resolved = vi.fn();
+      options.lookup("cdn.example.test", {}, resolved);
+      expect(resolved).toHaveBeenCalledWith(null, "93.184.216.34", 4);
+      callback(
+        Object.assign(Readable.from([bytes]), { statusCode: 200, headers: {} }),
+      );
+      return { on: vi.fn() } as unknown as ReturnType<typeof httpsGet>;
+    });
+  try {
+    await expect(
+      downloadLayerImage("https://cdn.example.test/image.png"),
+    ).resolves.toEqual(bytes);
+  } finally {
+    get.mockClear();
+  }
+});
 
 it("rejects invalid or credentialed layer download URLs", async () => {
   const { downloadLayerImage } = await import("./layer-image-download.js");

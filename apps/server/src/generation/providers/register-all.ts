@@ -8,6 +8,7 @@
 import { classifyConnectionModel } from "@loomic/shared";
 import { bridgeAddon, getProviderAddon } from "../../addons/registry.js";
 import type { ServerEnv } from "../../config/env.js";
+import { resolveConnectionFetch } from "../../net/outbound-proxy.js";
 import { GoogleImageProvider } from "./google-image.js";
 import { OpenAIImageProvider } from "./openai-image.js";
 import { registerImageProvider, registerVideoProvider } from "./registry.js";
@@ -20,13 +21,24 @@ import { registerImageProvider, registerVideoProvider } from "./registry.js";
 export function registerAllProviders(env: ServerEnv): void {
   // Chat models use the agent model factory; categorize media models individually.
   for (const connection of env.providerConnections) {
-    if (!connection.enabled || !connection.apiKey) continue;
+    if (
+      !connection.enabled ||
+      !connection.apiKey ||
+      connection.protocol === "midjourney-proxy"
+    )
+      continue;
     const providerName = `${connection.providerId}/${connection.connectionId}`;
     const addon = getProviderAddon(connection);
     if (addon) {
       if (!("createImageProvider" in addon)) continue;
-      const image = addon.createImageProvider(connection);
-      const video = addon.createVideoProvider(connection);
+      const { proxy: _proxy, ...addonBase } = connection;
+      const addonConnection = {
+        ...addonBase,
+        ...(connection.proxy ? { proxy: connection.proxy } : {}),
+        fetchImpl: resolveConnectionFetch(connection.proxy),
+      };
+      const image = addon.createImageProvider(addonConnection);
+      const video = addon.createVideoProvider(addonConnection);
       if (image) registerImageProvider(bridgeAddon(image));
       if (video) registerVideoProvider(bridgeAddon(video));
       continue;
@@ -64,6 +76,7 @@ export function registerAllProviders(env: ServerEnv): void {
           name: providerName,
           models,
           modelMap,
+          fetch: resolveConnectionFetch(connection.proxy),
         }),
       );
     } else if (connection.protocol === "gemini") {
@@ -71,6 +84,7 @@ export function registerAllProviders(env: ServerEnv): void {
         new GoogleImageProvider(connection.apiKey, {
           name: providerName,
           baseUrl: connection.baseUrl,
+          proxy: connection.proxy,
           models,
           modelMap,
         }),

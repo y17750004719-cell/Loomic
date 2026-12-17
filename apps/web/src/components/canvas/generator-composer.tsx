@@ -13,7 +13,7 @@ type ComposerTextInput = {
   change?: ((value: string) => void) | undefined;
 };
 
-function ComposerTextarea({
+export function ComposerTextarea({
   label,
   value,
   change,
@@ -126,6 +126,9 @@ export function GeneratorComposer({
   references,
   textInputs,
   notice,
+  belowBar,
+  dataAttribute,
+  rigid = false,
   children,
 }: {
   kind?: "image" | "video" | "text";
@@ -140,6 +143,9 @@ export function GeneratorComposer({
   references: ReactNode;
   textInputs?: readonly ComposerTextInput[];
   notice?: ReactNode;
+  belowBar?: ReactNode | undefined;
+  dataAttribute?: string | undefined;
+  rigid?: boolean;
   children: ReactNode;
 }) {
   const isVideo = kind === "video";
@@ -173,13 +179,15 @@ export function GeneratorComposer({
     <div
       ref={ref}
       data-generator-composer={kind}
+      data-mj-composer={dataAttribute === "mj" ? "true" : undefined}
       style={{
         position: "absolute",
         left: position.x,
         top: position.y,
         transform: "translateX(-50%)",
+        maxHeight: rigid ? "" : undefined,
       }}
-      className={`nodrag nopan nowheel nokey pointer-events-auto z-[100] max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : "w-[450px] overflow-y-auto rounded-xl p-2"}`}
+      className={`nodrag nopan nowheel nokey pointer-events-auto z-[100] ${rigid ? "" : "max-h-[calc(100vh-24px)]"} max-w-[calc(100vw-24px)] border border-border bg-card/95 shadow-card backdrop-blur-lg ${isVideo ? "w-[520px] overflow-visible rounded-[24px]" : `w-[450px] rounded-xl p-2 ${rigid ? "overflow-visible" : "overflow-y-auto"}`}`}
       onKeyDown={(event) => {
         if (
           kind !== "text" ||
@@ -224,9 +232,12 @@ export function GeneratorComposer({
       {isVideo ? (
         children
       ) : (
-        <div className="mt-1 flex items-center justify-between gap-2">
-          {children}
-        </div>
+        <>
+          <div className="mt-1 flex items-center justify-between gap-2">
+            {children}
+          </div>
+          {belowBar}
+        </>
       )}
     </div>
   );

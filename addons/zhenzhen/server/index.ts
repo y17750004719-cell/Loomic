@@ -48,6 +48,7 @@ export const zhenzhenServerPlugin = {
           connectionId: connection.connectionId,
           protocol: connection.protocol,
         })),
+      ...(connection.fetchImpl ? { fetch: connection.fetchImpl } : {}),
     });
   },
   createVideoProvider(connection: AddonConnection) {
@@ -69,7 +70,24 @@ export const zhenzhenServerPlugin = {
             ]
           : [];
       }),
+      ...(connection.fetchImpl ? { fetch: connection.fetchImpl } : {}),
     });
+  },
+  async testConnection(connection: AddonConnection, signal: AbortSignal) {
+    const path = "/models";
+    const response = await (connection.fetchImpl ?? fetch)(
+      `${connection.baseUrl.replace(/\/+$/, "")}${path}`,
+      {
+        headers: { Authorization: `Bearer ${connection.apiKey}` },
+        redirect: "error",
+        signal,
+      },
+    );
+    await response.body?.cancel();
+    if (!response.ok)
+      throw Object.assign(new Error("ZHENZHEN probe failed"), {
+        status: response.status,
+      });
   },
   createChatModel: createZhenzhenChatModel,
   ownsImage: isZhenzhenImageModel,

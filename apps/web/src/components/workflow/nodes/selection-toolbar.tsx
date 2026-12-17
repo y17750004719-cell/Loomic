@@ -3,11 +3,16 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { imageDownloadFilename } from "@/lib/image-download-filename";
 import { assetDownloadUrl } from "@/lib/local-media-url";
+import type { ImageUpscaleResolution } from "@loomic/shared";
 import {
+  Check,
   Download,
   MoreHorizontal,
   Settings2,
@@ -26,6 +31,13 @@ import {
 const selectionToolbarHeight = 42;
 const control =
   "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted-foreground";
+
+type UpscaleApiMenu = {
+  support: { supports2k: boolean; supports4k: boolean; supports8k: boolean };
+  lastResolution?: ImageUpscaleResolution;
+  onSelect(resolution: ImageUpscaleResolution, trigger: HTMLElement): void;
+  onOpenSettings(trigger: HTMLElement): void;
+};
 
 export function SelectionToolbar({
   x,
@@ -46,7 +58,12 @@ export function SelectionToolbar({
   blocked = false,
   busy = false,
   disabledActions,
+  upscaleApiMenu,
+  minimal = false,
+  onMenuOpenChange,
 }: {
+  minimal?: boolean;
+  onMenuOpenChange?: ((open: boolean) => void) | undefined;
   x: number;
   top: number;
   assetId: string;
@@ -65,13 +82,17 @@ export function SelectionToolbar({
   blocked?: boolean;
   busy?: boolean;
   disabledActions?: ReadonlySet<ImageAction>;
+  upscaleApiMenu?: UpscaleApiMenu;
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
-  const pinned =
+  const configuredPinned =
     onEditLayers && !preference.pinned.includes("decompose")
       ? ["decompose" as const, ...preference.pinned]
       : preference.pinned;
-  const moreTools = allSelectionTools.filter((id) => !pinned.includes(id));
+  const pinned = minimal ? ["download" as const] : configuredPinned;
+  const moreTools = minimal
+    ? []
+    : allSelectionTools.filter((id) => !pinned.includes(id));
   const download = assetDownloadUrl(assetId);
   const filename = imageDownloadFilename("image", mimeType);
   const collisionBoundary = useComposerBoundary();
@@ -92,6 +113,47 @@ export function SelectionToolbar({
     else if (id === "decompose" && onEditLayers) onEditLayers();
     else onAction(id, trigger);
   };
+  const renderResolutionItems = () =>
+    (["2k", "4k", "8k"] as const).map((resolution) => {
+      const supported =
+        upscaleApiMenu?.support[`supports${resolution}`] ?? false;
+      return (
+        <DropdownMenuItem
+          key={resolution}
+          disabled={!supported || isToolDisabled("upscale")}
+          title={
+            !supported
+              ? `当前模型不支持 ${resolution.toUpperCase()}`
+              : undefined
+          }
+          aria-label={
+            !supported
+              ? `${resolution.toUpperCase()}，当前模型不支持`
+              : resolution.toUpperCase()
+          }
+          onClick={(event) =>
+            upscaleApiMenu?.onSelect(resolution, event.currentTarget)
+          }
+          className="justify-between"
+        >
+          <span className="flex items-center gap-2">
+            {supported && upscaleApiMenu?.lastResolution === resolution ? (
+              <Check className="size-3.5 text-primary" />
+            ) : (
+              <span className="size-3.5" />
+            )}
+            {resolution.toUpperCase()}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {!supported
+              ? "不支持"
+              : upscaleApiMenu?.lastResolution === resolution
+                ? "上次"
+                : ""}
+          </span>
+        </DropdownMenuItem>
+      );
+    });
   return (
     <div
       role="toolbar"
@@ -192,6 +254,39 @@ export function SelectionToolbar({
                 >
                   {content}
                 </a>
+              ) : id === "upscale" && upscaleApiMenu ? (
+                <DropdownMenu key={id} onOpenChange={onMenuOpenChange}>
+                  <DropdownMenuTrigger
+                    className={className}
+                    disabled={isToolDisabled(id)}
+                    aria-label={toolLabel}
+                    title={toolLabel}
+                  >
+                    {content}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    collisionBoundary={collisionBoundary}
+                    positionerClassName="z-[110]"
+                    className="min-w-40 motion-reduce:animate-none"
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    {renderResolutionItems()}
+                    {!upscaleApiMenu.support.supports2k &&
+                      !upscaleApiMenu.support.supports4k &&
+                      !upscaleApiMenu.support.supports8k && (
+                        <>
+                          <div className="my-1 h-px bg-border" />
+                          <DropdownMenuItem
+                            onClick={(event) =>
+                              upscaleApiMenu.onOpenSettings(event.currentTarget)
+                            }
+                          >
+                            切换高清模型…
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ) : (
                 <button
                   key={id}
@@ -208,7 +303,7 @@ export function SelectionToolbar({
             })}
           </div>
           {moreTools.length > 0 && (
-            <DropdownMenu>
+            <DropdownMenu onOpenChange={onMenuOpenChange}>
               <DropdownMenuTrigger
                 ref={moreRef}
                 className={control}
@@ -232,7 +327,37 @@ export function SelectionToolbar({
                       {label}
                     </>
                   );
-                  return id === "download" && onDownload ? (
+                  return id === "upscale" && upscaleApiMenu ? (
+                    <DropdownMenuSub key={id}>
+                      <DropdownMenuSubTrigger disabled={isToolDisabled(id)}>
+                        {content}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent
+                        collisionBoundary={collisionBoundary}
+                        positionerClassName="z-[110]"
+                        className="min-w-40 motion-reduce:animate-none"
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        {renderResolutionItems()}
+                        {!upscaleApiMenu.support.supports2k &&
+                          !upscaleApiMenu.support.supports4k &&
+                          !upscaleApiMenu.support.supports8k && (
+                            <>
+                              <div className="my-1 h-px bg-border" />
+                              <DropdownMenuItem
+                                onClick={(event) =>
+                                  upscaleApiMenu.onOpenSettings(
+                                    event.currentTarget,
+                                  )
+                                }
+                              >
+                                切换高清模型…
+                              </DropdownMenuItem>
+                            </>
+                          )}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ) : id === "download" && onDownload ? (
                     <DropdownMenuItem
                       key={id}
                       disabled={blocked}
