@@ -72,6 +72,50 @@ it("adds the internal upscale task only with native support and keeps the 4K cap
   expect(generic).not.toHaveProperty("task");
 });
 
+it("honors requested native tiers and caps custom dimensions to the chosen resolution", () => {
+  const native = {
+    ...capability,
+    resolutions: ["2k", "4k", "8k"],
+    nativeUpscale: true,
+  };
+  for (const resolution of ["2k", "4k", "8k"] as const)
+    expect(
+      buildUpscaleGenerateParams(params, input, native, resolution),
+    ).toMatchObject({ task: "upscale", resolution });
+  const custom = {
+    ...capability,
+    customSize: {
+      minEdge: 128,
+      maxEdge: 3840,
+      minArea: 16384,
+      maxArea: 8_294_400,
+      minRatio: 0.5,
+      maxRatio: 2,
+      align: 16,
+    },
+    resolutions: ["2k", "4k"],
+  };
+  expect(
+    buildUpscaleGenerateParams(
+      params,
+      { ...input, width: 600, height: 600 },
+      custom,
+      "2k",
+    ).size,
+  ).toBe("2048x2048");
+  expect(
+    buildUpscaleGenerateParams(
+      params,
+      { ...input, width: 600, height: 338 },
+      custom,
+      "4k",
+    ).size,
+  ).toBe("3840x2160");
+  expect(() => buildUpscaleGenerateParams(params, input, custom, "8k")).toThrow(
+    "该模型不支持 8K 清晰度。",
+  );
+});
+
 it("chooses the largest exact size among the closest ratios and preserves high fidelity when supported", () => {
   expect(
     buildUpscaleGenerateParams(params, input, {

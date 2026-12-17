@@ -23,6 +23,7 @@ const builtinProtocols = new Set([
   "openai-image",
   "openai-video",
   "gemini",
+  "midjourney-proxy",
 ]);
 export function isKnownProviderProtocol(protocol: string) {
   return (
@@ -43,6 +44,12 @@ export function getProtocolDescriptor(protocol: string) {
     )
     .find((descriptor) => descriptor.protocol === protocol);
 }
+export function protocolRequiresModels(protocol: string) {
+  return (
+    protocol !== "midjourney-proxy" &&
+    getProtocolDescriptor(protocol)?.requiresModels !== false
+  );
+}
 const builtinNodeDescriptors: readonly NodeDescriptor[] = [
   { type: "image-input", produces: "image", maxInputs: 0 },
   {
@@ -57,6 +64,16 @@ const builtinNodeDescriptors: readonly NodeDescriptor[] = [
     produces: "video",
     maxInputs: 2,
   },
+  ...["midjourney-generator", "midjourney-result"].map(
+    (type): NodeDescriptor => ({
+      type,
+      produces: "image",
+      jobType: "midjourney_generation",
+      pendingField: "mjRunKey",
+      idempotencyField: "mjRunKey",
+      maxInputs: type === "midjourney-generator" ? 5 : 1,
+    }),
+  ),
   { type: "layer-frame", produces: "image", maxInputs: 0 },
   { type: "image-preview", produces: "none", maxInputs: 1 },
 ];
@@ -86,9 +103,11 @@ export function registerProviderAddonRoutes<TOptions>(
 export function registerProviderAddonExecutors() {
   for (const addon of providerAddons)
     if ("registerExecutors" in addon)
-      (addon.registerExecutors as (register: typeof registerExecutor) => void)(
-        registerExecutor,
-      );
+      (
+        addon.registerExecutors as unknown as (
+          register: typeof registerExecutor,
+        ) => void
+      )(registerExecutor);
 }
 
 export function getProviderAddon(

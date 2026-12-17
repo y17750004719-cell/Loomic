@@ -24,6 +24,7 @@ import type {
 import {
   GenerationError,
   downloadImageBuffer,
+  extractProviderErrorStatus,
   formatProviderHttpError,
 } from "../utils.js";
 import {
@@ -186,6 +187,7 @@ export class OpenAIImageProvider implements ImageProvider {
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof GenerationError) throw error;
+      const statusCode = extractProviderErrorStatus(error);
       throw new GenerationError(
         this.name,
         "api_error",
@@ -195,6 +197,10 @@ export class OpenAIImageProvider implements ImageProvider {
           this.apiKey,
           describeOpenAIError,
         ),
+        {
+          cause: error,
+          ...(statusCode !== undefined ? { statusCode } : {}),
+        },
       );
     }
   }
@@ -291,6 +297,7 @@ export class OpenAIImageProvider implements ImageProvider {
       };
     } catch (error) {
       if (error instanceof GenerationError) throw error;
+      const statusCode = extractProviderErrorStatus(error);
       throw new GenerationError(
         this.name,
         "invalid_input",
@@ -395,6 +402,7 @@ export class OpenAIImageProvider implements ImageProvider {
       });
     } catch (error) {
       if (error instanceof GenerationError) throw error;
+      const statusCode = extractProviderErrorStatus(error);
       throw new GenerationError(
         this.name,
         "api_error",
@@ -404,6 +412,10 @@ export class OpenAIImageProvider implements ImageProvider {
           this.apiKey,
           describeOpenAIError,
         ),
+        {
+          cause: error,
+          ...(statusCode !== undefined ? { statusCode } : {}),
+        },
       );
     }
   }

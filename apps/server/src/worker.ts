@@ -1,18 +1,16 @@
+import "./features/jobs/executors/midjourney-generation.js";
 import { pathToFileURL } from "node:url";
 import { registerProviderAddonExecutors } from "./addons/registry.js";
 import { closeSqlite } from "./database/sqlite-connection.js";
 import { MediaPersistenceService } from "./features/uploads/media-persistence-service.js";
 
-import { bootstrap } from "global-agent";
-
-// Enable HTTP proxy for all outbound requests if GLOBAL_AGENT_HTTP_PROXY is set
-bootstrap();
-
-// Native fetch() proxy — needed for @google/generative-ai SDK
-if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
-  const { ProxyAgent, setGlobalDispatcher } = await import("undici");
-  setGlobalDispatcher(new ProxyAgent(process.env.GLOBAL_AGENT_HTTP_PROXY));
-}
+import { downloadRemoteImageSafely } from "./features/jobs/safe-image-download.js";
+import {
+  installOutboundProxyDispatcher,
+  resolveConnectionFetch,
+  setRuntimeGlobalOutboundProxy,
+} from "./net/outbound-proxy.js";
+installOutboundProxyDispatcher();
 
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "./config/env.js";
@@ -71,6 +69,10 @@ async function main() {
     initialEnv.dataRoot,
   );
   await providerSettingsStore.initialize(initialEnv.providerConnections);
+  setRuntimeGlobalOutboundProxy(
+    providerSettingsStore.getGlobalOutboundProxy(),
+    initialEnv.port,
+  );
   const env = loadServerEnv({
     // The master switch blocks new submissions; accepted jobs still finish.
     providerConnections: providerSettingsStore.getActiveConnections(true),
@@ -110,6 +112,10 @@ async function main() {
     queueClient,
     getAdminClient,
     env,
+    connectionFetch: (
+      connection: import("./config/env.js").ProviderConnection,
+    ) => resolveConnectionFetch(connection.proxy),
+    downloadRemoteAsset: downloadRemoteImageSafely,
     assetStorage: {
       read: (bucket: string, objectPath: string) =>
         readLocalAsset(env.localStorageRoot, bucket, objectPath),
@@ -126,6 +132,7 @@ async function main() {
   };
 
   const CONCURRENCY_BY_QUEUE: Record<string, number> = {
+    midjourney_generation_jobs: env.workerMidjourneyConcurrency ?? 3,
     image_generation_jobs: env.workerImageConcurrency ?? 3,
     video_generation_jobs: env.workerVideoConcurrency ?? 2,
   };
@@ -156,6 +163,10 @@ async function main() {
       prepareBatch: async () => {
         try {
           await providerSettingsStore.reload();
+          setRuntimeGlobalOutboundProxy(
+            providerSettingsStore.getGlobalOutboundProxy(),
+            initialEnv.port,
+          );
           env.providerConnections =
             providerSettingsStore.getActiveConnections(true);
           clearProviders();
@@ -465,7 +476,12 @@ export async function processMessage(
       elapsedMs: Date.now() - startTime,
     });
   } catch (err) {
-    const reason = ctx.signal?.aborted ? ctx.signal.reason : err;
+    const reason =
+      (err as { code?: string })?.code === "provider_recovery_unavailable"
+        ? err
+        : ctx.signal?.aborted
+          ? ctx.signal.reason
+          : err;
     if (
       reason instanceof JobCanceledError ||
       (reason as { code?: string })?.code === "job_canceled"

@@ -96,6 +96,9 @@ const run = z
   );
 export type RunningHubRouteOptions = Omit<DefinitionRouteOptions, "store"> & {
   auth: RunningHubRequestAuthenticator;
+  connectionFetch?: (
+    connection: import("@loomic/addon-sdk").AddonConnection,
+  ) => typeof fetch;
   store: RunningHubProviderStore;
   getAdminClient: () => AdminClient;
   jobService: RunningHubJobService;
@@ -190,7 +193,10 @@ export function registerRunningHub(
           !options.store.isAddonEnabled("runninghub")
         )
           throw conflict("请启用 RunningHub 并保存 API Key。");
-        return runningHubClient(stored.apiKey);
+        return runningHubClient(
+          stored.apiKey,
+          options.connectionFetch?.(stored),
+        );
       }
       registerDefinitionRoutes(api, options, db, client);
       api.post("/run", async (req) => {
@@ -276,6 +282,7 @@ export function registerRunningHub(
               sourceNodeId: z.string(),
               maskAssetId: z.string().uuid().optional(),
               expand: expandPaddingSchema.optional(),
+              params: z.record(z.string().min(1).max(256), scalar).optional(),
               note: z.string().trim().max(2000).optional(),
               runKey: z.literal(body.idempotency_key),
               source: z.object({ type: z.literal("runninghub") }).optional(),
@@ -292,7 +299,9 @@ export function registerRunningHub(
             node.data.assetId ||
             ((body.expand || isSingleImageAction(body.image_action)) &&
               action.data.maskAssetId) ||
-            !isDeepStrictEqual(action.data.expand, body.expand)
+            !isDeepStrictEqual(action.data.expand, body.expand) ||
+            (body.image_action !== "upscale" &&
+              action.data.params !== undefined)
           )
             throw conflict("图片工具结果节点已更改，请重新提交。");
           const sources =
@@ -336,6 +345,7 @@ export function registerRunningHub(
             action.data.imageAssetId,
             action.data.maskAssetId,
             action.data.note,
+            body.image_action === "upscale" ? action.data.params : undefined,
           );
           if (!isDeepStrictEqual(expected, body.inputs))
             throw conflict("图片工具绑定或参数已更改，请重新提交。");

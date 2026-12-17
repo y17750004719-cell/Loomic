@@ -32,9 +32,14 @@ export type WorkflowOutput = {
   mimeType: string;
   createdAt: string;
   jobId: string;
+  mjResult?: import("@loomic/shared").MjResult | undefined;
 };
 
 export type WorkflowNodeData = Record<string, unknown> & {
+  mjParams?: import("@loomic/shared").MjParams | undefined;
+  mjResult?: import("@loomic/shared").MjResult | undefined;
+  mjRunKey?: string | undefined;
+  mjProgress?: string | undefined;
   label: string;
   origin?: "agent" | undefined;
   duration?: number | undefined;
@@ -80,6 +85,8 @@ export type WorkflowNodeData = Record<string, unknown> & {
   originRunId?: string | undefined;
   imageAction?: WorkflowCanvasNode["data"]["imageAction"];
   jobId?: string | undefined;
+  uncertainJobId?: string | undefined;
+  recoverableDownloadJobId?: string | undefined;
   error?: string | undefined;
 };
 
@@ -108,6 +115,9 @@ export type WorkflowCanvasContextValue = {
   setEdges: (update: (edges: Edge[]) => Edge[]) => void;
   cancelJob: (jobId: string) => Promise<void>;
   imageModels: ImageModelInfo[];
+  midjourneyConnections?:
+    | import("@/lib/midjourney-api").MjConnectionSummary[]
+    | undefined;
   videoModels: VideoModelInfo[];
   chatModels?: ModelInfo[] | undefined;
   defaultChatModel?: string | undefined;
@@ -175,6 +185,7 @@ export type WorkflowCanvasContextValue = {
   ) => void;
   removeNodeTextReference?: (nodeId: string, key: string) => void;
   runNode: (nodeId: string) => void;
+  retrySavedDownload?: (nodeId: string) => Promise<void>;
   selectOutput: (nodeId: string, outputId: string) => void;
   layerFrames?: ReturnType<
     typeof import("./layer-frame/use-layer-frame-dnd").useLayerFrameDnd
@@ -192,6 +203,9 @@ export type WorkflowCanvasProps = {
   accessToken: string;
   projectName: string;
   imageModels: ImageModelInfo[];
+  midjourneyConnections?:
+    | import("@/lib/midjourney-api").MjConnectionSummary[]
+    | undefined;
   videoModels?: VideoModelInfo[];
   chatModels?: ModelInfo[] | undefined;
   defaultChatModel?: string | undefined;

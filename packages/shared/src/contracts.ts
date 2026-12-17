@@ -7,8 +7,8 @@ import {
 } from "./context.js";
 import {
   expandPaddingSchema,
-  expandResolutionSchema,
   imageEraseBindingSchema,
+  upscaleResolutionSchema,
 } from "./image-erase.js";
 import {
   imageExactSizeFields,
@@ -22,6 +22,7 @@ import {
   layerCompositeRequestSchema,
   layerDecompositionOptionsSchema,
 } from "./layer-frame.js";
+import { mjParamsSchema, mjResultSchema } from "./midjourney/schema.js";
 
 import { toolArtifactSchema } from "./artifacts.js";
 import { brandKitAssetTypeSchema } from "./brand-kit-contracts.js";
@@ -193,6 +194,19 @@ export const workflowCanvasNodeSchema = z.object({
       compositeSignature: z.string().optional(),
       fileName: z.string().optional(),
       mimeType: z.string().min(1).max(128).optional(),
+      mjParams: mjParamsSchema.optional(),
+      mjResult: mjResultSchema.optional(),
+      mjAction: z
+        .object({
+          sourceNodeId: identifierSchema,
+          sourceJobId: identifierSchema.optional(),
+          customId: z.string(),
+          remixPrompt: z.string().optional(),
+        })
+        .passthrough()
+        .optional(),
+      mjRunKey: z.string().max(200).optional(),
+      mjProgress: z.string().max(64).optional(),
       prompt: z.string().optional(),
       text: z.string().max(100_000).optional(),
       model: z.string().optional(),
@@ -212,6 +226,8 @@ export const workflowCanvasNodeSchema = z.object({
         .enum(["idle", "queued", "running", "succeeded", "failed"])
         .optional(),
       jobId: identifierSchema.optional(),
+      uncertainJobId: identifierSchema.optional(),
+      recoverableDownloadJobId: z.string().uuid().optional(),
       originJobId: identifierSchema.optional(),
       originRunId: identifierSchema.optional(),
       imageAction: z
@@ -225,7 +241,17 @@ export const workflowCanvasNodeSchema = z.object({
             "decompose",
           ]),
           expand: expandPaddingSchema.optional(),
-          resolution: expandResolutionSchema.optional(),
+          resolution: upscaleResolutionSchema.optional(),
+          params: z
+            .record(
+              z.string().min(1).max(256),
+              z.union([
+                z.string().max(10_000),
+                z.number().finite(),
+                z.boolean(),
+              ]),
+            )
+            .optional(),
           decomposeOptions: layerDecompositionOptionsSchema.optional(),
           requestId: z.string().uuid().optional(),
           note: z.string().trim().max(10_000).optional(),
@@ -238,6 +264,10 @@ export const workflowCanvasNodeSchema = z.object({
             .optional(),
         })
         .passthrough()
+        .refine(
+          ({ kind, resolution }) => kind === "upscale" || resolution !== "8k",
+          { path: ["resolution"], message: "仅高清任务支持 8K。" },
+        )
         .refine(
           ({ kind, note }) =>
             kind === "decompose" || (note?.length ?? 0) <= 2000,
@@ -256,6 +286,7 @@ export const workflowCanvasNodeSchema = z.object({
             mimeType: z.string(),
             createdAt: z.string(),
             jobId: identifierSchema,
+            mjResult: mjResultSchema.optional(),
             durationSeconds: z.number().nonnegative().optional(),
             sourceModel: z.string().optional(),
             providerOptions: z.record(z.string(), z.unknown()).optional(),
@@ -316,6 +347,28 @@ export const generateCanvasTextResponseSchema = z.object({
 export type GenerateCanvasTextRequest = z.input<
   typeof generateCanvasTextRequestSchema
 >;
+
+export function workflowMidjourneyOutput(data: {
+  outputs?:
+    | readonly {
+        id: string;
+        jobId: string;
+        mjResult?: import("./midjourney/schema.js").MjResult | undefined;
+      }[]
+    | undefined;
+  currentOutputId?: string | undefined;
+  originJobId?: string | undefined;
+  mjResult?: import("./midjourney/schema.js").MjResult | undefined;
+}) {
+  const output =
+    data.outputs?.find(({ id }) => id === data.currentOutputId) ??
+    data.outputs?.at(-1);
+  const jobId = output?.jobId ?? data.originJobId;
+  const result =
+    output?.mjResult ??
+    (jobId === data.originJobId ? data.mjResult : undefined);
+  return jobId && result ? { jobId, result } : undefined;
+}
 
 export function composeWorkflowPrompt(
   upstreamTexts: readonly WorkflowTextReferenceInput[],
@@ -455,6 +508,24 @@ export function isValidWorkflowConnection(
   )
     return false;
   const incoming = edges.filter((edge) => edge.target === target.id);
+  if (
+    target.type === "midjourney-result" &&
+    (connection.targetHandle !== "lineage" ||
+      ![
+        "image-generator",
+        "midjourney-generator",
+        "midjourney-result",
+      ].includes(source.type) ||
+      incoming.length > 0)
+  )
+    return false;
+  if (
+    target.type === "midjourney-generator" &&
+    source.type !== "text" &&
+    incoming.filter((edge) => nodesById.get(edge.source)?.type !== "text")
+      .length >= 5
+  )
+    return false;
   const isText = source.type === "text";
   const targetDescriptor = descriptors.find(
     (descriptor) => descriptor.type === target.type,
@@ -478,19 +549,28 @@ export function isValidWorkflowConnection(
     target.type === "image-preview" ||
     target.type === "image-generator" ||
     target.type === "video-generator";
-  const acceptsTargetHandle = isTextTarget
-    ? connection.targetHandle === "input"
-    : targetHasFixedInputs
-      ? connection.targetHandle === "image"
-      : targetPort
-        ? targetPort.kind === "any" ||
-          targetPort.kind === (isText ? "text" : "image")
-        : targetDescriptor
-          ? !isText &&
-            !targetDescriptor.getPorts &&
-            (targetDescriptor.dynamicInputs ||
-              connection.targetHandle === "image")
-          : true;
+  const acceptsTargetHandle =
+    target.type === "midjourney-result"
+      ? connection.targetHandle === "lineage"
+      : target.type === "image-generator" ||
+          target.type === "midjourney-generator"
+        ? isText
+          ? connection.targetHandle === "text" ||
+            connection.targetHandle === "image"
+          : connection.targetHandle === "image"
+        : isTextTarget
+          ? connection.targetHandle === "input"
+          : targetHasFixedInputs
+            ? connection.targetHandle === "image"
+            : targetPort
+              ? targetPort.kind === "any" ||
+                targetPort.kind === (isText ? "text" : "image")
+              : targetDescriptor
+                ? !isText &&
+                  !targetDescriptor.getPorts &&
+                  (targetDescriptor.dynamicInputs ||
+                    connection.targetHandle === "image")
+                : true;
   const inputLimit = isText
     ? 10
     : (targetDescriptor?.maxInputs ??
@@ -513,7 +593,10 @@ export function isValidWorkflowConnection(
     (connection.targetHandle && !acceptsTargetHandle) ||
     incoming.some((edge) => {
       return connection.targetHandle && targetHasPorts
-        ? edge.targetHandle === connection.targetHandle
+        ? target.type === "midjourney-generator" ||
+          target.type === "image-generator"
+          ? edge.source === source.id
+          : edge.targetHandle === connection.targetHandle
         : edge.source === source.id;
     }) ||
     incoming.filter((edge) => isWorkflowTextEdge(edge, nodesById) === isText)

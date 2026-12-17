@@ -39,6 +39,7 @@ export const backgroundJobTypeSchema = z.enum([
   "image_generation",
   "video_generation",
   "workflow_run",
+  "midjourney_generation",
 ]);
 export type BackgroundJobType = z.infer<typeof backgroundJobTypeSchema>;
 
@@ -156,6 +157,7 @@ export const backgroundJobSchema = z.object({
     .optional(),
   generation_completed_at: z.string().nullable().optional(),
   download_completed_at: z.string().nullable().optional(),
+  has_saved_output: z.boolean().optional(),
 });
 export type BackgroundJob = z.infer<typeof backgroundJobSchema>;
 
@@ -168,7 +170,8 @@ export function isJobTerminal(
     attempt_count?: unknown;
     max_attempts?: unknown;
   },
-  failureMode: "fail" | "retry" = job.job_type === "image_generation"
+  failureMode: "fail" | "retry" = job.job_type === "image_generation" ||
+  job.job_type === "midjourney_generation"
     ? imageGenerationFailureMode
     : "retry",
 ): boolean {

@@ -27,6 +27,13 @@ type Props = {
     hasKey: boolean;
     keyPreview: string;
     enabled: boolean;
+    proxy?:
+      | {
+          mode: "inherit" | "direct" | "custom";
+          url?: string | undefined;
+          hasAuth?: boolean | undefined;
+        }
+      | undefined;
   }[];
   onSave: (
     values: {
@@ -35,10 +42,24 @@ type Props = {
       enabled: boolean;
       apiKey?: string;
       clearApiKey?: boolean;
+      proxy?:
+        | { mode: "inherit" | "direct" | "custom"; url?: string | undefined }
+        | undefined;
     }[],
   ) => Promise<void>;
   request: WorkflowApi;
   confirm?: (options: ConfirmOptions) => Promise<boolean>;
+  ProviderProxyFields?: import("react").ComponentType<{
+    connection: import("@loomic/addon-sdk").AddonConnection & {
+      hasKey: boolean;
+      keyPreview: string;
+      apiKey?: string | undefined;
+    };
+    onChange(proxy: {
+      mode: "inherit" | "direct" | "custom";
+      url?: string | undefined;
+    }): void;
+  }>;
 };
 
 type Catalog = { definitions: Definition[] };
@@ -48,6 +69,7 @@ export function SettingsForm({
   onSave,
   request,
   confirm: hostConfirm,
+  ProviderProxyFields,
 }: Props) {
   const fallback = useFallbackConfirm();
   const confirming = useRef(false);
@@ -67,6 +89,7 @@ export function SettingsForm({
     }
   }
   const c = connections[0];
+  const [proxy, setProxy] = useState(c?.proxy ?? { mode: "inherit" as const });
   const [key, setKey] = useState("");
   const [definitions, setDefinitions] = useState<Definition[]>([]);
   const [loading, setLoading] = useState(true);
@@ -209,6 +232,20 @@ export function SettingsForm({
       <div className="space-y-5" inert={!!draft || confirmOpen}>
         <fieldset disabled={!!busy || !!draft} className="space-y-3">
           <legend className="text-lg font-semibold">RunningHub</legend>
+          {ProviderProxyFields && (
+            <ProviderProxyFields
+              connection={{
+                ...connection,
+                hasKey: c?.hasKey ?? false,
+                keyPreview: c?.keyPreview ?? "",
+                enabled: c?.enabled ?? false,
+                models: [],
+                proxy,
+                apiKey: key,
+              }}
+              onChange={setProxy}
+            />
+          )}
           <label className="block max-w-lg text-sm font-medium">
             API Key
             <input
@@ -235,6 +272,9 @@ export function SettingsForm({
                         baseUrl: connection.baseUrl,
                         enabled: true,
                         ...(key ? { apiKey: key } : {}),
+                        ...(proxy.mode !== "inherit" || c?.proxy
+                          ? { proxy }
+                          : {}),
                       },
                     ]);
                     setKey("");
@@ -245,22 +285,24 @@ export function SettingsForm({
             >
               保存并启用
             </button>
-            <button
-              type="button"
-              className={buttonClass}
-              disabled={!c?.enabled}
-              onClick={() =>
-                void action(
-                  "reading",
-                  async () => {
-                    await request("test", {});
-                  },
-                  "连接正常。",
-                )
-              }
-            >
-              测试连接
-            </button>
+            {!ProviderProxyFields && (
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={!c?.enabled}
+                onClick={() =>
+                  void action(
+                    "reading",
+                    async () => {
+                      await request("test", {});
+                    },
+                    "连接正常。",
+                  )
+                }
+              >
+                测试连接
+              </button>
+            )}
             {c?.hasKey && (
               <button
                 type="button"
@@ -274,6 +316,7 @@ export function SettingsForm({
                           connectionId: connection.connectionId,
                           baseUrl: connection.baseUrl,
                           enabled: false,
+                          ...(proxy.mode !== "inherit" ? { proxy } : {}),
                           clearApiKey: true,
                         },
                       ]);

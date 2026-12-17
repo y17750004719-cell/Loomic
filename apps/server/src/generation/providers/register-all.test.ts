@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   expandResolutionSupport,
   imageToolModelBindingFor,
+  isUpscaleResolutionSupported,
   resolveRegionEditStrategy,
 } from "@loomic/shared";
 import Fastify from "fastify";
@@ -390,6 +391,7 @@ describe("registerAllProviders OpenAI connections", () => {
       expect(saved.statusCode, saved.body).toBe(200);
       for (const model of models) {
         const binding = { connectionId: model.provider, modelId: model.model };
+        const upscaleBinding = imageToolModelBindingFor(model, "upscale");
         const settings = await app.inject({
           method: "PUT",
           url: "/api/workspace/settings",
@@ -397,6 +399,9 @@ describe("registerAllProviders OpenAI connections", () => {
             imageActions: {
               repaint: { type: "model", ...binding },
               expand: { type: "model", ...binding },
+              ...(upscaleBinding
+                ? { upscale: { type: "model", ...upscaleBinding } }
+                : {}),
             },
           },
         });
@@ -466,6 +471,30 @@ describe("registerAllProviders OpenAI connections", () => {
             model: model.id,
             region_edit: { operation: "repaint", binding },
           });
+          if (upscaleBinding)
+            for (const resolution of ["2k", "4k", "8k"] as const) {
+              const upscale = await app.inject({
+                method: "POST",
+                url: "/api/jobs/image-region-edit",
+                payload: {
+                  canvasId,
+                  sourceNodeId: "source",
+                  imageAssetId,
+                  binding: upscaleBinding,
+                  operation: "upscale",
+                  resolution,
+                  requestId: crypto.randomUUID(),
+                },
+              });
+              if (
+                isUpscaleResolutionSupported(
+                  model.imageCapabilities,
+                  resolution,
+                )
+              )
+                expect(upscale.statusCode, upscale.body).toBe(201);
+              else expect(upscale.statusCode, upscale.body).toBe(400);
+            }
           if (
             model.model === "nano-banana-3" ||
             model.model === "gemini-nano-banana-3-8k"

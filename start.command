@@ -118,8 +118,8 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 
 
-# The preflight imports the same shared package as the server.
-if [[ ! -f "$ROOT_DIR/packages/shared/dist/index.js" ]] && ! "${PNPM_CMD[@]}" --filter @loomic/shared build; then
+# The preflight imports Shared, and an existing dist may have stale exports.
+if ! "${PNPM_CMD[@]}" --filter @loomic/shared build; then
   print_line "错误：无法构建启动检查所需的共享模块。"
   pause_before_exit
   exit 1

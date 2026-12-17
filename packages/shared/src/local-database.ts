@@ -290,7 +290,8 @@ export type Database = {
         | "image_generation"
         | "video_generation"
         | "workflow_run"
-        | "code_execution";
+        | "code_execution"
+        | "midjourney_generation";
       workspace_type: "personal" | "team";
     };
   };

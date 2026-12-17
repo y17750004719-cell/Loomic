@@ -3,8 +3,9 @@ import { VideoPreview } from "@/components/ui/motif/video-preview";
 import { assetDownloadUrl } from "@/lib/local-media-url";
 import { getImageDisplayDimensions } from "@/lib/media-display-dimensions";
 import { getVideoDisplayDimensions } from "@/lib/media-display-dimensions";
+import { isMidjourneyModelId, workflowMidjourneyOutput } from "@loomic/shared";
 import type { NodeProps } from "@xyflow/react";
-import { Download, Image as ImageIcon, Video } from "lucide-react";
+import { Download, Image as ImageIcon, Sparkles, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import { useNodeAuthoritativeSize } from "../hooks/use-sync-node-handle-internals";
 import { workflowVideoSrc } from "../hooks/use-workflow-media";
@@ -26,10 +27,29 @@ import { WorkflowPreviewImage } from "./workflow-preview-image";
 
 export function GenerationNode(props: NodeProps<WorkflowNode>) {
   const isVideo = props.type === "video-generator";
+  const mjResult = workflowMidjourneyOutput(props.data)?.result;
+  const midjourney =
+    !isVideo && (isMidjourneyModelId(props.data.model) || mjResult);
   return (
     <GenerationFrame
       node={props}
       isVideo={isVideo}
+      header={
+        midjourney ? (
+          <div translate="no" className="notranslate">
+            <WorkflowNodeLabel
+              icon={<Sparkles size={14} aria-hidden="true" />}
+              label={[
+                "Midjourney",
+                mjResult?.resultKind === "grid" ? "四宫格" : undefined,
+                props.data.mjProgress,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
+          </div>
+        ) : undefined
+      }
       ports={
         <>
           <WorkflowPort
@@ -78,7 +98,7 @@ export function GenerationFrame({
   observeHandleMutations?: boolean;
   header?: ReactNode;
 }) {
-  const { selectOutput, runNode } = useWorkflowCanvas();
+  const { selectOutput, runNode, retrySavedDownload } = useWorkflowCanvas();
   const { id, data, selected } = node;
   const fallback = generationFrameSize(node, isVideo);
   const size = useNodeAuthoritativeSize(id, fallback.width, fallback.height);
@@ -89,24 +109,56 @@ export function GenerationFrame({
   const isVideoOutput = activeOutput?.mimeType.startsWith("video/");
   const loading = data.status === "queued" || data.status === "running";
   const failed = data.status === "failed";
-  const retry = failed ? (
-    <div className="nodrag nopan absolute inset-x-3 top-3 flex items-center justify-between gap-2 rounded-md bg-card/95 p-2 text-xs">
-      <p role="alert" className="min-w-0 text-destructive">
-        {data.error ?? "生成失败"}
-      </p>
-      <button
-        className="shrink-0 rounded px-2 py-1 hover:bg-muted"
-        type="button"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          runNode(id);
-        }}
-      >
-        重试
-      </button>
-    </div>
-  ) : null;
+  const downloading = data.status === "running" && data.mjProgress === "下载中";
+  const retry =
+    failed && data.recoverableDownloadJobId ? (
+      <div className="nodrag nopan absolute inset-x-3 top-3 space-y-2 rounded-md bg-card/95 p-2 text-xs">
+        <p role="alert" className="text-destructive">
+          {data.error ?? "成图已生成但本地下载失败，请检查出站代理设置。"}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="rounded bg-primary px-2 py-1 text-primary-foreground"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              void retrySavedDownload?.(id);
+            }}
+          >
+            重新下载图片（不扣费）
+          </button>
+          <button
+            type="button"
+            className="rounded px-2 py-1 hover:bg-muted"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              runNode(id);
+            }}
+          >
+            放弃旧图并重新生成
+          </button>
+        </div>
+      </div>
+    ) : failed ? (
+      <div className="nodrag nopan absolute inset-x-3 top-3 flex items-center justify-between gap-2 rounded-md bg-card/95 p-2 text-xs">
+        <p role="alert" className="min-w-0 text-destructive">
+          {data.error ?? "生成失败"}
+        </p>
+        <button
+          className="shrink-0 rounded px-2 py-1 hover:bg-muted"
+          type="button"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            runNode(id);
+          }}
+        >
+          {data.uncertainJobId ? "核对后重新生成" : "重试"}
+        </button>
+      </div>
+    ) : null;
   return (
     <WorkflowNodeFrame
       data-generator-kind={isVideo ? "video" : "image"}
@@ -136,7 +188,13 @@ export function GenerationFrame({
           seed={id}
           mediaSrc={activeOutput?.assetId}
           loadingLabel={loading ? "生成状态" : undefined}
-          loadingText={data.status === "queued" ? "排队中" : "生成中"}
+          loadingText={
+            data.status === "queued"
+              ? "排队中"
+              : downloading
+                ? "正在下载成图"
+                : "生成中"
+          }
           failureLabel={hasPreview && !failed ? "媒体加载失败" : undefined}
           overlay={retry}
           className="size-full rounded-[inherit]"

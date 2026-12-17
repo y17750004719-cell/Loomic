@@ -33,7 +33,7 @@ const model: ImageModelInfo = {
     backgrounds: ["transparent"],
     outputFormats: ["png"],
     qualities: [],
-    resolutions: [],
+    resolutions: ["2k", "4k"],
     inputModes: ["image-to-image"],
     maxInputImages: 2,
     maxOutputs: 1,
@@ -467,6 +467,7 @@ it("queues upscale directly, retries a stale binding, and displays the polled im
     },
   });
   fireEvent.click(button("高清"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "2K" }));
   expect(await screen.findByText("绑定已更改")).toBeVisible();
   expect(refreshImageActions).toHaveBeenCalledOnce();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -506,6 +507,136 @@ it("queues upscale directly, retries a stale binding, and displays the polled im
   );
 });
 
+it.each([
+  ["cancels", false],
+  ["confirms with a fresh request id", true],
+])(
+  "handles an uncertain image action when the user %s",
+  async (_label, confirmRetry) => {
+    const detail = canvas();
+    detail.content.nodes.push({
+      id: "uncertain-result",
+      type: "image-input",
+      position: { x: 500, y: 0 },
+      data: {
+        label: "高清结果",
+        assetId: "asset-two",
+        status: "failed",
+        error: "原回执未知",
+        uncertainJobId: "old-job-id",
+        imageAction: {
+          kind: "upscale",
+          sourceNodeId: "generator",
+          imageAssetId: "asset-two",
+          source: binding,
+        },
+      },
+    });
+    api.createImageRegionEditJob.mockRejectedValueOnce(
+      Object.assign(new Error("isolated response unavailable"), {
+        status: 503,
+      }),
+    );
+    const requestId = crypto.randomUUID();
+    show(detail, [], {
+      imageModels: [model],
+      imageActions: { upscale: binding },
+    });
+    const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(button("核对后重新生成"));
+    expect(
+      await screen.findByRole("dialog", { name: "供应商回执未知" }),
+    ).toBeVisible();
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    if (!confirmRetry) {
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      await waitFor(() =>
+        expect(
+          getFlow().props.nodes?.find(({ id }) => id === "uncertain-result")
+            ?.data,
+        ).toMatchObject({ uncertainJobId: "old-job-id", status: "failed" }),
+      );
+      expect(api.createImageRegionEditJob).not.toHaveBeenCalled();
+      return;
+    }
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(requestId);
+    fireEvent.click(screen.getByRole("button", { name: "确认重新生成" }));
+    await waitFor(() =>
+      expect(api.createImageRegionEditJob).toHaveBeenCalledOnce(),
+    );
+    expect(api.createImageRegionEditJob.mock.calls[0]?.[1]).toMatchObject({
+      requestId,
+      nodeId: "uncertain-result",
+    });
+    expect(requestId).not.toBe("old-job-id");
+    await waitFor(() =>
+      expect(
+        getFlow().props.nodes?.find(({ id }) => id === "uncertain-result")
+          ?.data,
+      ).toMatchObject({ uncertainJobId: "old-job-id", status: "failed" }),
+    );
+  },
+);
+
+it("keeps an uncertain source untouched when starting a new upscale action", async () => {
+  const detail = canvas();
+  const source = detail.content.nodes.find(({ id }) => id === "generator");
+  expect(source).toBeDefined();
+  if (!source) return;
+  source.data.uncertainJobId = "prior-job";
+  api.createImageRegionEditJob.mockResolvedValueOnce({
+    job: { id: "fresh-job", status: "queued" },
+  });
+  show(detail, [], {
+    imageModels: [model],
+    imageActions: { upscale: binding },
+  });
+  fireEvent.click(button("高清"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "2K" }));
+  await waitFor(() =>
+    expect(api.createImageRegionEditJob).toHaveBeenCalledOnce(),
+  );
+  expect(screen.queryByRole("dialog", { name: "供应商回执未知" })).toBeNull();
+  expect(
+    getFlow().props.nodes?.find(({ id }) => id === "generator")?.data,
+  ).toMatchObject({ uncertainJobId: "prior-job" });
+});
+
+it("restores uncertain status when confirmation persistence fails", async () => {
+  const detail = canvas();
+  detail.content.nodes.push({
+    id: "uncertain-result",
+    type: "image-input",
+    position: { x: 500, y: 0 },
+    data: {
+      label: "高清结果",
+      assetId: "asset-two",
+      status: "failed",
+      error: "原回执未知",
+      uncertainJobId: "old-job-id",
+      imageAction: {
+        kind: "upscale",
+        sourceNodeId: "generator",
+        imageAssetId: "asset-two",
+        source: binding,
+      },
+    },
+  });
+  api.saveWorkflowCanvas.mockRejectedValueOnce(new Error("persist failed"));
+  show(detail, [], {
+    imageModels: [model],
+    imageActions: { upscale: binding },
+  });
+  fireEvent.click(button("核对后重新生成"));
+  fireEvent.click(await screen.findByRole("button", { name: "确认重新生成" }));
+  await waitFor(() =>
+    expect(
+      getFlow().props.nodes?.find(({ id }) => id === "uncertain-result")?.data,
+    ).toMatchObject({ uncertainJobId: "old-job-id", error: "原回执未知" }),
+  );
+  expect(api.createImageRegionEditJob).not.toHaveBeenCalled();
+});
+
 it.skipIf(!hasRunningHub).each(["workflow", "app", "invalid"] as const)(
   "prepares RunningHub %s upscale exactly once",
   async (variant) => {
@@ -541,5 +672,40 @@ it.skipIf(!hasRunningHub).each(["workflow", "app", "invalid"] as const)(
     }
     expect(prepare).toHaveBeenCalledExactlyOnceWith("token", "upscale", source);
     expect(api.createImageRegionEditJob).not.toHaveBeenCalled();
+  },
+);
+
+it.skipIf(!hasRunningHub)(
+  "keeps an ordinary generator composer out of the open upscale panel",
+  async () => {
+    const adapter = imageActionAdapters.find(
+      ({ sourceType }) => sourceType === "runninghub",
+    );
+    if (!adapter) throw new Error("Missing RunningHub adapter");
+    vi.spyOn(adapter, "prepare").mockResolvedValue({
+      label: "RunningHub",
+      submit: vi.fn(),
+      paramsPanel: {
+        initialValues: {},
+        Form: () => <input aria-label="参数" />,
+        validate: () => undefined,
+      },
+    });
+    show(canvas(), [], {
+      imageActions: {
+        upscale: {
+          type: "runninghub",
+          variant: "workflow",
+          definitionId: "definition",
+        },
+      },
+    });
+    const composer = () => document.querySelector("[data-generator-composer]");
+    expect(composer()).toBeInTheDocument();
+    fireEvent.click(button("高清"));
+    const panel = await screen.findByLabelText("高清参数面板");
+    expect(composer()).toBeNull();
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(composer()).toBeInTheDocument();
   },
 );

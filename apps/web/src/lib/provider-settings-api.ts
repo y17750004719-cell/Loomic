@@ -5,7 +5,9 @@ import { notifyModelDirectoryChanged } from "./model-directory-sync";
 
 import type {
   FetchModelsResponse,
+  GlobalOutboundProxyConfig,
   NewProviderConnection,
+  ProviderConnectionTestResult,
   ProviderSettingsConnection,
   ProviderSettingsPatch,
   ProviderSettingsResponse,
@@ -17,7 +19,39 @@ export type {
   ProviderSettingsPatch,
   ProviderSettingsResponse,
   TemporaryConnectionParams,
+  ProviderConnectionTestResult,
+  GlobalOutboundProxyConfig,
 } from "@loomic/shared";
+
+export function updateGlobalProxy(
+  accessToken: string,
+  value: { enabled: boolean; url?: string; clearAuth?: boolean },
+) {
+  return mutateProviderSettings<{ globalProxy: GlobalOutboundProxyConfig }>(
+    accessToken,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(value),
+    },
+    "/api/provider-settings/global-proxy",
+  );
+}
+
+export function testProviderConnection(
+  accessToken: string,
+  value: Record<string, unknown>,
+) {
+  return requestProviderSettings<ProviderConnectionTestResult>(
+    accessToken,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(value),
+    },
+    "/api/provider-settings/test-connection",
+  );
+}
 
 export type AddonSettings = AddonManifest & { enabled: boolean };
 

@@ -18,6 +18,27 @@ export const workflowContentKey = ({
 }: WorkflowCanvasContent) => stableKey(content);
 const equal = (a: unknown, b: unknown) => stableKey(a) === stableKey(b);
 
+export function normalizeWorkflowEdges<
+  T extends { target: string; targetHandle?: string | null | undefined },
+>(
+  edges: readonly T[],
+  nodes: readonly { id: string; type?: string | undefined }[],
+): T[] {
+  const generators = new Set(
+    nodes
+      .filter(
+        ({ type }) =>
+          type === "image-generator" || type === "midjourney-generator",
+      )
+      .map(({ id }) => id),
+  );
+  return edges.map((edge) =>
+    edge.targetHandle === "text" && generators.has(edge.target)
+      ? { ...edge, targetHandle: "image" }
+      : edge,
+  );
+}
+
 /** Only background Agent append operations can be merged over dirty local edits. */
 export function mergeWorkflowRemote(
   base: WorkflowCanvasContent,

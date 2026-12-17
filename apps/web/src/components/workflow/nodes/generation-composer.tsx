@@ -3,6 +3,7 @@ import { ImageGeneratorControls } from "@/components/canvas/image-generator-cont
 import { VideoGeneratorControls } from "@/components/canvas/video-generator-controls";
 import { VideoGeneratorFrames } from "@/components/canvas/video-generator-frames";
 import { ImageLightbox } from "@/components/chat/image-lightbox";
+import { mediaModelGroups } from "@/components/media/media-model-groups";
 import { SortableAttachmentStrip } from "@/components/ui/motif/sortable-attachment-strip";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import { localMediaUrl } from "@/lib/local-media-url";
@@ -21,8 +22,16 @@ import {
   UNSUPPORTED_PROVIDER_IMAGE_ASPECT_RATIO,
   composeWorkflowPrompt,
   isLayerDecompositionOnlyModel,
+  isMidjourneyModelId,
+  midjourneyVersionOptions,
+  mjParamsSchema,
+  parseMidjourneyModelId,
+  toMidjourneyModelId,
 } from "@loomic/shared";
 import { useEffect, useRef, useState } from "react";
+import { MidjourneyAdvanced } from "../midjourney/midjourney-advanced";
+import { MidjourneyGeneratorControls } from "../midjourney/midjourney-generator-controls";
+import { applyMidjourneyVersionPatch } from "../midjourney/midjourney-param-helpers";
 import type { ImageReference, WorkflowNodeData } from "../types";
 import { getWorkflowNodeBlockingState } from "../utils/node-blocking";
 import {
@@ -38,14 +47,20 @@ export function GenerationComposer({
   data,
   isVideo,
   position,
+  forceMidjourney = false,
+  onCloseMjEditor,
 }: {
   id: string;
   data: WorkflowNodeData;
   isVideo: boolean;
   position: { x: number; y: number };
+  forceMidjourney?: boolean;
+  onCloseMjEditor?: () => void;
 }) {
   const {
     imageModels: allImageModels,
+    midjourneyConnections = [],
+    openProviderSettings,
     videoModels,
     updateNodeData,
     nodesRef,
@@ -60,7 +75,45 @@ export function GenerationComposer({
     (model) => !isLayerDecompositionOnlyModel(model.imageCapabilities),
   );
   const models = isVideo ? videoModels : imageModels;
-  const model = data.model ?? models[0]?.id ?? "";
+  const forcedMidjourney =
+    forceMidjourney && (!data.model || isMidjourneyModelId(data.model));
+  const model = forcedMidjourney
+    ? toMidjourneyModelId(data.mjParams?.version ?? "v7")
+    : (data.model ?? models[0]?.id ?? "");
+  const isMidjourney =
+    !isVideo && (forcedMidjourney || isMidjourneyModelId(model));
+  const [advanced, setAdvanced] = useState(false);
+  const mjParams = mjParamsSchema.parse({
+    version: parseMidjourneyModelId(model) ?? "v7",
+    stylize: 100,
+    chaos: 0,
+    weird: 0,
+    iw: 1,
+    sw: 0,
+    ...data.mjParams,
+  });
+  const singleMjConnection =
+    midjourneyConnections.length === 1 ? midjourneyConnections[0] : undefined;
+  const resolvedMjParams =
+    mjParams.connectionId || !singleMjConnection
+      ? mjParams
+      : { ...mjParams, connectionId: singleMjConnection.connectionId };
+  const validMjConnection = midjourneyConnections.some(
+    (connection) => connection.connectionId === resolvedMjParams.connectionId,
+  );
+  const validMjVersion =
+    resolvedMjParams.version !== "custom" ||
+    Boolean(resolvedMjParams.customVersion);
+  const imageGroups = mediaModelGroups(imageModels);
+  const mjGroup = {
+    id: "midjourney",
+    label: "Midjourney",
+    models: midjourneyVersionOptions().map((item) => ({
+      id: item.id,
+      name: item.label,
+      keywords: [item.category, item.version],
+    })),
+  };
   const imageModel = imageModels.find((item) => item.id === model);
   const videoModel = videoModels.find((item) => item.id === model);
   const videoAddon = getVideoAddon(model);
@@ -95,9 +148,11 @@ export function GenerationComposer({
     <TextReferenceStrip id={id} references={incomingTexts} disabled={blocked} />
   );
   const [preview, setPreview] = useState<ImageReference | null>(null);
-  const referenceLimit = isVideo
-    ? (videoModel?.limits?.maxInputImages ?? 2)
-    : (imageCapabilities?.maxInputImages ?? 14);
+  const referenceLimit = isMidjourney
+    ? 5
+    : isVideo
+      ? (videoModel?.limits?.maxInputImages ?? 2)
+      : (imageCapabilities?.maxInputImages ?? 14);
   const orderedReferences = (
     <SortableAttachmentStrip
       label="参考图片"
@@ -133,6 +188,38 @@ export function GenerationComposer({
   const [showParamsPopover, setShowParamsPopover] = useState(false);
   const [videoOptionsValid, setVideoOptionsValid] = useState(true);
   const patch = (value: Partial<WorkflowNodeData>) => updateNodeData(id, value);
+  const changeMjParams = (value: Partial<typeof resolvedMjParams>) => {
+    const next = mjParamsSchema.safeParse({ ...resolvedMjParams, ...value });
+    if (next.success)
+      patch({ mjParams: next.data, aspectRatio: next.data.aspectRatio });
+  };
+  const connectedAssets = new Set(
+    incoming.map((reference) => reference.assetId),
+  );
+  const mjImageCount =
+    incoming.length +
+    resolvedMjParams.imageRefs.filter(
+      (assetId) => !connectedAssets.has(assetId),
+    ).length;
+  useEffect(() => {
+    if (isMidjourney && !data.mjParams?.connectionId && singleMjConnection) {
+      updateNodeData(id, {
+        mjParams: mjParamsSchema.parse({
+          ...data.mjParams,
+          version:
+            parseMidjourneyModelId(model) ?? data.mjParams?.version ?? "v7",
+          connectionId: singleMjConnection.connectionId,
+        }),
+      });
+    }
+  }, [
+    data.mjParams,
+    id,
+    isMidjourney,
+    model,
+    singleMjConnection,
+    updateNodeData,
+  ]);
   const choices = getImageParameterChoices(model, imageModel, imageMode);
   const [customRatioDraft, setCustomRatioDraft] = useState<string>();
   const normalized = isVideo
@@ -168,12 +255,14 @@ export function GenerationComposer({
       ),
     );
   }, [data, id, imageMode, imageModel, isVideo, model, updateNodeData]);
-  const maxInputImages = imageCapabilities?.maxInputImages ?? 14;
+  const maxInputImages = isMidjourney
+    ? 5
+    : (imageCapabilities?.maxInputImages ?? 14);
   const canUseImageInputs =
     imageCapabilities?.inputModes.includes("image-to-image") ?? true;
   let dimensions: { width: number; height: number } | undefined;
   let sizeError: string | null = null;
-  if (!isVideo) {
+  if (!isVideo && !isMidjourney) {
     try {
       if (ratio !== IMAGE_ASPECT_RATIO_AUTO)
         dimensions = calculateImageSizeForModel(
@@ -202,9 +291,41 @@ export function GenerationComposer({
     const history = Object.fromEntries(
       [
         ...Object.entries(saved).filter(([id]) => id !== model),
-        ...(model ? [[model, readWorkflowImageSettings(data)] as const] : []),
+        ...(model && !isMidjourney
+          ? [
+              [
+                model,
+                data.model === undefined && saved[model]
+                  ? saved[model]
+                  : readWorkflowImageSettings(data),
+              ] as const,
+            ]
+          : []),
       ].slice(-24),
     );
+    const nextVersion = parseMidjourneyModelId(nextModel);
+    if (nextVersion) {
+      const inheritedRatio = mjParamsSchema.shape.aspectRatio.safeParse(
+        data.aspectRatio,
+      );
+      const params = applyMidjourneyVersionPatch(
+        data.mjParams ??
+          mjParamsSchema.parse({
+            connectionId: midjourneyConnections[0]?.connectionId,
+            ...(inheritedRatio.success
+              ? { aspectRatio: inheritedRatio.data }
+              : {}),
+          }),
+        nextVersion,
+      );
+      patch({
+        ...(forceMidjourney ? {} : { model: nextModel }),
+        mjParams: params,
+        aspectRatio: params.aspectRatio,
+        imageSettingsByModel: history,
+      });
+      return;
+    }
     patch({
       ...readWorkflowImageSettings(
         normalizeWorkflowImageSettings(nextModel, info, next ?? {}, imageMode),
@@ -246,6 +367,17 @@ export function GenerationComposer({
     <GeneratorComposer
       kind={isVideo ? "video" : "image"}
       position={position}
+      dataAttribute={isMidjourney ? "mj" : undefined}
+      rigid={isMidjourney}
+      belowBar={
+        isMidjourney && advanced ? (
+          <MidjourneyAdvanced
+            params={resolvedMjParams}
+            prompt={data.prompt ?? ""}
+            change={changeMjParams}
+          />
+        ) : undefined
+      }
       prompt={data.prompt ?? ""}
       placeholder={
         textCount
@@ -254,7 +386,15 @@ export function GenerationComposer({
       }
       onPromptChange={(prompt) => patch({ prompt })}
       onGenerate={() => {
-        if (!isVideo || videoOptionsValid) runNode(id);
+        if (
+          isMidjourney
+            ? validMjConnection &&
+              validMjVersion &&
+              mjImageCount <= 5 &&
+              canSubmit
+            : !isVideo || videoOptionsValid
+        )
+          runNode(id);
       }}
       loading={loading}
       uploading={uploading}
@@ -307,6 +447,24 @@ export function GenerationComposer({
             <output className="block px-2 py-1 text-xs text-muted-foreground">
               正在上传参考图…
             </output>
+          )}
+          {isMidjourney && !validMjConnection && (
+            <p role="note" className="px-3 py-1 text-xs text-muted-foreground">
+              所选 Midjourney 连接已禁用或移除。
+              <button
+                type="button"
+                className="ml-2 underline"
+                onClick={() => void openProviderSettings?.()}
+              >
+                前往设置
+              </button>
+            </p>
+          )}
+          {isMidjourney && mjImageCount > 5 && (
+            <p role="note" className="px-3 py-1 text-xs text-muted-foreground">
+              Midjourney 垫图最多支持 5 张，当前已连接 {mjImageCount}{" "}
+              张。请手动移除多余参考图或切回普通模型。
+            </p>
           )}
           {isVideo && output?.providerMetadata && (
             <details className="px-2 py-1 text-xs">
@@ -411,6 +569,29 @@ export function GenerationComposer({
             if (!isVideo || videoOptionsValid) runNode(id);
           }}
         />
+      ) : isMidjourney ? (
+        <MidjourneyGeneratorControls
+          model={model}
+          groups={forceMidjourney ? [] : imageGroups}
+          params={resolvedMjParams}
+          connections={midjourneyConnections}
+          advanced={advanced}
+          loading={loading}
+          disabled={
+            blocked ||
+            uploading ||
+            !validMjConnection ||
+            !validMjVersion ||
+            mjImageCount > 5 ||
+            !canSubmit
+          }
+          changeModel={changeImageModel}
+          changeParams={changeMjParams}
+          onAdvanced={() => setAdvanced((open) => !open)}
+          onGenerate={() => runNode(id)}
+          onSettings={() => void openProviderSettings?.()}
+          {...(onCloseMjEditor ? { onEdit: onCloseMjEditor } : {})}
+        />
       ) : (
         <ImageGeneratorControls
           model={model}
@@ -427,6 +608,10 @@ export function GenerationComposer({
           loading={loading}
           canSubmit={canSubmit}
           models={imageModels}
+          groups={[
+            ...imageGroups,
+            ...(midjourneyConnections.length ? [mjGroup] : []),
+          ]}
           currentModel={imageModel}
           choices={choices}
           uploading={uploading || pendingConnection}

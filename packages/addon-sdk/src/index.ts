@@ -20,6 +20,18 @@ export type ImageActionKind =
   | "expand"
   | "upscale"
   | "decompose";
+export type ImageActionParamValue = string | number | boolean;
+export type ImageActionParams = Record<string, ImageActionParamValue>;
+export interface ImageActionParamsFormProps {
+  values: ImageActionParams;
+  disabled: boolean;
+  onChange(values: ImageActionParams): void;
+}
+export interface PreparedImageActionParamsPanel<ParamsForm = unknown> {
+  initialValues: ImageActionParams;
+  Form: ParamsForm;
+  validate(values: ImageActionParams): string | undefined;
+}
 export type ImageExpandPadding = {
   left: number;
   top: number;
@@ -41,7 +53,7 @@ export interface ImageActionSettingsProps<Element> {
   onSave(source: ImageActionSource): void;
   Save(props: { disabled: boolean; onClick(): void }): Element;
 }
-export interface ImageActionAdapter<Form, Selection>
+export interface ImageActionAdapter<Form, Selection, ParamsForm = unknown>
   extends ImageActionDescriptor {
   variants: readonly { value: string; label: string }[];
   Settings: Form;
@@ -59,9 +71,11 @@ export interface ImageActionAdapter<Form, Selection>
       imageAssetId: string;
       maskAssetId?: string | undefined;
       expand?: ImageExpandPadding | undefined;
+      params?: ImageActionParams | undefined;
       note?: string | undefined;
       idempotencyKey: string;
     }): Promise<string>;
+    paramsPanel?: PreparedImageActionParamsPanel<ParamsForm> | undefined;
   }>;
   result(job: {
     status: string;
@@ -90,6 +104,16 @@ export interface AddonConnection {
   models: readonly string[];
   enabled: boolean;
   apiKey?: string;
+  proxy?:
+    | {
+        mode: "inherit" | "direct" | "custom";
+        url?: string | undefined;
+        hasAuth?: boolean | undefined;
+        displayUrl?: string | undefined;
+        clearAuth?: boolean | undefined;
+      }
+    | undefined;
+  fetchImpl?: typeof fetch | undefined;
 }
 export type ThinkingEffort =
   | "default"
@@ -114,6 +138,7 @@ export interface AddonChatModelCreateOptions {
   maxTokens: number;
   maxRetries?: number | undefined;
   thinkingEffort?: ThinkingEffort | undefined;
+  fetchImpl?: typeof fetch | undefined;
 }
 
 export interface ProviderPlugin {
@@ -130,6 +155,10 @@ export interface ProviderPlugin {
     connection: Pick<AddonConnection, "providerId" | "connectionId">,
   ): boolean;
   classifyModel?(model: string): "chat" | "image" | "video";
+  testConnection?(
+    connection: AddonConnection,
+    signal: AbortSignal,
+  ): Promise<void>;
   createChatModel?(options: AddonChatModelCreateOptions): unknown;
   getChatModelThinkingCapability?(
     model: string,

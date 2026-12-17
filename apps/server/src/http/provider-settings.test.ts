@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -16,6 +18,72 @@ describe("provider settings routes", () => {
   afterEach(async () => {
     await app?.close();
     if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  it("uses bearer as the historical MJ auth default and blocks saved keys through an unverified draft proxy", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-mj-settings-route-"));
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ code: 1, result: [] }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing test server port");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([
+      {
+        providerId: "midjourney-proxy",
+        connectionId: "mj-saved",
+        protocol: "midjourney-proxy",
+        apiKey: "saved-secret",
+        baseUrl,
+        capabilities: ["image"],
+        models: [],
+        enabled: true,
+      },
+    ]);
+    app = Fastify();
+    await registerProviderSettingsRoutes(app, {
+      auth: {
+        async authenticate() {
+          return {
+            id: "user",
+            email: "user@example.test",
+            accessToken: "token",
+            userMetadata: {},
+          };
+        },
+      },
+      store,
+      onChange: vi.fn(),
+    });
+    try {
+      const defaultAuth = await app.inject({
+        method: "POST",
+        url: "/api/provider-settings/test-connection",
+        payload: {
+          connectionId: "mj-saved",
+          midjourneyConfig: { authMode: "bearer" },
+        },
+      });
+      expect(defaultAuth.statusCode).toBe(200);
+      const unverifiedProxy = await app.inject({
+        method: "POST",
+        url: "/api/provider-settings/test-connection",
+        payload: {
+          connectionId: "mj-saved",
+          proxy: { mode: "custom", url: "http://127.0.0.1:9" },
+        },
+      });
+      expect(unverifiedProxy.statusCode).toBe(400);
+      expect(unverifiedProxy.json().message).toContain("重新输入 API Key");
+    } finally {
+      server.close();
+      await once(server, "close");
+    }
   });
 
   it("requires authentication and never returns the saved API key", async () => {

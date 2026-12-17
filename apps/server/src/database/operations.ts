@@ -187,7 +187,11 @@ export function runOperation(
     );
     const job = insertRecord(state, "background_jobs", {
       ...input,
-      ...(args.p_job_type === "image_generation" ? { max_attempts: 1 } : {}),
+      ...(["image_generation", "midjourney_generation"].includes(
+        String(args.p_job_type),
+      )
+        ? { max_attempts: 1 }
+        : {}),
     });
     enqueue(state, String(args.p_queue_name), {
       job_id: job.id,

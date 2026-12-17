@@ -10,6 +10,7 @@ import {
   resolveImageCapabilitiesForProtocol,
   resolveImageModelOptions,
 } from "@loomic/shared";
+import { runWithOutboundProxy } from "../../net/outbound-proxy.js";
 
 import { detectImageMimeType } from "../../lib/file-validation.js";
 import { sanitizeSvg } from "../../lib/svg-sanitizer.js";
@@ -24,6 +25,7 @@ import type {
 } from "../types.js";
 import {
   GenerationError,
+  extractProviderErrorStatus,
   fetchAsBase64,
   formatProviderHttpError,
 } from "../utils.js";
@@ -53,6 +55,7 @@ type GoogleImageProviderOptions = {
   baseUrl?: string;
   models: readonly ModelInfo[];
   modelMap?: Record<string, string>;
+  proxy?: import("@loomic/shared").ProviderProxyConfig | undefined;
 };
 
 /** Gemini finish reasons that indicate content policy / safety blocks. */
@@ -71,11 +74,13 @@ export class GoogleImageProvider implements ImageProvider {
   readonly models: readonly ModelInfo[];
 
   private client: GoogleGenAI;
+  private proxy: import("@loomic/shared").ProviderProxyConfig | undefined;
   private modelMap: Record<string, string>;
   private apiKey: string;
 
   constructor(apiKey: string, options: GoogleImageProviderOptions) {
     this.name = options.name;
+    this.proxy = options.proxy;
     this.modelMap = options.modelMap ?? {};
     this.apiKey = apiKey;
     const httpOptions: HttpOptions = {
@@ -154,26 +159,31 @@ export class GoogleImageProvider implements ImageProvider {
         aspectRatio: aspectRatio ?? "auto",
         hasNamedLayers: Boolean(params.layers),
       });
-      const response = await this.client.models.generateContent({
-        model: apiModel,
-        contents: [
-          {
-            role: "user",
-            parts: [
-              ...imageParts,
-              {
-                text: buildPromptLayerDecompositionInstruction(params, options),
-              },
-            ],
+      const response = await runWithOutboundProxy(this.proxy, () =>
+        this.client.models.generateContent({
+          model: apiModel,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                ...imageParts,
+                {
+                  text: buildPromptLayerDecompositionInstruction(
+                    params,
+                    options,
+                  ),
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ["IMAGE"],
+            ...(signal ? { abortSignal: signal } : {}),
+            imageConfig: { imageSize, ...(aspectRatio ? { aspectRatio } : {}) },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
           },
-        ],
-        config: {
-          responseModalities: ["IMAGE"],
-          ...(signal ? { abortSignal: signal } : {}),
-          imageConfig: { imageSize, ...(aspectRatio ? { aspectRatio } : {}) },
-          thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-        },
-      });
+        }),
+      );
       signal?.throwIfAborted();
       const candidate = this.assertCandidateSafe(response);
       const images = (candidate?.content?.parts ?? []).flatMap((part) => {
@@ -364,49 +374,51 @@ export class GoogleImageProvider implements ImageProvider {
           ? { background: options.background.toUpperCase() }
           : {}),
       };
-      const response = await this.client.models.generateContent({
-        model: apiModel,
-        contents: [
-          {
-            role: "user",
-            parts: upscale ? parts : [{ text: params.prompt }, ...parts],
-          },
-        ],
-        config: {
-          responseModalities: svg ? ["TEXT", "IMAGE"] : ["IMAGE"],
-          ...(params.signal ? { abortSignal: params.signal } : {}),
-          ...(wire.extensionsInExtraBody &&
-          Object.keys(imageConfigExtensions).length
-            ? {
-                httpOptions: {
-                  extraBody: {
-                    generationConfig: { imageConfig: imageConfigExtensions },
+      const response = await runWithOutboundProxy(this.proxy, () =>
+        this.client.models.generateContent({
+          model: apiModel,
+          contents: [
+            {
+              role: "user",
+              parts: upscale ? parts : [{ text: params.prompt }, ...parts],
+            },
+          ],
+          config: {
+            responseModalities: svg ? ["TEXT", "IMAGE"] : ["IMAGE"],
+            ...(params.signal ? { abortSignal: params.signal } : {}),
+            ...(wire.extensionsInExtraBody &&
+            Object.keys(imageConfigExtensions).length
+              ? {
+                  httpOptions: {
+                    extraBody: {
+                      generationConfig: { imageConfig: imageConfigExtensions },
+                    },
                   },
-                },
-              }
-            : {}),
-          ...(sendAspectRatio || imageSize
-            ? {
-                imageConfig: {
-                  ...(sendAspectRatio ? { aspectRatio } : {}),
-                  ...(imageSize ? { imageSize } : {}),
-                },
-              }
-            : {}),
-          ...(!upscale && options.thinkingLevel
-            ? {
-                thinkingConfig: {
-                  thinkingLevel:
-                    options.thinkingLevel === "high"
-                      ? ThinkingLevel.HIGH
-                      : options.thinkingLevel === "medium"
-                        ? ThinkingLevel.MEDIUM
-                        : ThinkingLevel.MINIMAL,
-                },
-              }
-            : {}),
-        },
-      });
+                }
+              : {}),
+            ...(sendAspectRatio || imageSize
+              ? {
+                  imageConfig: {
+                    ...(sendAspectRatio ? { aspectRatio } : {}),
+                    ...(imageSize ? { imageSize } : {}),
+                  },
+                }
+              : {}),
+            ...(!upscale && options.thinkingLevel
+              ? {
+                  thinkingConfig: {
+                    thinkingLevel:
+                      options.thinkingLevel === "high"
+                        ? ThinkingLevel.HIGH
+                        : options.thinkingLevel === "medium"
+                          ? ThinkingLevel.MEDIUM
+                          : ThinkingLevel.MINIMAL,
+                  },
+                }
+              : {}),
+          },
+        }),
+      );
       params.signal?.throwIfAborted();
 
       const candidate = this.assertCandidateSafe(response);
@@ -437,10 +449,15 @@ export class GoogleImageProvider implements ImageProvider {
     } catch (err) {
       params.signal?.throwIfAborted();
       if (err instanceof GenerationError) throw err;
+      const statusCode = extractProviderErrorStatus(err);
       throw new GenerationError(
         this.name,
         "api_error",
         formatProviderHttpError("Gemini", err, this.apiKey),
+        {
+          cause: err,
+          ...(statusCode !== undefined ? { statusCode } : {}),
+        },
       );
     }
 

@@ -31,13 +31,14 @@ export type ZhenzhenVideoStatus =
 export interface ZhenzhenVideoParams {
   prompt: string;
   model: string;
-  resolution?: string;
-  duration?: number;
-  aspectRatio?: string;
-  inputImages?: string[];
-  inputVideo?: string;
-  enableAudio?: boolean;
-  providerOptions?: Record<string, unknown>;
+  resolution?: string | undefined;
+  duration?: number | undefined;
+  aspectRatio?: string | undefined;
+  inputImages?: string[] | undefined;
+  inputVideo?: string | undefined;
+  enableAudio?: boolean | undefined;
+  providerOptions?: Record<string, unknown> | undefined;
+  signal?: AbortSignal | undefined;
 }
 
 export interface ZhenzhenVideoPrediction {
@@ -112,6 +113,7 @@ export class ZhenzhenVideoAdapter {
   async createPrediction(
     params: ZhenzhenVideoParams,
   ): Promise<ZhenzhenVideoPrediction> {
+    params.signal?.throwIfAborted();
     this.validateParams(params);
     const model = this.nativeModel(params.model);
     const profile = getZhenzhenVideoModel(model);
@@ -127,12 +129,13 @@ export class ZhenzhenVideoAdapter {
         ? buildMotionVideoRequest(profile, params)
         : buildVideoRequest(profile, params)
       : buildLegacyVideoRequest(profile, params);
-    await this.uploadBodyMedia(body);
+    await this.uploadBodyMedia(body, params.signal);
     const response = await submitZhenzhenTask(
       this.fetchImpl,
       new URL(submitPath(protocol), VIDEO_API_BASE_URL).href,
       this.apiKey,
       body,
+      params.signal,
     );
     const recoveryId =
       protocol === "minimax-v2" &&
@@ -158,17 +161,21 @@ export class ZhenzhenVideoAdapter {
     return { id: encodeTaskId(protocol, id), status: "starting" };
   }
 
-  private upload(source: string) {
+  private upload(source: string, signal?: AbortSignal) {
     return uploadZhenzhenReference(source, {
       apiKey: this.apiKey,
       provider: this.name,
       fetchImpl: this.fetchImpl,
+      signal,
     });
   }
-  private async uploadBodyMedia(body: Record<string, unknown>) {
+  private async uploadBodyMedia(
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) {
     const uploadValue = async (value: unknown): Promise<unknown> =>
       typeof value === "string"
-        ? this.upload(value)
+        ? this.upload(value, signal)
         : Array.isArray(value)
           ? Promise.all(value.map(uploadValue))
           : value;
@@ -189,12 +196,15 @@ export class ZhenzhenVideoAdapter {
               typeof media === "object" &&
               typeof media.url === "string"
             )
-              media.url = await this.upload(media.url);
+              media.url = await this.upload(media.url, signal);
           }
       }
   }
 
-  async getPrediction(predictionId: string): Promise<ZhenzhenVideoPrediction> {
+  async getPrediction(
+    predictionId: string,
+    signal?: AbortSignal,
+  ): Promise<ZhenzhenVideoPrediction> {
     const { protocol, id } = decodeTaskId(predictionId);
     let response: Response;
     try {
@@ -202,8 +212,10 @@ export class ZhenzhenVideoAdapter {
         this.fetchImpl,
         new URL(queryPath(protocol, id), VIDEO_API_BASE_URL).href,
         this.apiKey,
+        signal,
       );
     } catch (error) {
+      signal?.throwIfAborted();
       throw new ZhenzhenVideoError(
         this.name,
         "provider_query_network_error",

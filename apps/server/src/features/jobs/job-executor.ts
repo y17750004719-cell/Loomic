@@ -17,6 +17,20 @@ export type ExecutorContext = {
   /** Local queue message id for the current job (set per-message by the worker). */
   msgId: number;
   signal?: AbortSignal;
+  connectionFetch?: (
+    connection: import("../../config/env.js").ProviderConnection,
+  ) => typeof fetch;
+  downloadRemoteAsset?: (
+    url: string,
+    options: import("./safe-image-download.js").SafeImageDownloadOptions,
+  ) => Promise<Buffer>;
+  openRemoteAsset?: (
+    url: string,
+    options: Omit<
+      import("./safe-image-download.js").SafeImageDownloadOptions,
+      "maxBytes" | "contentType"
+    >,
+  ) => Promise<Response>;
   beginSubmission?: (
     provider: string,
     recoveryKey?: string,
@@ -56,6 +70,13 @@ export type JobExecutorRegistration = {
 };
 
 const defaultPolicies: Partial<Record<BackgroundJobType, JobPolicy>> = {
+  midjourney_generation: {
+    queue: "midjourney_generation_jobs",
+    incrementAttempt: true,
+    visibilityTimeoutSeconds: 180,
+    cancel: "immediate",
+    failureMode: "fail",
+  },
   image_generation: {
     queue: "image_generation_jobs",
     incrementAttempt: true,

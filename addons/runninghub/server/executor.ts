@@ -30,6 +30,17 @@ export type RunningHubExecutorContext = {
     };
   };
   env: { providerConnections: AddonConnection[] };
+  signal?: AbortSignal;
+  connectionFetch?: (connection: AddonConnection) => typeof fetch;
+  downloadRemoteAsset?: (
+    url: string,
+    options: {
+      maxBytes: number;
+      timeoutMs: number;
+      signal?: AbortSignal;
+      proxy?: AddonConnection["proxy"] | undefined;
+    },
+  ) => Promise<Buffer>;
   renewVt(vtSeconds: number): Promise<void>;
   assetStorage?: {
     read(bucket: string, objectPath: string): Promise<Buffer>;
@@ -101,7 +112,11 @@ const reference = (url: string) => {
   const u = new URL(url);
   return u.origin + u.pathname;
 };
-async function download(url: string) {
+async function download(
+  url: string,
+  ctx: RunningHubExecutorContext,
+  connection: AddonConnection,
+) {
   const u = new URL(url);
   if (
     u.protocol !== "https:" ||
@@ -114,12 +129,19 @@ async function download(url: string) {
       ))
   )
     throw new Error("返回了尚不支持的素材域名。");
+  const cap = 256 * 1024 * 1024;
+  if (ctx.downloadRemoteAsset)
+    return ctx.downloadRemoteAsset(u.href, {
+      maxBytes: cap,
+      timeoutMs: 90_000,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+      proxy: connection.proxy,
+    });
   const res = await fetch(u, {
     redirect: "error",
     signal: AbortSignal.timeout(90000),
   });
   if (!res.ok || !res.body) throw new Error(`结果下载失败 (${res.status})`);
-  const cap = 256 * 1024 * 1024;
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -178,13 +200,16 @@ export async function executeWorkflow(
   const { definition, inputs, image_action: action } = row.payload;
   if (!ctx.assetStorage || !ctx.readMp4Metadata)
     fail("executor_context_unavailable", "宿主未提供素材存储服务。");
-  const key = ctx.env.providerConnections.find(
+  const connection = ctx.env.providerConnections.find(
     (c) =>
       c.providerId === "runninghub" &&
       c.connectionId === (definition.connectionId ?? "runninghub"),
-  )?.apiKey;
-  if (!key) fail("provider_not_found", "请检查 RunningHub 凭证。");
-  const api = runningHubClient(key);
+  );
+  const key = connection?.apiKey;
+  if (!connection || !key)
+    fail("provider_not_found", "请检查 RunningHub 凭证。");
+  const transport = ctx.connectionFetch?.(connection);
+  const api = runningHubClient(key, transport, undefined, ctx.signal);
   let taskId = row.vendor_prediction_id;
   if (!taskId) {
     if (row.generation_started_at) {
@@ -376,7 +401,7 @@ export async function executeWorkflow(
     let cancelSent = current.cancel_sent;
     if (current.cancel_requested && !cancelSent && !rejected) {
       try {
-        await api.cancel(taskId);
+        await runningHubClient(key, transport).cancel(taskId);
         await patch({ cancel_sent: true });
         cancelSent = true;
       } catch (error) {
@@ -485,7 +510,7 @@ export async function executeWorkflow(
     await ctx.renewVt(180);
     let bytes: Buffer;
     try {
-      bytes = await download(item.url);
+      bytes = await download(item.url, ctx, connection);
     } catch (e) {
       const fresh = await api.query(taskId);
       const matches = fresh.results?.filter(
@@ -497,7 +522,7 @@ export async function executeWorkflow(
       if (!renewed || renewed.url === item.url) throw e;
       item.url = renewed.url;
       await lock(() => checkpoint(item));
-      bytes = await download(item.url);
+      bytes = await download(item.url, ctx, connection);
     }
     if ((await fileTypeFromBuffer(bytes))?.mime !== mime) {
       if (action)

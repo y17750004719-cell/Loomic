@@ -22,6 +22,94 @@ describe("runtime provider config store", () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
+  it("stores proxy credentials in the protected env file and reloads managed global settings", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-provider-proxy-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([]);
+    const initial = store.getGlobalOutboundProxy();
+    expect(initial).toEqual({ managed: false, enabled: false });
+    await store.createConnection({
+      providerId: "proxy-test",
+      newProvider: true,
+      connectionId: `conn-${randomUUID()}`,
+      protocol: "chat-completions",
+      baseUrl: "https://provider.example/v1",
+      capabilities: ["chat"],
+      models: ["example-model"],
+      enabled: true,
+      proxy: {
+        mode: "custom",
+        url: "http://proxy-user:proxy-secret@127.0.0.1:7897",
+      },
+    });
+    const connections = await readFile(
+      join(directory, "provider_connections.json"),
+      "utf8",
+    );
+    const env = await readFile(join(directory, ".env"), "utf8");
+    expect(connections).not.toContain("proxy-secret");
+    expect(env).toContain("proxy-user:proxy-secret@127.0.0.1:7897");
+    expect((await stat(join(directory, ".env"))).mode & 0o777).toBe(0o600);
+    await store.setGlobalOutboundProxy({
+      enabled: true,
+      url: "http://global-user:global-secret@127.0.0.1:7898",
+    });
+    const file = await readFile(join(directory, "outbound_proxy.json"), "utf8");
+    expect(file).not.toContain("global-secret");
+    expect(await stat(join(directory, ".env"))).toMatchObject({
+      mode: expect.any(Number),
+    });
+    await store.reload();
+    expect(store.getGlobalOutboundProxy()).toMatchObject({
+      managed: true,
+      enabled: true,
+      url: "http://global-user:global-secret@127.0.0.1:7898/",
+      hasAuth: true,
+    });
+  });
+
+  it("keeps proxy credentials bound to the committed public target during reload", async () => {
+    directory = await mkdtemp(join(tmpdir(), "loomic-proxy-snapshot-"));
+    const store = createRuntimeProviderConfigStore(directory);
+    await store.initialize([]);
+    const { connection } = await store.createConnection({
+      providerId: "fixture",
+      protocol: "chat-completions",
+      baseUrl: "https://provider.example/v1",
+      capabilities: ["chat"],
+      models: [],
+      enabled: true,
+      proxy: { mode: "custom", url: "http://user:old@127.0.0.1:7897" },
+    });
+    await store.setGlobalOutboundProxy({
+      enabled: true,
+      url: "http://user:old@127.0.0.1:7898",
+    });
+    const envFile = join(directory, ".env");
+    const env = await readFile(envFile, "utf8");
+    await writeFile(
+      envFile,
+      env
+        .replaceAll("user:old@127.0.0.1:7897", "user:new@127.0.0.1:7907")
+        .replaceAll("user:old@127.0.0.1:7898", "user:new@127.0.0.1:7908"),
+    );
+    await store.reload();
+    expect(
+      store
+        .getConnections()
+        .find((c) => c.connectionId === connection.connectionId)?.proxy?.url,
+    ).toBe("http://127.0.0.1:7897");
+    expect(store.getGlobalOutboundProxy().url).toBe("http://127.0.0.1:7898");
+    await writeFile(envFile, env);
+    await store.reload();
+    expect(
+      store
+        .getConnections()
+        .find((c) => c.connectionId === connection.connectionId)?.proxy?.url,
+    ).toContain("user:old@");
+    expect(store.getGlobalOutboundProxy().url).toContain("user:old@");
+  });
+
   it("keeps settings for unavailable protocols without activating them", async () => {
     directory = await mkdtemp(join(tmpdir(), "loomic-unknown-protocol-"));
     const initial = createRuntimeProviderConfigStore(directory);

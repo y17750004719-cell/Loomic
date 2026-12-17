@@ -5,6 +5,7 @@ import {
   ProviderApiKeyField,
   ProviderModelsField,
 } from "@/components/providers/provider-fields";
+import { ProviderProxyFields } from "@/components/providers/provider-proxy-fields";
 import { Button } from "@/components/ui/button";
 import {
   type ConfirmDialogOptions,
@@ -37,6 +38,7 @@ type SettingsProps = {
   onSave: (values: ProviderSettingsPatch[]) => Promise<void>;
 };
 type AddonRequestSettingsProps = SettingsProps & {
+  ProviderProxyFields: typeof ProviderProxyFields;
   request: <T>(path: string, body?: unknown) => Promise<T>;
   confirm: (options: ConfirmDialogOptions) => Promise<boolean>;
 };
@@ -84,7 +86,12 @@ function discoverSettings() {
             Fragment,
             null,
             dialog,
-            createElement(Form, { ...props, request, confirm }),
+            createElement(Form, {
+              ...props,
+              request,
+              confirm,
+              ProviderProxyFields,
+            }),
           );
         },
       };

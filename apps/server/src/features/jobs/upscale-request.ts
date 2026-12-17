@@ -5,6 +5,8 @@ import {
 import {
   IMAGE_RATIOS,
   type ImageModelCapabilities,
+  type ImageUpscaleResolution,
+  isUpscaleResolutionSupported,
   supportsImageUpscale,
 } from "@loomic/shared";
 import type { ImageGenerateParams } from "../../generation/types.js";
@@ -50,6 +52,7 @@ export function buildUpscaleGenerateParams(
   params: ImageGenerateParams,
   image: { dataUrl: string; width: number; height: number },
   capabilities: ImageModelCapabilities | undefined,
+  requestedResolution?: ImageUpscaleResolution,
 ): ImageGenerateParams {
   if (!supportsImageUpscale(capabilities))
     throw new GenerationError(
@@ -79,18 +82,66 @@ export function buildUpscaleGenerateParams(
       : {}),
   };
   const { width, height } = image;
+  if (
+    requestedResolution &&
+    !isUpscaleResolutionSupported(capabilities, requestedResolution)
+  )
+    throw new GenerationError(
+      "image",
+      "invalid_input",
+      `该模型不支持 ${requestedResolution.toUpperCase()} 清晰度。`,
+    );
   if (capabilities.customSize) {
-    const scale = 4096 / Math.max(width, height);
+    const targetBounds = requestedResolution
+      ? {
+          ...capabilities.customSize,
+          maxEdge: Math.min(
+            capabilities.customSize.maxEdge,
+            requestedResolution === "2k"
+              ? 2048
+              : requestedResolution === "4k"
+                ? 4096
+                : 8192,
+          ),
+          maxArea: Math.min(
+            capabilities.customSize.maxArea,
+            requestedResolution === "2k"
+              ? 4_194_304
+              : requestedResolution === "4k"
+                ? 16_777_216
+                : 67_108_864,
+          ),
+        }
+      : {
+          ...capabilities.customSize,
+          maxEdge: Math.min(4096, capabilities.customSize.maxEdge),
+        };
+    const scale = targetBounds.maxEdge / Math.max(width, height);
     const fitted = fitRegionSizeToBounds(
       width * scale,
       height * scale,
-      capabilities.customSize,
+      targetBounds,
     );
     if (fitted) return { ...result, size: `${fitted.width}x${fitted.height}` };
     if (capabilities.resolutions.includes("auto"))
       return { ...result, resolution: "auto" };
   } else if (capabilities.exactSizes?.length) {
-    const size = pickHighestExactSize(width, height, capabilities.exactSizes);
+    const maxEdge = requestedResolution
+      ? requestedResolution === "2k"
+        ? 2560
+        : requestedResolution === "4k"
+          ? 4096
+          : 8192
+      : Number.POSITIVE_INFINITY;
+    const candidates = requestedResolution
+      ? capabilities.exactSizes.filter((value) => {
+          const match = /^(\d+)x(\d+)$/i.exec(value);
+          return (
+            match && Math.max(Number(match[1]), Number(match[2])) <= maxEdge
+          );
+        })
+      : capabilities.exactSizes;
+    const size = pickHighestExactSize(width, height, candidates);
     if (size) return { ...result, size };
   }
   result.aspectRatio = pickNearestAspectRatio(
@@ -100,7 +151,11 @@ export function buildUpscaleGenerateParams(
       ? capabilities.aspectRatios
       : Object.values(IMAGE_RATIOS),
   );
-  const tier = pickHighestUpscaleResolution(capabilities.resolutions);
+  const tier = requestedResolution
+    ? capabilities.resolutions.find(
+        (value) => value.toLowerCase() === requestedResolution,
+      )
+    : pickHighestUpscaleResolution(capabilities.resolutions);
   if (tier !== undefined) result.resolution = tier;
   return result;
 }

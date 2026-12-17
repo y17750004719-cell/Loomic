@@ -34,6 +34,7 @@ export function ZhenzhenSettingsForm({
 }) {
   const {
     Button,
+    ProviderProxyFields,
     ProviderApiKeyField,
     ProviderModelsField,
     parseModelListText,
@@ -44,6 +45,9 @@ export function ZhenzhenSettingsForm({
   } = host;
   const connection = connections.find((item) => item.hasKey);
   const [apiKey, setApiKey] = useState("");
+  const [proxy, setProxy] = useState(
+    connection?.proxy ?? { mode: "inherit" as const },
+  );
   const [clearApiKey, setClearApiKey] = useState(false);
   const [modelText, setModelText] = useState(
     (connections.length
@@ -139,6 +143,7 @@ export function ZhenzhenSettingsForm({
             Boolean(enabled[config.connectionId]) &&
             !(clearApiKey && !apiKey.trim()),
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          ...(proxy.mode !== "inherit" ? { proxy } : {}),
           ...(clearApiKey && !apiKey.trim() ? { clearApiKey: true } : {}),
         })),
       );
@@ -226,6 +231,12 @@ export function ZhenzhenSettingsForm({
           </p>
         </div>
       </header>
+      {connection && ProviderProxyFields ? (
+        <ProviderProxyFields
+          connection={{ ...connection, proxy, apiKey }}
+          onChange={setProxy}
+        />
+      ) : null}
       <ProviderApiKeyField
         id="zhenzhen-api-key"
         value={apiKey}

@@ -10,7 +10,12 @@ import type { WorkflowNode } from "../types";
 import { resolveIncomingNodeReferences } from "./reference-order";
 
 function isImageGenerator(node: WorkflowNode) {
-  if (node.type === "image-generator") return true;
+  if (
+    ["image-generator", "midjourney-generator", "midjourney-result"].includes(
+      node.type,
+    )
+  )
+    return true;
   const addon = getAddonNode(node.type);
   return (
     addon?.canvasFrame === "generation" &&

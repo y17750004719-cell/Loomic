@@ -103,6 +103,10 @@ export type ProviderProtocol = string;
 export type ProviderCapability = "chat" | "image" | "video" | "workflow";
 
 export type ProviderConnection = {
+  midjourneyConfig?:
+    | import("@loomic/shared").MidjourneyConnectionConfig
+    | undefined;
+  proxy?: import("@loomic/shared").ProviderProxyConfig | undefined;
   displayName?: string | undefined;
   modelRules?: ModelRules | undefined;
   modelContexts?: Record<string, ModelContext> | undefined;
@@ -132,6 +136,7 @@ export type ServerEnv = {
   skillsRoot?: string;
   webOrigin: string;
   workerImageConcurrency?: number;
+  workerMidjourneyConcurrency?: number | undefined;
   workerVideoConcurrency?: number;
   workerId?: string;
   workerPollIntervalMs?: number;
@@ -211,6 +216,17 @@ export function loadServerEnv(
     localStorageRoot,
     ...(skillsRoot ? { skillsRoot } : {}),
     ...(workerImageConcurrency ? { workerImageConcurrency } : {}),
+    ...(positiveWorkerInteger(
+      overrides.workerMidjourneyConcurrency ??
+        source.WORKER_MIDJOURNEY_CONCURRENCY,
+    )
+      ? {
+          workerMidjourneyConcurrency: positiveWorkerInteger(
+            overrides.workerMidjourneyConcurrency ??
+              source.WORKER_MIDJOURNEY_CONCURRENCY,
+          ),
+        }
+      : {}),
     ...(workerVideoConcurrency ? { workerVideoConcurrency } : {}),
     ...(workerId ? { workerId } : {}),
     ...(workerPollIntervalMs ? { workerPollIntervalMs } : {}),

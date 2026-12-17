@@ -25,6 +25,7 @@ import {
   pollProviderPrediction,
   predictionFields,
   restoreExecutorMedia,
+  retryTransientDownload,
   submissionFields,
   writeGeneratedBuffer,
 } from "./executor-shared.js";
@@ -44,10 +45,12 @@ import type {
 } from "../../../generation/types.js";
 import {
   downloadImageBuffer,
+  extractProviderErrorStatus,
   getImageDimensions,
   getPredictionOutputUrl,
   invokeProvider,
 } from "../../../generation/utils.js";
+import { runWithOutboundProxy } from "../../../net/outbound-proxy.js";
 import { structuredLogger } from "../../../utils/structured-logger.js";
 import { localAssetUrl } from "../../uploads/upload-service.js";
 import {
@@ -271,6 +274,11 @@ registerExecutor(
         prompt: input.note,
         ...input.options,
       };
+      const layerProxy = ctx.env.providerConnections.find(
+        (connection) =>
+          connection.providerId === modelInfo.providerId &&
+          connection.connectionId === modelInfo.connectionId,
+      )?.proxy;
       const assets = layerFrameAssets(admin, ctx.env, {
         userId: jobRow.created_by,
         workspaceId: jobRow.workspace_id,
@@ -341,13 +349,33 @@ registerExecutor(
             );
             dimensions = prepared;
             ctx.signal?.throwIfAborted();
+            const prepareLayer =
+              provider.prepareLayerDecompositionPrediction?.bind(provider);
+            const predictionParams = prepareLayer
+              ? await invokeProvider(ctx.signal, () =>
+                  runWithOutboundProxy(layerProxy, () =>
+                    prepareLayer({
+                      ...providerParams,
+                      image: prepared.dataUrl,
+                      ...(ctx.signal ? { signal: ctx.signal } : {}),
+                    }),
+                  ),
+                )
+              : {
+                  ...providerParams,
+                  image: prepared.dataUrl,
+                  ...(ctx.signal ? { signal: ctx.signal } : {}),
+                };
+            ctx.signal?.throwIfAborted();
             await beginSubmission();
             ctx.signal?.throwIfAborted();
             try {
               // Persist the paid task ID even if local cancellation arrives during submission.
-              const prediction = await createLayerDecompositionPrediction.call(
-                provider,
-                { ...providerParams, image: prepared.dataUrl },
+              const prediction = await runWithOutboundProxy(layerProxy, () =>
+                createLayerDecompositionPrediction.call(
+                  provider,
+                  predictionParams,
+                ),
               );
               predictionId = prediction.id;
             } catch (error) {
@@ -385,6 +413,7 @@ registerExecutor(
             aspectRatio ? { ...dimensions, aspectRatio } : dimensions,
             layers,
             ctx.signal,
+            ...(layerProxy ? [layerProxy] : []),
           );
         }
         if (
@@ -410,7 +439,11 @@ registerExecutor(
             );
           },
           ctx.signal,
-          aspectRatio ? { ...preparation, aspectRatio } : preparation,
+          {
+            ...preparation,
+            ...(aspectRatio ? { aspectRatio } : {}),
+            ...(layerProxy ? { proxy: layerProxy } : {}),
+          },
         );
       } finally {
         clearInterval(heartbeat);
@@ -449,6 +482,10 @@ registerExecutor(
       );
     const providerName =
       (jobRow.vendor_name as string | null) ?? resolveImageProviderName(model);
+    const providerConnection = ctx.env.providerConnections?.find(
+      (connection) =>
+        `${connection.providerId}/${connection.connectionId}` === providerName,
+    );
     const editProvider = edit
       ? eraseProvider(ctx.env, edit.binding, edit.operation)
       : undefined;
@@ -524,6 +561,7 @@ registerExecutor(
             params,
             image,
             editProvider?.modelInfo.imageCapabilities,
+            edit.resolution,
           );
           structuredLogger.info("image_upscale_params_resolved", {
             jobId,
@@ -532,6 +570,7 @@ registerExecutor(
             height: image.height,
             size: params.size,
             resolution: params.resolution,
+            requestedResolution: edit.resolution,
             aspectRatio: params.aspectRatio,
           });
         }
@@ -623,6 +662,16 @@ registerExecutor(
           );
         }
 
+        ctx.signal?.throwIfAborted();
+        if (ctx.signal) params.signal = ctx.signal;
+        if (provider.preparePrediction && provider.createPrediction)
+          params = await invokeProvider(ctx.signal, () =>
+            runWithOutboundProxy(
+              providerConnection?.proxy,
+              () =>
+                provider.preparePrediction?.(params) ?? Promise.resolve(params),
+            ),
+          );
         if (ctx.beginSubmission)
           await ctx.beginSubmission(
             providerName,
@@ -657,7 +706,9 @@ registerExecutor(
           let prediction: AsyncImagePrediction;
           try {
             prediction = await invokeProvider(ctx.signal, () =>
-              createPrediction(params),
+              runWithOutboundProxy(providerConnection?.proxy, () =>
+                createPrediction(params),
+              ),
             );
           } catch (error) {
             throw new ImageJobError(
@@ -683,13 +734,50 @@ registerExecutor(
           let result: GeneratedImage;
           try {
             result = await invokeProvider(ctx.signal, () =>
-              provider.generate(params),
+              runWithOutboundProxy(providerConnection?.proxy, () =>
+                provider.generate(params),
+              ),
             );
           } catch (error) {
+            ctx.signal?.throwIfAborted();
+            const cause =
+              error && typeof error === "object" && "cause" in error
+                ? error.cause
+                : undefined;
+            const status =
+              extractProviderErrorStatus(error) ??
+              extractProviderErrorStatus(cause);
+            const code =
+              error && typeof error === "object" && "code" in error
+                ? error.code
+                : undefined;
+            const deterministicCodes = new Set([
+              "invalid_input",
+              "unsupported_option",
+              "unsupported_format",
+              "unsupported_input",
+              "input_fetch_error",
+              "model_not_found",
+              "provider_not_found",
+              "safety_filter",
+              "invalid_output",
+            ]);
+            const uncertain =
+              status === 408 ||
+              (status !== undefined && status >= 500) ||
+              (status === undefined &&
+                !(
+                  typeof status === "number" &&
+                  status >= 400 &&
+                  status < 500
+                ) &&
+                !deterministicCodes.has(String(code)));
             throw new ImageJobError(
-              region ? "erase_provider_failed" : "provider_generation_failed",
-              region
-                ? `${editLabel}供应商请求失败，重新提交可能再次计费：${error instanceof Error ? error.message : String(error)}`
+              uncertain
+                ? "provider_recovery_unavailable"
+                : "provider_generation_failed",
+              uncertain
+                ? `${region ? `${editLabel}同步` : "同步生图"}请求结果未知（${model}），任务可能已受理并扣费，请先核对供应商记录后再重新生成：${error instanceof Error ? error.message : String(error)}`
                 : `供应商生图失败（${model}）：${error instanceof Error ? error.message : String(error)}`,
               { cause: error },
             );
@@ -783,12 +871,38 @@ registerExecutor(
       await cancellation?.observe("succeeded");
       let buffer: Buffer;
       try {
-        buffer = await downloadImageBuffer(
-          generated.url,
-          `Failed to download generated image from ${model}`,
+        const generatedOutput = generated;
+        buffer = await retryTransientDownload(
+          (attempt) =>
+            generatedOutput.url.startsWith("data:") || !ctx.downloadRemoteAsset
+              ? downloadImageBuffer(
+                  generatedOutput.url,
+                  `Failed to download generated image from ${model}`,
+                  ctx.signal,
+                )
+              : ctx.downloadRemoteAsset(generatedOutput.url, {
+                  maxBytes: 512 * 1024 * 1024,
+                  headersTimeoutMs: 30_000,
+                  idleTimeoutMs: 45_000,
+                  totalTimeoutMs: 300_000,
+                  logContext: { jobId, jobType: "image_generation", attempt },
+                  proxy: providerConnection?.proxy,
+                  ...(ctx.signal ? { signal: ctx.signal } : {}),
+                }),
           ctx.signal,
+          { logContext: { jobId, jobType: "image_generation" } },
         );
       } catch (error) {
+        if (
+          jobRow.vendor_prediction_id &&
+          [401, 403, 404, 410].includes(
+            Number((error as { statusCode?: number })?.statusCode),
+          )
+        )
+          await admin
+            .from("background_jobs")
+            .update({ vendor_output: null })
+            .eq("id", jobId);
         throw new ImageJobError(
           "image_download_failed",
           `图片下载失败：${error instanceof Error ? error.message : String(error)}`,

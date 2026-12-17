@@ -2,6 +2,7 @@ import type { AddonConnection } from "@loomic/addon-sdk";
 import type { JobPolicy } from "@loomic/addon-sdk";
 import type { FastifyInstance } from "fastify";
 import { connection, plugin } from "../addon.js";
+import { runningHubClient } from "./client.js";
 import { executeWorkflow } from "./executor.js";
 import type { RunningHubExecutorContext } from "./executor.js";
 import { workflowJobPolicy } from "./policy.js";
@@ -22,11 +23,23 @@ type Stored = Omit<AddonConnection, "capabilities" | "models"> & {
 };
 export const providerPlugin = {
   ...plugin,
+  testConnection(connection: AddonConnection, signal: AbortSignal) {
+    return runningHubClient(
+      connection.apiKey ?? "",
+      connection.fetchImpl,
+      10_000,
+      signal,
+    ).test();
+  },
   registerRoutes(app: FastifyInstance, options: RunningHubRouteOptions) {
     registerRunningHub(app, options);
   },
   registerExecutors(register: RegisterExecutor) {
-    register("workflow_run", executeWorkflow, workflowJobPolicy);
+    register(
+      "workflow_run",
+      executeWorkflow as unknown as Parameters<RegisterExecutor>[1],
+      workflowJobPolicy,
+    );
   },
   initializeConnections(current: Stored[]) {
     const existing = current.find(

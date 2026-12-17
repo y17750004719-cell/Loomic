@@ -22,7 +22,19 @@ export type SettingsPatch = Pick<
       SettingsConnection,
       "providerId" | "protocol" | "capabilities" | "models" | "enabled"
     >
-  > & { apiKey?: string; clearApiKey?: boolean };
+  > & {
+    apiKey?: string;
+    clearApiKey?: boolean;
+    proxy?:
+      | {
+          mode: "inherit" | "direct" | "custom";
+          url?: string | undefined;
+          hasAuth?: boolean | undefined;
+          displayUrl?: string | undefined;
+          clearAuth?: boolean | undefined;
+        }
+      | undefined;
+  };
 export interface FetchModelsResponse {
   total: number;
   models: Record<"chat" | "image" | "video", string[]>;
@@ -30,6 +42,16 @@ export interface FetchModelsResponse {
   failures: Array<{ connectionId: string; message: string }>;
 }
 export interface SettingsHost {
+  ProviderProxyFields?: ComponentType<{
+    connection: SettingsConnection & { apiKey?: string | undefined };
+    onChange(proxy: {
+      mode: "inherit" | "direct" | "custom";
+      url?: string | undefined;
+      hasAuth?: boolean | undefined;
+      displayUrl?: string | undefined;
+      clearAuth?: boolean | undefined;
+    }): void;
+  }>;
   Button: ComponentType<
     ButtonHTMLAttributes<HTMLButtonElement> & {
       variant?: "secondary" | "ghost" | "outline";

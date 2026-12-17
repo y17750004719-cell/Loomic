@@ -7,6 +7,12 @@ import type { WorkflowCanvasProps, WorkflowNode } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
 
 function hasPendingRun(node: WorkflowNode) {
+  if (
+    node.type === "image-generator" &&
+    !node.data.imageAction &&
+    node.data.mjRunKey
+  )
+    return true;
   if (!node.type || !getNodeDescriptor(node.type)?.jobType) return false;
   const descriptor = getNodeDescriptor(node.type);
   const addon = getAddonNode(node.type);
@@ -85,12 +91,21 @@ export function useWorkflowRecovery(
               ))
           )
             continue;
-          const pendingField = descriptor?.pendingField;
+          const pendingField =
+            current.type === "image-generator" &&
+            !node.data.imageAction &&
+            node.data.mjRunKey
+              ? "mjRunKey"
+              : descriptor?.pendingField;
           const samePending = pendingField
             ? (current.data as Record<string, unknown>)[pendingField] ===
               (node.data as Record<string, unknown>)[pendingField]
             : hasRecoverableStatus(current.data);
-          if (!hasRecoverableStatus(current.data) && !samePending) continue;
+          if (
+            current.data.mjRunKey !== node.data.mjRunKey ||
+            (!hasRecoverableStatus(current.data) && !samePending)
+          )
+            continue;
           const result = recovered.content.nodes.find(
             (item) => item.id === node.id,
           );
@@ -115,10 +130,18 @@ export function useWorkflowRecovery(
         }
       } catch (error) {
         if (cancelled) return;
-        for (const node of unresolved)
+        for (const node of unresolved) {
+          const current = nodesRef.current.find((item) => item.id === node.id);
+          if (
+            !current ||
+            current.data.jobId ||
+            current.data.mjRunKey !== node.data.mjRunKey
+          )
+            continue;
           updateNodeData(node.id, {
             error: sanitizeErrorMessage(error, "任务恢复暂时失败，正在重试。"),
           });
+        }
         retry = setTimeout(() => void recover(), 3000);
       }
     };

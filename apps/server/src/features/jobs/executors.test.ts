@@ -11,6 +11,7 @@ import {
   restoreExecutorMedia,
   writeGeneratedBuffer,
 } from "./executors/executor-shared.js";
+import { RemoteDownloadError } from "./safe-image-download.js";
 
 const mocks = vi.hoisted(() => ({
   applyWatermark: vi.fn(async (buffer: Buffer) => buffer),
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   imageMetadataFormat: "png" as string,
   imageMetadataWidth: 10,
   imageMetadataHeight: 20,
+  openRemoteAsset: vi.fn(),
   generateVideo: vi.fn(async () => ({
     durationSeconds: 3,
     height: 200,
@@ -131,6 +133,7 @@ import type {
   ImageGenerateParams,
   ImageProvider,
 } from "../../generation/types.js";
+import { currentConnectionProxy } from "../../net/outbound-proxy.js";
 import { getExecutor } from "./job-executor.js";
 import {
   executeLayerDecompositionJob,
@@ -148,6 +151,7 @@ const workspaceId = "00000000-0000-0000-0000-000000000022";
 let localStorageRoot: string;
 
 beforeEach(async () => {
+  mocks.downloadImageBuffer.mockClear();
   localStorageRoot = await mkdtemp(join(tmpdir(), "loomic-executor-fixture-"));
 });
 afterEach(async () => {
@@ -200,6 +204,7 @@ function context(
   admin: unknown,
   env: Record<string, unknown> = {},
   signal?: AbortSignal,
+  openRemoteAsset?: typeof mocks.openRemoteAsset,
 ) {
   return {
     env: { authMode: "local", localStorageRoot, port: 3001, ...env },
@@ -210,6 +215,7 @@ function context(
     queue: "generation",
     renewVt: vi.fn(async () => undefined),
     signal,
+    openRemoteAsset,
   } as never;
 }
 
@@ -296,6 +302,9 @@ describe("layer decomposition job executor", () => {
     const create = vi
       .fn<NonNullable<ImageProvider["createLayerDecompositionPrediction"]>>()
       .mockResolvedValue({ id: "layer-task", status: "starting" });
+    const prepareLayer = vi.fn<
+      NonNullable<ImageProvider["prepareLayerDecompositionPrediction"]>
+    >(async (params) => params);
     const get = vi
       .fn<NonNullable<ImageProvider["getLayerDecompositionPrediction"]>>()
       .mockResolvedValue({
@@ -311,6 +320,7 @@ describe("layer decomposition job executor", () => {
       models: [modelInfo],
       generate: vi.fn(),
       ...(cancelPrediction ? { cancelPrediction } : {}),
+      prepareLayerDecompositionPrediction: prepareLayer,
       ...(isAsync
         ? {
             createLayerDecompositionPrediction: create,
@@ -344,8 +354,49 @@ describe("layer decomposition job executor", () => {
     });
     readMetadata.mockResolvedValue(dimensions);
     finalize.mockResolvedValue(result);
-    return { executor, model, payload, name, create, get, decompose, env };
+    return {
+      executor,
+      model,
+      payload,
+      name,
+      create,
+      prepareLayer,
+      get,
+      decompose,
+      env,
+    };
   }
+
+  it("prepares layer input under its connection proxy and abort signal before submission", async () => {
+    const { executor, payload, create, prepareLayer, env } = fixture();
+    const controller = new AbortController();
+    const proxy = { mode: "custom" as const, url: "http://127.0.0.1:9" };
+    prepareLayer.mockImplementationOnce(async (params) => {
+      expect(currentConnectionProxy()).toEqual(proxy);
+      expect(params.signal).toBe(controller.signal);
+      controller.abort();
+      return params;
+    });
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient(payload),
+          {
+            ...env,
+            providerConnections: env.providerConnections.map((connection) => ({
+              ...connection,
+              proxy,
+            })),
+          },
+          controller.signal,
+        ),
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(prepareLayer).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
 
   it("persists the ID before polling and retries a transient query failure", async () => {
     vi.useFakeTimers();
@@ -1131,14 +1182,79 @@ describe("generation job executors", () => {
     expect(getPrediction).toHaveBeenCalledExactlyOnceWith("pred-1");
   });
 
-  it("reports download failures without calling the provider again", async () => {
+  it("retries a transient saved-image download without resubmitting the provider task", async () => {
     const generate = vi.fn();
     vi.mocked(getImageProvider).mockReturnValueOnce({
       name: "image-provider",
       models: [],
       generate,
     });
-    mocks.downloadImageBuffer.mockRejectedValueOnce(new Error("CDN offline"));
+    const downloadRemoteAsset = vi
+      .fn(async () => Buffer.from("image"))
+      .mockRejectedValueOnce(
+        new RemoteDownloadError("download_idle_timeout", "idle"),
+      )
+      .mockRejectedValueOnce(
+        new RemoteDownloadError("download_stream_reset", "reset"),
+      );
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    await expect(
+      executor(
+        jobId,
+        {},
+        Object.assign(
+          context(
+            adminClient(
+              { prompt: "make it" },
+              {
+                vendor_output: {
+                  url: "https://provider/image.png",
+                  mime_type: "image/png",
+                  width: 10,
+                  height: 20,
+                },
+              },
+            ),
+          ),
+          { downloadRemoteAsset },
+        ),
+      ),
+    ).resolves.toMatchObject({ asset_id: "asset-1" });
+    expect(downloadRemoteAsset).toHaveBeenCalledTimes(3);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      expect(downloadRemoteAsset).toHaveBeenNthCalledWith(
+        attempt,
+        "https://provider/image.png",
+        expect.objectContaining({
+          headersTimeoutMs: 30_000,
+          idleTimeoutMs: 45_000,
+          totalTimeoutMs: 300_000,
+          logContext: { jobId, jobType: "image_generation", attempt },
+        }),
+      );
+    }
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "download_total_timeout",
+    "download_too_large",
+    "download_http_error",
+  ] as const)("does not retry a saved-image %s or resubmit", async (code) => {
+    const generate = vi.fn();
+    vi.mocked(getImageProvider).mockReturnValueOnce({
+      name: "image-provider",
+      models: [],
+      generate,
+    });
+    mocks.downloadImageBuffer.mockRejectedValueOnce(
+      new RemoteDownloadError(
+        code,
+        "fixture download error",
+        code === "download_http_error" ? { statusCode: 404 } : {},
+      ),
+    );
     const executor = getExecutor("image_generation");
     assert(executor);
     await expect(
@@ -1159,11 +1275,118 @@ describe("generation job executors", () => {
           ),
         ),
       ),
-    ).rejects.toMatchObject({
-      code: "image_download_failed",
-      message: "图片下载失败：CDN offline",
-    });
+    ).rejects.toMatchObject({ code: "image_download_failed" });
+    expect(mocks.downloadImageBuffer).toHaveBeenCalledOnce();
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "deterministic HTTP 400 rejection",
+      { status: 400 },
+      "provider_generation_failed",
+    ],
+    [
+      "uncertain HTTP 408 response",
+      { status: 408 },
+      "provider_recovery_unavailable",
+    ],
+    [
+      "uncertain HTTP 503 response",
+      { status: 503 },
+      "provider_recovery_unavailable",
+    ],
+    [
+      "uncertain network reset",
+      { code: "ECONNRESET" },
+      "provider_recovery_unavailable",
+    ],
+    [
+      "safety-filter rejection",
+      { code: "safety_filter" },
+      "provider_generation_failed",
+    ],
+  ])(
+    "classifies synchronous generation failures from %s",
+    async (_label, details, code) => {
+      mocks.imageProviderGenerate.mockRejectedValueOnce(
+        Object.assign(new Error("provider failure"), details),
+      );
+      vi.mocked(getImageProvider).mockReturnValueOnce({
+        name: "image-provider",
+        models: [],
+        generate: mocks.imageProviderGenerate,
+      });
+      const executor = getExecutor("image_generation");
+      assert(executor);
+      await expect(
+        executor(jobId, {}, context(adminClient({ prompt: "make it" }))),
+      ).rejects.toMatchObject({ code });
+    },
+  );
+
+  it("propagates an active provider cancellation without marking the receipt unknown", async () => {
+    const controller = new AbortController();
+    mocks.imageProviderGenerate.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error("provider request interrupted locally");
+    });
+    vi.mocked(getImageProvider).mockReturnValueOnce({
+      name: "image-provider",
+      models: [],
+      generate: mocks.imageProviderGenerate,
+    });
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(adminClient({ prompt: "make it" }), {}, controller.signal),
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("runs image preparation with the connection proxy and signal", async () => {
+    const controller = new AbortController();
+    const prepare = vi.fn(async (params: ImageGenerateParams) => {
+      expect(currentConnectionProxy()?.mode).toBe("custom");
+      expect(params.signal).toBe(controller.signal);
+      controller.abort();
+      return params;
+    });
+    const provider = {
+      name: "image-provider",
+      models: [],
+      preparePrediction: prepare,
+      createPrediction: vi.fn(),
+      getPrediction: vi.fn(),
+      generate: vi.fn(),
+    };
+    vi.mocked(getImageProvider).mockReturnValueOnce(provider);
+    const executor = getExecutor("image_generation");
+    assert(executor);
+    await expect(
+      executor(
+        jobId,
+        {},
+        context(
+          adminClient({ prompt: "make it", model: "image-model" }),
+          {
+            providerConnections: [
+              {
+                providerId: "",
+                connectionId: "image-provider",
+                proxy: { mode: "custom", url: "http://127.0.0.1:9" },
+              },
+            ],
+          },
+          controller.signal,
+        ),
+      ),
+    ).rejects.toThrow();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(provider.createPrediction).not.toHaveBeenCalled();
   });
 
   it("stops an expired prediction after the original 30 minute deadline", async () => {
@@ -1561,6 +1784,7 @@ describe("remote video downloads", () => {
     const admin = Object.assign(adminClient({ prompt: "animate" }), {
       database: client.database,
     });
+    const open = mocks.openRemoteAsset.mockResolvedValue(response);
     generateVideo.mockResolvedValueOnce({
       url,
       mimeType: "video/mp4",
@@ -1568,20 +1792,31 @@ describe("remote video downloads", () => {
       height: 200,
       durationSeconds: 3,
     });
-    const fetch = vi.fn().mockResolvedValueOnce(response);
-    vi.stubGlobal("fetch", fetch);
     try {
       return await executor(
         jobId,
         {},
-        context(admin, { localStorageRoot: storage }, signal),
+        context(
+          admin,
+          { localStorageRoot: storage },
+          signal,
+          mocks.openRemoteAsset,
+        ),
       );
     } finally {
-      vi.unstubAllGlobals();
       closeSqlite(localStorageRoot);
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(url, {
-        signal: expect.any(AbortSignal),
-      });
+      expect(open).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({
+          ...(signal ? { signal } : {}),
+          headersTimeoutMs: 30_000,
+          idleTimeoutMs: 60_000,
+          totalTimeoutMs: 600_000,
+          logContext: { jobId, jobType: "video_generation", attempt: 1 },
+        }),
+      );
+      open.mockReset();
     }
   }
 
@@ -1705,11 +1940,17 @@ it("resumes a persisted video download after restart without resubmission or dup
     .mockReturnValueOnce([{ ...profile, id: model, provider: provider.name }])
     .mockReturnValueOnce([{ ...profile, id: model, provider: provider.name }])
     .mockReturnValueOnce([{ ...profile, id: model, provider: provider.name }]);
-  const download = vi
-    .fn<typeof fetch>()
-    .mockRejectedValueOnce(new Error("Connection reset"))
-    .mockImplementation(async () => new Response(Buffer.from("video")));
-  vi.stubGlobal("fetch", download);
+  const open = mocks.openRemoteAsset
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Connection reset"), { code: "ECONNRESET" }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Connection reset"), { code: "ECONNRESET" }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Connection reset"), { code: "ECONNRESET" }),
+    )
+    .mockResolvedValue(new Response(Buffer.from("video")));
   const queue = createFileQueue(root);
   try {
     const client = createLocalClient(env);
@@ -1749,6 +1990,7 @@ it("resumes a persisted video download after restart without resubmission or dup
       queue: "video_generation_jobs",
       msgId: message.msg_id,
       renewVt: async () => {},
+      openRemoteAsset: mocks.openRemoteAsset,
     };
     await processMessage("video_generation_jobs", message, ctx, "test");
     const interrupted = await service.getJobAdmin(job.id);
@@ -1774,6 +2016,7 @@ it("resumes a persisted video download after restart without resubmission or dup
       ...ctx,
       jobService: resumedService,
       getAdminClient: () => reopened,
+      openRemoteAsset: mocks.openRemoteAsset,
     };
     await processMessage(
       "video_generation_jobs",
@@ -1791,10 +2034,7 @@ it("resumes a persisted video download after restart without resubmission or dup
     expect(
       JSON.parse(String(vendorFetch.mock.calls[0]?.[1]?.body)),
     ).toMatchObject({ model: profile.model });
-    expect(download).toHaveBeenCalledTimes(2);
-    const executor = getExecutor("video_generation");
-    assert(executor);
-    await executor(job.id, {}, resumedContext);
+    expect(open).toHaveBeenCalledTimes(4);
     expect(vendorFetch).toHaveBeenCalledTimes(2);
     expect(reopened.database.rows("asset_objects")).toHaveLength(1);
     const stored = await reopened
@@ -1820,6 +2060,7 @@ it("resumes a persisted video download after restart without resubmission or dup
     });
     const content = stored.data?.content as { nodes: unknown[] };
     expect(content.nodes).toHaveLength(1);
+    open.mockReset();
   } finally {
     vi.unstubAllGlobals();
     vi.mocked(getVideoProvider).mockImplementation(

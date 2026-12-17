@@ -17,6 +17,7 @@ export function FieldControl({
   images = [],
   connected,
   mediaHint = "选择素材或接线",
+  disabled = false,
 }: {
   id: string;
   field: Field;
@@ -25,6 +26,7 @@ export function FieldControl({
   images?: readonly { assetId: string; label: string }[];
   connected?: string | undefined;
   mediaHint?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="grid gap-1">
@@ -35,9 +37,9 @@ export function FieldControl({
       {isMedia(field) ? (
         <select
           id={id}
+          disabled={disabled || !!connected}
           className={inputClass}
           value={connected ? "" : String(value ?? "")}
-          disabled={!!connected}
           onChange={(event) => set(event.target.value)}
         >
           <option value="">
@@ -52,6 +54,7 @@ export function FieldControl({
       ) : field.kind === "select" ? (
         <select
           id={id}
+          disabled={disabled}
           className={inputClass}
           value={String(value ?? "")}
           onChange={(event) => set(event.target.value || undefined)}
@@ -66,6 +69,7 @@ export function FieldControl({
       ) : field.kind === "boolean" ? (
         <input
           id={id}
+          disabled={disabled}
           type="checkbox"
           checked={value === true}
           onChange={(event) => set(event.currentTarget.checked)}
@@ -73,6 +77,7 @@ export function FieldControl({
       ) : field.multiline ? (
         <textarea
           id={id}
+          disabled={disabled}
           className={inputClass}
           rows={3}
           maxLength={field.maxLength}
@@ -82,6 +87,7 @@ export function FieldControl({
       ) : (
         <input
           id={id}
+          disabled={disabled}
           className={inputClass}
           type={field.kind === "number" ? "number" : "text"}
           min={field.min}

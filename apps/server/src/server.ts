@@ -1,15 +1,5 @@
-import { bootstrap } from "global-agent";
 import { closeSqlite } from "./database/sqlite-connection.js";
 import { MediaPersistenceService } from "./features/uploads/media-persistence-service.js";
-
-// Enable HTTP proxy for all outbound requests if http_proxy / https_proxy is set
-bootstrap();
-
-// Native fetch() proxy — needed for @google/generative-ai SDK
-if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
-  const { ProxyAgent, setGlobalDispatcher } = await import("undici");
-  setGlobalDispatcher(new ProxyAgent(process.env.GLOBAL_AGENT_HTTP_PROXY));
-}
 
 import { buildApp } from "./app.js";
 import { loadServerEnv } from "./config/env.js";
@@ -19,6 +9,10 @@ import { createAgentRunMetadataService } from "./features/agent-runs/agent-run-s
 import { createViewerService } from "./features/bootstrap/ensure-user-foundation.js";
 import { startCleanupJobs } from "./features/cleanup/scheduled-cleanup.js";
 import { createLocalClient } from "./local-client.js";
+import {
+  installOutboundProxyDispatcher,
+  setRuntimeGlobalOutboundProxy,
+} from "./net/outbound-proxy.js";
 import { structuredLogger } from "./utils/structured-logger.js";
 
 const initialEnv = loadServerEnv();
@@ -26,6 +20,11 @@ const providerSettingsStore = createRuntimeProviderConfigStore(
   initialEnv.dataRoot,
 );
 await providerSettingsStore.initialize(initialEnv.providerConnections);
+setRuntimeGlobalOutboundProxy(
+  providerSettingsStore.getGlobalOutboundProxy(),
+  initialEnv.port,
+);
+installOutboundProxyDispatcher();
 const env = loadServerEnv({
   providerConnections: providerSettingsStore.getActiveConnections(),
 });

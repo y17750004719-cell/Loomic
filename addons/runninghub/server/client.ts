@@ -125,26 +125,34 @@ const querySchema = z.object({
     .nullish(),
   errorCode: z.union([z.string(), z.number()]).nullish(),
 });
-export function runningHubClient(key: string, transport: typeof fetch = fetch) {
+export function runningHubClient(
+  key: string,
+  transport: typeof fetch = fetch,
+  timeoutMs = 60_000,
+  signal?: AbortSignal,
+) {
   async function request(
     path: string,
     body?: FormData | Record<string, unknown>,
   ) {
+    signal?.throwIfAborted();
     const form = body instanceof FormData;
+    const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
       response = await transport(connection.baseUrl + path, {
         method: body ? "POST" : "GET",
         redirect: "error",
-        signal: AbortSignal.timeout(60000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: {
           Authorization: `Bearer ${key}`,
           ...(body && !form ? { "Content-Type": "application/json" } : {}),
         },
         ...(body ? { body: form ? body : JSON.stringify(body) } : {}),
       });
-    } catch {
-      throw new TypeError("无法连接 RunningHub，请稍后重试。");
+    } catch (cause) {
+      signal?.throwIfAborted();
+      throw new TypeError("无法连接 RunningHub，请稍后重试。", { cause });
     }
     if (!response.ok)
       throw Object.assign(new Error(`RunningHub HTTP ${response.status}`), {

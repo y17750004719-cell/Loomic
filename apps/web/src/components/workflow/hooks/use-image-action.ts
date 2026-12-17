@@ -122,6 +122,9 @@ export function useImageAction(
                     nodeId,
                     imageAssetId: action.imageAssetId,
                     binding,
+                    ...(action.resolution
+                      ? { resolution: action.resolution }
+                      : {}),
                     note: action.note ?? "",
                     requestId: idempotencyKey,
                   })
@@ -135,7 +138,7 @@ export function useImageAction(
                       nodeId,
                       imageAssetId: action.imageAssetId,
                       expand: action.expand,
-                      ...(action.resolution
+                      ...(action.resolution && action.resolution !== "8k"
                         ? { resolution: action.resolution }
                         : {}),
                       binding,
@@ -150,6 +153,7 @@ export function useImageAction(
                     imageAssetId: action.imageAssetId,
                     maskAssetId: action.maskAssetId,
                     expand: action.expand,
+                    params: action.params,
                     note: action.note,
                     idempotencyKey,
                   });

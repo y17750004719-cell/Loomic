@@ -14,6 +14,7 @@ import {
   createProviderConnection,
   deleteProviderConnection,
   fetchProviderSettings,
+  updateGlobalProxy,
   updateProviderSettings,
 } from "@/lib/provider-settings-api";
 import { providerAddons } from "@/providers/addons";
@@ -27,6 +28,10 @@ import {
   ConnectionForm,
   type ProviderFormData,
 } from "./providers/connection-form";
+import {
+  GlobalProxyCard,
+  ProviderProxyFields,
+} from "./providers/provider-proxy-fields";
 
 type Protocol = ProviderSettingsConnection["protocol"];
 type ViewMode = "list" | "edit" | "create";
@@ -52,6 +57,13 @@ export function ProviderSection() {
     [],
   );
   const [builtinProviderIds, setBuiltinProviderIds] = useState<string[]>([]);
+  const [globalProxy, setGlobalProxy] = useState<{
+    managed?: boolean | undefined;
+    enabled: boolean;
+    url?: string | undefined;
+    hasAuth?: boolean | undefined;
+    envProxyLabel?: string | undefined;
+  }>({ enabled: false });
   const [selectedProviderId, setSelectedProviderId] =
     useState<string>(DEEPSEEK_BUILTIN_KEY);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -131,10 +143,14 @@ export function ProviderSection() {
     if (!token) return;
     let current = true;
     fetchProviderSettings(token)
-      .then(({ providers, builtinProviderIds }) => {
+      .then(({ providers, builtinProviderIds, globalProxy, envProxyLabel }) => {
         if (!current) return;
         setConnections(providers);
         setBuiltinProviderIds(builtinProviderIds);
+        setGlobalProxy({
+          ...(globalProxy ?? { enabled: false }),
+          envProxyLabel,
+        });
         const first = providers[0];
         setSelectedProviderId(
           first?.isBuiltin
@@ -195,6 +211,8 @@ export function ProviderSection() {
       providerId: connection.providerId,
       newProvider: false,
       protocol: connection.protocol,
+      midjourneyConfig: connection.midjourneyConfig,
+      proxy: connection.proxy,
       baseUrl: connection.baseUrl,
       apiKey: "",
       clearApiKey: false,
@@ -223,6 +241,15 @@ export function ProviderSection() {
       connectionId: formData.connectionId,
       baseUrl: formData.baseUrl.trim(),
       protocol: formData.protocol,
+      ...(formData.proxy ? { proxy: formData.proxy } : {}),
+      ...(formData.protocol === "midjourney-proxy"
+        ? {
+            midjourneyConfig: formData.midjourneyConfig ?? {
+              authMode: "bearer" as const,
+              defaultSpeedMode: "default" as const,
+            },
+          }
+        : {}),
       capabilities: formData.capabilities,
       models,
       modelRules: formData.modelRules ?? {},
@@ -365,6 +392,14 @@ export function ProviderSection() {
       </aside>
 
       <main className="min-w-0 flex-1">
+        <GlobalProxyCard
+          value={globalProxy}
+          onSave={async (value) => {
+            if (!token) throw new Error("请先登录。");
+            const result = await updateGlobalProxy(token, value);
+            setGlobalProxy(result.globalProxy);
+          }}
+        />
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading providers...</p>
         ) : null}
@@ -385,6 +420,7 @@ export function ProviderSection() {
             key={selectedConnections[0]?.connectionId ?? "deepseek-new"}
             connection={selectedConnections[0]}
             token={token}
+            ProxyFields={ProviderProxyFields}
             onSave={async (values) => {
               if (!token) throw new Error("Sign in to save provider settings.");
               const result = await updateProviderSettings(token, [
@@ -396,6 +432,11 @@ export function ProviderSection() {
                   capabilities: ["chat"],
                   models: values.models,
                   enabled: values.enabled,
+                  ...(values.proxy &&
+                  (values.proxy.mode !== "inherit" ||
+                    selectedConnections[0]?.proxy)
+                    ? { proxy: values.proxy }
+                    : {}),
                   webToolsEnabled: values.webToolsEnabled,
                   ...(values.apiKey ? { apiKey: values.apiKey } : {}),
                   ...(values.clearApiKey ? { clearApiKey: true } : {}),

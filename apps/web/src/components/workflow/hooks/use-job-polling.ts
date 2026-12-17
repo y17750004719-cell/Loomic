@@ -9,10 +9,25 @@ import {
   type BackgroundJob,
   isJobTerminal,
   layerDecompositionJobResultSchema,
+  mjResultSchema,
 } from "@loomic/shared";
 import { useCallback, useEffect, useRef } from "react";
-import type { WorkflowOutput } from "../types";
+import type { WorkflowNode, WorkflowOutput } from "../types";
 import type { WorkflowGraph } from "./use-workflow-graph";
+const uncertainSubmissionCodes = new Set([
+  "provider_recovery_unavailable",
+  "provider_submit_failed",
+  "erase_provider_failed",
+]);
+
+function outputsWithLegacyMidjourney(node: WorkflowNode | undefined) {
+  const data = node?.data;
+  return (data?.outputs ?? []).map((output) =>
+    data?.mjResult && output.jobId === data.originJobId && !output.mjResult
+      ? { ...output, mjResult: data.mjResult }
+      : output,
+  );
+}
 
 export function useJobPolling(
   accessToken: string,
@@ -29,6 +44,105 @@ export function useJobPolling(
         (node) => node.id === nodeId && node.data.jobId === job.id,
       );
       if (!node) return;
+      const isUncertainFailure =
+        isJobTerminal(job) &&
+        job.status !== "succeeded" &&
+        uncertainSubmissionCodes.has(job.error_code ?? "");
+      const failurePatch = (fallback: string) => ({
+        ...(isUncertainFailure ? { uncertainJobId: job.id } : {}),
+        error: sanitizeErrorMessage(
+          job.error_message,
+          isUncertainFailure
+            ? "供应商可能已受理并扣费。请先核对远端任务，确认后再重新生成。"
+            : fallback,
+        ),
+      });
+      if (job.job_type === "midjourney_generation") {
+        if (!isJobTerminal(job)) {
+          const downloading =
+            job.status === "running" &&
+            (job.result?.stage === "downloading" ||
+              Boolean(
+                job.generation_completed_at && !job.download_completed_at,
+              ));
+          updateNodeData(nodeId, {
+            status: job.status === "running" ? "running" : "queued",
+            mjProgress: downloading
+              ? "下载中"
+              : typeof job.result?.progress === "string"
+                ? job.result.progress
+                : undefined,
+          });
+          return;
+        }
+        const result = mjResultSchema.safeParse(job.result?.mj_result);
+        if (
+          job.status === "succeeded" &&
+          result.success &&
+          typeof job.result?.asset_id === "string" &&
+          typeof job.result.width === "number" &&
+          typeof job.result.height === "number" &&
+          typeof job.result.mime_type === "string"
+        ) {
+          const current = nodesRef.current.find((item) => item.id === nodeId);
+          const outputs = outputsWithLegacyMidjourney(current);
+          const existing = outputs.find((output) => output.jobId === job.id);
+          const output = {
+            ...(existing ?? {
+              id: crypto.randomUUID(),
+              jobId: job.id,
+              assetId: job.result.asset_id,
+              width: job.result.width,
+              height: job.result.height,
+              mimeType: job.result.mime_type,
+              sourceModel: "midjourney",
+              createdAt: job.completed_at ?? new Date().toISOString(),
+            }),
+            mjResult: result.data,
+          };
+          updateNodeData(nodeId, {
+            status: "succeeded",
+            mjResult: result.data,
+            mjRunKey: undefined,
+            mjProgress: undefined,
+            originJobId: job.id,
+            outputs: existing
+              ? outputs.map((item) => (item.id === existing.id ? output : item))
+              : [...outputs, output],
+            currentOutputId: output.id,
+            jobId: undefined,
+            error: undefined,
+            uncertainJobId: undefined,
+            recoverableDownloadJobId: undefined,
+          });
+          return;
+        }
+        const hasRecoverableDownload =
+          job.status === "failed" &&
+          job.error_code !== "asset_download_expired" &&
+          (job.has_saved_output ??
+            (job.error_code === "asset_download_failed" &&
+              Boolean(
+                job.generation_completed_at && !job.download_completed_at,
+              )));
+        updateNodeData(nodeId, {
+          status: "failed",
+          jobId: undefined,
+          mjRunKey: undefined,
+          mjProgress: undefined,
+          recoverableDownloadJobId: hasRecoverableDownload ? job.id : undefined,
+          ...(hasRecoverableDownload
+            ? {
+                uncertainJobId: undefined,
+                error: sanitizeErrorMessage(
+                  job.error_message,
+                  "成图已生成但本地下载失败。可先检查该连接的出站代理设置，再点击「重新下载图片（不扣费）」。",
+                ),
+              }
+            : failurePatch("Midjourney 生成失败。")),
+        });
+        return;
+      }
       const action = node.data.imageAction;
       if (action?.kind === "decompose") {
         if (!isJobTerminal(job)) {
@@ -59,16 +173,14 @@ export function useJobPolling(
             layers,
             aspectRatio: `${canvasWidth}:${canvasHeight}`,
             error: undefined,
+            uncertainJobId: undefined,
           });
         } else {
           updateNodeData(nodeId, {
             jobId: undefined,
             imageAction: settled,
             status: "failed",
-            error: sanitizeErrorMessage(
-              job.error_message,
-              "拆图层失败，请重试。",
-            ),
+            ...failurePatch("拆图层失败，请重试。"),
           });
         }
         return;
@@ -125,12 +237,10 @@ export function useJobPolling(
                 assetId: output.assetId,
                 aspectRatio: `${output.width}:${output.height}`,
                 error: undefined,
+                uncertainJobId: undefined,
               }
             : {
-                error: sanitizeErrorMessage(
-                  job.error_message,
-                  "图片工具没有返回可用图片，请重试。",
-                ),
+                ...failurePatch("图片工具没有返回可用图片，请重试。"),
               }),
         });
         return;
@@ -144,8 +254,11 @@ export function useJobPolling(
           job,
           isJobTerminal(job),
         ))
-      )
+      ) {
+        if (isUncertainFailure)
+          updateNodeData(nodeId, failurePatch("生成失败，请重试。"));
         return;
+      }
       if (job.status === "succeeded") {
         const result = job.result;
         const assetId = result?.asset_id;
@@ -166,7 +279,15 @@ export function useJobPolling(
           return;
         }
         const current = nodesRef.current.find((node) => node.id === nodeId);
-        const outputs = current?.data.outputs ?? [];
+        const clearMidjourney =
+          job.job_type === "image_generation" && node.type === "image-generator"
+            ? {
+                mjResult: undefined,
+                mjProgress: undefined,
+                mjRunKey: undefined,
+              }
+            : {};
+        const outputs = outputsWithLegacyMidjourney(current);
         const existing = outputs.find((output) => output.jobId === job.id);
         if (!existing) {
           const output: WorkflowOutput = {
@@ -204,18 +325,23 @@ export function useJobPolling(
           };
           const nextOutputs = [...outputs, output];
           updateNodeData(nodeId, {
+            ...clearMidjourney,
             outputs: nextOutputs,
             currentOutputId: output.id,
             status: "succeeded",
             jobId: undefined,
             error: undefined,
+            uncertainJobId: undefined,
           });
         } else {
           updateNodeData(nodeId, {
+            ...clearMidjourney,
+            outputs,
             currentOutputId: existing.id,
             status: "succeeded",
             jobId: undefined,
             error: undefined,
+            uncertainJobId: undefined,
           });
         }
         return;
@@ -224,7 +350,7 @@ export function useJobPolling(
         updateNodeData(nodeId, {
           status: "failed",
           jobId: undefined,
-          error: sanitizeErrorMessage(job.error_message, "生成失败，请重试。"),
+          ...failurePatch("生成失败，请重试。"),
         });
         return;
       }
