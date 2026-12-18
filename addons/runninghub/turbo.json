@@ -2,7 +2,12 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "dependsOn": ["^build", "@loomic/shared#build"]
+      "dependsOn": ["^build", "@loomic/shared#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tests/addons/runninghub/**",
+        "$TURBO_ROOT$/tests/vitest-package-resolve.ts"
+      ]
     }
   }
 }

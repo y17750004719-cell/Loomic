@@ -1,9 +1,19 @@
+import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { resolveFromPackageDir } from "../../tests/vitest-package-resolve.js";
 
 // Fast unit coverage gate. External provider adapters, process entrypoints,
 // and integration paths are exercised by their dedicated tests.
+const repoRoot = path.resolve(__dirname, "../..");
+const testsDir = path.resolve(repoRoot, "tests/server");
+
 export default defineConfig({
+  root: __dirname,
+  server: { fs: { allow: [repoRoot] } },
+  plugins: [resolveFromPackageDir(__dirname, testsDir)],
   test: {
+    dir: testsDir,
+    include: ["**/*.test.ts"],
     maxWorkers: 4,
     coverage: {
       provider: "v8",

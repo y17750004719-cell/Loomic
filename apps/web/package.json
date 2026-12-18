@@ -40,7 +40,7 @@
   "scripts": {
     "build": "node ../../scripts/generate-addons.mjs && node --env-file=../../.env.local ./node_modules/next/dist/bin/next build",
     "dev": "node ../../scripts/generate-addons.mjs && node --env-file=../../.env.local ./node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 3000",
-    "test": "node ../../scripts/generate-addons.mjs && vitest run test",
-    "typecheck": "node ../../scripts/generate-addons.mjs && next typegen && tsc -p tsconfig.json --noEmit"
+    "test": "node ../../scripts/generate-addons.mjs && vitest run",
+    "typecheck": "node ../../scripts/generate-addons.mjs && next typegen && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   }
 }

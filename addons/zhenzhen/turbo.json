@@ -1,0 +1,12 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tests/addons/zhenzhen/**",
+        "$TURBO_ROOT$/tests/vitest-package-resolve.ts"
+      ]
+    }
+  }
+}

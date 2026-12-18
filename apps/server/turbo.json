@@ -1,0 +1,19 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tests/server/**",
+        "$TURBO_ROOT$/tests/vitest-package-resolve.ts"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tests/server/**",
+        "$TURBO_ROOT$/tests/vitest-package-resolve.ts"
+      ]
+    }
+  }
+}

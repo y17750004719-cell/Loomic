@@ -1,0 +1,202 @@
+import "@testing-library/jest-dom/vitest";
+import { ChatInput } from "@/components/chat-input";
+import { ToastProvider } from "@/components/toast";
+import { useMessageQueue } from "@/hooks/use-message-queue";
+import { useThinkingEffort } from "@/hooks/use-thinking-effort";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/components/agent-model-selector", () => ({
+  AgentModelSelector: () => null,
+}));
+vi.mock("@/components/image-model-preference", () => ({
+  ImageModelPreferencePopover: () => null,
+}));
+vi.mock("@/hooks/use-breakpoint", () => ({
+  useBreakpoint: () => "desktop",
+}));
+
+afterEach(cleanup);
+
+function setup(streaming = true, isUploading = false) {
+  const onSend = vi.fn();
+  function Harness() {
+    const messageQueue = useMessageQueue();
+    return (
+      <ToastProvider>
+        <ChatInput
+          streaming={streaming}
+          messageQueue={messageQueue}
+          onSend={onSend}
+          isUploading={isUploading}
+        />
+        <output>{messageQueue.length}</output>
+      </ToastProvider>
+    );
+  }
+  render(<Harness />);
+  const input = screen.getByRole("textbox");
+  input.textContent = "next question";
+  fireEvent.input(input);
+  return { input, onSend };
+}
+
+describe("ChatInput queue shortcuts", () => {
+  it("keeps the 300px toolbar compact with attachment, thinking, Stop and Send controls", () => {
+    const { container } = render(
+      <div style={{ width: 300 }}>
+        <ToastProvider>
+          <ChatInput
+            onSend={vi.fn()}
+            onStop={vi.fn()}
+            onAddFiles={vi.fn()}
+            streaming
+            activeModelInfo={{
+              id: "gpt-5.2",
+              name: "GPT-5.2",
+              provider: "openai",
+              thinking: {
+                supported: true,
+                mode: "levels",
+                efforts: ["default", "high"],
+                defaultEffort: "default",
+              },
+            }}
+            thinkingEffort="default"
+            onThinkingEffortChange={vi.fn()}
+          />
+        </ToastProvider>
+      </div>,
+    );
+    const input = screen.getByRole("textbox");
+    input.textContent = "next question";
+    fireEvent.input(input);
+    const effort = screen.getByRole("button", { name: "思考强度：高" });
+    const ring = screen.getByRole("button", { name: "上下文用量：暂无统计" });
+    expect(
+      container.querySelector('[class~="@container/chat-input"]'),
+    ).toContainElement(effort);
+    expect(effort).toHaveAttribute("title", "思考强度：高");
+    expect(effort).not.toHaveClass("border");
+    expect(effort).not.toHaveClass("border-border");
+    expect(effort).not.toHaveClass("bg-muted/60");
+    expect(effort).toHaveClass("hover:bg-muted", "hover:text-foreground");
+    expect(effort.querySelector("span")).toHaveClass(
+      "@max-xs/chat-input:hidden",
+    );
+    expect(ring.parentElement).toHaveClass("@max-xs/chat-input:gap-0.5");
+    expect(screen.getByTitle("Attach images")).toHaveClass("shrink-0");
+    expect(
+      screen.getByRole("button", { name: "设置偏好" }).parentElement,
+    ).toHaveClass("shrink-0");
+    expect(effort.nextElementSibling).toBe(ring);
+    expect(ring.nextElementSibling).toBe(
+      screen.getByRole("button", { name: "Stop current task" }),
+    );
+    expect(
+      screen.getByRole("button", { name: /^(?:Queue|Send) message$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts the stored effort at medium on the client and server", () => {
+    function Preference() {
+      const [value] = useThinkingEffort();
+      return <output>{value}</output>;
+    }
+    expect(renderToString(<Preference />)).toContain("<output>medium</output>");
+    render(<Preference />);
+    expect(screen.getByRole("status")).toHaveTextContent("medium");
+  });
+
+  it("uses the selected effort after a failed storage write even when the old value is readable", () => {
+    const key = "loomic:agent-thinking-effort";
+    localStorage.setItem(key, "low");
+    function Harness() {
+      const [value, choose] = useThinkingEffort();
+      return (
+        <button type="button" onClick={() => choose("high")}>
+          {value}
+        </button>
+      );
+    }
+    const { unmount } = render(<Harness />);
+    const set = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "low" }));
+      expect(localStorage.getItem(key)).toBe("low");
+      expect(screen.getByRole("button", { name: "high" })).toBeInTheDocument();
+      unmount();
+      render(<Harness />);
+      expect(screen.getByRole("button", { name: "high" })).toBeInTheDocument();
+    } finally {
+      set.mockRestore();
+      const current = screen.queryByRole("button", { name: "high" });
+      if (current) fireEvent.click(current);
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("keeps the context ring beside Send without submitting or changing the draft", async () => {
+    const user = userEvent.setup();
+    const { input, onSend } = setup(false);
+    const ring = screen.getByRole("button", { name: "上下文用量：暂无统计" });
+    expect(ring.nextElementSibling).toBe(
+      screen.getByRole("button", { name: "Send message" }),
+    );
+    await user.click(ring);
+    expect(screen.getByRole("dialog", { name: "上下文用量" })).toBeVisible();
+    expect(input).toHaveTextContent("next question");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+  it.each(["Enter", "Tab"])("queues on %s while streaming", (key) => {
+    const { input, onSend } = setup();
+    fireEvent.keyDown(input, { key });
+    expect(screen.getByText(/to queue/)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1");
+    expect(input).toBeEmptyDOMElement();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key });
+    expect(screen.getByRole("status")).toHaveTextContent("1");
+  });
+  it.each(["Enter", "Tab"])("sends immediately on %s when idle", (key) => {
+    const { input, onSend } = setup(false);
+    expect(screen.getByText(/to send/)).toBeInTheDocument();
+    fireEvent.keyDown(input, { key });
+    expect(onSend).toHaveBeenCalledWith("next question");
+  });
+  it("preserves composition, Shift+Enter and Shift+Tab", () => {
+    const { input } = setup();
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(input).toHaveTextContent("next question");
+    expect(screen.getByRole("status")).toHaveTextContent("0");
+  });
+  it("keeps the draft while attachments upload", () => {
+    const { input } = setup(true, true);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input).toHaveTextContent("next question");
+    expect(screen.getByRole("status")).toHaveTextContent("0");
+  });
+  it("keeps a draft when the queue is full and ignores whitespace-only input", () => {
+    const { input } = setup();
+    input.textContent = "   ";
+    fireEvent.input(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("status")).toHaveTextContent("0");
+    for (let i = 0; i < 11; i++) {
+      input.textContent = `question ${i}`;
+      fireEvent.input(input);
+      fireEvent.keyDown(input, { key: "Enter" });
+    }
+    expect(screen.getByRole("status")).toHaveTextContent("10");
+    expect(input).toHaveTextContent("question 10");
+    expect(screen.getByText("Queue is full (10 messages)")).toBeInTheDocument();
+  });
+});

@@ -1,7 +1,14 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { resolveFromPackageDir } from "../../tests/vitest-package-resolve.js";
+
+const repoRoot = path.resolve(__dirname, "../..");
+const testsDir = path.resolve(repoRoot, "tests/web");
 
 export default defineConfig({
+  root: __dirname,
+  server: { fs: { allow: [repoRoot] } },
+  plugins: [resolveFromPackageDir(__dirname, testsDir)],
   esbuild: {
     jsx: "automatic",
   },
@@ -11,6 +18,8 @@ export default defineConfig({
     },
   },
   test: {
+    dir: testsDir,
+    include: ["**/*.test.{ts,tsx}"],
     maxWorkers: 4,
     environment: "jsdom",
     coverage: {
