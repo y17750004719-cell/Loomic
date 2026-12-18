@@ -1,0 +1,47 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types", "../../node_modules/@types"],
+    "paths": {
+      "better-sqlite3": ["./node_modules/@types/better-sqlite3"],
+      "ws": ["./node_modules/@types/ws"],
+      "js-yaml": ["./node_modules/@types/js-yaml"],
+      "proper-lockfile": ["./node_modules/@types/proper-lockfile"],
+      "@loomic/shared": ["./node_modules/@loomic/shared/dist/index.d.ts"],
+      "@loomic/addon-sdk/*": ["./node_modules/@loomic/addon-sdk/src/*"],
+      "@loomic/addon-sdk": ["./node_modules/@loomic/addon-sdk/src/index.ts"],
+      "@loomic/addon-zhenzhen/*": ["../../addons/zhenzhen/*"],
+      "@loomic/addon-zhenzhen/server/video-provider": [
+        "../../addons/zhenzhen/server/video-adapter.ts"
+      ],
+      "@loomic/addon-runninghub/*": [
+        "./node_modules/@loomic/addon-runninghub/*"
+      ],
+      "@langchain/core": ["./node_modules/@langchain/core"],
+      "@langchain/core/*": ["./node_modules/@langchain/core/*"],
+      "@langchain/langgraph": ["./node_modules/@langchain/langgraph"],
+      "@langchain/langgraph/*": ["./node_modules/@langchain/langgraph/*"],
+      "@langchain/openai": ["./node_modules/@langchain/openai"],
+      "@langchain/openai/*": ["./node_modules/@langchain/openai/*"],
+      "vitest": ["../../node_modules/vitest/dist/index.d.ts"],
+      "deepagents": ["./node_modules/deepagents"],
+      "langchain": ["./node_modules/langchain"],
+      "@langchain/langgraph-checkpoint": [
+        "./node_modules/@langchain/langgraph-checkpoint"
+      ],
+      "@langchain/google-genai": ["./node_modules/@langchain/google-genai"],
+      "sharp": ["./node_modules/sharp"],
+      "tar": ["./node_modules/tar"],
+      "fastify": ["./node_modules/fastify"],
+      "@google/genai": ["./node_modules/@google/genai"],
+      "@fastify/websocket": ["./node_modules/@fastify/websocket"],
+      "zod/v4": ["./node_modules/zod/v4"]
+    },
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  },
+  "include": ["../../tests/server/**/*.ts"]
+}

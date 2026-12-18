@@ -3,6 +3,20 @@
   "tasks": {
     "build": {
       "outputs": ["out/**", ".next/**", "!.next/cache/**"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tests/web/**",
+        "$TURBO_ROOT$/tests/vitest-package-resolve.ts"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tests/web/**",
+        "$TURBO_ROOT$/tests/vitest-package-resolve.ts"
+      ]
     }
   }
 }

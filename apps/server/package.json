@@ -53,7 +53,7 @@
     "worker": "node ../../scripts/generate-addons.mjs && node --env-file=../../.env.local --import tsx ./src/worker.ts",
     "benchmark:media": "tsx scripts/benchmark-media-write.ts",
     "test": "node ../../scripts/generate-addons.mjs && vitest run",
-    "typecheck": "node ../../scripts/generate-addons.mjs && tsc -p tsconfig.json --noEmit",
+    "typecheck": "node ../../scripts/generate-addons.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "verify:sqlite": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts verify",
     "backup:data": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts backup",
     "restore:data": "node --env-file=../../.env.local --import tsx scripts/sqlite-maintenance.ts restore",

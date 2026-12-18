@@ -1,0 +1,34 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "typeRoots": ["./node_modules/@types", "../../node_modules/@types"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "*": [
+        "./node_modules/*",
+        "./node_modules/@types/*",
+        "../../node_modules/*"
+      ],
+      "@loomic/addon-sdk": ["./node_modules/@loomic/addon-sdk/src/index.ts"],
+      "@loomic/addon-sdk/*": ["./node_modules/@loomic/addon-sdk/src/*"],
+      "@loomic/addon-runninghub/brush-mask": [
+        "../../addons/runninghub/web/brush-mask.ts"
+      ],
+      "@loomic/addon-runninghub/image-action-binding": [
+        "../../addons/runninghub/web/image-action-binding.ts"
+      ],
+      "@loomic/addon-runninghub/*": ["../../addons/runninghub/*"]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "../../tests/web/**/*.ts",
+    "../../tests/web/**/*.tsx"
+  ]
+}
