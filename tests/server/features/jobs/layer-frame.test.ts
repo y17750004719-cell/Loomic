@@ -650,33 +650,34 @@ it("rejects mixed public and private DNS results before connecting", async () =>
 });
 
 it.each([
-  [undefined, ["198.18.0.54", "198.19.0.12"]],
-  ["http://proxy.example.test:8080", ["198.18.0.54"]],
+  [undefined, ["198.51.100.1", "203.0.113.5"]],
+  ["http://proxy.example.test:8080", ["198.51.100.1"]],
 ] as const)(
   "rejects reserved DNS results before direct or proxied requests (%s, %j)",
-  async (proxy, _addresses) => {
+  async (proxy, addresses) => {
     const { downloadLayerImage } = await import(
       "../../../../apps/server/src/features/jobs/layer-image-download.js"
     );
-    vi.stubEnv("GLOBAL_AGENT_HTTP_PROXY", proxy);
     const lookupAll: (
       host: string,
       options: LookupAllOptions,
     ) => Promise<LookupAddress[]> = lookup;
-    vi.mocked(lookupAll).mockResolvedValueOnce(
-      ["198.18.0.54", "198.19.0.12"].map((address) => ({
-        address,
-        family: 4,
-      })),
-    );
     try {
+      vi.stubEnv("GLOBAL_AGENT_HTTP_PROXY", proxy);
+      vi.mocked(lookupAll).mockResolvedValueOnce(
+        addresses.map((address) => ({ address, family: 4 })),
+      );
       const requests = vi.mocked(httpsGet).mock.calls.length;
       await expect(
         downloadLayerImage("https://cdn.example.test/image.png"),
       ).rejects.toThrow("不可访问");
+      await expect(
+        downloadLayerImage("http://198.18.0.54/image.png"),
+      ).rejects.toMatchObject({ code: "download_blocked_address" });
       expect(httpsGet).toHaveBeenCalledTimes(requests);
     } finally {
       vi.unstubAllEnvs();
+      vi.mocked(lookupAll).mockReset();
     }
   },
 );
@@ -723,7 +724,8 @@ it("pins public DNS results before a direct asset request", async () => {
       downloadLayerImage("https://cdn.example.test/image.png"),
     ).resolves.toEqual(bytes);
   } finally {
-    get.mockClear();
+    get.mockReset();
+    vi.mocked(lookupAll).mockReset();
   }
 });
 

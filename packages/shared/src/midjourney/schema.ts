@@ -11,6 +11,8 @@ export const mjParamsSchema = z
     connectionId: z.string().min(1).optional(),
     version: z
       .enum([
+        "v8.2",
+        "v8.1",
         "v8",
         "v7",
         "v6.1",

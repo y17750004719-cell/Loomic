@@ -16,10 +16,14 @@ import {
   imageModelSupportsAspectRatio,
   isMidjourneyModelId,
   isWorkflowTextEdge,
+  parseMidjourneyModelId,
   resolveImageAspectRatioSubmission,
 } from "@loomic/shared";
 import { useCallback, useRef } from "react";
-import { midjourneySubmissionParams } from "../midjourney/midjourney-param-helpers";
+import {
+  midjourneyImageRefs,
+  midjourneySubmissionParams,
+} from "../midjourney/midjourney-param-helpers";
 import type { WorkflowCanvasProps } from "../types";
 import { loadAssetImage } from "../utils/media";
 import {
@@ -84,7 +88,13 @@ export function useNodeExecution(
           await persistNow();
           const node = nodesRef.current.find((n) => n.id === nodeId);
           if (!node) throw new Error("Midjourney 节点已移除。");
-          const params = mjParamsSchema.parse(node.data.mjParams ?? {});
+          const params = mjParamsSchema.parse({
+            ...node.data.mjParams,
+            version:
+              node.data.mjParams?.version ??
+              parseMidjourneyModelId(node.data.model) ??
+              "v8.2",
+          });
           if (!params.connectionId && midjourneyConnections.length === 1)
             params.connectionId = midjourneyConnections[0]?.connectionId;
           const refs = resolveOrderedNodeReferences(
@@ -92,9 +102,7 @@ export function useNodeExecution(
             nodesRef.current,
             edgesRef.current,
           );
-          params.imageRefs = [
-            ...new Set([...refs.map((r) => r.assetId), ...params.imageRefs]),
-          ];
+          params.imageRefs = midjourneyImageRefs(params, refs);
           if (node.type !== "midjourney-result")
             assertReadyImageReferences(
               nodeId,
@@ -102,8 +110,8 @@ export function useNodeExecution(
               edgesRef.current,
               refs,
             );
-          if (refs.length > 5 || params.imageRefs.length > 5)
-            throw new Error("Midjourney 最多接收 5 张垫图。");
+          if (params.imageRefs.length > 4)
+            throw new Error("Midjourney 最多接收 4 张图片提示。");
           const savedAction = node.data.mjAction as
             | {
                 sourceNodeId: string;

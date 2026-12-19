@@ -1,11 +1,13 @@
 import { lookup } from "node:dns/promises";
-import { once } from "node:events";
-import { createServer } from "node:http";
+import { EventEmitter, once } from "node:events";
+import { type IncomingMessage, createServer, get as httpGet } from "node:http";
 import { createServer as createTcpServer } from "node:net";
+import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import {
   downloadRemoteImageSafely,
+  guardedProviderProbe,
   openRemoteAsset,
 } from "../../../../apps/server/src/features/jobs/safe-image-download.js";
 import { setRuntimeGlobalOutboundProxy } from "../../../../apps/server/src/net/outbound-proxy.js";
@@ -14,6 +16,11 @@ import { structuredLogger } from "../../../../apps/server/src/utils/structured-l
 vi.mock("node:dns/promises", async (importOriginal) => {
   const dns = await importOriginal<typeof import("node:dns/promises")>();
   return { ...dns, lookup: vi.fn(dns.lookup) };
+});
+
+vi.mock("node:http", async (importOriginal) => {
+  const http = await importOriginal<typeof import("node:http")>();
+  return { ...http, get: vi.fn(http.get) };
 });
 
 it("allows only the explicitly configured loopback origin and checks redirect destinations", async () => {
@@ -128,34 +135,98 @@ it("pins HTTPS CONNECT targets to validated IPs and keeps proxy credentials on t
   }
 });
 
-it("rejects a mixed public and private DNS answer before opening the proxy", async () => {
-  const requests: string[] = [];
-  const proxy = createTcpServer((socket) =>
-    socket.on("data", (chunk) => requests.push(chunk.toString())),
-  );
-  proxy.listen(0, "127.0.0.1");
-  await once(proxy, "listening");
-  const address = proxy.address();
-  if (!address || typeof address === "string")
-    throw new Error("Missing proxy fixture port");
-  const lookupAll = lookup as unknown as ReturnType<typeof vi.fn>;
-  lookupAll.mockResolvedValueOnce([
-    { address: "93.184.216.34", family: 4 },
-    { address: "10.0.0.5", family: 4 },
-  ]);
-  try {
-    await expect(
-      downloadRemoteImageSafely("https://cdn.example.test/image.png", {
-        maxBytes: 100,
-        proxy: { mode: "custom", url: `http://127.0.0.1:${address.port}` },
-      }),
-    ).rejects.toThrow("不可访问");
-    expect(requests).toEqual([]);
-  } finally {
-    proxy.close();
-    await once(proxy, "close");
-  }
-});
+it.each([
+  ["blocked", [{ address: "198.51.100.1", family: 4 }]],
+  [
+    "mixed",
+    [
+      { address: "93.184.216.34", family: 4 },
+      { address: "10.0.0.5", family: 4 },
+    ],
+  ],
+])(
+  "rejects a %s DNS answer before downloading or probing",
+  async (_kind, records) => {
+    const connection = vi.fn((socket: import("node:net").Socket) =>
+      socket.destroy(),
+    );
+    const proxy = createTcpServer(connection);
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    const address = proxy.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing proxy fixture port");
+    const lookupAll = lookup as unknown as ReturnType<typeof vi.fn>;
+    lookupAll.mockResolvedValueOnce(records).mockResolvedValueOnce(records);
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const warn = vi.spyOn(structuredLogger, "warn");
+    const base = "https://cdn.example.test";
+    const target = `${base}/private.png?token=signed-secret`;
+    const options = {
+      mode: "custom",
+      url: `http://127.0.0.1:${address.port}`,
+    } as const;
+    const blocked = {
+      name: "RemoteDownloadError",
+      code: "download_blocked_address",
+      message: "图层下载地址不可访问。",
+    };
+    try {
+      await expect(
+        downloadRemoteImageSafely(target, { maxBytes: 100, proxy: options }),
+      ).rejects.toMatchObject(blocked);
+      await expect(
+        guardedProviderProbe(base, options)(target),
+      ).rejects.toMatchObject(blocked);
+      expect(connection).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        "remote_asset_download_failed",
+        expect.objectContaining({
+          errorCode: blocked.code,
+          causeChain: [{ code: blocked.code }],
+        }),
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(
+        /private.png|signed-secret/,
+      );
+    } finally {
+      fetch.mockRestore();
+      warn.mockRestore();
+      proxy.close();
+      await once(proxy, "close");
+    }
+  },
+);
+
+it.each([
+  "ftp://cdn.example.test/image.png",
+  "https://user:secret@cdn.example.test/image.png",
+])(
+  "preserves the invalid-address message before DNS or transport",
+  async (target) => {
+    const lookupAll = vi.mocked(lookup);
+    lookupAll.mockClear();
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const invalid = {
+      name: "RemoteDownloadError",
+      code: "download_blocked_address",
+      message: "图层下载地址无效。",
+    };
+    try {
+      await expect(
+        downloadRemoteImageSafely(target, { maxBytes: 100 }),
+      ).rejects.toMatchObject(invalid);
+      await expect(
+        guardedProviderProbe(target, undefined)(target),
+      ).rejects.toMatchObject(invalid);
+      expect(lookupAll).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  },
+);
 
 it("does not cap a caller-supplied longer signal at 30 seconds", async () => {
   const server = createServer((_request, response) => response.end("image"));
@@ -285,3 +356,234 @@ it.each([
     await once(server, "close");
   }
 });
+
+it("preserves original hostname in HTTPS CONNECT through proxy when public DNS returns TUN Fake-IP", async () => {
+  const requests: string[] = [];
+  const proxy = createTcpServer((socket) => {
+    socket.on("data", (chunk) => {
+      requests.push(chunk.toString("latin1"));
+      socket.end(
+        "HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n",
+      );
+    });
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const address = proxy.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing proxy fixture port");
+  const lookupAll = lookup as unknown as ReturnType<typeof vi.fn>;
+  lookupAll.mockResolvedValueOnce([{ address: "198.18.0.124", family: 4 }]);
+  try {
+    await expect(
+      downloadRemoteImageSafely("https://cdn.example.test/image.png", {
+        maxBytes: 100,
+        proxy: {
+          mode: "custom",
+          url: `http://user:secret@127.0.0.1:${address.port}`,
+        },
+      }),
+    ).rejects.toThrow();
+    const transcript = requests.join("");
+    expect(transcript).toMatch(/CONNECT cdn\.example\.test:443 HTTP\/1\.1/i);
+    expect(transcript).toMatch(/proxy-authorization: Basic dXNlcjpzZWNyZXQ=/i);
+    expect(transcript).not.toContain("198.18.0.124");
+  } finally {
+    proxy.close();
+    await once(proxy, "close");
+  }
+});
+
+it("preserves original hostname in guardedProviderProbe proxy CONNECT when public DNS returns TUN Fake-IP", async () => {
+  const requests: string[] = [];
+  const proxy = createTcpServer((socket) => {
+    socket.on("data", (chunk) => {
+      requests.push(chunk.toString("latin1"));
+      socket.end(
+        "HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\n\r\n",
+      );
+    });
+  });
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const address = proxy.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing proxy fixture port");
+  const lookupAll = lookup as unknown as ReturnType<typeof vi.fn>;
+  lookupAll.mockResolvedValueOnce([{ address: "198.18.0.124", family: 4 }]);
+  try {
+    await expect(
+      guardedProviderProbe("https://api.example.test", {
+        mode: "custom",
+        url: `http://user:secret@127.0.0.1:${address.port}`,
+      })("https://api.example.test/v1/status"),
+    ).rejects.toThrow();
+    const transcript = requests.join("");
+    expect(transcript).toMatch(/CONNECT api\.example\.test:443 HTTP\/1\.1/i);
+    expect(transcript).toMatch(/proxy-authorization: Basic dXNlcjpzZWNyZXQ=/i);
+    expect(transcript).not.toContain("198.18.0.124");
+  } finally {
+    proxy.close();
+    await once(proxy, "close");
+  }
+});
+
+it("allows a Fake-IP DNS answer in direct mode for TUN routing without blocking", async () => {
+  const lookupAll = lookup as unknown as ReturnType<typeof vi.fn>;
+  lookupAll
+    .mockResolvedValueOnce([{ address: "198.18.0.124", family: 4 }])
+    .mockResolvedValueOnce([{ address: "198.18.0.124", family: 4 }]);
+  let capturedUrl: URL | undefined;
+  let resolvedTarget: { address: string; family: number } | undefined;
+  const mockedHttpGet = vi.mocked(httpGet);
+  mockedHttpGet.mockImplementationOnce(((
+    url: URL,
+    options: {
+      lookup?: (
+        hostname: string,
+        opts: unknown,
+        cb: (err: Error | null, address: string, family: number) => void,
+      ) => void;
+    },
+    callback?: (response: IncomingMessage) => void,
+  ) => {
+    capturedUrl = url;
+    options.lookup?.(url.hostname, {}, (_err, address, family) => {
+      resolvedTarget = { address, family };
+    });
+    const body = Object.assign(Readable.from([Buffer.from("tun-direct-ok")]), {
+      statusCode: 200,
+      headers: { "content-type": "image/png" },
+    }) as unknown as IncomingMessage;
+    queueMicrotask(() => callback?.(body));
+    return new EventEmitter() as unknown as ReturnType<typeof httpGet>;
+  }) as unknown as typeof httpGet);
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response("probe-ok", { status: 200 }));
+  try {
+    await expect(
+      downloadRemoteImageSafely("http://cdn.example.test/image.png", {
+        maxBytes: 100,
+        proxy: { mode: "direct" },
+      }),
+    ).resolves.toEqual(Buffer.from("tun-direct-ok"));
+    expect(capturedUrl?.href).toBe("http://cdn.example.test/image.png");
+    expect(resolvedTarget).toEqual({ address: "198.18.0.124", family: 4 });
+
+    const probeResponse = await guardedProviderProbe(
+      "https://api.example.test",
+      { mode: "direct" },
+    )("https://api.example.test/health");
+    expect(probeResponse.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.example.test/health",
+      expect.objectContaining({ redirect: "error" }),
+    );
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+it.each([
+  [
+    "literal Fake-IP",
+    "http://198.18.0.124",
+    "http://198.18.0.124/image.png",
+    [{ address: "198.18.0.124", family: 4 }],
+  ],
+  [
+    "localhost resolving to Fake-IP",
+    "http://localhost",
+    "http://localhost/image.png",
+    [{ address: "198.18.0.124", family: 4 }],
+  ],
+  [
+    "subdomain of localhost resolving to Fake-IP",
+    "http://foo.localhost",
+    "http://foo.localhost/image.png",
+    [{ address: "198.18.0.124", family: 4 }],
+  ],
+  [
+    "mixed Fake-IP and private IP",
+    "https://cdn.example.test",
+    "https://cdn.example.test/image.png",
+    [
+      { address: "198.18.0.124", family: 4 },
+      { address: "10.0.0.5", family: 4 },
+    ],
+  ],
+  [
+    "mixed Fake-IP and loopback IP",
+    "https://cdn.example.test",
+    "https://cdn.example.test/image.png",
+    [
+      { address: "198.18.0.124", family: 4 },
+      { address: "127.0.0.1", family: 4 },
+    ],
+  ],
+  [
+    "mixed Fake-IP and public IP",
+    "https://cdn.example.test",
+    "https://cdn.example.test/image.png",
+    [
+      { address: "198.18.0.124", family: 4 },
+      { address: "93.184.216.34", family: 4 },
+    ],
+  ],
+])(
+  "rejects %s in direct and proxy modes without touching the proxy",
+  async (_label, base, target, records) => {
+    const connection = vi.fn((socket: import("node:net").Socket) =>
+      socket.destroy(),
+    );
+    const proxy = createTcpServer(connection);
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    const address = proxy.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing proxy fixture port");
+    const lookupAll = lookup as unknown as ReturnType<typeof vi.fn>;
+    lookupAll
+      .mockResolvedValueOnce(records)
+      .mockResolvedValueOnce(records)
+      .mockResolvedValueOnce(records)
+      .mockResolvedValueOnce(records);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const proxyConfig = {
+      mode: "custom",
+      url: `http://127.0.0.1:${address.port}`,
+    } as const;
+    const blocked = {
+      name: "RemoteDownloadError",
+      code: "download_blocked_address",
+      message: "图层下载地址不可访问。",
+    };
+    try {
+      await expect(
+        downloadRemoteImageSafely(target, {
+          maxBytes: 100,
+          proxy: { mode: "direct" },
+        }),
+      ).rejects.toMatchObject(blocked);
+      await expect(
+        downloadRemoteImageSafely(target, {
+          maxBytes: 100,
+          proxy: proxyConfig,
+        }),
+      ).rejects.toMatchObject(blocked);
+      await expect(
+        guardedProviderProbe(base, { mode: "direct" })(target),
+      ).rejects.toMatchObject(blocked);
+      await expect(
+        guardedProviderProbe(base, proxyConfig)(target),
+      ).rejects.toMatchObject(blocked);
+      expect(connection).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      proxy.close();
+      await once(proxy, "close");
+    }
+  },
+);

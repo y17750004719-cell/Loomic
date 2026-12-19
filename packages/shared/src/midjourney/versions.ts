@@ -1,4 +1,22 @@
 export const MJ_VERSIONS = {
+  "v8.2": {
+    label: "V 8.2",
+    flag: "--v 8.2",
+    modern: true,
+    consistency: "oref",
+    quality: ["0.5", "1", "2", "4"],
+    iw: 3,
+    sv: true,
+  },
+  "v8.1": {
+    label: "V 8.1",
+    flag: "--v 8.1",
+    modern: true,
+    consistency: "oref",
+    quality: ["0.5", "1", "2", "4"],
+    iw: 3,
+    sv: true,
+  },
   v8: {
     label: "V 8",
     flag: "--v 8",

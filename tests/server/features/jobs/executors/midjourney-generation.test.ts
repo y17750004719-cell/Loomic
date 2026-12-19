@@ -20,9 +20,13 @@ import {
 } from "../../../../../apps/server/src/features/jobs/executors/midjourney-generation.js";
 import type { ExecutorContext } from "../../../../../apps/server/src/features/jobs/job-executor.js";
 import { createJobService } from "../../../../../apps/server/src/features/jobs/job-service.js";
-import { RemoteDownloadError } from "../../../../../apps/server/src/features/jobs/safe-image-download.js";
+import {
+  RemoteDownloadError,
+  downloadRemoteImageSafely,
+} from "../../../../../apps/server/src/features/jobs/safe-image-download.js";
 import { MidjourneyClient } from "../../../../../apps/server/src/features/midjourney/client.js";
 import { createLocalClient } from "../../../../../apps/server/src/local-client.js";
+import { structuredLogger } from "../../../../../apps/server/src/utils/structured-logger.js";
 let root = "";
 let server: ReturnType<typeof createServer>;
 let client: ReturnType<typeof createLocalClient>;
@@ -332,6 +336,92 @@ it.each(["proxy", "endpoint", "key", "total", "expired"] as const)(
     expect(vendor).not.toHaveBeenCalled();
   },
 );
+
+it("logs blocked image downloads and preserves the receipt for a free retry", async () => {
+  const projectId = "00000000-0000-4000-8000-000000000097";
+  const canvasId = "00000000-0000-4000-8000-000000000098";
+  const project = await client.from("projects").insert({
+    id: projectId,
+    workspace_id: LOCAL_WORKSPACE_ID,
+    name: "Retry fixture",
+    slug: "retry-fixture",
+  });
+  expect(project.error).toBeNull();
+  const canvas = await client.from("canvases").insert({
+    id: canvasId,
+    project_id: projectId,
+    name: "Retry fixture",
+  });
+  expect(canvas.error).toBeNull();
+  patch({
+    canvas_id: canvasId,
+    payload: { ...(read().payload as object), node_id: "image" },
+    vendor_prediction_id: "accepted",
+  });
+  const imageUrl = `${url}/private.png?token=signed-secret`;
+  const vendor = vi
+    .spyOn(MidjourneyClient.prototype, "request")
+    .mockResolvedValue({ ...success(), imageUrl });
+  const log = vi.spyOn(structuredLogger, "warn");
+  const retryDownload = ctx.downloadRemoteAsset;
+  const blockedDownload = vi.fn(downloadRemoteImageSafely);
+  ctx.downloadRemoteAsset = blockedDownload;
+  await expect(executeMidjourney(id, {}, ctx)).rejects.toMatchObject({
+    code: "asset_download_failed",
+    message: expect.stringContaining("远端地址被安全策略拦截"),
+    cause: expect.objectContaining({ code: "download_blocked_address" }),
+  });
+  expect(log).toHaveBeenCalledWith(
+    "remote_asset_download_failed",
+    expect.objectContaining({
+      jobId: id,
+      jobType: "midjourney_generation",
+      attempt: 1,
+      errorCode: "download_blocked_address",
+    }),
+  );
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(
+    /private.png|signed-secret/,
+  );
+  expect(blockedDownload).toHaveBeenCalledOnce();
+  expect(read().download_completed_at).toBeUndefined();
+  const saved = read().vendor_output;
+  expect(saved).toMatchObject({
+    url: imageUrl,
+    result: { taskId: "accepted" },
+  });
+
+  patch({ status: "failed", error_code: "asset_download_failed" });
+  const user = {
+    id: LOCAL_USER_ID,
+    accessToken: "local",
+    email: "local@example.test",
+    userMetadata: {},
+  };
+  await expect(
+    ctx.jobService.retrySavedOutputDownload(user, id, {
+      workspaceId: LOCAL_WORKSPACE_ID,
+      canvasId,
+      nodeId: "image",
+      jobType: "midjourney_generation",
+    }),
+  ).resolves.toMatchObject({ id, status: "queued" });
+  expect(read().vendor_output).toEqual(saved);
+
+  if (!retryDownload) throw new Error("Missing download fixture");
+  ctx.downloadRemoteAsset = retryDownload;
+  await expect(executeMidjourney(id, {}, ctx)).resolves.toMatchObject({
+    asset_id: expect.any(String),
+    mj_result: { taskId: "accepted" },
+  });
+  expect(retryDownload).toHaveBeenCalledExactlyOnceWith(
+    imageUrl,
+    expect.any(Object),
+  );
+  expect(vendor.mock.calls.map(([path]) => path)).toEqual([
+    "task/accepted/fetch",
+  ]);
+});
 
 it("persists the downloading stage before opening the generated asset", async () => {
   patch({ vendor_prediction_id: "accepted" });
