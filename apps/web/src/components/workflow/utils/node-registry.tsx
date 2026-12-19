@@ -1147,8 +1147,17 @@ function GenerationComposerOverlay({
         !mjEditing &&
         !["queued", "running"].includes(node.data.status ?? "") ? (
           <MidjourneyActionBar
+            key={`${node.id}:${activeMjOutput.jobId}`}
             node={node}
             position={position}
+            card={{
+              width: size.width * viewport.zoom,
+              height: size.height * viewport.zoom,
+              ...(output?.width && output.height
+                ? { aspectRatio: output.width / output.height }
+                : {}),
+            }}
+            boundary={portalTarget ?? document.body}
             {...(mjGenerator ? { onEdit: () => setMjEditing(true) } : {})}
           />
         ) : mjGenerator || node.type === "image-generator" ? (

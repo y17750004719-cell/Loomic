@@ -5,22 +5,22 @@ import { GenerateButton } from "@/components/canvas/generator-composer";
 import { imageGeneratorDropdownClass } from "@/components/canvas/image-generator-controls";
 import { ModelSelect } from "@/components/ui/motif/model-select";
 import type { MjParams } from "@loomic/shared";
-import { isMidjourneyModelId, midjourneyVersionOptions } from "@loomic/shared";
-import { SlidersHorizontal, Sparkles } from "lucide-react";
+import { MIDJOURNEY_MODEL_ID, isMidjourneyModelId } from "@loomic/shared";
+import { Sparkles } from "lucide-react";
+import type { ImageReference } from "../types";
 import { MidjourneyImageSettingsPopover } from "./midjourney-image-settings-popover";
-import { countActiveMidjourneyAdvancedParams } from "./midjourney-param-helpers";
 
 export function MidjourneyGeneratorControls({
   model,
   groups,
   params,
   connections,
-  advanced,
+  prompt,
+  incomingReferences,
   loading,
   disabled,
   changeModel,
   changeParams,
-  onAdvanced,
   onGenerate,
   onEdit,
   onSettings,
@@ -29,40 +29,49 @@ export function MidjourneyGeneratorControls({
   groups: Parameters<typeof ModelSelect>[0]["groups"];
   params: MjParams;
   connections: { connectionId: string; displayName: string }[];
-  advanced: boolean;
+  prompt: string;
+  incomingReferences: readonly ImageReference[];
   loading: boolean;
   disabled: boolean;
   changeModel(model: string): void;
   changeParams(patch: Partial<MjParams>): void;
-  onAdvanced(): void;
   onGenerate(): void;
   onEdit?: () => void;
   onSettings?(): void;
 }) {
   const boundary = useComposerBoundary();
-  const versionOptions = midjourneyVersionOptions().map((item) => ({
-    id: item.id,
-    name: item.label,
-    icon: <Sparkles aria-hidden="true" size={14} className="shrink-0" />,
-    keywords: [item.category, item.version],
-  }));
-  const mjGroups = [
-    { id: "midjourney", label: "Midjourney", models: versionOptions },
+  const modelOptions = [
+    {
+      id: MIDJOURNEY_MODEL_ID,
+      name: "Midjourney",
+      icon: <Sparkles aria-hidden="true" size={14} className="shrink-0" />,
+      keywords: ["midjourney", "mj", "niji", "v8.2", "v8.1", "v8", "v7"],
+    },
   ];
-  const activeCount = countActiveMidjourneyAdvancedParams(params);
+  const mjGroups = [
+    { id: "midjourney", label: "Midjourney", models: modelOptions },
+  ];
+  const imageGroups = groups
+    .map((group) => ({
+      ...group,
+      models: group.models.filter((option) => !isMidjourneyModelId(option.id)),
+    }))
+    .filter((group) => group.models.length > 0);
   return (
     <>
-      <MidjourneyImageSettingsPopover params={params} change={changeParams} />
+      <MidjourneyImageSettingsPopover
+        params={params}
+        change={changeParams}
+        prompt={prompt}
+        incomingReferences={incomingReferences}
+      />
       <div className="flex min-w-0 items-center gap-1">
         <ModelSelect
           ariaLabel="选择图像模型"
-          groups={[...groups, ...(connections.length ? mjGroups : [])]}
+          groups={[...imageGroups, ...(connections.length ? mjGroups : [])]}
           value={model}
           onValueChange={changeModel}
-          placeholder={
-            versionOptions.find((option) => option.id === model)?.name ??
-            "选择模型"
-          }
+          placeholder={"Midjourney"}
           triggerClassName={`${imageGeneratorDropdownClass} max-w-48 gap-1.5`}
           collisionBoundary={boundary}
           portalContainer={boundary}
@@ -115,23 +124,6 @@ export function MidjourneyGeneratorControls({
             )
           }
         />
-        <button
-          type="button"
-          aria-label="高级设置"
-          aria-expanded={advanced}
-          onClick={onAdvanced}
-          className={`relative grid size-8 shrink-0 place-items-center rounded-lg transition-colors ${advanced ? "bg-foreground/15 text-foreground ring-1 ring-border" : "bg-muted/70 text-foreground hover:bg-muted"}`}
-        >
-          <SlidersHorizontal aria-hidden="true" size={16} />
-          {activeCount > 0 && (
-            <span
-              translate="no"
-              className="notranslate absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[9px] tabular-nums text-primary-foreground"
-            >
-              {activeCount}
-            </span>
-          )}
-        </button>
         {onEdit && (
           <button
             type="button"

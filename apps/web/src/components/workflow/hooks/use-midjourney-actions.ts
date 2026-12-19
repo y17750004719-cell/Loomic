@@ -11,6 +11,7 @@ import { useWorkflowCanvas } from "../workflow-context";
 export function useMidjourneyActions(node: Pick<WorkflowNode, "id" | "data">) {
   const context = useWorkflowCanvas();
   const busy = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   async function action(button: MjButton, remixPrompt?: string) {
     const source = workflowMidjourneyOutput(node.data);
@@ -23,6 +24,7 @@ export function useMidjourneyActions(node: Pick<WorkflowNode, "id" | "data">) {
     )
       return;
     busy.current = true;
+    setSubmitting(true);
     setError("");
     let child: string | undefined;
     try {
@@ -77,6 +79,7 @@ export function useMidjourneyActions(node: Pick<WorkflowNode, "id" | "data">) {
         context.updateNodeData(child, { status: "failed", error: message });
     } finally {
       busy.current = false;
+      setSubmitting(false);
     }
   }
   async function seed() {
@@ -136,5 +139,5 @@ export function useMidjourneyActions(node: Pick<WorkflowNode, "id" | "data">) {
     }
     setError("上游生成节点已移除。");
   }
-  return { action, seed, fillSeed, error, setError };
+  return { action, seed, fillSeed, error, setError, busy: submitting };
 }

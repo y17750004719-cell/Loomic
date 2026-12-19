@@ -145,7 +145,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       children,
     useNodesInitialized: () => true,
     useNodeId: () => useContext(NodeId),
-    useViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+    useViewport: () => ({ x: 0, y: 0, zoom: flow.zoom }),
     useStore: (
       selector: (
         state: Pick<

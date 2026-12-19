@@ -1,5 +1,7 @@
 import { MJ_VERSIONS } from "./versions.js";
 
+export const MIDJOURNEY_MODEL_ID = "midjourney" as const;
+
 export type MidjourneyVersionId = keyof typeof MJ_VERSIONS | "custom";
 type MidjourneyModelVersionId =
   | Exclude<keyof typeof MJ_VERSIONS, "v6.0">
@@ -13,9 +15,12 @@ const versions = [
 
 export function isMidjourneyModelId(
   model: unknown,
-): model is `midjourney:${MidjourneyModelVersionId}` {
+): model is
+  | typeof MIDJOURNEY_MODEL_ID
+  | `midjourney:${MidjourneyModelVersionId}` {
   return (
-    typeof model === "string" && parseMidjourneyModelId(model) !== undefined
+    model === MIDJOURNEY_MODEL_ID ||
+    (typeof model === "string" && parseMidjourneyModelId(model) !== undefined)
   );
 }
 

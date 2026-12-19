@@ -3,6 +3,7 @@ import { isValidWorkflowConnection } from "../../../packages/shared/src/contract
 import { classifyMjButton } from "../../../packages/shared/src/midjourney/buttons.js";
 import { compileMidjourneyPrompt } from "../../../packages/shared/src/midjourney/compiler.js";
 import {
+  MIDJOURNEY_MODEL_ID,
   isMidjourneyModelId,
   midjourneyVersionOptions,
   parseMidjourneyModelId,
@@ -21,6 +22,22 @@ const compile = (patch: Record<string, unknown>, prompt = "a landscape") =>
   });
 describe("Midjourney authoritative compiler", () => {
   it("round trips the supported virtual model IDs without admitting unknown versions", () => {
+    expect(isMidjourneyModelId(MIDJOURNEY_MODEL_ID)).toBe(true);
+    expect(parseMidjourneyModelId(MIDJOURNEY_MODEL_ID)).toBeUndefined();
+    for (const model of [
+      "midjourney:v8.2",
+      "midjourney:v8.1",
+      "midjourney:v8",
+      "midjourney:v7",
+      "midjourney:v6",
+      "midjourney:v6.1",
+      "midjourney:v5.2",
+      "midjourney:niji7",
+      "midjourney:niji6",
+      "midjourney:niji5",
+      "midjourney:custom",
+    ])
+      expect(isMidjourneyModelId(model)).toBe(true);
     for (const option of midjourneyVersionOptions()) {
       expect(isMidjourneyModelId(option.id)).toBe(true);
       expect(parseMidjourneyModelId(option.id)).toBe(option.version);
@@ -35,11 +52,29 @@ describe("Midjourney authoritative compiler", () => {
       MJ_VERSIONS[version as keyof typeof MJ_VERSIONS].flag,
     );
     expect(output.compiledPrompt).toContain(
-      ["v8", "v7", "niji7"].includes(version) ? "--raw" : "--style raw",
+      ["v8.2", "v8.1", "v8", "v7", "niji7"].includes(version)
+        ? "--raw"
+        : "--style raw",
     );
     expect(output.botType).toBe(
       version.startsWith("niji") ? "NIJI_JOURNEY" : "MID_JOURNEY",
     );
+  });
+  it("uses v7 as the shared default while v8.2 and v8.1 keep modern capabilities", () => {
+    expect(mjParamsSchema.parse({}).version).toBe("v7");
+    for (const version of ["v8.2", "v8.1"] as const) {
+      expect(MJ_VERSIONS[version]).toMatchObject({
+        flag: `--v ${version.slice(1)}`,
+        modern: true,
+        consistency: "oref",
+        quality: ["0.5", "1", "2", "4"],
+        iw: 3,
+        sv: true,
+      });
+      expect(compile({ version, quality: "4" }).compiledPrompt).toContain(
+        `--v ${version.slice(1)} --ar 1:1 --raw --q 4`,
+      );
+    }
   });
   it("compiles image weights, style references, modern and legacy consistency", () => {
     expect(

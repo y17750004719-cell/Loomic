@@ -456,6 +456,7 @@ export const executeMidjourney: JobExecutor = async (jobId, _envelope, ctx) => {
         );
       }
       const descriptions = {
+        download_blocked_address: "远端地址被安全策略拦截",
         download_headers_timeout: "等待响应头超时",
         download_idle_timeout: "下载流长时间无响应",
         download_total_timeout: "超过下载总时长上限",

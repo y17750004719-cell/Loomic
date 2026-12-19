@@ -15,6 +15,7 @@ import {
 import { structuredLogger } from "../../utils/structured-logger.js";
 
 export type RemoteDownloadErrorCode =
+  | "download_blocked_address"
   | "download_headers_timeout"
   | "download_idle_timeout"
   | "download_total_timeout"
@@ -85,12 +86,14 @@ for (const [network, bits] of [
   ["192.168.0.0", 16],
   ["192.0.2.0", 24],
   ["192.88.99.0", 24],
-  ["198.18.0.0", 15],
   ["198.51.100.0", 24],
   ["203.0.113.0", 24],
   ["224.0.0.0", 3],
 ] as const)
   privateAddresses.addSubnet(network, bits, "ipv4");
+// Local TUN proxies (e.g. Mihomo/Clash) commonly map public hostnames to RFC 2544 Fake-IPs.
+const fakeIpAddresses = new BlockList();
+fakeIpAddresses.addSubnet("198.18.0.0", 15, "ipv4");
 const reservedIPv6 = new BlockList();
 for (const [network, bits] of [
   ["2001::", 23],
@@ -108,8 +111,15 @@ async function validatedTarget(url: URL, localOrigin?: string) {
     url.username ||
     url.password
   )
-    throw new Error("图层下载地址无效。");
+    throw new RemoteDownloadError(
+      "download_blocked_address",
+      "图层下载地址无效。",
+    );
   const host = url.hostname.replace(/^\[|\]$/g, "");
+  const normalizedHost = host.toLowerCase().replace(/\.+$/, "");
+  const isLiteralIp = isIP(host) !== 0 || isIP(normalizedHost) !== 0;
+  const isLocalHostName =
+    normalizedHost === "localhost" || normalizedHost.endsWith(".localhost");
   const addresses = await lookup(host, { all: true });
   const address = addresses[0];
   const loopback =
@@ -122,12 +132,24 @@ async function validatedTarget(url: URL, localOrigin?: string) {
       loopback && (address === "127.0.0.1" || address === "::1")
         ? true
         : family === 4
-          ? !privateAddresses.check(address)
+          ? !privateAddresses.check(address) && !fakeIpAddresses.check(address)
           : globalIPv6.check(address, "ipv6") &&
             !reservedIPv6.check(address, "ipv6"),
     );
-  if (!allAllowed || !address) throw new Error("图层下载地址不可访问。");
-  return { host, address, loopback };
+  if (allAllowed && address) return { host, address, loopback, fakeIp: false };
+  const allFakeIp =
+    !isLiteralIp &&
+    !isLocalHostName &&
+    addresses.length > 0 &&
+    addresses.every(
+      ({ address, family }) => family === 4 && fakeIpAddresses.check(address),
+    );
+  if (allFakeIp && address)
+    return { host, address, loopback: false, fakeIp: true };
+  throw new RemoteDownloadError(
+    "download_blocked_address",
+    "图层下载地址不可访问。",
+  );
 }
 
 export function guardedProviderProbe(
@@ -139,15 +161,22 @@ export function guardedProviderProbe(
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.origin !== new URL(baseUrl).origin)
       throw new Error("探测地址与供应商连接不匹配。");
-    const { host, address, loopback } = await validatedTarget(
+    const { host, address, loopback, fakeIp } = await validatedTarget(
       url,
       approvedLocalOrigin,
     );
     const proxyUrl = loopback
       ? undefined
       : resolveOutboundProxy(proxy, url).url;
+    if (fakeIp) {
+      structuredLogger.debug("remote_asset_fake_ip_detected", {
+        targetHost: url.host,
+        viaProxy: Boolean(proxyUrl),
+        context: "provider_probe",
+      });
+    }
     const dispatcher = proxyUrl
-      ? createProxyAgent(proxyUrl, isIP(host) ? undefined : host)
+      ? createProxyAgent(proxyUrl, fakeIp || isIP(host) ? undefined : host)
       : new Agent({
           connectTimeout: 30_000,
           connect: {
@@ -158,7 +187,7 @@ export function guardedProviderProbe(
           },
         });
     const headers = new Headers(init?.headers);
-    if (proxyUrl) {
+    if (proxyUrl && !fakeIp) {
       headers.set("host", url.host);
       url.hostname =
         address.family === 6 ? `[${address.address}]` : address.address;
@@ -185,7 +214,7 @@ async function openImage(
   diagnostics: RemoteDownloadDiagnostics,
 ) {
   const dnsStart = performance.now();
-  const { host, address, loopback } = await validatedTarget(
+  const { host, address, loopback, fakeIp } = await validatedTarget(
     url,
     initial ? options.allowOrigin : undefined,
   ).finally(() => {
@@ -197,17 +226,30 @@ async function openImage(
     : resolveOutboundProxy(options.proxy ?? currentConnectionProxy(), url);
   diagnostics.proxySource = resolution.source;
   const proxy = resolution.url;
+  if (fakeIp) {
+    structuredLogger.debug("remote_asset_fake_ip_detected", {
+      ...options.logContext,
+      targetHost: url.host,
+      proxySource: resolution.source,
+      viaProxy: Boolean(proxy),
+    });
+  }
   if (proxy) {
-    const pinned = new URL(url.href);
-    pinned.hostname =
-      address.family === 6 ? `[${address.address}]` : address.address;
-    // CONNECT targets the validated IP while TLS and HTTP still identify the original host.
-    const dispatcher = createProxyAgent(proxy, isIP(host) ? undefined : host);
+    // Pin CONNECT to validated public IPs, but keep the original domain for TUN Fake-IPs so the proxy resolves it remotely.
+    const target = fakeIp ? url : new URL(url.href);
+    if (!fakeIp) {
+      target.hostname =
+        address.family === 6 ? `[${address.address}]` : address.address;
+    }
+    const dispatcher = createProxyAgent(
+      proxy,
+      fakeIp || isIP(host) ? undefined : host,
+    );
     try {
-      const response = await request(pinned, {
+      const response = await request(target, {
         dispatcher,
         signal,
-        headers: { host: url.host },
+        ...(fakeIp ? {} : { headers: { host: url.host } }),
         headersTimeout: headersTimeoutMs,
         bodyTimeout: 0,
       });
