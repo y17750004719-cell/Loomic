@@ -82,8 +82,8 @@ it("keeps saved avatar settings across tab changes without stale full-object wri
     expect(api.updateWorkspaceSettings).toHaveBeenCalledOnce(),
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-  fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "个人资料" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent 助手" }));
   expect(
     screen.getByRole("button", { name: "猫咪" }).getAttribute("aria-pressed"),
   ).toBe("true");

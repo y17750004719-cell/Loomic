@@ -36,9 +36,9 @@ describe("PluginsSection", () => {
       addons: [{ ...addon, enabled }],
     }));
     render(<PluginsSection />);
-    expect(screen.getByText("Loading plugins...")).toBeInTheDocument();
+    expect(screen.getByText("正在加载插件…")).toBeInTheDocument();
     const toggle = await screen.findByRole("switch", {
-      name: "Enable ZHENZHEN",
+      name: "启用 ZHENZHEN",
     });
     expect(toggle).toBeChecked();
     await user.click(toggle);
@@ -48,7 +48,7 @@ describe("PluginsSection", () => {
       false,
     );
     expect(toggle).not.toBeChecked();
-    expect(screen.getByText("ZHENZHEN disabled.")).toBeInTheDocument();
+    expect(screen.getByText("ZHENZHEN 已停用。")).toBeInTheDocument();
     toggle.focus();
     await user.keyboard(" ");
     expect(updateAddonSettings).toHaveBeenLastCalledWith(
@@ -83,7 +83,7 @@ describe("PluginsSection", () => {
     expect(toggle).toBeDisabled();
     await user.click(toggle);
     expect(updateAddonSettings).toHaveBeenCalledOnce();
-    expect(screen.getByText("Saving plugin settings...")).toBeInTheDocument();
+    expect(screen.getByText("正在保存插件设置…")).toBeInTheDocument();
   });
   it("allows retrying a failed load", async () => {
     const user = userEvent.setup();
@@ -92,14 +92,12 @@ describe("PluginsSection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Unable to load",
     );
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByRole("switch")).toBeChecked();
   });
   it("shows an empty installed list", async () => {
     fetchAddonSettings.mockResolvedValue({ addons: [] });
     render(<PluginsSection />);
-    expect(
-      await screen.findByText("No plugins installed."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("暂无已安装插件。")).toBeInTheDocument();
   });
 });

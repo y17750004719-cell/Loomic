@@ -50,10 +50,13 @@ const aliases = new Map<string, ProviderLogoId>([
 const modelPrefixes: Array<[RegExp, ProviderLogoId]> = [
   [/^(gpt(?:[-_]|$)|o[134](?:[-_.0-9]|$)|dall[-_]?e|sora)/i, "openai"],
   [/^claude/i, "anthropic"],
-  [/^(gemini|nano[-_]?banana)/i, "gemini"],
+  [/^(zhenzhen-image-nb(?:[-_]|$)|nano[-_]?banana|gemini)/i, "gemini"],
+  [/^zhenzhen-image-g(?:[-_]|$)/i, "openai"],
   [/^(veo|imagen)/i, "google"],
   [/^deepseek/i, "deepseek"],
-  [/^(seedream|seedance|doubao)/i, "bytedance"],
+  [/^(?:dola[-_])?seedream(?:[-_.]|\/|$)/i, "bytedance"],
+  [/^seedance(?:[-_.]|\/|$)/i, "bytedance"],
+  [/^doubao(?:[-_.]|\/|$)/i, "bytedance"],
   [/^kling/i, "kling"],
   [/^(minimax|hailuo)/i, "minimax"],
   [/^flux/i, "bfl"],
@@ -88,9 +91,18 @@ export function resolveProviderLogoId(
     if (alias) return alias;
   }
   if (inferFromModel && hint.model) {
-    const name = hint.model.split(/[:/]/).at(-1)?.trim() ?? "";
-    const match = modelPrefixes.find(([prefix]) => prefix.test(name));
-    if (match) return match[1];
+    const afterRoute = hint.model.slice(hint.model.lastIndexOf(":") + 1).trim();
+    const names = afterRoute
+      ? [
+          afterRoute,
+          afterRoute.split("/").at(-1) ?? "",
+          afterRoute.split("/")[0] ?? "",
+        ]
+      : [hint.model.trim()];
+    for (const name of names) {
+      const match = modelPrefixes.find(([prefix]) => prefix.test(name));
+      if (match) return match[1];
+    }
   }
   return inferFromProtocol
     ? (protocolMarks.get(normalize(hint.protocol)) ?? null)

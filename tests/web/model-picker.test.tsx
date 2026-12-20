@@ -38,26 +38,24 @@ describe("ModelPicker", () => {
       screen.getByRole("checkbox", { name: "new-chat" }),
     ).not.toBeChecked();
     expect(
-      screen.getByRole("button", { name: "Import & Save (1)" }),
+      screen.getByRole("button", { name: "导入并保存 (1)" }),
     ).toBeEnabled();
-    expect(
-      screen.getByText("This will replace the current models list."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("这将替换当前模型列表。")).toBeInTheDocument();
     expect(screen.getByText(/offline \(HTTP 503\)/)).toBeInTheDocument();
     expect(screen.getByText("image-openai")).toBeInTheDocument();
-    expect(screen.getByText("Selected: 1 model(s)")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Select All" }));
-    expect(screen.getByText("Selected: 2 model(s)")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Image Models (2)" }));
-    await user.click(screen.getByRole("button", { name: "Select All" }));
-    expect(screen.getByText("Selected: 4 model(s)")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Deselect All" }));
-    expect(screen.getByText("Selected: 2 model(s)")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Chat Models (2)" }));
+    expect(screen.getByText("已选择：1 个模型")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "全选" }));
+    expect(screen.getByText("已选择：2 个模型")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "图像模型 (2)" }));
+    await user.click(screen.getByRole("button", { name: "全选" }));
+    expect(screen.getByText("已选择：4 个模型")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消全选" }));
+    expect(screen.getByText("已选择：2 个模型")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "对话模型 (2)" }));
     await user.click(screen.getByRole("checkbox", { name: /existing-chat/ }));
-    await user.click(screen.getByRole("tab", { name: "Video Models (0)" }));
-    expect(screen.getByText("No video models found.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Import & Save (1)" }));
+    await user.click(screen.getByRole("tab", { name: "视频模型 (0)" }));
+    expect(screen.getByText("未找到视频模型。")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "导入并保存 (1)" }));
     expect(onSave).toHaveBeenCalledExactlyOnceWith(["new-chat"]);
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -75,15 +73,15 @@ describe("ModelPicker", () => {
         onClose={onClose}
       />,
     );
-    expect(screen.getByText("Selected: 2 model(s)")).toBeInTheDocument();
+    expect(screen.getByText("已选择：2 个模型")).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "new-chat" }));
-    await user.click(screen.getByRole("tab", { name: "Image Models (2)" }));
+    await user.click(screen.getByRole("tab", { name: "图像模型 (2)" }));
     expect(screen.getByRole("checkbox", { name: /dall-e-3/ })).toBeChecked();
     expect(
       screen.getByRole("checkbox", { name: "flux-pro" }),
     ).not.toBeChecked();
     await user.click(screen.getByRole("checkbox", { name: "flux-pro" }));
-    await user.click(screen.getByRole("button", { name: "Import & Save (4)" }));
+    await user.click(screen.getByRole("button", { name: "导入并保存 (4)" }));
     expect(onSave).toHaveBeenCalledExactlyOnceWith([
       "existing-chat",
       "dall-e-3",
@@ -107,19 +105,18 @@ describe("ModelPicker", () => {
       />,
     );
     await waitFor(() =>
-      expect(
-        screen.getByRole("textbox", { name: "Search models" }),
-      ).toHaveFocus(),
+      expect(screen.getByRole("textbox", { name: "搜索模型" })).toHaveFocus(),
     );
-    const chatTab = screen.getByRole("tab", { name: "Chat Models (2)" });
+    const chatTab = screen.getByRole("tab", { name: "对话模型 (2)" });
     await user.click(chatTab);
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Image Models (2)" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "图像模型 (2)" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() =>
-      expect(
-        screen.getByRole("tab", { name: "Image Models (2)" }),
-      ).toHaveAttribute("aria-selected", "true"),
+      expect(screen.getByRole("tab", { name: "图像模型 (2)" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
     );
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledOnce();
@@ -146,12 +143,12 @@ describe("ModelPicker", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: "Import & Save (0)" }),
+      screen.getByRole("button", { name: "导入并保存 (0)" }),
     ).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: "new-chat" }));
-    await user.click(screen.getByRole("button", { name: "Import & Save (1)" }));
-    expect(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "导入并保存 (1)" }));
+    expect(screen.getByRole("button", { name: "保存中…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "new-chat" })).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Close" }),

@@ -1,6 +1,11 @@
 "use client";
 
+import {
+  SettingsBadge,
+  SettingsCard,
+} from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth-context";
 import {
   type AddonSettings,
@@ -31,11 +36,7 @@ export function PluginsSection() {
       })
       .catch((reason) => {
         if (current)
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Failed to load plugins.",
-          );
+          setError(reason instanceof Error ? reason.message : "加载插件失败。");
       })
       .finally(() => {
         if (current) setLoading(false);
@@ -54,108 +55,88 @@ export function PluginsSection() {
       const result = await updateAddonSettings(token, addon.id, !addon.enabled);
       setAddons(result.addons);
       setMessage(
-        `${addon.displayName} ${addon.enabled ? "disabled" : "enabled"}.`,
+        `${addon.displayName} ${addon.enabled ? "已停用" : "已启用"}。`,
       );
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Failed to save plugin settings.",
-      );
+      setError(reason instanceof Error ? reason.message : "保存插件设置失败。");
     } finally {
       setSaving(null);
     }
   }
 
   return (
-    <section aria-labelledby="plugins-heading">
-      <h2 id="plugins-heading" className="text-lg font-semibold">
-        Plugins
-      </h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Installed plugins are enabled by default. Configure their models in
-        Providers.
-      </p>
-      <p className="mt-3 text-sm text-muted-foreground">
-        Disabling a plugin removes its providers and models. Saved configuration
-        is kept, and queued tasks continue.
-      </p>
-      {error && (
-        <div
-          role="alert"
-          className="mt-5 flex flex-wrap items-center gap-3 text-sm text-destructive"
-        >
-          <p>{error}</p>
-          {!addons && !loading && (
-            <Button
-              variant="outline"
-              onClick={() => setRetry((value) => value + 1)}
-            >
-              Retry
-            </Button>
-          )}
-        </div>
-      )}
-      {loading ? (
-        <output className="mt-5 block text-sm text-muted-foreground">
-          Loading plugins...
-        </output>
-      ) : addons?.length === 0 ? (
-        <p className="mt-5 text-sm text-muted-foreground">
-          No plugins installed.
-        </p>
-      ) : addons ? (
-        <ul className="mt-5 divide-y divide-border border-y border-border">
-          {addons.map((addon) => (
-            <li
-              key={addon.id}
-              className="flex items-center justify-between gap-4 py-5"
-            >
-              <div className="min-w-0">
-                <h3 className="break-words text-sm font-medium">
-                  {addon.displayName}
-                </h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {addon.extensions.includes("provider")
-                    ? "Provider plugin"
-                    : "Canvas plugin"}{" "}
-                  · v{addon.version}
-                </p>
-                <p
-                  id={`plugin-${addon.id}-status`}
-                  className="mt-2 text-xs text-muted-foreground"
-                >
-                  {saving === addon.id
-                    ? "Saving..."
-                    : addon.enabled
-                      ? "Enabled"
-                      : "Disabled"}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-label={`Enable ${addon.displayName}`}
-                aria-checked={addon.enabled}
-                aria-describedby={`plugin-${addon.id}-status`}
-                disabled={saving !== null}
-                onClick={() => void toggle(addon)}
-                className="group flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50"
+    <section aria-label="扩展插件">
+      <SettingsCard description="已安装插件默认启用。停用插件会移除其供应商与模型入口，已有配置会保留，排队任务会继续。">
+        {error && (
+          <div
+            role="alert"
+            className="px-5 py-4 flex flex-wrap items-center gap-3 text-sm text-destructive"
+          >
+            <p>{error}</p>
+            {!addons && !loading && (
+              <Button
+                variant="outline"
+                onClick={() => setRetry((value) => value + 1)}
               >
-                <span
-                  className={`inline-flex h-6 w-11 items-center rounded-full p-1 transition-colors ${addon.enabled ? "bg-primary" : "bg-muted"}`}
-                >
-                  <span
-                    className={`size-4 rounded-full shadow-sm transition-transform motion-reduce:transition-none ${addon.enabled ? "translate-x-5 bg-primary-foreground" : "translate-x-0 bg-foreground"}`}
-                  />
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+                重试
+              </Button>
+            )}
+          </div>
+        )}
+        {loading ? (
+          <output className="block px-5 py-4 text-sm text-muted-foreground">
+            正在加载插件…
+          </output>
+        ) : addons?.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-muted-foreground">
+            暂无已安装插件。
+          </p>
+        ) : addons ? (
+          <ul className="divide-y divide-border/70">
+            {addons.map((addon) => (
+              <li
+                key={addon.id}
+                className="flex items-center justify-between gap-4 px-5 py-4"
+              >
+                <div className="min-w-0">
+                  <h3 className="break-words text-sm font-medium">
+                    {addon.displayName}
+                  </h3>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <SettingsBadge>
+                      {addon.extensions.includes("provider")
+                        ? "供应商插件"
+                        : "画布插件"}
+                    </SettingsBadge>
+                    <SettingsBadge variant="mono">
+                      v{addon.version}
+                    </SettingsBadge>
+                  </div>
+                  <p
+                    id={`plugin-${addon.id}-status`}
+                    className="mt-2 text-xs text-muted-foreground"
+                  >
+                    {saving === addon.id
+                      ? "保存中…"
+                      : addon.enabled
+                        ? "已启用"
+                        : "已停用"}
+                  </p>
+                </div>
+                <Switch
+                  aria-label={`启用 ${addon.displayName}`}
+                  checked={addon.enabled}
+                  aria-describedby={`plugin-${addon.id}-status`}
+                  disabled={saving !== null}
+                  onCheckedChange={() => void toggle(addon)}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </SettingsCard>
       <output className="mt-3 block text-sm text-muted-foreground">
-        {saving ? "Saving plugin settings..." : message}
+        {saving ? "正在保存插件设置…" : message}
       </output>
     </section>
   );

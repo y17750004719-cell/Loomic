@@ -15,18 +15,17 @@ export function ProviderModelsField(
   return (
     <details>
       <summary className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        Advanced: Edit models manually
+        高级选项：手动编辑模型
       </summary>
       <div className="mt-2 space-y-1">
         {props.id && (
           <Label htmlFor={props.id} className="sr-only">
-            Model IDs
+            模型 ID
           </Label>
         )}
         <Input {...props} className="font-mono text-xs" />
         <p className="text-xs text-muted-foreground">
-          Separate model IDs with commas. Save to apply manual edits or
-          clearing.
+          用逗号分隔模型 ID。保存后应用手动更改。
         </p>
       </div>
     </details>
@@ -58,17 +57,17 @@ export function ProviderApiKeyField({
   const showKeyPreview =
     replaceOnFocus && keyPreview && !value && !clearPending && !focused;
   const clearLabel = replaceOnFocus
-    ? "Clear API key"
+    ? "清除 API 密钥"
     : clearPending
-      ? "Keep saved API key"
-      : "Clear saved API key";
+      ? "保留已保存的 API 密钥"
+      : "清除已保存的 API 密钥";
   return (
     <div className="space-y-2">
       {replaceOnFocus ? (
-        <Label htmlFor={id}>API Key</Label>
+        <Label htmlFor={id}>API 密钥</Label>
       ) : (
         <label htmlFor={id} className="text-sm font-medium">
-          API key
+          API 密钥
         </label>
       )}
       <div className="flex gap-2">
@@ -76,6 +75,10 @@ export function ProviderApiKeyField({
           id={id}
           type={showKeyPreview ? "text" : "password"}
           autoComplete="new-password"
+          name={`${id}-api-key`}
+          spellCheck={false}
+          data-1p-ignore
+          data-lpignore="true"
           aria-describedby={replaceOnFocus ? `${id}-help` : undefined}
           value={showKeyPreview ? keyPreview : value}
           onFocus={() => setFocused(true)}
@@ -84,8 +87,8 @@ export function ProviderApiKeyField({
           placeholder={
             replaceOnFocus
               ? keyPreview
-                ? "Enter a replacement key"
-                : "Enter API key"
+                ? "输入新的密钥"
+                : "输入 API 密钥"
               : (keyPreview ?? "sk-...")
           }
         />
@@ -109,9 +112,7 @@ export function ProviderApiKeyField({
         {help}
       </p>
       {replaceOnFocus && clearPending && (
-        <p className="text-xs text-destructive">
-          The saved key will be removed when you save.
-        </p>
+        <p className="text-xs text-destructive">保存时将移除已保存的密钥。</p>
       )}
     </div>
   );

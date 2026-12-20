@@ -57,7 +57,7 @@ export function WorkflowCards({
               </h3>
               <button
                 type="button"
-                className={primaryButtonClass}
+                className={buttonClass}
                 disabled={!configured || busy || loading}
                 aria-expanded={importType === type}
                 onClick={() => setImportType(type)}

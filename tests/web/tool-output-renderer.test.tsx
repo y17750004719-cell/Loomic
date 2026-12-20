@@ -111,12 +111,12 @@ describe("DeepSeek web tool output rendering", () => {
     );
 
     await user.click(
-      screen.getByRole("checkbox", { name: "Enable Search and Fetch" }),
+      screen.getByRole("switch", { name: "启用联网搜索与网页抓取" }),
     );
 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Enable web tools" }));
+    await user.click(screen.getByRole("button", { name: "确认启用" }));
     expect(onChange).toHaveBeenCalledWith(true);
   });
 });

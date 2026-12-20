@@ -21,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
+import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import {
   type FetchModelsResponse,
   type ProviderSettingsConnection,
@@ -130,7 +132,7 @@ export function ConnectionForm({
       if (result.total === 0) {
         const message =
           mode === "create"
-            ? "No models found from this provider."
+            ? "该供应商未返回可用模型。"
             : `No models found from connection "${editingConnectionId}".`;
         setFetchError(message);
         toast(message);
@@ -140,9 +142,7 @@ export function ConnectionForm({
       success(`Found ${result.total} model(s).`);
     } catch (fetchError) {
       const message =
-        fetchError instanceof Error
-          ? fetchError.message
-          : "Failed to fetch models.";
+        fetchError instanceof Error ? fetchError.message : "无法拉取模型。";
       setFetchError(message);
       showError(message);
     } finally {
@@ -186,8 +186,7 @@ export function ConnectionForm({
       });
       return;
     }
-    if (!token || !editingConnectionId)
-      throw new Error("Save this connection first.");
+    if (!token || !editingConnectionId) throw new Error("请先保存连接。");
     const result = await updateProviderConnection(token, editingConnectionId, {
       models,
       ...(Object.keys(modelRules).length ? { modelRules } : {}),
@@ -204,17 +203,20 @@ export function ConnectionForm({
         modelContexts: updated.modelContexts ?? {},
       });
     onModelsSaved(result.providers);
-    success("Models saved successfully.");
+    success("模型已保存。");
   }
 
   return (
-    <form onSubmit={onSubmit} className="max-w-xl space-y-4 pb-14 md:pb-0">
+    <form
+      onSubmit={onSubmit}
+      className="max-w-[760px] rounded-xl border border-border/80 bg-card p-5 space-y-4"
+    >
       <div className="mb-5 flex items-start gap-3">
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="Back to connections"
+          aria-label="返回连接列表"
           onClick={onCancel}
         >
           <ArrowLeft aria-hidden="true" />
@@ -222,18 +224,18 @@ export function ConnectionForm({
         <div>
           <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
             {mode === "edit"
-              ? "Edit connection"
+              ? "编辑连接"
               : data.newProvider
-                ? "New provider"
-                : "New connection"}
+                ? "新建供应商"
+                : "新建连接"}
           </p>
           <h2 className="text-lg font-semibold">
-            {data.providerId || "Provider settings"}
+            {data.providerId || "供应商设置"}
           </h2>
         </div>
       </div>
       <div className="space-y-2">
-        <Label htmlFor="provider-id">Provider ID</Label>
+        <Label htmlFor="provider-id">供应商 ID</Label>
         <Input
           id="provider-id"
           value={data.providerId}
@@ -247,29 +249,28 @@ export function ConnectionForm({
           <p className="text-xs text-destructive">{providerIdError}</p>
         ) : (
           <p className="text-xs text-muted-foreground">
-            Used as the provider name in the sidebar and model lists. Fixed
-            after creation.
+            显示在供应商列表和模型列表中。创建后固定。
           </p>
         )}
       </div>
       <div className="space-y-2">
-        <Label htmlFor="connection-id">System connection ID</Label>
+        <Label htmlFor="connection-id">系统连接 ID</Label>
         <Input id="connection-id" readOnly value={data.connectionId} />
       </div>
       <div className="space-y-2">
-        <Label htmlFor="protocol">Protocol</Label>
-        <select
+        <Label htmlFor="protocol">协议</Label>
+        <Select
           id="protocol"
           value={data.protocol}
           onChange={(event) => set("protocol", event.target.value as Protocol)}
           className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <option value="responses">Responses / OpenAI chat</option>
+          <option value="responses">OpenAI 对话（Responses）</option>
           <option value="chat-completions">OpenAI Chat Completions</option>
-          <option value="openai-image">OpenAI image</option>
+          <option value="openai-image">OpenAI 图像</option>
           <option value="midjourney-proxy">Midjourney（Proxy 兼容）</option>
           <option value="gemini">Gemini</option>
-        </select>
+        </Select>
         <p className="text-xs text-muted-foreground">
           {protocolDescription(data.protocol)}
         </p>
@@ -277,8 +278,8 @@ export function ConnectionForm({
       {data.protocol !== "midjourney-proxy" && (
         <>
           <div className="space-y-2">
-            <Label htmlFor="capabilities">Capabilities</Label>
-            <select
+            <Label htmlFor="capabilities">能力</Label>
+            <Select
               id="capabilities"
               value={data.capabilities.join(",")}
               onChange={(event) =>
@@ -289,30 +290,30 @@ export function ConnectionForm({
               }
               className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
-              <option value="chat">Chat</option>
-              <option value="image">Image</option>
-              <option value="video">Video</option>
-              <option value="chat,image">Chat and image</option>
-              <option value="chat,video">Chat and video</option>
-              <option value="image,video">Image and video</option>
-              <option value="chat,image,video">Chat, image and video</option>
-            </select>
+              <option value="chat">对话</option>
+              <option value="image">图像</option>
+              <option value="video">视频</option>
+              <option value="chat,image">对话和图像</option>
+              <option value="chat,video">对话和视频</option>
+              <option value="image,video">图像和视频</option>
+              <option value="chat,image,video">对话、图像和视频</option>
+            </Select>
             <p className="text-xs text-muted-foreground">
-              API capabilities. Model categories can be overridden below.
+              可在下方自定义各模型的类别。
             </p>
           </div>
           <section aria-labelledby="models-heading" className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 id="models-heading" className="text-sm font-medium">
-                Models
+                模型
               </h3>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Clear all models"
-                  title="Clear all models"
+                  aria-label="清除全部模型"
+                  title="清除全部模型"
                   disabled={saving || fetchingModels || models.length === 0}
                   onClick={() => set("models", "")}
                 >
@@ -336,13 +337,13 @@ export function ConnectionForm({
                   title={
                     mode === "create"
                       ? missingPreviewFields
-                        ? "Please fill in Base URL and API Key"
-                        : "Test this connection and fetch available models"
+                        ? "请填写基础 URL 和 API 密钥"
+                        : "测试连接并获取可用模型"
                       : !editingConnectionId
-                        ? "Please save this connection first"
+                        ? "请先保存连接"
                         : !keyPreview || data.clearApiKey
-                          ? "Save an API key before fetching models"
-                          : "Fetch available models from this saved connection"
+                          ? "请先保存 API 密钥"
+                          : "从已保存的连接拉取模型"
                   }
                 >
                   {fetchingModels ? (
@@ -354,10 +355,10 @@ export function ConnectionForm({
                     <RefreshCw aria-hidden="true" />
                   )}
                   {fetchingModels
-                    ? "Fetching..."
+                    ? "正在拉取…"
                     : mode === "create"
-                      ? "Test & Fetch Models"
-                      : "Fetch Models"}
+                      ? "测试并拉取模型"
+                      : "拉取模型"}
                 </Button>
               </div>
             </div>
@@ -366,8 +367,8 @@ export function ConnectionForm({
             </div>
             <p className="text-xs text-muted-foreground">
               {mode === "create"
-                ? "Test with the current connection details. Selected models are saved when you save this connection."
-                : "Fetch uses this connection's saved URL and API key."}
+                ? "使用当前连接配置测试。所选模型随连接一起保存。"
+                : "使用已保存的地址与 API 密钥拉取模型。"}
             </p>
             <ProviderModelsField
               id="models-raw"
@@ -532,7 +533,7 @@ export function ConnectionForm({
         onChange={(proxy) => set("proxy", proxy)}
       />
       <div className="space-y-2">
-        <Label htmlFor="base-url">Base URL</Label>
+        <Label htmlFor="base-url">基础 URL</Label>
         <Input
           id="base-url"
           type="url"
@@ -552,17 +553,21 @@ export function ConnectionForm({
         onClear={() => onChange({ ...data, apiKey: "", clearApiKey: true })}
         help={
           keyPreview
-            ? "Click the field to replace the saved key. Leave blank to keep it."
-            : "Enter your provider API key."
+            ? "点击输入框可替换密钥，留空将保留已保存的密钥。"
+            : "输入供应商 API 密钥。"
         }
       />
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+      <label
+        htmlFor="connection-enabled"
+        className="flex items-center gap-2 text-sm"
+      >
+        <Switch
+          id="connection-enabled"
+          aria-label="启用此连接"
           checked={data.enabled}
-          onChange={(event) => set("enabled", event.target.checked)}
+          onCheckedChange={(checked) => set("enabled", checked)}
         />
-        Enable this connection
+        启用此连接
       </label>
       {(error || saved) &&
         (error ? (
@@ -571,7 +576,7 @@ export function ConnectionForm({
           </p>
         ) : (
           <output className="text-sm text-emerald-700 dark:text-emerald-400">
-            Provider settings saved.
+            供应商设置 saved.
           </output>
         ))}
       <div className="flex gap-2">
@@ -585,7 +590,7 @@ export function ConnectionForm({
               (!data.providerId.trim() || Boolean(providerIdError)))
           }
         >
-          {saving ? "Saving..." : "Save"}
+          {saving ? "保存中…" : "保存"}
         </Button>
         <Button
           type="button"
@@ -594,7 +599,7 @@ export function ConnectionForm({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          取消
         </Button>
       </div>
       {fetchedModels && (
@@ -615,11 +620,9 @@ export function ConnectionForm({
 function protocolDescription(protocol: Protocol) {
   if (protocol === "midjourney-proxy")
     return "Midjourney Proxy 使用独立异步任务，支持默认及 Fast / Relax / Turbo 路径。";
-  if (protocol === "responses")
-    return "Streaming chat route compatible with OpenAI responses.";
+  if (protocol === "responses") return "兼容 OpenAI Responses 的流式对话接口。";
   if (protocol === "chat-completions")
-    return "Streaming chat route compatible with OpenAI Chat Completions.";
-  if (protocol === "openai-image")
-    return "Image generation route using the OpenAI image format.";
-  return "Gemini API route for chat or image generation.";
+    return "兼容 OpenAI Chat Completions 的流式对话接口。";
+  if (protocol === "openai-image") return "使用 OpenAI 格式的图片生成接口。";
+  return "用于对话或图片生成的 Gemini 接口。";
 }

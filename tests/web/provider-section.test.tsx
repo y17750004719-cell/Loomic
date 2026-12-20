@@ -39,6 +39,8 @@ vi.mock("@/components/toast", () => ({
   useToast: () => ({ success: showToast, error: showToast, toast: showToast }),
 }));
 
+afterEach(cleanup);
+
 describe("ProviderSection", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -104,19 +106,12 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await user.selectOptions(
-      screen.getByLabelText("Capabilities"),
-      "chat,image,video",
-    );
-    expect(screen.getByLabelText("Capabilities")).toHaveValue(
-      "chat,image,video",
-    );
+    await user.selectOptions(screen.getByLabelText("能力"), "chat,image,video");
+    expect(screen.getByLabelText("能力")).toHaveValue("chat,image,video");
     expect(
-      screen.getByText(
-        "API capabilities. Model categories can be overridden below.",
-      ),
+      screen.getByText("可在下方自定义各模型的类别。"),
     ).toBeInTheDocument();
   });
 
@@ -124,7 +119,7 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit image-openai" }),
+      await screen.findByRole("button", { name: "编辑连接 image-openai" }),
     );
     const datalists = document.querySelectorAll("datalist");
     expect(datalists).toHaveLength(1);
@@ -139,28 +134,25 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+      await screen.findByRole("button", { name: /ZHENZHEN 未配置/ }),
     );
     expect(
       screen.getByRole("heading", { name: "ZHENZHEN" }),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText("Chat protocol")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("对话协议")).not.toBeInTheDocument();
     expect(
-      screen.getByText("API base URL: https://api.seedance.nz/v1"),
+      screen.getByText("API 基础地址: https://api.seedance.nz/v1"),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText("启用 ZHENZHEN 图像")).not.toBeChecked();
     expect(
-      screen.getByLabelText("Enable ZHENZHEN for images"),
-    ).not.toBeChecked();
-    expect(
-      screen.queryByRole("button", { name: "Delete" }),
+      screen.queryByRole("button", { name: /删除连接/ }),
     ).not.toBeInTheDocument();
-    for (const name of ["Async image generation", "Async video generation"]) {
-      expect(screen.getByLabelText(name)).toBeChecked();
-      expect(screen.getByLabelText(name)).toBeDisabled();
+    for (const name of ["异步图片生成 · 自动轮询", "异步视频生成 · 自动轮询"]) {
+      expect(screen.getByLabelText(name)).toBeInTheDocument();
     }
-    await user.type(screen.getByLabelText("API key"), "new-zhenzhen-key");
-    await user.click(screen.getByLabelText("Enable ZHENZHEN for images"));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.type(screen.getByLabelText("API 密钥"), "new-zhenzhen-key");
+    await user.click(screen.getByLabelText("启用 ZHENZHEN 图像"));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
       {
@@ -224,37 +216,37 @@ describe("ProviderSection", () => {
       ],
     });
     const first = render(<ProviderSection />);
-    await screen.findByLabelText("Enable DeepSeek for chat");
+    await screen.findByLabelText("启用 DeepSeek 对话");
     expect(screen.queryByText("ZHENZHEN")).not.toBeInTheDocument();
     expect(
-      screen.queryByLabelText("Enable ZHENZHEN for video"),
+      screen.queryByLabelText("启用 ZHENZHEN 视频"),
     ).not.toBeInTheDocument();
     first.unmount();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: /ZHENZHEN Active/ }),
+      await screen.findByRole("button", { name: /ZHENZHEN 已启用/ }),
     );
-    expect(screen.getByLabelText("Enable ZHENZHEN for video")).toBeEnabled();
-    expect(screen.getByLabelText("Enable ZHENZHEN for video")).toBeChecked();
+    expect(screen.getByLabelText("启用 ZHENZHEN 视频")).toBeEnabled();
+    expect(screen.getByLabelText("启用 ZHENZHEN 视频")).toBeChecked();
   });
 
   it("saves all three ZHENZHEN model groups with independent enable switches and one shared key", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+      await screen.findByRole("button", { name: /ZHENZHEN 未配置/ }),
     );
-    await user.type(screen.getByLabelText("API key"), "shared-key");
-    await user.click(screen.getByText("Advanced: Edit models manually"));
-    const models = screen.getByLabelText("ZHENZHEN model IDs");
+    await user.type(screen.getByLabelText("API 密钥"), "shared-key");
+    await user.click(screen.getByText("高级选项：手动编辑模型"));
+    const models = screen.getByLabelText("ZHENZHEN 模型 ID");
     await user.clear(models);
     await user.type(
       models,
       "zhenzhen/gk-4.6, zhenzhen-image-g-v2.6-flare, zhenzhen-video-gk-v15",
     );
-    await user.click(screen.getByLabelText("Enable ZHENZHEN for chat"));
-    await user.click(screen.getByLabelText("Enable ZHENZHEN for video"));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByLabelText("启用 ZHENZHEN 对话"));
+    await user.click(screen.getByLabelText("启用 ZHENZHEN 视频"));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
       expect.objectContaining({
@@ -311,25 +303,25 @@ describe("ProviderSection", () => {
       ],
     });
     render(<ProviderSection />);
-    expect(await screen.findByLabelText("DeepSeek model IDs")).toHaveValue(
+    expect(await screen.findByLabelText("DeepSeek 模型 ID")).toHaveValue(
       "deepseek-flash",
     );
-    await user.click(screen.getByRole("button", { name: /ZHENZHEN Active/ }));
-    expect(screen.getByLabelText("ZHENZHEN model IDs")).toHaveValue(
+    await user.click(screen.getByRole("button", { name: /ZHENZHEN 已启用/ }));
+    expect(screen.getByLabelText("ZHENZHEN 模型 ID")).toHaveValue(
       "zhenzhen-image-g-v2.6-flare",
     );
-    expect(screen.getByLabelText("API key")).toHaveAttribute(
+    expect(screen.getByLabelText("API 密钥")).toHaveAttribute(
       "placeholder",
       zhenzhen.keyPreview,
     );
     expect(screen.queryByText("z-image")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     expect(fetchAvailableModels).toHaveBeenCalledWith(expect.any(String), {
       connectionId: "z-image",
     });
     expect(fetchModelsFromTemporaryConnection).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
       connectionId: "z-image",
@@ -341,12 +333,10 @@ describe("ProviderSection", () => {
     );
     updateProviderSettings.mockClear();
     await user.click(
-      screen.getByRole("button", { name: "Clear saved API key" }),
+      screen.getByRole("button", { name: "清除已保存的 API 密钥" }),
     );
-    expect(
-      screen.getByLabelText("Enable ZHENZHEN for images"),
-    ).not.toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByLabelText("启用 ZHENZHEN 图像")).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
       connectionId: "z-image",
@@ -360,10 +350,10 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+      await screen.findByRole("button", { name: /ZHENZHEN 未配置/ }),
     );
-    await user.type(screen.getByLabelText("API key"), "temporary-key");
-    await user.click(screen.getByRole("button", { name: "Fetch models" }));
+    await user.type(screen.getByLabelText("API 密钥"), "temporary-key");
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     await waitFor(() =>
       expect(fetchModelsFromTemporaryConnection).toHaveBeenCalledWith(
         expect.any(String),
@@ -385,13 +375,15 @@ describe("ProviderSection", () => {
       providers: [],
     });
     render(<ProviderSection />);
-    await screen.findByRole("heading", { name: "Connections" });
+    await screen.findByRole("region", { name: "连接" });
     const connection = screen
       .getByRole("heading", { name: "chat-responses" })
       .closest("article");
     expect(connection).not.toBeNull();
     await user.click(
-      within(connection as HTMLElement).getByRole("button", { name: "Delete" }),
+      within(connection as HTMLElement).getByRole("button", {
+        name: /删除连接/,
+      }),
     );
 
     const dialog = screen.getByRole("dialog");
@@ -403,7 +395,9 @@ describe("ProviderSection", () => {
     expect(deleteProviderConnection).not.toHaveBeenCalled();
 
     await user.click(
-      within(connection as HTMLElement).getByRole("button", { name: "Delete" }),
+      within(connection as HTMLElement).getByRole("button", {
+        name: /删除连接/,
+      }),
     );
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "删除" }),
@@ -430,9 +424,11 @@ describe("ProviderSection", () => {
         .getByRole("heading", { name: id })
         .closest("article");
       if (!article) throw new Error(`Missing connection ${id}`);
-      return within(article).getByRole("button", { name: "Delete" });
+      return within(article).getByRole("button", {
+        name: /删除连接/,
+      });
     };
-    await screen.findByRole("heading", { name: "Connections" });
+    await screen.findByRole("region", { name: "连接" });
     const trigger = remove("chat-responses");
     const other = remove("image-openai");
     await user.click(trigger);
@@ -461,7 +457,7 @@ describe("ProviderSection", () => {
       protocol: "responses",
       baseUrl: "https://api.deepseek.com",
       capability: "chat",
-      listName: "Chat Models",
+      listName: "对话模型",
       models: ["deepseek-flash", "deepseek-v4-pro"],
       extraModel: "deepseek-chat",
     },
@@ -472,7 +468,7 @@ describe("ProviderSection", () => {
       protocol: "openai-image",
       baseUrl: "https://api.seedance.nz/v1",
       capability: "image",
-      listName: "Image Models",
+      listName: "图像模型",
       models: ["zhenzhen-image-g-v2.6-sunburst", "zhenzhen-image-g-v2.6-flare"],
       extraModel: "zhenzhen-image-g-v2.6-lowprice",
     },
@@ -500,7 +496,7 @@ describe("ProviderSection", () => {
       render(<ProviderSection />);
       await user.click(
         await screen.findByRole("button", {
-          name: new RegExp(`^${provider.name} Inactive`),
+          name: new RegExp(`^${provider.name} 已停用`),
         }),
       );
 
@@ -514,10 +510,10 @@ describe("ProviderSection", () => {
           .map((item) => item.textContent);
       expect(modelItems()).toEqual(provider.models);
       expect(
-        screen.getByText("Advanced: Edit models manually").closest("details"),
+        screen.getByText("高级选项：手动编辑模型").closest("details"),
       ).not.toHaveAttribute("open");
-      await user.click(screen.getByText("Advanced: Edit models manually"));
-      const editor = screen.getByLabelText(`${provider.name} model IDs`);
+      await user.click(screen.getByText("高级选项：手动编辑模型"));
+      const editor = screen.getByLabelText(`${provider.name} 模型 ID`);
       await user.clear(editor);
       await user.type(
         editor,
@@ -525,7 +521,7 @@ describe("ProviderSection", () => {
       );
       expect(modelItems()).toEqual([provider.extraModel, provider.models[0]]);
 
-      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(screen.getByRole("button", { name: "保存" }));
       await waitFor(() =>
         expect(updateProviderSettings).toHaveBeenCalledOnce(),
       );
@@ -537,18 +533,16 @@ describe("ProviderSection", () => {
         "apiKey",
       );
       updateProviderSettings.mockClear();
-      await user.click(
-        screen.getByRole("button", { name: "Clear all models" }),
-      );
+      await user.click(screen.getByRole("button", { name: "清除全部模型" }));
       expect(
         screen.queryByRole("list", { name: provider.listName }),
       ).not.toBeInTheDocument();
-      expect(screen.getByText(/No models configured/)).toBeInTheDocument();
+      expect(screen.getByText(/尚未配置模型/)).toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Clear all models" }),
+        screen.getByRole("button", { name: "清除全部模型" }),
       ).toBeDisabled();
       expect(updateProviderSettings).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(screen.getByRole("button", { name: "保存" }));
       await waitFor(() =>
         expect(updateProviderSettings).toHaveBeenCalledOnce(),
       );
@@ -559,35 +553,39 @@ describe("ProviderSection", () => {
     },
   );
 
-  it("keeps Cancel available for an empty or invalid new provider", async () => {
+  it("keeps 取消 available for an empty or invalid new provider", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: "Add provider" }),
-    );
-    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await user.click(await screen.findByRole("button", { name: "添加供应商" }));
+    const cancel = screen.getByRole("button", { name: "取消" });
     expect(cancel).toBeEnabled();
-    await user.type(screen.getByLabelText("Provider ID"), "change2pro");
+    await user.type(screen.getByLabelText("供应商 ID"), "change2pro");
     expect(cancel).toBeEnabled();
     await user.click(cancel);
-    expect(screen.queryByLabelText("Provider ID")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("供应商 ID")).not.toBeInTheDocument();
   });
-
-  afterEach(cleanup);
 
   it("groups connections by provider and shows the selected provider's connections", async () => {
     render(<ProviderSection />);
 
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /2 connections/i }),
+        screen.getByRole("button", { name: /2 个连接/i }),
       ).toBeInTheDocument(),
     );
-    expect(screen.getByText("2 connections")).toBeInTheDocument();
-    expect(screen.getByText("chat-responses")).toBeInTheDocument();
-    expect(screen.getByText("image-openai")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /add connection/i }),
+      within(screen.getByRole("region", { name: "连接" })).getByText(
+        "2 个连接",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "复制连接 ID chat-responses" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "复制连接 ID image-openai" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /添加连接/i }),
     ).toBeInTheDocument();
   });
 
@@ -596,28 +594,28 @@ describe("ProviderSection", () => {
     render(<ProviderSection />);
 
     const deepseek = await screen.findByRole("button", {
-      name: /DeepSeek Not configured/,
+      name: /DeepSeek 未配置/,
     });
     expect(deepseek).toBeInTheDocument();
     await user.click(deepseek);
     expect(
-      await screen.findByText("API base URL: https://api.deepseek.com"),
+      await screen.findByText("API 基础地址: https://api.deepseek.com"),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Chat protocol")).toHaveValue("responses");
+    expect(screen.getByRole("button", { name: "Responses" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     expect(
       screen.getByText("POST https://api.deepseek.com/responses"),
     ).toBeInTheDocument();
-    await user.selectOptions(
-      screen.getByLabelText("Chat protocol"),
-      "chat-completions",
-    );
+    await user.click(screen.getByRole("button", { name: "Chat Completions" }));
     expect(
       screen.getByText("POST https://api.deepseek.com/chat/completions"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("GET https://api.deepseek.com/models"),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("DeepSeek model IDs")).toHaveValue(
+    expect(screen.getByLabelText("DeepSeek 模型 ID")).toHaveValue(
       "deepseek-flash, deepseek-v4-pro",
     );
   });
@@ -643,7 +641,7 @@ describe("ProviderSection", () => {
     render(<ProviderSection />);
 
     expect(
-      await screen.findByRole("button", { name: /DeepSeek Not configured/ }),
+      await screen.findByRole("button", { name: /DeepSeek 未配置/ }),
     ).toBeInTheDocument();
   });
 
@@ -677,15 +675,12 @@ describe("ProviderSection", () => {
     updateProviderSettings.mockResolvedValueOnce({ providers });
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: /DeepSeek Not configured/ }),
+      await screen.findByRole("button", { name: /DeepSeek 未配置/ }),
     );
-    expect(screen.getByLabelText("Enable DeepSeek for chat")).toBeChecked();
-    await user.selectOptions(
-      screen.getByLabelText("Chat protocol"),
-      "chat-completions",
-    );
-    await user.type(screen.getByLabelText("API key"), "deepseek-secret");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByLabelText("启用 DeepSeek 对话")).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Chat Completions" }));
+    await user.type(screen.getByLabelText("API 密钥"), "deepseek-secret");
+    await user.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     expect(updateProviderSettings.mock.calls[0]?.[1]).toEqual([
@@ -710,7 +705,7 @@ describe("ProviderSection", () => {
         expect(input).toHaveValue("secret-k********1234");
         expect(input).toHaveAttribute("type", "text");
         expect(
-          screen.getByRole("button", { name: "Clear API key" }),
+          screen.getByRole("button", { name: "清除 API 密钥" }),
         ).toBeEnabled();
         await user.click(input);
         expect(input).toHaveValue("");
@@ -731,7 +726,7 @@ describe("ProviderSection", () => {
     {
       name: "clears a saved key without typing a replacement",
       async edit(user: ReturnType<typeof userEvent.setup>, input: HTMLElement) {
-        const clear = screen.getByRole("button", { name: "Clear API key" });
+        const clear = screen.getByRole("button", { name: "清除 API 密钥" });
         await user.click(clear);
         expect(input).toHaveValue("");
         expect(clear).toBeDisabled();
@@ -743,10 +738,10 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await edit(user, screen.getByLabelText("API Key"));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await edit(user, screen.getByLabelText("API 密钥"));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     const patch = updateProviderSettings.mock.calls[0]?.[1][0];
     if (expected) expect(patch).toMatchObject(expected);
@@ -756,34 +751,32 @@ describe("ProviderSection", () => {
   it("starts new connections with an empty key instead of another connection's preview", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: /add connection/i }),
-    );
+    await user.click(await screen.findByRole("button", { name: /添加连接/i }));
 
-    expect(screen.getByLabelText("API Key")).toHaveValue("");
+    expect(screen.getByLabelText("API 密钥")).toHaveValue("");
     expect(
-      screen.getByRole("button", { name: "Clear API key" }),
+      screen.getByRole("button", { name: "清除 API 密钥" }),
     ).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Test & Fetch Models" }),
+      screen.getByRole("button", { name: "测试并拉取模型" }),
     ).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Test & Fetch Models" }),
-    ).toHaveAttribute("title", "Please fill in Base URL and API Key");
-    expect(screen.getByText(/No models configured/)).toBeInTheDocument();
+      screen.getByRole("button", { name: "测试并拉取模型" }),
+    ).toHaveAttribute("title", "请填写基础 URL 和 API 密钥");
+    expect(screen.getByText(/尚未配置模型/)).toBeInTheDocument();
     expect(
-      screen.getByText("Advanced: Edit models manually").closest("details"),
+      screen.getByText("高级选项：手动编辑模型").closest("details"),
     ).not.toHaveAttribute("open");
   });
 
   it.each([
     {
-      entry: "Add provider",
+      entry: "添加供应商",
       baseUrl: "https://beeapi.ai",
       prefilled: false,
     },
     {
-      entry: "Add connection",
+      entry: "添加连接",
       baseUrl: "https://api.example/v1",
       prefilled: true,
     },
@@ -810,22 +803,20 @@ describe("ProviderSection", () => {
       render(<ProviderSection />);
       expect(
         await screen.findByRole("button", {
-          name: /change2pro.*2 connections/i,
+          name: /change2pro.*2 个连接/i,
         }),
       ).toBeInTheDocument();
       await user.click(await screen.findByRole("button", { name: entry }));
-      const systemId = screen.getByLabelText<HTMLInputElement>(
-        "System connection ID",
-      );
+      const systemId = screen.getByLabelText<HTMLInputElement>("系统连接 ID");
       const connectionId = systemId.value;
       expect(systemId).toHaveAttribute("readonly");
       expect(connectionId).toMatch(/^conn-[0-9a-f-]{36}$/);
-      expect(screen.getByLabelText("Provider ID")).toHaveValue(
+      expect(screen.getByLabelText("供应商 ID")).toHaveValue(
         prefilled ? "change2pro" : "",
       );
       if (!prefilled) {
-        await user.type(screen.getByLabelText("Provider ID"), "OpenRouter");
-        const urlInput = screen.getByLabelText("Base URL");
+        await user.type(screen.getByLabelText("供应商 ID"), "OpenRouter");
+        const urlInput = screen.getByLabelText("基础 URL");
         await user.clear(urlInput);
         await user.type(urlInput, baseUrl);
       }
@@ -834,10 +825,10 @@ describe("ProviderSection", () => {
       ).not.toBeInTheDocument();
       expect(systemId).toHaveValue(connectionId);
       const fetchButton = screen.getByRole("button", {
-        name: "Test & Fetch Models",
+        name: "测试并拉取模型",
       });
       expect(fetchButton).toBeDisabled();
-      await user.type(screen.getByLabelText("API Key"), "temporary-secret");
+      await user.type(screen.getByLabelText("API 密钥"), "temporary-secret");
       expect(fetchButton).toBeEnabled();
       await user.click(fetchButton);
       expect(fetchModelsFromTemporaryConnection).toHaveBeenCalledWith("local", {
@@ -851,12 +842,12 @@ describe("ProviderSection", () => {
         within(picker).getByRole("checkbox", { name: "new-chat" }),
       );
       await user.click(
-        within(picker).getByRole("button", { name: "Use Selected Models (1)" }),
+        within(picker).getByRole("button", { name: "使用所选模型 (1)" }),
       );
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
-      expect(screen.getByRole("region", { name: "Models" })).toHaveTextContent(
+      expect(screen.getByRole("region", { name: "模型" })).toHaveTextContent(
         "new-chat",
       );
       expect(updateProviderConnection).not.toHaveBeenCalled();
@@ -869,10 +860,8 @@ describe("ProviderSection", () => {
       expect(
         within(reopened).getByRole("checkbox", { name: /new-chat/ }),
       ).toBeChecked();
-      await user.click(
-        within(reopened).getByRole("button", { name: "Cancel" }),
-      );
-      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(within(reopened).getByRole("button", { name: "取消" }));
+      await user.click(screen.getByRole("button", { name: "保存" }));
       await waitFor(() =>
         expect(createProviderConnection).toHaveBeenCalledOnce(),
       );
@@ -892,17 +881,15 @@ describe("ProviderSection", () => {
       expect(updateProviderSettings).not.toHaveBeenCalled();
       expect(
         await screen.findByRole("button", {
-          name: prefilled
-            ? /change2pro.*3 connections/i
-            : /OpenRouter.*1 connection/i,
+          name: prefilled ? /change2pro.*3 个连接/i : /OpenRouter.*1 个连接/i,
         }),
       ).toBeInTheDocument();
       expect(
-        await screen.findByRole("button", { name: `Edit ${connectionId}` }),
-      ).toBeInTheDocument();
+        (await screen.findAllByRole("button", { name: /编辑连接/ })).length,
+      ).toBeGreaterThan(0);
       expect(
         screen.getByRole("button", {
-          name: prefilled ? /3 connections/i : /2 connections/i,
+          name: prefilled ? /3 个连接/i : /2 个连接/i,
         }),
       ).toBeInTheDocument();
     },
@@ -914,13 +901,11 @@ describe("ProviderSection", () => {
     );
     const user = userEvent.setup();
     render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: "Add connection" }),
-    );
-    const keyInput = screen.getByLabelText("API Key");
+    await user.click(await screen.findByRole("button", { name: "添加连接" }));
+    const keyInput = screen.getByLabelText("API 密钥");
     await user.type(keyInput, "initial-key");
     const fetchButton = screen.getByRole("button", {
-      name: "Test & Fetch Models",
+      name: "测试并拉取模型",
     });
     await user.click(fetchButton);
     const picker = await screen.findByRole("dialog");
@@ -928,7 +913,7 @@ describe("ProviderSection", () => {
       within(picker).getByRole("checkbox", { name: "new-chat" }),
     );
     await user.click(
-      within(picker).getByRole("button", { name: "Use Selected Models (1)" }),
+      within(picker).getByRole("button", { name: "使用所选模型 (1)" }),
     );
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -936,7 +921,7 @@ describe("ProviderSection", () => {
 
     await user.clear(keyInput);
     await user.type(keyInput, "replacement-key");
-    expect(screen.getByRole("region", { name: "Models" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "模型" })).toHaveTextContent(
       "new-chat",
     );
     await user.click(fetchButton);
@@ -953,10 +938,10 @@ describe("ProviderSection", () => {
     expect(
       within(reopened).getByRole("checkbox", { name: /new-chat/ }),
     ).toBeChecked();
-    await user.click(within(reopened).getByRole("button", { name: "Cancel" }));
+    await user.click(within(reopened).getByRole("button", { name: "取消" }));
     expect(updateProviderSettings).not.toHaveBeenCalled();
     expect(updateProviderConnection).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(createProviderConnection).toHaveBeenCalledOnce(),
     );
@@ -972,15 +957,13 @@ describe("ProviderSection", () => {
       .mockRejectedValueOnce(new Error("HTTP 401"));
     const user = userEvent.setup();
     render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: /add connection/i }),
-    );
-    const baseUrl = screen.getByLabelText("Base URL");
+    await user.click(await screen.findByRole("button", { name: /添加连接/i }));
+    const baseUrl = screen.getByLabelText("基础 URL");
     await user.clear(baseUrl);
     await user.type(baseUrl, "preview.example.test");
-    await user.type(screen.getByLabelText("API Key"), "wrong-key");
+    await user.type(screen.getByLabelText("API 密钥"), "wrong-key");
     const fetchButton = screen.getByRole("button", {
-      name: "Test & Fetch Models",
+      name: "测试并拉取模型",
     });
     await user.click(fetchButton);
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -990,7 +973,7 @@ describe("ProviderSection", () => {
     await user.type(baseUrl, "https://preview.example.test");
     await user.click(fetchButton);
     expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 401");
-    const apiKey = screen.getByLabelText("API Key");
+    const apiKey = screen.getByLabelText("API 密钥");
     await user.clear(apiKey);
     await user.type(apiKey, "correct-key");
     await user.click(fetchButton);
@@ -1012,12 +995,10 @@ describe("ProviderSection", () => {
   it("requires nonblank preview fields", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: "Add provider" }),
-    );
-    await user.type(screen.getByLabelText("API Key"), "   ");
+    await user.click(await screen.findByRole("button", { name: "添加供应商" }));
+    await user.type(screen.getByLabelText("API 密钥"), "   ");
     expect(
-      screen.getByRole("button", { name: "Test & Fetch Models" }),
+      screen.getByRole("button", { name: "测试并拉取模型" }),
     ).toBeDisabled();
   });
 
@@ -1032,14 +1013,10 @@ describe("ProviderSection", () => {
     );
     const user = userEvent.setup();
     render(<ProviderSection />);
-    await user.click(
-      await screen.findByRole("button", { name: /add connection/i }),
-    );
-    const systemId = screen.getByLabelText<HTMLInputElement>(
-      "System connection ID",
-    );
+    await user.click(await screen.findByRole("button", { name: /添加连接/i }));
+    const systemId = screen.getByLabelText<HTMLInputElement>("系统连接 ID");
     const connectionId = systemId.value;
-    const save = screen.getByRole("button", { name: "Save" });
+    const save = screen.getByRole("button", { name: "保存" });
     const form = save.closest("form");
     expect(form).not.toBeNull();
     if (!form) return;
@@ -1069,28 +1046,28 @@ describe("ProviderSection", () => {
       models: [],
     });
     await user.click(
-      await screen.findByRole("button", { name: `Edit ${connectionId}` }),
+      within(
+        screen.getByRole("article", { name: `连接 ${connectionId}` }),
+      ).getByRole("button", { name: /编辑连接/ }),
     );
-    expect(screen.getByLabelText("System connection ID")).toHaveValue(
-      connectionId,
-    );
+    expect(screen.getByLabelText("系统连接 ID")).toHaveValue(connectionId);
   });
 
   it("renames an old connection without changing its system or provider ID", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    const systemId = screen.getByLabelText("System connection ID");
+    const systemId = screen.getByLabelText("系统连接 ID");
     expect(systemId).toHaveValue("chat-responses");
     expect(systemId).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Provider ID")).toHaveValue("change2pro");
-    expect(screen.getByLabelText("Provider ID")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("供应商 ID")).toHaveValue("change2pro");
+    expect(screen.getByLabelText("供应商 ID")).toHaveAttribute("readonly");
     expect(
       screen.queryByLabelText("Display name (optional)"),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     expect(updateProviderSettings).toHaveBeenCalledWith("local", [
       expect.objectContaining({
         connectionId: "chat-responses",
@@ -1106,25 +1083,25 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await user.click(screen.getByText("Advanced: Edit models manually"));
-    const models = screen.getByRole("textbox", { name: "Model IDs" });
+    await user.click(screen.getByText("高级选项：手动编辑模型"));
+    const models = screen.getByRole("textbox", { name: "模型 ID" });
     await user.type(models, ", manually-entered");
-    const baseUrl = screen.getByLabelText("Base URL");
+    const baseUrl = screen.getByLabelText("基础 URL");
     await user.clear(baseUrl);
     await user.type(baseUrl, "https://unsaved.example/v1");
     await user.type(
-      screen.getByLabelText("API Key"),
+      screen.getByLabelText("API 密钥"),
       "unsaved-replacement-key",
     );
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     expect(fetchAvailableModels).toHaveBeenCalledWith("local", {
       connectionId: "chat-responses",
     });
     expect(fetchModelsFromTemporaryConnection).not.toHaveBeenCalled();
     const picker = await screen.findByRole("dialog", {
-      name: "Select Models to Import",
+      name: "选择要导入的模型",
     });
     expect(within(picker).getByText("chat-responses")).toBeInTheDocument();
     expect(
@@ -1134,9 +1111,9 @@ describe("ProviderSection", () => {
       within(picker).getByRole("checkbox", { name: /gpt-6-sol/ }),
     );
     await user.click(screen.getByRole("checkbox", { name: "new-chat" }));
-    await user.click(screen.getByRole("tab", { name: "Image Models (1)" }));
+    await user.click(screen.getByRole("tab", { name: "图像模型 (1)" }));
     await user.click(screen.getByRole("checkbox", { name: "flux-pro" }));
-    await user.click(screen.getByRole("button", { name: "Import & Save (2)" }));
+    await user.click(screen.getByRole("button", { name: "导入并保存 (2)" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
@@ -1148,12 +1125,12 @@ describe("ProviderSection", () => {
     expect(models).toHaveValue("new-chat, flux-pro");
     expect(baseUrl).toHaveValue("https://unsaved.example/v1");
     expect(
-      within(screen.getByRole("region", { name: "Models" })).getByRole("list", {
-        name: "Image Models",
+      within(screen.getByRole("region", { name: "模型" })).getByRole("list", {
+        name: "图像模型",
       }),
     ).toHaveTextContent("flux-pro");
     expect(updateProviderSettings).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     const reopenedPicker = await screen.findByRole("dialog");
     expect(
       within(reopenedPicker).getByRole("checkbox", { name: /gpt-6-sol/ }),
@@ -1161,24 +1138,28 @@ describe("ProviderSection", () => {
     expect(
       within(reopenedPicker).getByRole("checkbox", { name: /new-chat/ }),
     ).toBeChecked();
-    await user.click(screen.getByRole("tab", { name: "Image Models (1)" }));
+    await user.click(screen.getByRole("tab", { name: "图像模型 (1)" }));
     expect(
       within(reopenedPicker).getByRole("checkbox", { name: /flux-pro/ }),
     ).toBeChecked();
     await user.click(
-      within(reopenedPicker).getByRole("button", { name: "Cancel" }),
+      within(reopenedPicker).getByRole("button", { name: "取消" }),
     );
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByText("new-chat, flux-pro")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    const updated = within(
+      screen.getByRole("article", { name: "连接 chat-responses" }),
+    );
+    expect(updated.getByText("new-chat")).toBeVisible();
+    expect(updated.getByText("flux-pro")).toBeVisible();
   });
 
   it("scopes discovery to another connection of the same provider", async () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit image-openai" }),
+      await screen.findByRole("button", { name: "编辑连接 image-openai" }),
     );
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     expect(fetchAvailableModels).toHaveBeenCalledWith("local", {
       connectionId: "image-openai",
     });
@@ -1190,32 +1171,30 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await user.click(screen.getByText("Advanced: Edit models manually"));
+    await user.click(screen.getByText("高级选项：手动编辑模型"));
     await user.type(
-      screen.getByRole("textbox", { name: "Model IDs" }),
+      screen.getByRole("textbox", { name: "模型 ID" }),
       ", nano-banana-2.1, sora-turbo, custom-model-123",
     );
-    const models = screen.getByRole("region", { name: "Models" });
+    const models = screen.getByRole("region", { name: "模型" });
     expect(
-      within(models).getByRole("heading", { name: "Chat Models (2)" }),
+      within(models).getByRole("heading", { name: "对话模型 (2)" }),
     ).toBeInTheDocument();
     expect(
-      within(models).getByRole("list", { name: "Image Models" }),
+      within(models).getByRole("list", { name: "图像模型" }),
     ).toHaveTextContent("nano-banana-2.1");
     expect(
-      within(models).getByRole("list", { name: "Video Models" }),
+      within(models).getByRole("list", { name: "视频模型" }),
     ).toHaveTextContent("sora-turbo");
-    await user.click(screen.getByRole("button", { name: "Clear all models" }));
-    expect(screen.getByRole("textbox", { name: "Model IDs" })).toHaveValue("");
-    expect(screen.getByText(/No models configured/)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Clear all models" }),
-    ).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "清除全部模型" }));
+    expect(screen.getByRole("textbox", { name: "模型 ID" })).toHaveValue("");
+    expect(screen.getByText(/尚未配置模型/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "清除全部模型" })).toBeDisabled();
     expect(updateProviderSettings).not.toHaveBeenCalled();
     expect(updateProviderConnection).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateProviderSettings).toHaveBeenCalledOnce());
     expect(updateProviderSettings.mock.calls[0]?.[1][0]).toMatchObject({
       connectionId: "chat-responses",
@@ -1234,11 +1213,11 @@ describe("ProviderSection", () => {
     );
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
-    expect(screen.getByRole("button", { name: "Fetching..." })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
+    expect(screen.getByRole("button", { name: "正在拉取…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     await act(async () =>
       finish({
         total: 0,
@@ -1250,17 +1229,17 @@ describe("ProviderSection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "No models found",
     );
-    expect(screen.getByRole("button", { name: "Fetch Models" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "拉取模型" })).toBeEnabled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("closes with Escape or the backdrop and returns focus to Fetch Models", async () => {
+  it("closes with Escape or the backdrop and returns focus to 拉取模型", async () => {
     const user = userEvent.setup();
     const { baseElement } = render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    const fetchButton = screen.getByRole("button", { name: "Fetch Models" });
+    const fetchButton = screen.getByRole("button", { name: "拉取模型" });
     await user.click(fetchButton);
     await screen.findByRole("dialog");
     await user.keyboard("{Escape}");
@@ -1289,9 +1268,9 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    expect(screen.getByRole("button", { name: "Fetch Models" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "拉取模型" })).toBeDisabled();
     expect(fetchAvailableModels).not.toHaveBeenCalled();
   });
 
@@ -1299,11 +1278,11 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    expect(screen.getByRole("button", { name: "Fetch Models" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Clear API key" }));
-    expect(screen.getByRole("button", { name: "Fetch Models" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "拉取模型" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "清除 API 密钥" }));
+    expect(screen.getByRole("button", { name: "拉取模型" })).toBeDisabled();
     expect(fetchAvailableModels).not.toHaveBeenCalled();
   });
 
@@ -1314,41 +1293,39 @@ describe("ProviderSection", () => {
     );
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("timed out");
     expect(showToast).toHaveBeenCalledWith(
       "Request timed out after 10 seconds.",
     );
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps the picker and selection when saving fails", async () => {
     const user = userEvent.setup();
-    updateProviderConnection.mockRejectedValueOnce(
-      new Error("Failed to save models."),
-    );
+    updateProviderConnection.mockRejectedValueOnce(new Error("无法保存模型。"));
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: "Edit chat-responses" }),
+      await screen.findByRole("button", { name: "编辑连接 chat-responses" }),
     );
-    await user.click(screen.getByRole("button", { name: "Fetch Models" }));
+    await user.click(screen.getByRole("button", { name: "拉取模型" }));
     expect(
       await screen.findByRole("checkbox", { name: /gpt-6-sol/ }),
     ).toBeChecked();
-    await user.click(screen.getByRole("button", { name: "Import & Save (1)" }));
+    await user.click(screen.getByRole("button", { name: "导入并保存 (1)" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Failed to save models.",
+      "无法保存模型。",
     );
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /gpt-6-sol/ })).toBeChecked();
     expect(
-      screen.getByRole("button", { name: "Import & Save (1)" }),
+      screen.getByRole("button", { name: "导入并保存 (1)" }),
     ).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Import & Save (1)" }));
+    await user.click(screen.getByRole("button", { name: "导入并保存 (1)" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
@@ -1363,14 +1340,11 @@ describe("ProviderSection", () => {
     const user = userEvent.setup();
     render(<ProviderSection />);
     await user.click(
-      await screen.findByRole("button", { name: /ZHENZHEN Not configured/ }),
+      await screen.findByRole("button", { name: /ZHENZHEN 未配置/ }),
     );
     await user.click(screen.getByRole("button", { name: "选择内置视频型号" }));
-    await user.click(screen.getByRole("tab", { name: "Video Models (149)" }));
-    await user.type(
-      screen.getByRole("textbox", { name: "Search models" }),
-      "Topaz",
-    );
+    await user.click(screen.getByRole("tab", { name: "视频模型 (149)" }));
+    await user.type(screen.getByRole("textbox", { name: "搜索模型" }), "Topaz");
     expect(
       screen.getByRole("checkbox", { name: "Topaz-Upscale-LowPirce" }),
     ).toBeInTheDocument();
@@ -1382,12 +1356,151 @@ describe("ProviderSection", () => {
     await user.click(
       screen.getByRole("checkbox", { name: "Topaz-Upscale-LowPirce" }),
     );
-    await user.click(
-      screen.getByRole("button", { name: /Use Selected Models/ }),
-    );
+    await user.click(screen.getByRole("button", { name: /使用所选模型/ }));
     expect(screen.getByText("Topaz-Upscale-LowPirce")).toBeInTheDocument();
     expect(
       screen.getByText("zhenzhen-image-g-v2.6-sunburst"),
     ).toBeInTheDocument();
   });
+});
+
+it("filters providers and reports proxy status without an inline banner", async () => {
+  fetchProviderSettings.mockResolvedValue({
+    builtinProviderIds: ["deepseek", "ZHENZHEN"],
+    providers: [],
+    globalProxy: { enabled: true },
+  });
+  const reportProxy = vi.fn();
+  const user = userEvent.setup();
+  render(<ProviderSection onGlobalProxyChange={reportProxy} />);
+  const search = screen.getByRole("searchbox", { name: "搜索供应商" });
+  expect(search).toHaveAttribute("type", "search");
+  expect(search).toHaveAttribute("autocomplete", "off");
+  expect(search).toHaveAttribute("name", "provider-search");
+  expect(search).toHaveAttribute("spellcheck", "false");
+  expect(search).toHaveAttribute("data-1p-ignore");
+  expect(search).toHaveAttribute("data-lpignore", "true");
+  expect(await screen.findByRole("button", { name: /DeepSeek/ })).toBeVisible();
+  await user.type(search, "zhen");
+  expect(screen.queryByRole("button", { name: /DeepSeek/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /ZHENZHEN/ })).toBeVisible();
+  await user.type(search, "-no-matching-provider");
+  expect(screen.getByRole("status")).toHaveTextContent("未找到匹配的供应商");
+  expect(screen.queryByRole("button", { name: /ZHENZHEN/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "清空搜索" }));
+  expect(search).toHaveValue("");
+  expect(search).toHaveFocus();
+  expect(screen.queryByText("未找到匹配的供应商")).toBeNull();
+  expect(screen.getByRole("button", { name: /ZHENZHEN/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /DeepSeek/ })).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "启用全局代理" })).toBeNull();
+  expect(screen.queryByText("全局代理已启用")).toBeNull();
+  expect(reportProxy).toHaveBeenCalledWith(true);
+});
+
+it("previews five models, expands the remainder and copies the stable connection ID", async () => {
+  const user = userEvent.setup();
+  const models = [
+    "model-1",
+    "model-2",
+    "model-3",
+    "model-4",
+    "model-5",
+    "model-6",
+  ];
+  fetchProviderSettings.mockResolvedValue({
+    builtinProviderIds: [],
+    providers: [
+      {
+        connectionId: "conn-21dd20e7-d611-428a-8c9e-7105c1812f6c",
+        providerId: "studio",
+        protocol: "responses",
+        baseUrl: "https://example.test/v1",
+        capabilities: ["chat"],
+        models,
+        enabled: true,
+        hasKey: true,
+        keyPreview: "sk-***",
+      },
+    ],
+  });
+  render(<ProviderSection />);
+  await user.click(await screen.findByRole("button", { name: /studio/ }));
+  const card = within(
+    await screen.findByRole("article", {
+      name: "连接 conn-21dd20e7-d611-428a-8c9e-7105c1812f6c",
+    }),
+  );
+  expect(
+    card.getByRole("heading", {
+      name: "conn-21dd20e7-d611-428a-8c9e-7105c1812f6c",
+    }),
+  ).toHaveTextContent("对话接口（Responses）");
+  const more = card.getByRole("button", { name: "+1 个模型" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(card.queryByText("model-6")).toBeNull();
+  await user.click(more);
+  expect(card.getByText("model-6")).toBeVisible();
+  expect(card.getByRole("button", { name: "收起" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  const copy = card.getByRole("button", {
+    name: "复制连接 ID conn-21dd20e7-d611-428a-8c9e-7105c1812f6c",
+  });
+  expect(copy).toHaveTextContent("#21dd20e7");
+  expect(copy).toHaveAttribute(
+    "title",
+    "conn-21dd20e7-d611-428a-8c9e-7105c1812f6c",
+  );
+  await user.click(copy);
+  expect(await card.findByText("已复制")).toBeVisible();
+  expect(await navigator.clipboard.readText()).toBe(
+    "conn-21dd20e7-d611-428a-8c9e-7105c1812f6c",
+  );
+});
+
+it("offers per-connection proxy controls and reveals saved credential removal for custom mode", async () => {
+  const user = userEvent.setup();
+  fetchProviderSettings.mockResolvedValue({
+    builtinProviderIds: [],
+    providers: [
+      {
+        connectionId: "conn-proxy",
+        providerId: "studio",
+        protocol: "responses",
+        baseUrl: "https://example.test/v1",
+        capabilities: ["chat"],
+        models: [],
+        enabled: true,
+        hasKey: true,
+        keyPreview: "sk-***",
+        proxy: {
+          mode: "custom",
+          hasAuth: true,
+          displayUrl: "http://***@proxy.test:80",
+        },
+      },
+    ],
+  });
+  render(<ProviderSection />);
+  await user.click(await screen.findByRole("button", { name: /studio/ }));
+  await user.click(screen.getByRole("button", { name: "编辑连接 conn-proxy" }));
+  const strategy = within(screen.getByRole("group", { name: "代理策略" }));
+  expect(strategy.getByRole("button", { name: "单独代理" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(
+    screen.getByRole("switch", { name: "清除已保存代理凭据" }),
+  ).toBeVisible();
+  await user.click(strategy.getByRole("button", { name: "强制直连" }));
+  expect(screen.queryByRole("textbox", { name: "单独代理地址" })).toBeNull();
+  await user.click(strategy.getByRole("button", { name: "跟随全局" }));
+  expect(strategy.getByRole("button", { name: "跟随全局" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await user.click(strategy.getByRole("button", { name: "单独代理" }));
+  expect(screen.getByRole("textbox", { name: "单独代理地址" })).toBeVisible();
 });

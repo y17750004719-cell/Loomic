@@ -19,9 +19,9 @@ import { ProviderLogo } from "./ui/motif/provider-logo";
 
 const categories = ["chat", "image", "video"] as const;
 const labels = {
-  chat: "Chat Models",
-  image: "Image Models",
-  video: "Video Models",
+  chat: "对话模型",
+  image: "图像模型",
+  video: "视频模型",
 };
 
 export function ModelPicker({
@@ -78,9 +78,7 @@ export function ModelPicker({
       onClose();
     } catch (saveError) {
       setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to save models.",
+        saveError instanceof Error ? saveError.message : "无法保存模型。",
       );
     } finally {
       setSaving(false);
@@ -99,31 +97,29 @@ export function ModelPicker({
         showCloseButton={!saving}
       >
         <DialogHeader className="pr-8">
-          <DialogTitle>Select Models to Import</DialogTitle>
+          <DialogTitle>选择要导入的模型</DialogTitle>
           <DialogDescription>
-            Choose models to import.{" "}
-            <strong>This will replace the current models list.</strong>
-            {saveToForm && " Save the connection to apply your selection."}
+            选择要导入的模型。 <strong>这将替换当前模型列表。</strong>
+            {saveToForm && " 保存连接后应用选择。"}
           </DialogDescription>
           {connectionId && (
             <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
               <ProviderLogo provider={connectionId} className="size-3.5" />
-              Showing models from:{" "}
-              <strong className="break-all">{connectionId}</strong>
+              模型来源： <strong className="break-all">{connectionId}</strong>
             </p>
           )}
         </DialogHeader>
         {failures.length > 0 && (
           <output className="text-sm text-muted-foreground">
-            Some connections could not be reached:{" "}
+            部分连接无法访问：{" "}
             {failures
               .map((failure) => `${failure.connectionId} (${failure.message})`)
               .join(", ")}
           </output>
         )}
         <Input
-          aria-label="Search models"
-          placeholder="Search models…"
+          aria-label="搜索模型"
+          placeholder="搜索模型…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           disabled={saving}
@@ -135,7 +131,7 @@ export function ModelPicker({
           }
         >
           <Tabs.List
-            aria-label="Model categories"
+            aria-label="模型分类"
             className="flex border-b border-border"
           >
             {categories.map((category) => (
@@ -157,7 +153,7 @@ export function ModelPicker({
             >
               {models[category].filter(matches).length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
-                  No {category} models found.
+                  未找到{labels[category]}。
                 </p>
               ) : (
                 models[category].filter(matches).map((model) => (
@@ -189,7 +185,7 @@ export function ModelPicker({
                     <span className="min-w-0 flex-1 break-all">{model}</span>
                     {existingModels.includes(model) && (
                       <span className="shrink-0 text-xs text-success">
-                        Existing
+                        已存在
                       </span>
                     )}
                   </label>
@@ -199,7 +195,7 @@ export function ModelPicker({
           ))}
         </Tabs.Root>
         <output aria-live="polite" className="text-sm text-muted-foreground">
-          Selected: {selected.size} model(s)
+          已选择：{selected.size} 个模型
         </output>
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -215,7 +211,7 @@ export function ModelPicker({
               onClick={onClose}
               disabled={saving}
             >
-              Cancel
+              取消
             </Button>
             <Button
               type="button"
@@ -226,7 +222,7 @@ export function ModelPicker({
                 saving || models[activeCategory].filter(matches).length === 0
               }
             >
-              {query.trim() ? "Select Matches" : "Select All"}
+              {query.trim() ? "选择匹配项" : "全选"}
             </Button>
             <Button
               type="button"
@@ -237,7 +233,7 @@ export function ModelPicker({
                 saving || models[activeCategory].filter(matches).length === 0
               }
             >
-              {query.trim() ? "Deselect Matches" : "Deselect All"}
+              {query.trim() ? "取消选择匹配项" : "取消全选"}
             </Button>
           </div>
           <Button
@@ -255,8 +251,8 @@ export function ModelPicker({
               <Check aria-hidden="true" />
             )}
             {saving
-              ? "Saving..."
-              : `${saveToForm ? "Use Selected Models" : "Import & Save"} (${selected.size})`}
+              ? "保存中…"
+              : `${saveToForm ? "使用所选模型" : "导入并保存"} (${selected.size})`}
           </Button>
         </DialogFooter>
       </DialogContent>

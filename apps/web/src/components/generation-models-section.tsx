@@ -1,5 +1,17 @@
 "use client";
 
+import {
+  type GenerationModel,
+  type ModelGroup,
+  type ModelKind,
+  type ModelSpec,
+  groupGenerationModels,
+  matchesModelGroup,
+  preferredModelSpec,
+  routeProvider,
+  routeRequestFields,
+} from "@/components/settings/generation-model-groups";
+import { SettingsBadge } from "@/components/settings/settings-primitives";
 import { ProviderModelLogo } from "@/components/ui/motif/provider-model-logo";
 import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import { RefreshCw } from "lucide-react";
@@ -7,11 +19,14 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { subscribeModelDirectoryChanges } from "@/lib/model-directory-sync";
 import {
   type ImageModelInfo,
@@ -20,7 +35,6 @@ import {
   fetchVideoModels,
 } from "@/lib/server-api";
 
-type ModelKind = "image" | "video";
 type LoadStatus = "idle" | "loading" | "error" | "success";
 
 type DirectoryState<T> = {
@@ -39,7 +53,6 @@ function useModelDirectory<T extends { id: string }>(
   kind: ModelKind,
 ) {
   const [directory, setDirectory] = useState<DirectoryState<T>>(emptyDirectory);
-  const [selectedId, setSelectedId] = useState("");
   const sequence = useRef(0);
   const load = useCallback(async () => {
     const request = ++sequence.current;
@@ -48,11 +61,6 @@ function useModelDirectory<T extends { id: string }>(
       const { models } = await fetchModels();
       if (sequence.current !== request) return;
       setDirectory({ models, status: "success" });
-      setSelectedId((current) =>
-        models.some(({ id }) => id === current)
-          ? current
-          : (models[0]?.id ?? ""),
-      );
     } catch (error) {
       if (sequence.current !== request) return;
       setDirectory((current) => ({
@@ -74,95 +82,117 @@ function useModelDirectory<T extends { id: string }>(
       unsubscribe();
     };
   }, [load]);
-  return { directory, selectedId, setSelectedId, load };
+  return { directory, load };
 }
 
 export function GenerationModelsSection() {
   const [kind, setKind] = useState<ModelKind>("image");
-  const {
-    directory: images,
-    selectedId: selectedImageId,
-    setSelectedId: setSelectedImageId,
-    load: loadImages,
-  } = useModelDirectory(fetchImageModels, "image");
-  const {
-    directory: videos,
-    selectedId: selectedVideoId,
-    setSelectedId: setSelectedVideoId,
-    load: loadVideos,
-  } = useModelDirectory(fetchVideoModels, "video");
+  const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState<
+    Partial<
+      Record<ModelKind, { groupId: string; specId?: string; query?: string }>
+    >
+  >({});
+  const { directory: images, load: loadImages } = useModelDirectory(
+    fetchImageModels,
+    "image",
+  );
+  const { directory: videos, load: loadVideos } = useModelDirectory(
+    fetchVideoModels,
+    "video",
+  );
 
   useEffect(() => {
     void loadImages();
   }, [loadImages]);
 
   const directory = kind === "image" ? images : videos;
-  const selectedId = kind === "image" ? selectedImageId : selectedVideoId;
-  const selectedModel = directory.models.find(
-    (model) => model.id === selectedId,
+  const groups = useMemo(
+    () => groupGenerationModels(kind, directory.models),
+    [kind, directory.models],
   );
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = groups.filter((group) =>
+    matchesModelGroup(group, normalizedQuery),
+  );
+  const current = selection[kind];
+  const selectedGroup =
+    filtered.find((group) => group.id === current?.groupId) ?? filtered[0];
+  const selectedSpec =
+    selectedGroup &&
+    ((current?.groupId === selectedGroup.id &&
+    current?.query === normalizedQuery
+      ? selectedGroup.specs.find((spec) => spec.id === current.specId)
+      : undefined) ??
+      preferredModelSpec(selectedGroup, normalizedQuery));
 
   function selectKind(nextKind: ModelKind) {
     setKind(nextKind);
+    setQuery("");
     if (nextKind === "video" && videos.status === "idle") void loadVideos();
   }
 
-  function selectModel(id: string) {
-    if (kind === "image") setSelectedImageId(id);
-    else setSelectedVideoId(id);
+  function selectModel(groupId: string) {
+    setSelection((previous) => ({ ...previous, [kind]: { groupId } }));
+  }
+
+  function selectSpec(specId: string) {
+    if (!selectedGroup) return;
+    const groupId = selectedGroup.id;
+    setSelection((previous) => ({
+      ...previous,
+      [kind]: { groupId, specId, query: normalizedQuery },
+    }));
   }
 
   return (
-    <section aria-labelledby="generation-models-heading" className="min-w-0">
-      <h2 id="generation-models-heading" className="mb-1 text-lg font-semibold">
-        Generation models
+    <section
+      aria-labelledby="generation-models-heading"
+      className="min-h-[460px] min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card shadow-subtle"
+    >
+      <h2 id="generation-models-heading" className="sr-only">
+        模型目录
       </h2>
-      <p className="mb-5 text-sm text-muted-foreground">
-        Browse the capabilities declared by the available image and video
-        models.
-      </p>
 
-      <SegmentedPlatePicker
-        aria-label="Generation model type"
-        className="w-fit min-w-[270px]"
-        options={[
-          { value: "image", label: "Image generation" },
-          { value: "video", label: "Video generation" },
-        ]}
-        value={kind}
-        onChange={selectKind}
-        size="sm"
-      />
+      <div className="flex justify-end border-b border-border/70 px-5 py-3">
+        <SegmentedPlatePicker
+          aria-label="生成模型类型"
+          className="w-fit max-w-full"
+          options={[
+            { value: "image", label: "图像生成" },
+            { value: "video", label: "视频生成" },
+          ]}
+          value={kind}
+          onChange={selectKind}
+          size="sm"
+        />
+      </div>
 
       <output aria-live="polite" className="sr-only">
-        {selectedModel
-          ? `Showing ${kind} model: ${selectedModel.displayName}`
+        {selectedGroup
+          ? `当前${kind === "image" ? "图像" : "视频"}模型：${selectedGroup.name}`
           : ""}
       </output>
 
-      <div className="mt-5 grid min-w-0 gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <div className="hidden min-w-0 lg:block">
+      <div className="grid min-h-[400px] min-w-0 lg:grid-cols-[256px_minmax(0,1fr)]">
+        <div className="min-w-0 border-b border-border/80 bg-sidebar p-3 lg:border-r lg:border-b-0">
           <ModelList
             kind={kind}
-            models={directory.models}
-            selectedId={selectedId}
+            groups={filtered}
+            query={query}
+            onQueryChange={setQuery}
+            selectedId={selectedGroup?.id}
             onSelect={selectModel}
           />
         </div>
 
-        <div className="min-w-0 lg:border-l lg:border-border lg:pl-5">
+        <div className="min-w-0">
           {directory.status === "loading" ? (
-            <p
-              aria-live="polite"
-              className="py-4 text-sm text-muted-foreground"
-            >
-              Loading {kind} models...
+            <p aria-live="polite" className="p-5 text-sm text-muted-foreground">
+              正在加载{kind === "image" ? "图像" : "视频"}模型…
             </p>
           ) : directory.status === "error" ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 py-4"
-            >
+            <div role="alert" className="flex flex-wrap items-center gap-3 p-5">
               <p className="min-w-0 flex-1 text-sm text-destructive">
                 {directory.error}
               </p>
@@ -175,32 +205,40 @@ export function GenerationModelsSection() {
                 }
               >
                 <RefreshCw aria-hidden="true" />
-                Retry
+                重试
               </Button>
             </div>
           ) : directory.models.length === 0 ? (
-            <p className="py-4 text-sm text-muted-foreground">
-              No {kind} models are currently available.
+            <p className="p-5 text-sm text-muted-foreground">
+              暂无可用{kind === "image" ? "图像" : "视频"}模型。
             </p>
-          ) : selectedModel ? (
+          ) : selectedGroup && selectedSpec ? (
             <>
-              <label className="mb-4 block text-sm font-medium lg:hidden">
-                {kind === "image"
-                  ? "Image generation model"
-                  : "Video generation model"}
-                <select
-                  value={selectedId}
+              <label
+                htmlFor="generation-model-choice"
+                className="block border-b border-border/70 p-5 text-sm font-medium lg:hidden"
+              >
+                {kind === "image" ? "图像生成模型" : "视频生成模型"}
+                <Select
+                  id="generation-model-choice"
+                  value={selectedGroup.id}
                   onChange={(event) => selectModel(event.target.value)}
-                  className="mt-1.5 flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="mt-1.5"
                 >
-                  {directory.models.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.displayName} ({model.providerId ?? model.provider})
+                  {filtered.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
-              <ModelDetails kind={kind} model={selectedModel} />
+              <ModelDetails
+                key={selectedGroup.id}
+                kind={kind}
+                group={selectedGroup}
+                spec={selectedSpec}
+                onSelectSpec={selectSpec}
+              />
             </>
           ) : null}
         </div>
@@ -211,156 +249,233 @@ export function GenerationModelsSection() {
 
 function ModelList({
   kind,
-  models,
+  groups,
+  query,
+  onQueryChange,
   selectedId,
   onSelect,
 }: {
   kind: ModelKind;
-  models: Array<ImageModelInfo | VideoModelInfo>;
-  selectedId: string;
+  groups: ModelGroup[];
+  query: string;
+  onQueryChange: (query: string) => void;
+  selectedId: string | undefined;
   onSelect: (id: string) => void;
 }) {
-  if (models.length === 0) return null;
-
   return (
-    <ul
-      aria-label={`${kind} models`}
-      className="divide-y divide-border border-y border-border"
-    >
-      {models.map((model) => {
-        const summary =
-          kind === "image"
-            ? imageSummary((model as ImageModelInfo).imageCapabilities)
-            : videoSummary((model as VideoModelInfo).capabilities);
-        return (
-          <li key={model.id}>
+    <div>
+      <Input
+        type="search"
+        autoComplete="off"
+        name="model-search"
+        spellCheck={false}
+        data-1p-ignore
+        data-lpignore="true"
+        aria-label="搜索模型"
+        placeholder="搜索家族、模型或供应商…"
+        value={query}
+        onChange={(event) => onQueryChange(event.target.value)}
+      />
+      <p className="px-2 py-2 text-xs text-muted-foreground">
+        {groups.length} 个模型家族
+      </p>
+      {query && groups.length === 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-2 text-xs text-muted-foreground">
+          <p>未找到匹配的模型</p>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => onQueryChange("")}
+          >
+            清空搜索
+          </Button>
+        </div>
+      )}
+      <ul
+        aria-label={kind === "image" ? "图像模型家族" : "视频模型家族"}
+        className="hidden space-y-1 lg:block"
+      >
+        {groups.map((group) => (
+          <li key={group.id}>
             <button
               type="button"
-              aria-pressed={selectedId === model.id}
-              onClick={() => onSelect(model.id)}
-              className={`flex min-h-16 w-full min-w-0 items-center gap-3 px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                selectedId === model.id
-                  ? "bg-muted/70 text-foreground"
-                  : "hover:bg-muted/40"
-              }`}
+              aria-pressed={selectedId === group.id}
+              onClick={() => onSelect(group.id)}
+              className="relative flex min-h-9 w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-muted/70"
             >
-              <ModelIcon model={model} />
-              <span className="min-w-0 flex-1">
-                <span className="block break-words text-sm font-medium">
-                  {model.displayName}
-                </span>
-                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                  {model.providerId ?? model.provider}
-                  {summary ? ` · ${summary}` : ""}
-                </span>
+              {selectedId === group.id && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-2 left-0 w-[2.5px] rounded-full bg-primary"
+                />
+              )}
+              <ProviderModelLogo
+                model={group.iconModel}
+                className="size-[18px] shrink-0"
+              />
+              <span
+                className="min-w-0 flex-1 truncate font-medium"
+                title={group.name}
+              >
+                {group.name}
               </span>
+              {group.highlights.map((highlight) => (
+                <span
+                  key={highlight}
+                  className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground"
+                >
+                  {highlight}
+                </span>
+              ))}
             </button>
           </li>
-        );
-      })}
-    </ul>
+        ))}
+      </ul>
+    </div>
   );
-}
-
-function ModelIcon({ model }: { model: ImageModelInfo | VideoModelInfo }) {
-  return <ProviderModelLogo model={model} className="size-8" />;
-}
-
-function imageSummary(capabilities: ImageModelInfo["imageCapabilities"]) {
-  if (!capabilities) return "";
-  const modes = capabilities.inputModes?.map(imageModeLabel) ?? [];
-  return [...modes, ...(capabilities.resolutions?.slice(0, 1) ?? [])].join(
-    " · ",
-  );
-}
-
-function videoSummary(capabilities: VideoModelInfo["capabilities"]) {
-  if (!capabilities) return "";
-  return [
-    capabilities.textToVideo ? "Text-to-video" : "",
-    capabilities.imageToVideo ? "Image-to-video" : "",
-    capabilities.videoToVideo ? "Video editing" : "",
-  ]
-    .filter(Boolean)
-    .slice(0, 2)
-    .join(" · ");
 }
 
 function imageModeLabel(mode: string) {
   return mode === "text-to-image"
-    ? "Text-to-image"
+    ? "文生图"
     : mode === "image-to-image"
-      ? "Image editing"
+      ? "图生图"
       : mode;
 }
 
 function ModelDetails({
   kind,
-  model,
+  group,
+  spec,
+  onSelectSpec,
 }: {
   kind: ModelKind;
-  model: ImageModelInfo | VideoModelInfo;
+  group: ModelGroup;
+  spec: ModelSpec;
+  onSelectSpec: (id: string) => void;
 }) {
+  const model = spec.routes[0];
+  const commonDefault =
+    new Set(
+      spec.routes.map(
+        (route) =>
+          (route as ImageModelInfo).imageCapabilities?.defaultResolution,
+      ),
+    ).size <= 1;
   return (
-    <article className="min-w-0">
-      <div className="flex min-w-0 items-start gap-3 border-b border-border pb-4">
-        <ModelIcon model={model} />
+    <article className="min-w-0 divide-y divide-border/70">
+      <div className="flex min-w-0 items-start gap-3 p-5">
+        <ProviderModelLogo model={model} className="size-8" />
         <div className="min-w-0 flex-1">
-          <h3 className="break-words text-base font-semibold">
-            {model.displayName}
-          </h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {model.providerId ?? model.provider}
-          </p>
-          {model.description && (
-            <p className="mt-3 break-words text-sm leading-5 text-foreground/80">
-              {model.description}
-            </p>
+          <h3 className="break-words text-base font-semibold">{group.name}</h3>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span>已接入渠道</span>
+            {spec.providers.map((provider) => (
+              <SettingsBadge key={provider}>{provider}</SettingsBadge>
+            ))}
+          </div>
+          {group.specs.length > 1 && (
+            <SegmentedPlatePicker
+              aria-label="能力规格"
+              className="mt-4 w-fit max-w-full"
+              size="sm"
+              options={group.specs.map(({ id, label }) => ({
+                value: id,
+                label,
+                title: label,
+              }))}
+              value={spec.id}
+              onChange={onSelectSpec}
+            />
           )}
         </div>
       </div>
       {kind === "image" ? (
-        <ImageModelDetails model={model as ImageModelInfo} />
+        <ImageModelDetails
+          model={model as ImageModelInfo}
+          commonDefault={commonDefault}
+        />
       ) : (
         <VideoModelDetails model={model as VideoModelInfo} />
       )}
+      <details className="px-5 py-3">
+        <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          API 字段与已接入路由
+        </summary>
+        <ul className="mt-3 divide-y divide-border/70">
+          {spec.routes.map((route) => (
+            <li key={route.id} className="space-y-1.5 py-3 text-xs">
+              <p className="break-all font-medium">
+                {routeProvider(route)} · {route.model ?? route.displayName}
+              </p>
+              <p className="break-all text-muted-foreground">
+                {[route.protocol, route.connectionId]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <p className="break-all font-mono text-muted-foreground">
+                {routeRequestFields(route).join(", ") || "未声明请求字段"}
+              </p>
+              {route.description && (
+                <p className="break-words text-muted-foreground">
+                  {route.description}
+                </p>
+              )}
+              {(route as ImageModelInfo).imageCapabilities
+                ?.defaultResolution && (
+                <p className="text-muted-foreground">
+                  默认分辨率：
+                  {
+                    (route as ImageModelInfo).imageCapabilities
+                      ?.defaultResolution
+                  }
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
     </article>
   );
 }
 
-function ImageModelDetails({ model }: { model: ImageModelInfo }) {
+function ImageModelDetails({
+  model,
+  commonDefault,
+}: { model: ImageModelInfo; commonDefault: boolean }) {
   const capabilities = model.imageCapabilities;
 
   return (
-    <div className="space-y-5 pt-4">
+    <div className="divide-y divide-border/70">
       {!capabilities && <UnknownCapabilities />}
-      <DetailSection title="Generation">
+      <DetailSection title="生成能力">
         <PropertyList
           rows={[
             {
-              label: "Prompt",
+              label: "提示词",
               value: <RequiredLabel />,
             },
             {
-              label: "Modes",
+              label: "生成模式",
               value:
                 capabilities?.inputModes === undefined
-                  ? "Undeclared"
+                  ? "未声明"
                   : capabilities.inputModes.length
                     ? capabilities.inputModes.map(imageModeLabel).join(", ")
-                    : "No declared modes",
+                    : "未声明模式",
             },
             ...(capabilities?.inputModes?.includes("image-to-image")
               ? [
                   {
-                    label: "Reference images",
+                    label: "参考图",
                     value: (
                       <span className="flex flex-wrap items-center gap-2">
-                        <span>Required for image editing</span>
+                        <span>图生图时必填</span>
                         <RequiredLabel />
                         {capabilities.maxInputImages !== undefined && (
                           <span className="text-muted-foreground">
-                            Up to {capabilities.maxInputImages}
+                            最多 {capabilities.maxInputImages} 张
                           </span>
                         )}
                       </span>
@@ -372,78 +487,81 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
         />
       </DetailSection>
 
-      <DetailSection title="Output">
+      <DetailSection title="输出规格">
         <PropertyList
           rows={[
             {
-              label: "Formats",
+              label: "输出格式",
               value: declaredList(capabilities?.outputFormats),
             },
             ...(capabilities !== undefined
               ? [
                   {
-                    label: "Output format selection",
+                    label: "可选择输出格式",
                     value: supportLabel(capabilities.outputFormats.length > 1),
                   },
                 ]
               : []),
             {
-              label: "Maximum outputs",
+              label: "单次最多输出",
               value:
                 capabilities?.maxOutputs !== undefined
-                  ? `Up to ${capabilities.maxOutputs} per request`
-                  : "Undeclared",
+                  ? `每次最多 ${capabilities.maxOutputs} 个`
+                  : "未声明",
             },
           ]}
         />
       </DetailSection>
 
-      <DetailSection title="Options">
+      <DetailSection title="参数选项">
         <PropertyList
           rows={[
-            { label: "Quality", value: declaredList(capabilities?.qualities) },
+            ...(capabilities?.layerDecomposition
+              ? [{ label: "拆图层", value: supportLabel(true) }]
+              : []),
+            { label: "画质", value: declaredList(capabilities?.qualities) },
             {
-              label: "Resolution",
+              label: "分辨率",
               value: (
                 <span>
                   {declaredList(capabilities?.resolutions)}
-                  {capabilities?.defaultResolution && (
+                  {commonDefault && capabilities?.defaultResolution && (
                     <DefaultValue>
-                      Default: {capabilities.defaultResolution}
+                      默认：{capabilities.defaultResolution}
                     </DefaultValue>
                   )}
                 </span>
               ),
             },
             {
-              label: "Aspect ratios",
+              label: "画面比例",
               value: declaredList(capabilities?.aspectRatios),
             },
             {
-              label: "Thinking level",
+              label: "思考等级",
               value: (
                 <span>
                   {declaredList(capabilities?.thinkingLevels)}
                   {capabilities?.defaultThinkingLevel && (
                     <DefaultValue>
-                      Default: {capabilities.defaultThinkingLevel}
+                      默认：{capabilities.defaultThinkingLevel}
                     </DefaultValue>
                   )}
                 </span>
               ),
             },
             {
-              label: "Complexity",
+              label: "复杂度",
               value: declaredList(capabilities?.complexityLevels),
             },
             {
-              label: "Input fidelity",
+              label: "输入保真度",
               value: declaredList(capabilities?.inputFidelities),
             },
             ...(capabilities?.supportsCustomSize !== undefined
               ? [
                   {
-                    label: "Custom size",
+                    label: "自定义尺寸",
                     value: supportLabel(capabilities.supportsCustomSize),
                   },
                 ]
@@ -459,22 +577,22 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
             ...(capabilities?.svg
               ? [
                   {
-                    label: "SVG modes",
+                    label: "SVG 模式",
                     value: declaredList(
                       capabilities.svg.modes.map(imageModeLabel),
                     ),
                   },
                   {
-                    label: "SVG author model",
+                    label: "SVG 绘图模型",
                     value: (
                       <span className="flex flex-wrap items-center gap-2">
-                        <span>{capabilities.svg.model ?? "Undeclared"}</span>
+                        <span>{capabilities.svg.model ?? "未声明"}</span>
                         {capabilities.svg.modelRequired && <RequiredLabel />}
                       </span>
                     ),
                   },
                   {
-                    label: "SVG reasoning effort",
+                    label: "SVG 推理强度",
                     value: declaredList(capabilities.svg.reasoningEfforts),
                   },
                 ]
@@ -482,7 +600,7 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
             ...(capabilities?.gif && capabilities.outputFormats.includes("gif")
               ? [
                   {
-                    label: "Animated GIF",
+                    label: "GIF 动画",
                     value: (
                       <span className="flex flex-wrap items-center gap-2">
                         {supportLabel(true)}
@@ -503,7 +621,7 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
             ...(capabilities?.gif
               ? [
                   {
-                    label: "Animated GIF modes",
+                    label: "GIF 动画模式",
                     value: declaredList(
                       capabilities.gif.modes.map(imageModeLabel),
                     ),
@@ -513,30 +631,6 @@ function ImageModelDetails({ model }: { model: ImageModelInfo }) {
           ]}
         />
       </DetailSection>
-
-      {(model.protocol || capabilities?.requestFields?.length) && (
-        <details className="border-t border-border pt-3">
-          <summary className="cursor-pointer text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            API fields
-          </summary>
-          <PropertyList
-            className="mt-3"
-            rows={[
-              ...(model.protocol
-                ? [{ label: "Protocol", value: model.protocol }]
-                : []),
-              ...(capabilities?.requestFields?.length
-                ? [
-                    {
-                      label: "Supported request fields",
-                      value: capabilities.requestFields.join(", "),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </details>
-      )}
     </div>
   );
 }
@@ -547,27 +641,27 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
   const limits = model.limits;
 
   return (
-    <div className="space-y-5 pt-4">
-      <DetailSection title="Generation">
+    <div className="divide-y divide-border/70">
+      <DetailSection title="生成能力">
         <PropertyList
           rows={[
-            { label: "Prompt", value: <RequiredLabel /> },
+            { label: "提示词", value: <RequiredLabel /> },
             {
-              label: "Text-to-video",
+              label: "文生视频",
               value: supportLabel(capabilities?.textToVideo),
             },
             {
-              label: "Image-to-video",
+              label: "图生视频",
               value: (
                 <span className="flex flex-wrap items-center gap-2">
                   {supportLabel(capabilities?.imageToVideo)}
                   {capabilities?.imageToVideo && (
                     <>
-                      <span>Reference image required in this mode</span>
+                      <span>此模式需要参考图</span>
                       <RequiredLabel />
                       {limits?.maxInputImages !== undefined && (
                         <span className="text-muted-foreground">
-                          Up to {limits.maxInputImages}
+                          最多 {limits.maxInputImages}
                         </span>
                       )}
                     </>
@@ -576,13 +670,13 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
               ),
             },
             {
-              label: "Video-to-video",
+              label: "视频编辑",
               value: (
                 <span className="flex flex-wrap items-center gap-2">
                   {supportLabel(capabilities?.videoToVideo)}
                   {capabilities?.videoToVideo && (
                     <>
-                      <span>Source video required in this mode</span>
+                      <span>此模式需要源视频</span>
                       <RequiredLabel />
                     </>
                   )}
@@ -590,39 +684,39 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
               ),
             },
             {
-              label: "Audio generation",
+              label: "音频生成",
               value: supportLabel(capabilities?.audio),
             },
           ]}
         />
       </DetailSection>
 
-      <DetailSection title="Limits">
+      <DetailSection title="限制与配额">
         <PropertyList
           rows={[
             {
-              label: "Duration",
+              label: "时长",
               value: limits ? (
                 <span>
                   {limits.durationMode === "auto"
-                    ? "Automatic"
+                    ? "自动"
                     : limits.allowedDurations?.length
-                      ? `${limits.allowedDurations.join(", ")} seconds`
+                      ? `${limits.allowedDurations.join(", ")} 秒`
                       : limits.maxDuration !== undefined
-                        ? `Up to ${limits.maxDuration} seconds`
-                        : "Undeclared"}
+                        ? `最多 ${limits.maxDuration} 秒`
+                        : "未声明"}
                   {limits.defaultDuration !== undefined && (
                     <DefaultValue>
-                      Default: {limits.defaultDuration} seconds
+                      默认：{limits.defaultDuration} 秒
                     </DefaultValue>
                   )}
                 </span>
               ) : (
-                "Undeclared"
+                "未声明"
               ),
             },
             {
-              label: "Resolution",
+              label: "分辨率",
               value: limits ? (
                 <span>
                   {declaredList(limits.allowedResolutions)}
@@ -631,19 +725,19 @@ function VideoModelDetails({ model }: { model: VideoModelInfo }) {
                   )}
                 </span>
               ) : (
-                "Undeclared"
+                "未声明"
               ),
             },
             {
-              label: "Aspect ratios",
+              label: "画面比例",
               value: declaredList(limits?.allowedAspectRatios),
             },
             {
-              label: "Maximum reference images",
+              label: "最多参考图",
               value:
                 limits?.maxInputImages !== undefined
                   ? String(limits.maxInputImages)
-                  : "Undeclared",
+                  : "未声明",
             },
           ]}
         />
@@ -657,12 +751,10 @@ function DetailSection({
   children,
 }: { title: string; children: ReactNode }) {
   return (
-    <div>
-      <h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-        {title}
-      </h4>
+    <section className="px-5 py-3">
+      <h4 className="text-sm font-semibold">{title}</h4>
       {children}
-    </div>
+    </section>
   );
 }
 
@@ -691,7 +783,7 @@ function PropertyList({
 function UnknownCapabilities() {
   return (
     <p className="border-t border-border pt-4 text-sm text-muted-foreground">
-      No detailed capabilities have been declared for this model.
+      该模型未声明详细能力。
     </p>
   );
 }
@@ -699,14 +791,13 @@ function UnknownCapabilities() {
 function RequiredLabel() {
   return (
     <span className="inline-flex rounded-sm border border-destructive/30 px-1.5 py-0.5 text-[11px] font-medium text-destructive">
-      Required
+      必填
     </span>
   );
 }
 
 function SupportLabel({ value }: { value: boolean | undefined }) {
-  const label =
-    value === undefined ? "Undeclared" : value ? "Supported" : "Not supported";
+  const label = value === undefined ? "未声明" : value ? "支持" : "不支持";
   return (
     <span
       className={`inline-flex rounded-sm border px-1.5 py-0.5 text-[11px] font-medium ${
@@ -735,6 +826,6 @@ function DefaultValue({ children }: { children: ReactNode }) {
 }
 
 function declaredList(values?: readonly unknown[]) {
-  if (values === undefined) return "Undeclared";
-  return values.length ? values.join(", ") : "No explicit options";
+  if (values === undefined) return "未声明";
+  return values.length ? values.join(", ") : "无显式选项";
 }

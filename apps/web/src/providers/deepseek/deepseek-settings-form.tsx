@@ -12,6 +12,8 @@ import { useState } from "react";
 import { ModelPicker } from "@/components/model-picker";
 import { ModelsList } from "@/components/models-list";
 import { Button } from "@/components/ui/button";
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
+import { Switch } from "@/components/ui/switch";
 import {
   type FetchModelsResponse,
   type ProviderSettingsConnection,
@@ -94,9 +96,9 @@ export function DeepSeekSettingsForm({
             })
           : null;
       if (!result) {
-        setError("Enter an API key to fetch models.");
+        setError("输入 API 密钥后可拉取模型。");
       } else if (result.total === 0) {
-        setError(result.failures[0]?.message ?? "No models found.");
+        setError(result.failures[0]?.message ?? "未找到模型。");
       } else {
         setFetchedModels(result);
       }
@@ -104,7 +106,7 @@ export function DeepSeekSettingsForm({
       setError(
         fetchError instanceof Error
           ? fetchError.message
-          : "Failed to fetch DeepSeek models.",
+          : "无法拉取 DeepSeek 模型。",
       );
     } finally {
       setFetchingModels(false);
@@ -114,15 +116,15 @@ export function DeepSeekSettingsForm({
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (enabled && (!connection?.hasKey || clearApiKey) && !apiKey.trim()) {
-      setError("Enter an API key before enabling DeepSeek.");
+      setError("启用 DeepSeek 前请填写 API 密钥。");
       return;
     }
     if (enabled && models.length === 0) {
-      setError("Select at least one model before enabling DeepSeek.");
+      setError("启用 DeepSeek 前请至少选择一个模型。");
       return;
     }
     if (webToolsEnabled && !hasWebToolsKey) {
-      setError("Add a DeepSeek API key before enabling web tools.");
+      setError("启用联网工具前请添加 DeepSeek API 密钥。");
       return;
     }
 
@@ -142,7 +144,7 @@ export function DeepSeekSettingsForm({
       setError(
         saveError instanceof Error
           ? saveError.message
-          : "Failed to save DeepSeek settings.",
+          : "无法保存 DeepSeek 设置。",
       );
     } finally {
       setSaving(false);
@@ -150,48 +152,45 @@ export function DeepSeekSettingsForm({
   }
 
   return (
-    <form onSubmit={submit} className="max-w-xl space-y-5">
+    <form
+      onSubmit={submit}
+      className="max-w-[760px] rounded-xl border border-border/80 bg-card p-5 space-y-5"
+    >
       <header>
         <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
-          Official provider
+          官方供应商
         </p>
         <h2 className="text-lg font-semibold">DeepSeek</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          API base URL: {API_BASE_URL}
+          API 基础地址: {API_BASE_URL}
         </p>
         <dl className="mt-3 grid gap-3 border-y py-3 text-sm sm:grid-cols-2">
           <div className="space-y-1">
             <dt>
-              <label
-                htmlFor="deepseek-chat-protocol"
-                className="text-xs text-muted-foreground"
-              >
-                Chat protocol
-              </label>
+              <span className="text-xs text-muted-foreground">对话协议</span>
             </dt>
             <dd>
-              <select
-                id="deepseek-chat-protocol"
+              <SegmentedPlatePicker
+                aria-label="对话协议"
+                options={[
+                  { value: "responses", label: "Responses" },
+                  { value: "chat-completions", label: "Chat Completions" },
+                ]}
                 value={protocol}
-                onChange={(event) =>
-                  setProtocol(event.target.value as ChatProtocol)
-                }
-                className="flex h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <option value="responses">Responses</option>
-                <option value="chat-completions">Chat Completions</option>
-              </select>
+                onChange={setProtocol}
+                size="sm"
+              />
             </dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Chat endpoint</dt>
+            <dt className="text-xs text-muted-foreground">对话端点</dt>
             <dd className="break-all font-mono text-xs">
               POST {API_BASE_URL}/
               {protocol === "responses" ? "responses" : "chat/completions"}
             </dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Model discovery</dt>
+            <dt className="text-xs text-muted-foreground">模型发现</dt>
             <dd className="break-all font-mono text-xs">
               GET {MODELS_ENDPOINT}
             </dd>
@@ -218,23 +217,23 @@ export function DeepSeekSettingsForm({
         }}
         help={
           connection?.hasKey
-            ? `Saved key: ${connection.keyPreview}`
-            : "The API key is stored in the existing provider settings."
+            ? `已保存密钥：${connection.keyPreview}`
+            : "API 密钥保存在供应商设置中。"
         }
       />
 
       <section aria-labelledby="deepseek-models-heading" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="deepseek-models-heading" className="text-sm font-medium">
-            Models
+            模型
           </h3>
           <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Clear all models"
-              title="Clear all models"
+              aria-label="清除全部模型"
+              title="清除全部模型"
               disabled={saving || fetchingModels || models.length === 0}
               onClick={() => setModelText("")}
             >
@@ -252,7 +251,7 @@ export function DeepSeekSettingsForm({
               ) : (
                 <RefreshCw aria-hidden="true" />
               )}
-              {fetchingModels ? "Fetching..." : "Fetch models"}
+              {fetchingModels ? "正在拉取…" : "拉取模型"}
             </Button>
           </div>
         </div>
@@ -260,23 +259,27 @@ export function DeepSeekSettingsForm({
           <ModelsList models={models} />
         </div>
         <p className="text-xs text-muted-foreground">
-          Live model discovery is available after adding an API key.
+          添加 API 密钥后即可拉取模型。
         </p>
         <ProviderModelsField
-          aria-label="DeepSeek model IDs"
+          aria-label="DeepSeek 模型 ID"
           value={modelText}
           onChange={(event) => setModelText(event.target.value)}
         />
       </section>
 
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+      <label
+        htmlFor="deepseek-enabled"
+        className="flex items-center gap-2 text-sm"
+      >
+        <Switch
+          id="deepseek-enabled"
+          aria-label="启用 DeepSeek 对话"
           checked={enabled}
           disabled={clearApiKey && !apiKey.trim()}
-          onChange={(event) => setEnabled(event.target.checked)}
+          onCheckedChange={setEnabled}
         />
-        Enable DeepSeek for chat
+        启用 DeepSeek 对话
       </label>
 
       <ProxyFields
@@ -311,7 +314,7 @@ export function DeepSeekSettingsForm({
       )}
 
       <Button type="submit" disabled={saving || fetchingModels}>
-        {saving ? "Saving..." : "Save"}
+        {saving ? "保存中…" : "保存"}
       </Button>
 
       {fetchedModels && (

@@ -75,14 +75,16 @@ describe("small settings and canvas surfaces", () => {
     await waitFor(() =>
       expect(screen.getByRole("combobox")).toBeInTheDocument(),
     );
-    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+    expect(
+      screen.getAllByRole("button", { name: "保存更改" })[0],
+    ).toBeDisabled();
     expect(screen.getByText(/默认模型不可用/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "model-b" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存更改" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith("model-b"));
-    expect(screen.getByText("Agent settings updated.")).toBeInTheDocument();
+    expect(screen.getByText("Agent 设置已更新。")).toBeInTheDocument();
     expect(screen.queryByText(/默认模型不可用/)).not.toBeInTheDocument();
 
     const failingSave = vi.fn().mockRejectedValue(new Error("nope"));
@@ -99,9 +101,11 @@ describe("small settings and canvas surfaces", () => {
     fireEvent.change(item(screen.getAllByRole("combobox"), 1), {
       target: { value: "model-b" },
     });
-    fireEvent.click(item(screen.getAllByRole("button", { name: "Save" }), 1));
+    fireEvent.click(
+      item(screen.getAllByRole("button", { name: "保存更改" }), 1),
+    );
     await waitFor(() =>
-      expect(screen.getByText(/Failed to update settings/)).toBeInTheDocument(),
+      expect(screen.getByText(/更新设置失败/)).toBeInTheDocument(),
     );
   });
 

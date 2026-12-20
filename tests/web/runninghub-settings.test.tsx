@@ -247,3 +247,15 @@ it.each(["host", "fallback"])(
     expect(name).toHaveValue("最新工作流");
   },
 );
+
+it("sets API key autofill hints on the RunningHub credential field", () => {
+  renderSettings([]);
+  const field = screen.getByLabelText("API 密钥");
+  expect(field).toHaveAttribute("type", "password");
+  expect(field).toHaveAttribute("name", "runninghub-api-key");
+  expect(field).toHaveAttribute("autocomplete", "new-password");
+  expect(field).toHaveAttribute("spellcheck", "false");
+  expect(field).toHaveAttribute("data-1p-ignore");
+  expect(field).toHaveAttribute("data-lpignore", "true");
+  expect(field).toHaveValue("");
+});

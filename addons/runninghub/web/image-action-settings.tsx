@@ -9,7 +9,7 @@ import {
   isMedia,
   isSingleImageAction,
 } from "../workflow.js";
-import { FieldControl, inputClass } from "./field-control.js";
+import { FieldControl, RunningHubSelect, inputClass } from "./field-control.js";
 import {
   bindingError,
   readImageActionCatalog,
@@ -90,9 +90,10 @@ export function ImageActionSettings({
   return (
     <>
       {(kind === "workflow" || kind === "app") && (
-        <label className="grid gap-1">
+        <label htmlFor={`${id}-definition`} className="grid gap-1">
           {kind === "app" ? "AI 应用" : "工作流"}
-          <select
+          <RunningHubSelect
+            id={`${id}-definition`}
             className={inputClass}
             value={definition ? `${definition.id}:${source?.revision}` : ""}
             onChange={(event) => {
@@ -122,27 +123,29 @@ export function ImageActionSettings({
                 {item.name} · v{item.revision}
               </option>
             ))}
-          </select>
+          </RunningHubSelect>
         </label>
       )}
       {definition && map && (
         <>
-          <label className="grid gap-1">
+          <label htmlFor={`${id}-source`} className="grid gap-1">
             原图字段
-            <select
+            <RunningHubSelect
+              id={`${id}-source`}
               className={inputClass}
               value={map.image}
               onChange={(event) => patch({ image: event.currentTarget.value })}
             >
               <option value="">请选择</option>
               {fieldOptions(imageFields)}
-            </select>
+            </RunningHubSelect>
           </label>
           {!isSingleImageAction(action) && (
             <>
-              <label className="grid gap-1">
+              <label htmlFor={`${id}-mask`} className="grid gap-1">
                 蒙版字段
-                <select
+                <RunningHubSelect
+                  id={`${id}-mask`}
                   className={inputClass}
                   value={map.mask ?? ""}
                   onChange={(event) =>
@@ -153,7 +156,7 @@ export function ImageActionSettings({
                   {fieldOptions(
                     imageFields.filter((field) => field.slotId !== map.image),
                   )}
-                </select>
+                </RunningHubSelect>
               </label>
               {(action === "repaint" || action === "expand") && (
                 <p className="text-xs text-muted-foreground">
@@ -166,9 +169,10 @@ export function ImageActionSettings({
                 </p>
               )}
               {action === "erase" && (
-                <label className="grid gap-1">
+                <label htmlFor={`${id}-mask-format`} className="grid gap-1">
                   蒙版格式
-                  <select
+                  <RunningHubSelect
+                    id={`${id}-mask-format`}
                     className={inputClass}
                     value={map.maskFormat ?? ""}
                     onChange={(event) =>
@@ -181,7 +185,7 @@ export function ImageActionSettings({
                     <option value="">请选择</option>
                     <option value="transparent-brush">白底 · 透明笔刷</option>
                     <option value="white-brush">黑底 · 白色笔刷</option>
-                  </select>
+                  </RunningHubSelect>
                 </label>
               )}
             </>
@@ -189,9 +193,10 @@ export function ImageActionSettings({
           {(action === "repaint" ||
             (action === "expand" &&
               definition.fields.some(({ kind }) => kind === "text"))) && (
-            <label className="grid gap-1">
+            <label htmlFor={`${id}-prompt`} className="grid gap-1">
               {action === "expand" ? "扩图描述字段（选填）" : "重绘描述字段"}
-              <select
+              <RunningHubSelect
+                id={`${id}-prompt`}
                 className={inputClass}
                 value={map.prompt ?? ""}
                 onChange={(event) =>
@@ -202,7 +207,7 @@ export function ImageActionSettings({
                 {fieldOptions(
                   definition.fields.filter((field) => field.kind === "text"),
                 )}
-              </select>
+              </RunningHubSelect>
             </label>
           )}
           {definition.fields

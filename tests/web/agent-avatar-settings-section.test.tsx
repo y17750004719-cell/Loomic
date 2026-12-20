@@ -100,35 +100,44 @@ describe("AgentAvatarSettingsSection", () => {
     fireEvent.click(previewClick);
     expect(previewClick.getAttribute("data-clicked")).toBe("true");
 
-    const pressed = (button: HTMLElement) =>
-      expect(button.className).toMatch(/aria-pressed:border-primary/);
+    const pressed = (button: HTMLElement) => {
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      if (
+        !button.className.includes("size-[22px]") &&
+        !button.className.includes("rounded-full")
+      ) {
+        expect(button.className).toMatch(/font-semibold/);
+      }
+    };
     const working = screen.getByRole("button", { name: "工作中" });
     const idle = screen.getByRole("button", { name: "空闲" });
     fireEvent.click(working);
     expect(working.getAttribute("aria-pressed")).toBe("true");
     expect(preview.getAttribute("data-state")).toBe("working");
-    pressed(working);
+    expect(working.className).toMatch(/font-semibold/);
     fireEvent.click(idle);
     expect(idle.getAttribute("aria-pressed")).toBe("true");
     expect(preview.getAttribute("data-state")).toBe("default");
-    pressed(idle);
+    expect(idle.className).toMatch(/font-semibold/);
 
     const dark = screen.getByRole("button", { name: "深色画布" });
     const light = screen.getByRole("button", { name: "浅色画布" });
     fireEvent.click(dark);
     expect(dark.getAttribute("aria-pressed")).toBe("true");
     expect(preview.getAttribute("data-surface")).toBe("dark");
-    pressed(dark);
+    expect(dark.className).toMatch(/font-semibold/);
     fireEvent.click(light);
     expect(light.getAttribute("aria-pressed")).toBe("true");
     expect(preview.getAttribute("data-surface")).toBe("light");
-    pressed(light);
+    expect(light.className).toMatch(/font-semibold/);
     expect(saveGlobalAgentAvatar).not.toHaveBeenCalled();
 
     for (const title of ["造型", "材质", "表情", "帽子", "眼镜"]) {
-      for (const button of screen
-        .getByRole("group", { name: title })
-        .querySelectorAll("button")) {
+      const group = screen
+        .getAllByRole("group", { name: title })
+        .find((element) => element.querySelectorAll("button").length > 1);
+      expect(group).toBeTruthy();
+      for (const button of group?.querySelectorAll("button") ?? []) {
         await act(async () => fireEvent.click(button));
         expect(button.getAttribute("aria-pressed")).toBe("true");
         pressed(button);
@@ -183,10 +192,17 @@ describe("AgentAvatarSettingsSection", () => {
       ["眼镜", 4],
     ] as const) {
       expect(
-        screen.getByRole("group", { name: label }).querySelectorAll("button"),
+        screen
+          .getAllByRole("group", { name: label })
+          .find((element) => element.querySelectorAll("button").length > 1)
+          ?.querySelectorAll("button"),
       ).toHaveLength(count);
     }
     const save = vi.mocked(saveGlobalAgentAvatar);
+    const custom = screen.getByRole("button", { name: "自定义颜色" });
+    expect(custom.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(custom);
+    expect(custom.getAttribute("aria-expanded")).toBe("true");
     const hex = screen.getByRole("textbox", { name: "Hex 颜色" });
     fireEvent.change(hex, { target: { value: "#12" } });
     fireEvent.blur(hex);
@@ -291,6 +307,7 @@ describe("AgentAvatarSettingsSection", () => {
         accessToken="token"
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "自定义颜色" }));
     fireEvent.click(screen.getByRole("button", { name: "test picker drag" }));
     await act(() => vi.advanceTimersByTimeAsync(200));
     fireEvent.click(screen.getByRole("button", { name: "test picker drag" }));
@@ -321,6 +338,7 @@ describe("AgentAvatarSettingsSection", () => {
         accessToken="token"
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "自定义颜色" }));
     const picker = screen.getByRole("button", { name: "test picker drag" });
     expect(picker.getAttribute("data-color")).toBe("#F4F2FA");
     await act(async () =>

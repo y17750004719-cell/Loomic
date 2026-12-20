@@ -123,6 +123,21 @@ it.each([
   ).toBe(expected);
 });
 
+it.each([
+  ["dola-seedream-5.5-i2i", "bytedance"],
+  ["seedream-v5.5/layer-decomposition", "bytedance"],
+  ["seedream-v5.5", "bytedance"],
+  ["zhenzhen-image-nb-3", "gemini"],
+  ["zhenzhen-image-g-v2.6-flare", "openai"],
+])("infers the catalog brand for %s", (model, expected) => {
+  expect(
+    resolveProviderLogoId(
+      { provider: "relay", model },
+      { inferFromModel: true },
+    ),
+  ).toBe(expected);
+});
+
 it("prefers an explicit brand, supports opted-in protocol inference and renders safe fallbacks", () => {
   expect(
     resolveProviderLogoId(

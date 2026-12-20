@@ -21,6 +21,8 @@ const DEFAULT_MODELS = [
   "zhenzhen-image-g-v2.6-flare",
 ];
 
+const capabilityLabels = { chat: "对话", image: "图像", video: "视频" };
+
 export function ZhenzhenSettingsForm({
   host,
   connections,
@@ -42,6 +44,7 @@ export function ZhenzhenSettingsForm({
     ModelPicker,
     fetchAvailableModels,
     fetchModelsFromTemporaryConnection,
+    Switch,
   } = host;
   const connection = connections.find((item) => item.hasKey);
   const [apiKey, setApiKey] = useState("");
@@ -90,15 +93,13 @@ export function ZhenzhenSettingsForm({
               connectionId: connection.connectionId,
             })
           : null;
-      if (!result) setError("Enter an API key to fetch models.");
+      if (!result) setError("输入 API 密钥后可拉取模型。");
       else if (result.total === 0)
-        setError(result.failures[0]?.message ?? "No models found.");
+        setError(result.failures[0]?.message ?? "未找到模型。");
       else setFetchedModels(result);
     } catch (error) {
       setError(
-        error instanceof Error
-          ? error.message
-          : "Failed to fetch ZHENZHEN models.",
+        error instanceof Error ? error.message : "无法拉取 ZHENZHEN 模型。",
       );
     } finally {
       setFetchingModels(false);
@@ -112,7 +113,7 @@ export function ZhenzhenSettingsForm({
       !apiKey.trim() &&
       (!connection?.hasKey || clearApiKey)
     ) {
-      setError("Enter an API key before enabling ZHENZHEN.");
+      setError("启用 ZHENZHEN 前请输入 API 密钥。");
       return;
     }
     for (const config of ZHENZHEN_CONNECTIONS) {
@@ -151,9 +152,7 @@ export function ZhenzhenSettingsForm({
       setClearApiKey(false);
     } catch (error) {
       setError(
-        error instanceof Error
-          ? error.message
-          : "Failed to save ZHENZHEN settings.",
+        error instanceof Error ? error.message : "无法保存 ZHENZHEN 设置。",
       );
     } finally {
       setSaving(false);
@@ -161,36 +160,38 @@ export function ZhenzhenSettingsForm({
   }
 
   return (
-    <form onSubmit={submit} className="max-w-xl space-y-5">
+    <form
+      onSubmit={submit}
+      className="max-w-[760px] rounded-xl border border-border/80 bg-card p-5 space-y-5"
+    >
       <header>
         <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
-          Built-in provider
+          内置供应商
         </p>
         <h2 className="text-lg font-semibold">ZHENZHEN</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          API base URL: {CONFIG.baseUrl}
+          API 基础地址: {CONFIG.baseUrl}
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Chat with streaming and tools. Generate images, GIFs and videos
-          through background tasks.
+          支持流式对话与工具调用，以及异步图像、GIF 和视频生成。
         </p>
         <dl className="mt-3 grid gap-3 border-y py-3 text-sm sm:grid-cols-2">
           <div>
-            <dt className="text-xs text-muted-foreground">Chat protocol</dt>
-            <dd>Chat Completions · streaming</dd>
+            <dt className="text-xs text-muted-foreground">对话协议</dt>
+            <dd>Chat Completions · 流式</dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Chat endpoint</dt>
+            <dt className="text-xs text-muted-foreground">对话端点</dt>
             <dd className="break-all font-mono text-xs">
               POST {CONFIG.baseUrl}/chat/completions
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted-foreground">Image protocol</dt>
+            <dt className="text-xs text-muted-foreground">图像协议</dt>
             <dd>ZHENZHEN Image API</dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Image endpoints</dt>
+            <dt className="text-xs text-muted-foreground">图像端点</dt>
             <dd className="break-all font-mono text-xs">
               POST {CONFIG.baseUrl}/image/generations
               <br />
@@ -198,11 +199,11 @@ export function ZhenzhenSettingsForm({
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted-foreground">Video protocol</dt>
+            <dt className="text-xs text-muted-foreground">视频协议</dt>
             <dd>ZHENZHEN Video API</dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Video endpoints</dt>
+            <dt className="text-xs text-muted-foreground">视频端点</dt>
             <dd className="break-all font-mono text-xs">
               POST /v1/videos · /v1/video/generations · /v2/video_generation
               <br />
@@ -210,24 +211,27 @@ export function ZhenzhenSettingsForm({
             </dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-xs text-muted-foreground">Model discovery</dt>
+            <dt className="text-xs text-muted-foreground">模型发现</dt>
             <dd className="break-all font-mono text-xs">
               GET {CONFIG.baseUrl}/models
             </dd>
           </div>
         </dl>
         <div className="mt-3 space-y-2 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked disabled readOnly />
-            Async image generation
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked disabled readOnly />
-            Async video generation
-          </label>
+          <output
+            aria-label="异步图片生成 · 自动轮询"
+            className="rounded-md bg-muted px-3 py-1.5 text-xs text-muted-foreground"
+          >
+            异步图片生成 · 自动轮询
+          </output>
+          <output
+            aria-label="异步视频生成 · 自动轮询"
+            className="rounded-md bg-muted px-3 py-1.5 text-xs text-muted-foreground"
+          >
+            异步视频生成 · 自动轮询
+          </output>
           <p className="text-xs text-muted-foreground">
-            Fixed by the provider. Image and video tasks are submitted and
-            polled automatically; synchronous generation is unavailable.
+            由供应商固定。图像和视频任务会自动提交并轮询，同步生成不可用。
           </p>
         </div>
       </header>
@@ -260,14 +264,14 @@ export function ZhenzhenSettingsForm({
         }}
         help={
           connection?.hasKey
-            ? `Saved key: ${connection.keyPreview}`
-            : "Add your ZHENZHEN API key to get started."
+            ? `已保存密钥：${connection.keyPreview}`
+            : "请先添加 ZHENZHEN API 密钥。"
         }
       />
       <section aria-labelledby="zhenzhen-models-heading" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="zhenzhen-models-heading" className="text-sm font-medium">
-            Models
+            模型
           </h3>
           <div className="flex items-center gap-2">
             <Button
@@ -299,8 +303,8 @@ export function ZhenzhenSettingsForm({
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Clear all models"
-              title="Clear all models"
+              aria-label="清除全部模型"
+              title="清除全部模型"
               disabled={saving || fetchingModels || models.length === 0}
               onClick={() => setModelText("")}
             >
@@ -318,7 +322,7 @@ export function ZhenzhenSettingsForm({
               ) : (
                 <RefreshCw aria-hidden="true" />
               )}
-              {fetchingModels ? "Fetching..." : "Fetch models"}
+              {fetchingModels ? "正在拉取…" : "拉取模型"}
             </Button>
           </div>
         </div>
@@ -347,7 +351,7 @@ export function ZhenzhenSettingsForm({
           </output>
         )}
         <ProviderModelsField
-          aria-label="ZHENZHEN model IDs"
+          aria-label="ZHENZHEN 模型 ID"
           value={modelText}
           onChange={(event) => setModelText(event.target.value)}
         />
@@ -355,24 +359,23 @@ export function ZhenzhenSettingsForm({
       <div className="space-y-2">
         {ZHENZHEN_CONNECTIONS.map((config) => (
           <label
+            htmlFor={config.connectionId}
             key={config.connectionId}
             className="flex items-center gap-2 text-sm"
           >
-            <input
-              type="checkbox"
+            <Switch
+              id={config.connectionId}
+              aria-label={`启用 ZHENZHEN ${capabilityLabels[config.capabilities[0] ?? "chat"]}`}
               checked={Boolean(enabled[config.connectionId])}
               disabled={clearApiKey && !apiKey.trim()}
-              onChange={(event) =>
+              onCheckedChange={(checked) =>
                 setEnabled({
                   ...enabled,
-                  [config.connectionId]: event.target.checked,
+                  [config.connectionId]: checked,
                 })
               }
             />
-            Enable ZHENZHEN for{" "}
-            {config.capabilities[0] === "image"
-              ? "images"
-              : config.capabilities[0]}
+            {`启用 ZHENZHEN ${capabilityLabels[config.capabilities[0] ?? "chat"]}`}
           </label>
         ))}
       </div>
@@ -382,7 +385,7 @@ export function ZhenzhenSettingsForm({
         </p>
       )}
       <Button type="submit" disabled={saving || fetchingModels}>
-        {saving ? "Saving..." : "Save"}
+        {saving ? "保存中…" : "保存"}
       </Button>
       {fetchedModels && (
         <ModelPicker

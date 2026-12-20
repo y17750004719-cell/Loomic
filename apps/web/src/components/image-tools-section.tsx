@@ -1,5 +1,6 @@
 "use client";
 
+import { SettingsCard } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { ImageActionSettings } from "@/components/workflow/nodes/image-action-settings";
 import { actionLabels } from "@/components/workflow/utils/image-action";
@@ -103,11 +104,7 @@ export function ImageToolsSection({
 
   const initialAction = actions.find((value) => value === action) ?? "cutout";
   return (
-    <section className="grid gap-4">
-      <h2 className="font-semibold">图片工具来源</h2>
-      <p className="text-sm text-muted-foreground">
-        配置对当前工作区的所有画布生效。
-      </p>
+    <section className="grid min-w-0 gap-4">
       {error && (
         <div className="flex items-center gap-2 text-sm">
           <p role="alert" className="text-muted-foreground">
@@ -128,31 +125,39 @@ export function ImageToolsSection({
         <Tabs.Root
           key={initialAction}
           defaultValue={initialAction}
-          className="grid gap-4"
+          className="grid min-w-0 gap-4"
         >
           <Tabs.List
             aria-label="选择要配置的工具"
-            className="flex gap-1 rounded-lg bg-muted p-1"
+            className="flex gap-1 overflow-x-auto no-scrollbar rounded-lg border border-border/70 bg-sidebar p-1"
           >
             {actions.map((action) => (
               <Tabs.Tab
                 value={action}
                 key={action}
-                className="rounded-md px-3 py-1.5 font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:shadow-sm focus-visible:outline-2 focus-visible:outline-ring"
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-1.5 font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:shadow-sm focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {actionLabels[action]}
+                {saved[action] && (
+                  <span
+                    aria-label="已配置"
+                    className="size-1.5 rounded-full bg-emerald-500"
+                  />
+                )}
               </Tabs.Tab>
             ))}
           </Tabs.List>
           {actions.map((action) => (
             <Tabs.Panel key={action} value={action} keepMounted>
-              <ImageActionSettings
-                action={action}
-                token={token}
-                saved={saved[action]}
-                imageModels={models}
-                onSave={(source) => save(action, source)}
-              />
+              <SettingsCard className="p-5">
+                <ImageActionSettings
+                  action={action}
+                  token={token}
+                  saved={saved[action]}
+                  imageModels={models}
+                  onSave={(source) => save(action, source)}
+                />
+              </SettingsCard>
             </Tabs.Panel>
           ))}
         </Tabs.Root>

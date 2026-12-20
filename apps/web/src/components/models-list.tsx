@@ -5,9 +5,9 @@ import { Image as ImageIcon, MessageSquare, Video } from "lucide-react";
 
 const categories = ["chat", "image", "video"] as const;
 const labels = {
-  chat: "Chat Models",
-  image: "Image Models",
-  video: "Video Models",
+  chat: "对话模型",
+  image: "图像模型",
+  video: "视频模型",
 };
 const icons = { chat: MessageSquare, image: ImageIcon, video: Video };
 
@@ -33,7 +33,7 @@ export function ModelsList({
   if (models.length === 0) {
     return (
       <p className="py-2 text-sm text-muted-foreground">
-        No models configured. Use Fetch Models or edit models manually below.
+        尚未配置模型。请拉取模型或在下方手动编辑。
       </p>
     );
   }

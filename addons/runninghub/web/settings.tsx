@@ -230,8 +230,11 @@ export function SettingsForm({
     <div className="space-y-5">
       {fallback.dialog}
       <div className="space-y-5" inert={!!draft || confirmOpen}>
-        <fieldset disabled={!!busy || !!draft} className="space-y-3">
-          <legend className="text-lg font-semibold">RunningHub</legend>
+        <fieldset
+          disabled={!!busy || !!draft}
+          className="max-w-[760px] space-y-3 rounded-xl border border-border/80 bg-card p-5"
+        >
+          <h2 className="text-lg font-semibold">RunningHub</h2>
           {ProviderProxyFields && (
             <ProviderProxyFields
               connection={{
@@ -247,12 +250,16 @@ export function SettingsForm({
             />
           )}
           <label className="block max-w-lg text-sm font-medium">
-            API Key
+            API 密钥
             <input
               type="password"
-              autoComplete="off"
+              autoComplete="new-password"
+              name="runninghub-api-key"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
               className={`${inputClass} mt-1`}
-              placeholder={c?.keyPreview || "输入 API Key"}
+              placeholder={c?.keyPreview || "输入 API 密钥"}
               value={key}
               onChange={(e) => setKey(e.target.value)}
             />
@@ -288,7 +295,7 @@ export function SettingsForm({
             {!ProviderProxyFields && (
               <button
                 type="button"
-                className={buttonClass}
+                className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
                 disabled={!c?.enabled}
                 onClick={() =>
                   void action(
@@ -306,7 +313,7 @@ export function SettingsForm({
             {c?.hasKey && (
               <button
                 type="button"
-                className={buttonClass}
+                className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
                 onClick={() =>
                   void action(
                     "saving",

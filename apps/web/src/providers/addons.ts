@@ -11,6 +11,7 @@ import {
   type ConfirmDialogOptions,
   useConfirmDialog,
 } from "@/components/ui/confirm-dialog";
+import { Switch } from "@/components/ui/switch";
 import { getServerBaseUrl } from "@/lib/env";
 import {
   type ProviderSettingsConnection,
@@ -23,11 +24,13 @@ import { type ComponentType, Fragment, createElement } from "react";
 import { discoveredProviderAddons } from "./generated-addons";
 
 const settingsHost = {
+  ProviderProxyFields,
   ModelPicker,
   ModelsList,
   Button,
   ProviderApiKeyField,
   ProviderModelsField,
+  Switch,
   parseModelListText,
   fetchAvailableModels,
   fetchModelsFromTemporaryConnection,
@@ -39,6 +42,7 @@ type SettingsProps = {
 };
 type AddonRequestSettingsProps = SettingsProps & {
   ProviderProxyFields: typeof ProviderProxyFields;
+  Switch: typeof Switch;
   request: <T>(path: string, body?: unknown) => Promise<T>;
   confirm: (options: ConfirmDialogOptions) => Promise<boolean>;
 };
@@ -91,6 +95,7 @@ function discoverSettings() {
               request,
               confirm,
               ProviderProxyFields,
+              Switch,
             }),
           );
         },

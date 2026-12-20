@@ -42,6 +42,13 @@ export interface FetchModelsResponse {
   failures: Array<{ connectionId: string; message: string }>;
 }
 export interface SettingsHost {
+  Switch: ComponentType<{
+    id?: string;
+    checked: boolean;
+    disabled?: boolean;
+    "aria-label": string;
+    onCheckedChange(checked: boolean): void;
+  }>;
   ProviderProxyFields?: ComponentType<{
     connection: SettingsConnection & { apiKey?: string | undefined };
     onChange(proxy: {

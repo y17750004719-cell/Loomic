@@ -1,32 +1,42 @@
+import {
+  SettingsCard,
+  SettingsHeader,
+} from "@/components/settings/settings-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 
-/** Skeleton placeholder matching the Settings page layout. */
+const rows = [
+  "个人资料",
+  "Agent 助手",
+  "供应商连接",
+  "模型目录",
+  "图片工具",
+  "扩展插件",
+  "网络代理",
+];
+
 export function SettingsSkeleton() {
   return (
-    <div className="px-4 py-6 sm:px-6 md:p-8">
-      {/* Title */}
-      <Skeleton className="mb-4 h-6 w-20 sm:mb-6 sm:h-7" />
-
-      {/* Tab bar */}
-      <div className="mb-6 inline-flex gap-1 rounded-lg bg-muted p-1 sm:mb-8">
-        <Skeleton className="h-10 w-16 rounded-md bg-card sm:h-8" />
-        <Skeleton className="h-10 w-14 rounded-md sm:h-8" />
-      </div>
-
-      {/* Form fields */}
-      <div className="max-w-xl space-y-6">
-        {/* Field 1 */}
-        <div className="space-y-2">
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-10 w-full rounded-md" />
+    <div
+      className="h-full w-full overflow-hidden bg-muted/35 dark:bg-[oklch(0.185_0_0)]"
+      aria-busy="true"
+    >
+      <div className="flex h-full w-full min-h-0 flex-col overflow-hidden md:flex-row">
+        <div className="flex gap-2 overflow-hidden border-b border-border/70 bg-sidebar p-2 md:w-[228px] md:shrink-0 md:flex-col md:border-r md:border-b-0">
+          {rows.map((row) => (
+            <Skeleton key={row} className="h-10 w-20 shrink-0 md:w-full" />
+          ))}
         </div>
-        {/* Field 2 */}
-        <div className="space-y-2">
-          <Skeleton className="h-4 w-16" />
-          <Skeleton className="h-10 w-full rounded-md" />
+        <div className="min-w-0 flex-1">
+          <SettingsHeader title="设置" />
+          <div className="px-6 py-5 lg:px-8">
+            <SettingsCard className="mx-auto w-full max-w-5xl space-y-4 p-5">
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-20" />
+            </SettingsCard>
+          </div>
         </div>
-        {/* Save button */}
-        <Skeleton className="h-9 w-20 rounded-md" />
       </div>
     </div>
   );

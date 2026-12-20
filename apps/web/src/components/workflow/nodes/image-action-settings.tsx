@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { sanitizeErrorMessage } from "@/lib/error-message";
 import type { ImageModelInfo } from "@/lib/server-api";
 import { imageActionAdapters } from "@/providers/addons";
@@ -152,9 +153,10 @@ export function ImageActionSettings({
       className="grid gap-4"
       onChangeCapture={() => setStatus("")}
     >
-      <label className="grid gap-1">
+      <label htmlFor={`${action}-source`} className="grid gap-1">
         来源
-        <select
+        <Select
+          id={`${action}-source`}
           className={inputClass}
           value={selected}
           onChange={(event) => {
@@ -181,14 +183,15 @@ export function ImageActionSettings({
               来源不可用，请重新配置
             </option>
           )}
-        </select>
+        </Select>
       </label>
 
       {choice?.type === "model" && (
         <>
-          <label className="grid gap-1">
+          <label htmlFor={`${action}-model`} className="grid gap-1">
             模型连接
-            <select
+            <Select
+              id={`${action}-model`}
               className={inputClass}
               value={selectedModel?.id ?? ""}
               onChange={(event) => {
@@ -216,11 +219,11 @@ export function ImageActionSettings({
                   {model.label} · {model.connectionId}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {action === "decompose" && !compatibleModels.length && (
             <p className="text-xs text-muted-foreground">
-              请在「Providers」中启用支持拆图层的图像模型。使用中转别名时，可在连接规则中指定对应的基础模型。
+              请在「供应商连接」中启用支持拆图层的图像模型。使用中转别名时，可在连接规则中指定对应的基础模型。
             </p>
           )}
           {renderSave({

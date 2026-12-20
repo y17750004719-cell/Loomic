@@ -1,17 +1,19 @@
 "use client";
-
-import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-
 import { AgentSection } from "@/components/agent-section";
 import { GenerationModelsSection } from "@/components/generation-models-section";
 import { ImageToolsSection } from "@/components/image-tools-section";
 import { PluginsSection } from "@/components/plugins-section";
 import { ProfileSection } from "@/components/profile-section";
 import { ProviderSection } from "@/components/provider-section";
+import { ProxySection } from "@/components/proxy-section";
 import { AgentAvatarSettingsSection } from "@/components/settings/agent-avatar-settings-section";
+import {
+  SettingsNav,
+  type SettingsTab,
+  settingsTabs,
+} from "@/components/settings/settings-nav";
+import { SettingsHeader } from "@/components/settings/settings-primitives";
 import { SettingsSkeleton } from "@/components/skeletons/settings-skeleton";
-import { Separator } from "@/components/ui/separator";
 import {
   subscribeAgentAvatarChanges,
   writeCachedAgentAvatar,
@@ -25,42 +27,37 @@ import {
   updateWorkspaceSettings,
 } from "@/lib/server-api";
 import { normalizeAgentAvatarConfig } from "@loomic/shared";
-
-type SettingsTab =
-  | "profile"
-  | "agent"
-  | "providers"
-  | "models"
-  | "plugins"
-  | "tools";
-
-const tabs: Array<{ id: SettingsTab; label: string }> = [
-  { id: "profile", label: "Profile" },
-  { id: "agent", label: "Agent" },
-  { id: "providers", label: "Providers" },
-  { id: "models", label: "Models" },
-  { id: "tools", label: "Tools" },
-  { id: "plugins", label: "Plugins" },
-];
-
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+const validTabs = new Set<SettingsTab>(settingsTabs.map((tab) => tab.id));
 function SettingsPageContent() {
   const { session } = useAuth();
   const searchParams = useSearchParams();
-
-  const initialTab = (searchParams.get("tab") as SettingsTab) ?? "profile";
+  const initialTab = searchParams.get("tab");
   const [activeTab, setActiveTab] = useState<SettingsTab>(
-    tabs.some((t) => t.id === initialTab) ? initialTab : "profile",
+    initialTab && validTabs.has(initialTab as SettingsTab)
+      ? (initialTab as SettingsTab)
+      : "profile",
   );
+  const [globalProxyEnabled, setGlobalProxyEnabled] = useState(false);
   const [profile, setProfile] = useState<{
     displayName: string;
     email: string;
   } | null>(null);
-  const [defaultModel, setDefaultModel] = useState<string>("gpt-5.4-mini");
+  const [defaultModel, setDefaultModel] = useState("gpt-5.4-mini");
   const [agentAvatar, setAgentAvatar] = useState(() =>
     normalizeAgentAvatarConfig(undefined),
   );
   const [pageLoading, setPageLoading] = useState(true);
   const avatarSequence = useRef(0);
+  const contentScroll = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (activeTab && contentScroll.current) contentScroll.current.scrollTop = 0;
+  }, [activeTab]);
+  const tabRefs = useRef<
+    Partial<Record<SettingsTab, HTMLButtonElement | null>>
+  >({});
+  const prevTabParamRef = useRef(initialTab);
   useEffect(
     () =>
       subscribeAgentAvatarChanges({
@@ -71,37 +68,38 @@ function SettingsPageContent() {
       }),
     [],
   );
-  const tabRefs = useRef<
-    Partial<Record<SettingsTab, HTMLButtonElement | null>>
-  >({});
-
   useEffect(() => {
-    if (!pageLoading)
-      tabRefs.current[activeTab]?.scrollIntoView({
-        block: "nearest",
-        inline: "nearest",
-      });
-  }, [activeTab, pageLoading]);
-
-  // Ref pattern: prevent token refresh from cascading through dependency arrays
+    const tabParam = searchParams.get("tab");
+    if (tabParam === prevTabParamRef.current) return;
+    prevTabParamRef.current = tabParam;
+    setActiveTab(
+      tabParam && validTabs.has(tabParam as SettingsTab)
+        ? (tabParam as SettingsTab)
+        : "profile",
+    );
+  }, [searchParams]);
+  const navigateTab = useCallback((tab: SettingsTab) => {
+    setActiveTab(tab);
+    prevTabParamRef.current = tab;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    if (tab !== "tools") url.searchParams.delete("action");
+    window.history.replaceState(null, "", url);
+  }, []);
   const accessTokenRef = useRef(session?.access_token);
   accessTokenRef.current = session?.access_token;
   const hasInitialized = useRef(false);
-
   const getToken = useCallback(() => accessTokenRef.current, []);
-
   const loadData = useCallback(async () => {
     const token = getToken();
     if (!token) return;
     setPageLoading(true);
     const avatarVersion = avatarSequence.current;
-
     try {
       const [viewer, settings] = await Promise.all([
         fetchViewer(token),
         fetchWorkspaceSettings(token),
       ]);
-
       setProfile({
         displayName: viewer.profile.displayName,
         email: viewer.profile.email,
@@ -120,14 +118,11 @@ function SettingsPageContent() {
       setPageLoading(false);
     }
   }, [getToken]);
-
   useEffect(() => {
-    if (hasInitialized.current) return;
-    if (!session?.access_token) return;
+    if (hasInitialized.current || !session?.access_token) return;
     hasInitialized.current = true;
     loadData();
   }, [session?.access_token, loadData]);
-
   const handleProfileSave = useCallback(
     async (displayName: string) => {
       const token = getToken();
@@ -140,7 +135,6 @@ function SettingsPageContent() {
     },
     [getToken],
   );
-
   const handleAgentSave = useCallback(
     async (model: string) => {
       const token = getToken();
@@ -152,100 +146,115 @@ function SettingsPageContent() {
     },
     [getToken],
   );
-
   const stableFetchModels = useCallback(
     () => fetchModels(session?.access_token),
     [session?.access_token],
   );
+  if (pageLoading) return <SettingsSkeleton />;
+  if (!profile) return <p role="alert">无法加载设置，请刷新重试。</p>;
 
-  if (pageLoading) {
-    return <SettingsSkeleton />;
-  }
-
-  if (!profile)
-    return <p role="alert">Unable to load settings. Refresh to try again.</p>;
-
+  const tab = settingsTabs.find(({ id }) => id === activeTab);
+  const descriptions: Record<SettingsTab, string> = {
+    profile: "管理账户显示名称与基础信息。",
+    agent: "配置默认对话模型与画布助手外观。",
+    providers: "管理内置供应商与自定义连接。",
+    models: "浏览图像与视频模型及其能力。",
+    tools: "为当前工作区的所有画布配置图片工具来源。",
+    plugins: "管理已安装的供应商与画布插件。",
+    proxy: "配置 Loomic 服务端连接外部供应商时的出站代理。",
+  };
+  const token = session?.access_token;
   return (
-    <div className="px-4 py-6 sm:px-6 md:p-8">
-      <h1 className="mb-4 text-base font-semibold sm:mb-6 sm:text-lg">
-        Settings
-      </h1>
-
-      {/* Tab bar -- scrollable on small screens, 44px min touch target */}
-      <div className="mb-6 overflow-x-auto sm:mb-8">
-        <div className="inline-flex gap-1 rounded-lg bg-muted p-1">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              ref={(element) => {
-                tabRefs.current[tab.id] = element;
-              }}
-              type="button"
-              aria-pressed={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[44px] whitespace-nowrap rounded-md px-4 py-1.5 text-sm transition-colors sm:min-h-0 sm:px-3 ${
-                activeTab === tab.id
-                  ? "bg-card font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
+    <div className="h-full w-full overflow-hidden bg-muted/35 dark:bg-[oklch(0.185_0_0)]">
       <div
-        className={
-          activeTab === "models"
-            ? "max-w-6xl"
-            : activeTab === "providers"
-              ? "max-w-4xl"
-              : activeTab === "agent"
-                ? "max-w-3xl"
-                : "max-w-xl"
-        }
+        data-settings-shell
+        className="flex h-full w-full min-h-0 flex-col overflow-hidden md:flex-row"
       >
-        {activeTab === "profile" ? (
-          <ProfileSection
-            displayName={profile.displayName}
-            email={profile.email}
-            onSave={handleProfileSave}
+        <div
+          className="min-h-14 shrink-0 border-b border-border/70 py-4 pl-6 pr-16 text-sm font-semibold md:hidden"
+          aria-hidden="true"
+        >
+          设置
+        </div>
+        <SettingsNav
+          activeTab={activeTab}
+          onChange={navigateTab}
+          tabRefs={tabRefs}
+        />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <SettingsHeader
+            title={tab?.label ?? "个人资料"}
+            description={descriptions[activeTab]}
+            action={
+              activeTab === "providers" && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-card px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={() => navigateTab("proxy")}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={
+                      globalProxyEnabled
+                        ? "size-1.5 rounded-full bg-emerald-500"
+                        : "size-1.5 rounded-full bg-muted-foreground/50"
+                    }
+                  />
+                  {globalProxyEnabled ? "全局代理已启用" : "全局代理未启用"}{" "}
+                  <span aria-hidden="true">↗</span>
+                </button>
+              )
+            }
           />
-        ) : activeTab === "agent" ? (
-          <>
-            <AgentSection
-              defaultModel={defaultModel}
-              onSave={handleAgentSave}
-              fetchModels={stableFetchModels}
-            />
-            <Separator className="my-8" />
-          </>
-        ) : activeTab === "providers" ? (
-          <ProviderSection />
-        ) : activeTab === "models" ? (
-          <GenerationModelsSection />
-        ) : activeTab === "tools" && session?.access_token ? (
-          <ImageToolsSection
-            token={session.access_token}
-            action={searchParams.get("action")}
-          />
-        ) : activeTab === "plugins" ? (
-          <PluginsSection />
-        ) : null}
-        {session?.access_token && (
-          <div hidden={activeTab !== "agent"}>
-            <AgentAvatarSettingsSection
-              initialConfig={agentAvatar}
-              accessToken={session.access_token}
-            />
+          <div
+            ref={contentScroll}
+            className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto no-scrollbar px-6 py-5 lg:px-8"
+          >
+            <div data-settings-content className="mx-auto w-full max-w-5xl">
+              {activeTab === "profile" ? (
+                <ProfileSection
+                  displayName={profile.displayName}
+                  email={profile.email}
+                  onSave={handleProfileSave}
+                />
+              ) : activeTab === "agent" ? (
+                <AgentSection
+                  defaultModel={defaultModel}
+                  onSave={handleAgentSave}
+                  fetchModels={stableFetchModels}
+                />
+              ) : activeTab === "providers" ? (
+                <ProviderSection onGlobalProxyChange={setGlobalProxyEnabled} />
+              ) : activeTab === "models" ? (
+                <GenerationModelsSection />
+              ) : activeTab === "tools" && token ? (
+                <ImageToolsSection
+                  token={token}
+                  action={searchParams.get("action")}
+                />
+              ) : activeTab === "plugins" ? (
+                <PluginsSection />
+              ) : activeTab === "proxy" ? (
+                <ProxySection
+                  onNavigateTab={navigateTab}
+                  onGlobalProxyChange={setGlobalProxyEnabled}
+                />
+              ) : null}
+              {token && (
+                <div hidden={activeTab !== "agent"} className="mt-6">
+                  <AgentAvatarSettingsSection
+                    initialConfig={agentAvatar}
+                    accessToken={token}
+                  />
+                </div>
+              )}
+            </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
 }
-
 export default function SettingsPage() {
   return (
     <Suspense fallback={<SettingsSkeleton />}>

@@ -388,11 +388,11 @@ describe("custom provider rules in settings", () => {
         modelRules={{ premium: { category: "image" } }}
       />,
     );
+    expect(screen.getByRole("list", { name: "图像模型" })).toHaveTextContent(
+      "premium",
+    );
     expect(
-      screen.getByRole("list", { name: "Image Models" }),
-    ).toHaveTextContent("premium");
-    expect(
-      screen.queryByRole("list", { name: "Chat Models" }),
+      screen.queryByRole("list", { name: "对话模型" }),
     ).not.toBeInTheDocument();
   });
 });

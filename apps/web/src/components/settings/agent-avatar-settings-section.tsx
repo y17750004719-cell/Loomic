@@ -5,6 +5,7 @@ import {
   AgentBotAvatar,
 } from "@/components/agent-bot-avatar";
 import { AGENT_BOT_POSITION_STORAGE_KEY } from "@/components/canvas/agent-bot-position";
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
 import {
   broadcastAgentBotPositionReset,
   saveGlobalAgentAvatar,
@@ -184,7 +185,7 @@ export function AgentAvatarSettingsSection({
 
   return (
     <section
-      className="mt-8 border-t border-border pt-8"
+      className="rounded-xl border border-border/80 bg-card p-5"
       aria-labelledby="agent-avatar-heading"
     >
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -214,9 +215,9 @@ export function AgentAvatarSettingsSection({
         </div>
       </div>
       <div className="grid gap-8 lg:grid-cols-[240px_minmax(0,1fr)]">
-        <aside className="self-start rounded-xl border border-border p-4 lg:sticky lg:top-6">
+        <aside className="self-start rounded-xl border border-border/80 bg-card p-4 lg:sticky lg:top-6">
           <div
-            className={`flex h-52 items-center justify-center rounded-lg ${surface === "dark" ? "bg-[#171717]" : "bg-white"}`}
+            className={`flex h-52 items-center justify-center rounded-lg border border-border/70 ${surface === "dark" ? "bg-[#171717]" : "bg-white"}`}
           >
             <AgentBotAvatar
               config={config}
@@ -247,59 +248,67 @@ export function AgentAvatarSettingsSection({
               className="mt-2 w-full accent-primary"
             />
           </label>
-          <div className="mt-4 flex gap-2">
-            {(["default", "working"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={state === value}
-                onClick={() => setState(value)}
-                className="flex-1 rounded-md border px-2 py-2 text-sm aria-pressed:border-primary aria-pressed:bg-accent"
-              >
-                {value === "default" ? "空闲" : "工作中"}
-              </button>
-            ))}
+          <SegmentedPlatePicker
+            aria-label="预览状态"
+            className="mt-4"
+            options={[
+              { value: "default", label: "空闲" },
+              { value: "working", label: "工作中" },
+            ]}
+            value={state}
+            onChange={setState}
+            size="sm"
+          />
+          <SegmentedPlatePicker
+            aria-label="预览背景"
+            className="mt-2"
+            options={[
+              { value: "light", label: "浅色画布" },
+              { value: "dark", label: "深色画布" },
+            ]}
+            value={surface}
+            onChange={setSurface}
+            size="sm"
+          />
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isDefaultAgentAvatarConfig(config)}
+              onClick={() => change(DEFAULT_AGENT_AVATAR_CONFIG)}
+              className="rounded-md border px-2 py-2 text-xs disabled:opacity-50"
+            >
+              恢复默认外观
+            </button>
+            <button
+              type="button"
+              onClick={resetPosition}
+              className="rounded-md border px-2 py-2 text-xs"
+            >
+              恢复默认位置
+            </button>
           </div>
-          <div className="mt-2 flex gap-2">
-            {(["light", "dark"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={surface === value}
-                onClick={() => setSurface(value)}
-                className="flex-1 rounded-md border px-2 py-2 text-sm aria-pressed:border-primary aria-pressed:bg-accent"
-              >
-                {value === "light" ? "浅色画布" : "深色画布"}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            disabled={isDefaultAgentAvatarConfig(config)}
-            onClick={() => change(DEFAULT_AGENT_AVATAR_CONFIG)}
-            className="mt-5 w-full rounded-md border px-3 py-2 text-sm disabled:opacity-50"
-          >
-            恢复默认外观
-          </button>
-          <button
-            type="button"
-            onClick={resetPosition}
-            className="mt-2 w-full rounded-md border px-3 py-2 text-sm"
-          >
-            恢复默认位置
-          </button>
         </aside>
-        <div className="space-y-7">
-          <fieldset>
-            <legend className="mb-3 text-sm font-medium">造型</legend>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+        <div className="space-y-4">
+          <fieldset className="rounded-lg border border-border/70 bg-muted/25 p-3.5">
+            <div className="mb-3 flex items-center justify-between">
+              <legend className="text-sm font-medium">造型</legend>
+              <span className="text-xs text-muted-foreground">
+                选择助手形状
+              </span>
+            </div>
+            {/* biome-ignore lint/a11y/useSemanticElements: the shape grid is queried as a named control group. */}
+            <div
+              role="group"
+              aria-label="造型"
+              className="grid grid-cols-3 gap-2 sm:grid-cols-6"
+            >
               {AGENT_AVATAR_TYPES.map((type) => (
                 <button
                   key={type}
                   type="button"
                   aria-pressed={config.type === type}
                   onClick={() => update("type", type)}
-                  className="flex min-h-20 flex-col items-center justify-center gap-1 rounded-lg border p-2 text-xs aria-pressed:border-primary aria-pressed:bg-accent"
+                  className="flex min-h-[62px] flex-col items-center justify-center gap-1 rounded-lg border border-border/70 p-2 text-xs aria-pressed:border-primary/50 aria-pressed:bg-accent aria-pressed:font-semibold"
                 >
                   <AgentAvatarShapeGlyph type={type} color={config.color} />
                   {labels[type]}
@@ -307,43 +316,52 @@ export function AgentAvatarSettingsSection({
               ))}
             </div>
           </fieldset>
-          <ChoiceGroup
-            title="材质"
-            values={AGENT_AVATAR_SHADINGS}
-            selected={config.shading}
-            labels={shadeLabels}
-            onSelect={(value) => update("shading", value)}
-          />
-          <fieldset>
-            <legend className="mb-3 text-sm font-medium">颜色</legend>
-            <AgentAvatarColorPicker
-              color={config.color}
-              defaultColor={botAvatarPalette[config.type]}
-              onChange={(value) => update("color", value)}
-              onDragChange={(value) => update("color", value, true)}
+          <div className="divide-y divide-border/70 rounded-lg border border-border/80 bg-muted/20">
+            <ChoiceGroup
+              title="材质"
+              values={AGENT_AVATAR_SHADINGS}
+              selected={config.shading}
+              labels={shadeLabels}
+              onSelect={(value) => update("shading", value)}
             />
-          </fieldset>
-          <ChoiceGroup
-            title="表情"
-            values={AGENT_AVATAR_FACES}
-            selected={config.face}
-            labels={{ eyes: "纯眼", mouth: "带嘴" }}
-            onSelect={(value) => update("face", value)}
-          />
-          <ChoiceGroup
-            title="帽子"
-            values={AGENT_AVATAR_HATS}
-            selected={config.hat}
-            labels={hatLabels}
-            onSelect={(value) => update("hat", value)}
-          />
-          <ChoiceGroup
-            title="眼镜"
-            values={AGENT_AVATAR_GLASSES}
-            selected={config.glasses}
-            labels={glassesLabels}
-            onSelect={(value) => update("glasses", value)}
-          />
+            {/* biome-ignore lint/a11y/useSemanticElements: color controls expose a named group for tests and assistive technology. */}
+            <div
+              role="group"
+              aria-label="颜色"
+              className="grid items-center gap-3 px-4 py-3 sm:grid-cols-[76px_minmax(0,1fr)]"
+            >
+              <span className="text-sm font-medium">颜色</span>
+              <div className="flex min-w-0 justify-end">
+                <AgentAvatarColorPicker
+                  color={config.color}
+                  defaultColor={botAvatarPalette[config.type]}
+                  onChange={(value) => update("color", value)}
+                  onDragChange={(value) => update("color", value, true)}
+                />
+              </div>
+            </div>
+            <ChoiceGroup
+              title="表情"
+              values={AGENT_AVATAR_FACES}
+              selected={config.face}
+              labels={{ eyes: "纯眼", mouth: "带嘴" }}
+              onSelect={(value) => update("face", value)}
+            />
+            <ChoiceGroup
+              title="帽子"
+              values={AGENT_AVATAR_HATS}
+              selected={config.hat}
+              labels={hatLabels}
+              onSelect={(value) => update("hat", value)}
+            />
+            <ChoiceGroup
+              title="眼镜"
+              values={AGENT_AVATAR_GLASSES}
+              selected={config.glasses}
+              labels={glassesLabels}
+              onSelect={(value) => update("glasses", value)}
+            />
+          </div>
         </div>
       </div>
     </section>
@@ -364,21 +382,19 @@ function ChoiceGroup<T extends string>({
   onSelect: (value: T) => void;
 }) {
   return (
-    <fieldset>
-      <legend className="mb-3 text-sm font-medium">{title}</legend>
-      <div className="flex flex-wrap gap-2">
-        {values.map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={selected === value}
-            onClick={() => onSelect(value)}
-            className="min-h-9 rounded-md border px-3 text-sm aria-pressed:border-primary aria-pressed:bg-accent"
-          >
-            {labels[value]}
-          </button>
-        ))}
+    <div className="grid items-center gap-3 px-4 py-3 sm:grid-cols-[76px_minmax(0,1fr)]">
+      <span className="text-sm font-medium">{title}</span>
+      <div className="flex min-w-0 justify-end">
+        <SegmentedPlatePicker
+          aria-label={title}
+          options={values.map((value) => ({ value, label: labels[value] }))}
+          value={selected}
+          onChange={onSelect}
+          size="sm"
+          maxSegments={6}
+          className="w-fit"
+        />
       </div>
-    </fieldset>
+    </div>
   );
 }

@@ -1,6 +1,9 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { SegmentedPlatePicker } from "@/components/ui/motif/resolution-picker";
+import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth-context";
 import {
   type ProviderConnectionTestResult,
@@ -47,22 +50,20 @@ export function ProviderProxyFields({
   return (
     <fieldset className="space-y-2 rounded-lg border p-3">
       <legend>出站代理</legend>
-      <select
-        aria-label="连接代理策略"
+      <SegmentedPlatePicker
+        aria-label="代理策略"
+        size="sm"
         value={mode}
-        onChange={(event) =>
-          onChange({
-            mode: event.target.value as "inherit" | "direct" | "custom",
-          })
-        }
-      >
-        <option value="inherit">跟随全局</option>
-        <option value="direct">强制直连</option>
-        <option value="custom">单独代理</option>
-      </select>
+        options={[
+          { value: "inherit", label: "跟随全局" },
+          { value: "direct", label: "强制直连" },
+          { value: "custom", label: "单独代理" },
+        ]}
+        onChange={(mode) => onChange({ ...connection.proxy, mode })}
+      />
       {mode === "custom" && (
         <>
-          <input
+          <Input
             aria-label="单独代理地址"
             value={draft}
             placeholder={
@@ -75,19 +76,19 @@ export function ProviderProxyFields({
             }}
           />
           {connection.proxy?.hasAuth && (
-            <label>
-              <input
-                type="checkbox"
+            <div>
+              <Switch
+                aria-label="清除已保存代理凭据"
                 checked={connection.proxy.clearAuth ?? false}
-                onChange={(event) =>
+                onCheckedChange={(checked) =>
                   onChange({
                     ...(connection.proxy ?? { mode: "custom" }),
-                    clearAuth: event.target.checked,
+                    clearAuth: checked,
                   })
                 }
               />
               清除已保存代理凭据
-            </label>
+            </div>
           )}
         </>
       )}
@@ -144,95 +145,5 @@ export function ProviderProxyFields({
         </output>
       )}
     </fieldset>
-  );
-}
-
-export function GlobalProxyCard({
-  value,
-  onSave,
-}: {
-  value: {
-    managed?: boolean | undefined;
-    enabled: boolean;
-    url?: string | undefined;
-    hasAuth?: boolean | undefined;
-    envProxyLabel?: string | undefined;
-  };
-  onSave(value: {
-    enabled: boolean;
-    url?: string;
-    clearAuth?: boolean;
-  }): Promise<void>;
-}) {
-  const [enabled, setEnabled] = useState(value.enabled);
-  const [url, setUrl] = useState(value.hasAuth ? "" : (value.url ?? ""));
-  const [clearAuth, setClearAuth] = useState(false);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    setEnabled(value.enabled);
-    setUrl(value.hasAuth ? "" : (value.url ?? ""));
-    setClearAuth(false);
-  }, [value.enabled, value.hasAuth, value.url]);
-  return (
-    <section
-      className="mb-6 space-y-3 rounded-xl border border-border bg-card p-4"
-      aria-label="全局出站代理"
-    >
-      <h2 className="font-semibold">全局出站代理</h2>
-      <label className="flex items-center gap-2">
-        <input
-          role="switch"
-          aria-checked={enabled}
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        启用全局代理
-      </label>
-      <input
-        aria-label="全局代理地址"
-        value={url}
-        onChange={(e) => setUrl(e.target.value)}
-        placeholder={
-          value.hasAuth ? "http://***@127.0.0.1:7897" : "http://127.0.0.1:7897"
-        }
-      />
-      {value.hasAuth && (
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={clearAuth}
-            onChange={(event) => setClearAuth(event.target.checked)}
-          />
-          清除已保存代理凭据
-        </label>
-      )}
-      {value.envProxyLabel && !value.managed && (
-        <p>
-          检测到进程环境变量代理 {value.envProxyLabel}，保存后由此设置接管。
-        </p>
-      )}
-      <p className="text-sm text-muted-foreground">
-        访问 Loomic 本地服务与素材始终强制直连。
-      </p>
-      <Button
-        type="button"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await onSave({
-              enabled,
-              ...(url ? { url } : {}),
-              ...(clearAuth ? { clearAuth: true } : {}),
-            });
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        保存代理设置
-      </Button>
-    </section>
   );
 }

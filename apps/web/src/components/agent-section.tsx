@@ -3,8 +3,10 @@
 import type { ModelInfo, ModelListResponse } from "@loomic/shared";
 import { useEffect, useState } from "react";
 
+import { SettingsCard } from "./settings/settings-primitives";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
+import { Select } from "./ui/select";
 
 interface AgentSectionProps {
   defaultModel: string;
@@ -54,11 +56,11 @@ export function AgentSection({
     try {
       await onSave(selectedModel);
       setDefaultModelUnavailable(false);
-      setFeedback({ type: "success", message: "Agent settings updated." });
+      setFeedback({ type: "success", message: "Agent 设置已更新。" });
     } catch {
       setFeedback({
         type: "error",
-        message: "Failed to update settings. Please try again.",
+        message: "更新设置失败，请重试。",
       });
     } finally {
       setSaving(false);
@@ -66,23 +68,17 @@ export function AgentSection({
   }
 
   return (
-    <div>
-      <h2 className="text-lg font-semibold mb-1">Agent</h2>
-      <p className="text-sm text-muted-foreground mb-6">
-        Configure the default AI model for your workspace.
-      </p>
-
-      <form onSubmit={handleSubmit} className="space-y-4 max-w-md">
+    <SettingsCard title="默认对话模型" className="overflow-visible">
+      <form onSubmit={handleSubmit} className="max-w-md space-y-4 p-5">
         <div className="space-y-2">
-          <Label htmlFor="defaultModel">Default Model</Label>
+          <Label htmlFor="defaultModel">默认模型</Label>
           {modelsLoading ? (
-            <p className="text-sm text-muted-foreground">Loading models...</p>
+            <p className="text-sm text-muted-foreground">正在加载模型…</p>
           ) : (
-            <select
+            <Select
               id="defaultModel"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               {!selectedModel && (
                 <option value="" disabled>
@@ -94,7 +90,7 @@ export function AgentSection({
                   {model.name} ({model.provider})
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           {defaultModelUnavailable && !modelsLoading && (
             <output className="text-sm text-destructive">
@@ -102,7 +98,7 @@ export function AgentSection({
             </output>
           )}
           <p className="text-xs text-muted-foreground">
-            This model will be used for all new agent runs in your workspace.
+            工作区中所有新建的 Agent 对话默认使用此模型。
           </p>
         </div>
 
@@ -119,9 +115,9 @@ export function AgentSection({
           disabled={saving || !hasChanges || !selectedModel}
           size="sm"
         >
-          {saving ? "Saving..." : "Save"}
+          {saving ? "保存中…" : "保存更改"}
         </Button>
       </form>
-    </div>
+    </SettingsCard>
   );
 }

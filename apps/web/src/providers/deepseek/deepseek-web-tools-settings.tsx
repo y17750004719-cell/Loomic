@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 
 export function DeepSeekWebToolsSettings({
   enabled,
@@ -34,42 +35,39 @@ export function DeepSeekWebToolsSettings({
   return (
     <section className="space-y-3 border-t pt-4">
       <div>
-        <h3 className="text-sm font-medium">DeepSeek Web Tools</h3>
+        <h3 className="text-sm font-medium">DeepSeek 联网工具</h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          Search and Fetch use the official DeepSeek API key independently from
-          the chat model.
+          搜索与网页抓取独立使用官方 DeepSeek API Key，不受对话模型影响。
         </p>
       </div>
 
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
+      <div className="flex items-start gap-2 text-sm">
+        <Switch
+          aria-label="启用联网搜索与网页抓取"
           checked={enabled}
           disabled={!canEnable && !enabled}
-          onChange={(event) => handleChange(event.target.checked)}
-          className="mt-0.5"
+          onCheckedChange={handleChange}
         />
-        <span>Enable Search and Fetch</span>
-      </label>
+        <span>启用联网搜索与网页抓取</span>
+      </div>
       {!canEnable && !enabled && (
         <p className="text-xs text-muted-foreground">
-          Add a DeepSeek API key to enable web tools.
+          添加 DeepSeek API Key 后即可启用联网工具。
         </p>
       )}
 
       <div className="space-y-1 text-xs text-muted-foreground">
-        <p>Each successful Search or Fetch request costs ¥5 per 1,000 calls.</p>
-        <p>Limits: Search 100 QPS; Fetch 25 QPS per account and domain.</p>
+        <p>每 1,000 次成功的搜索或抓取请求收费 ¥5。</p>
+        <p>限制：搜索 100 QPS，抓取按账户和域名分别为 25 QPS。</p>
       </div>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>Enable DeepSeek Web Tools?</DialogTitle>
+            <DialogTitle>启用 DeepSeek 联网工具？</DialogTitle>
             <DialogDescription>
-              Successful Search and Fetch requests are billed at ¥5 per 1,000
-              calls for each tool. Enabling makes both tools available to
-              supported chat models.
+              搜索和网页抓取每项每 1,000 次成功请求收费
+              ¥5。启用后，支持的对话模型即可使用这两项工具。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -78,7 +76,7 @@ export function DeepSeekWebToolsSettings({
               variant="outline"
               onClick={() => setConfirmOpen(false)}
             >
-              Cancel
+              取消
             </Button>
             <Button
               type="button"
@@ -87,7 +85,7 @@ export function DeepSeekWebToolsSettings({
                 setConfirmOpen(false);
               }}
             >
-              Enable web tools
+              确认启用
             </Button>
           </DialogFooter>
         </DialogContent>
